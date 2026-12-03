@@ -8,7 +8,7 @@
 - **专注 19×19 标准棋盘**：全链路（棋盘规则、SVG 渲染、KataGo 张量尺寸、区域划分、拍照网格切分）统一围绕 19 路标准棋盘构建，消除多尺寸兼容分支负担。
 - **极简少儿友好交互**：遵循极简无干扰的界面设计，主视图聚焦“棋盘 + 教练对话卡片 + 极简操作栏（落子确认/悔棋/提示/停一手）”，隐藏复杂的胜率曲线矩阵与英文工程参数。
 - **算力归本地，语言归大模型，状态归边缘云**：
-  - **算路与规则 100% 本地确定性计算**：浏览器端通过 WebGPU / WASM 运行 KataGo 引擎与几何棋理提取器，杜绝大模型裸算围棋产生的死活与目数幻觉。
+  - **算路与规则 100% 本地确定性计算**：浏览器端通过 WebGPU / WASM 运行 KataGo `b18` 引擎与几何棋理提取器，杜绝大模型裸算围棋产生的死活与目数幻觉。
   - **云端有状态 Coach Agent**：基于 [Cloudflare Durable Objects](https://developers.cloudflare.com/durable-objects/)（内置 SQLite）托管对局会话、段位进度与 OpenAI 流式对话，天然支持家庭多端（Mac / iPad）实时同步与锁屏断线恢复（Resume）。
   - **几何切分 + 端侧小模型拍谱导入**：前端单应性透视变换切出 361 个交叉点，结合 [`@paddleocr/paddleocr-js`](https://github.com/paddlepaddle/paddleocr/blob/main/docs/version3.x/inference_deployment/cross_platform/browser.en.md) 实现静态摆子图与印刷手数棋谱转 SGF。
 
@@ -20,8 +20,8 @@
 
 | 参考来源 | 开源协议 | 吸收复用的核心能力 | 本项目改造与取舍 |
 | :--- | :--- | :--- | :--- |
-| **[Sir-Teo/web-katrain](https://github.com/Sir-Teo/web-katrain)** | MIT | 浏览器端 KataGo v8–v15 推理器、WebGPU/WASM 后端回退、[`b18c384nbt` 主力网络](https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b18c384nbt-s9996604416-d4316597426.bin.gz) 与 [`b18c384nbt-humanv0` 人类棋风网络](https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz)（`humanSLProfile` 192 维段位元数据通道）、四角透视单应性变换数学工具 | 舍弃其面向成人的 50+ 复杂分析面板与只升不降的旧天梯逻辑，仅抽取纯净的引擎 Worker 与模型缓存管理层 |
-| **[KilledByAPixel/GoYomi](https://github.com/KilledByAPixel/GoYomi)** | GPL-3.0 | 4 路对比搜索机制（`before` / `after` / `threat` 虚拟脱先威胁 / `baseline` 虚拟脱先价值）、棋形与战术事实提取（`explain.js` + `ladder.js`）、按水平过滤关键失误（`keyMoments`）与错手重练遮罩 | 将原本写死 `N = 9` 的一维加边棋盘、坐标、星位、九宫格区域映射全面升级至 `N = 19`；用 OpenAI Coach Agent 替代固定英文模板拼接 |
+| **[Sir-Teo/web-katrain](https://github.com/Sir-Teo/web-katrain)** | MIT | 浏览器端 KataGo v8–v16 推理器、WebGPU/WASM 后端回退、[`b18c384nbt` 主力网络](https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b18c384nbt-s9996604416-d4316597426.bin.gz) 与 [`b18c384nbt-humanv0` 人类棋风网络](https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz)（`humanSLProfile` 192 维段位元数据通道）、四角透视单应性变换数学工具 | 剔除其仅够冒烟测试的 `b6c96` 小网络，舍弃面向成人的 50+ 复杂分析面板与只升不降的旧天梯逻辑，仅抽取纯净引擎 Worker 与模型解析层 |
+| **[KilledByAPixel/GoYomi](https://github.com/KilledByAPixel/GoYomi)** | GPL-3.0 | 4 路对比搜索机制（`before` / `after` / `threat` 虚拟脱先威胁 / `baseline` 虚拟脱先价值）、棋形与战术事实提取（`explain.js` + `ladder.js`）、`@F16@` 半精度模型权重打包工具、按水平过滤关键失误（`keyMoments`）与错手重练遮罩 | 将原本写死 `N = 9` 的一维加边棋盘、坐标、星位、九宫格区域映射全面升级至 `N = 19`；用 OpenAI Coach Agent 替代固定英文模板拼接 |
 | **[geekhuashan/go-coach](https://github.com/geekhuashan/go-coach)** | 开源参考 | 少儿中文陪练场景交互理念、家庭口令轻量鉴权思路 | 不采用本地 Python 服务端依赖，改为纯浏览器 WebGPU + Cloudflare 边缘无服务器架构 |
 
 ---
@@ -45,16 +45,17 @@
 │             │                            │               └───────────────┘  │
 │  ┌──────────▼────────────────────────────┴───────────┐                      │
 │  │        KataGo WebGPU / WASM 推理 Worker           │                      │
-│  │  • IndexedDB / OPFS 缓存 b18 主网络 + humanv0 网络  │                      │
-│  │  • 对弈落子 (humanSL 20k~9d) + 教练后台对比搜索队列 │                      │
+│  │  • OPFS / IndexedDB 永久缓存 FP16 b18 + humanv0    │                      │
+│  │  • 显存自适应双网/单网挂载 + 教练后台 4 路对比搜索   │                      │
 │  └───────────────────────────────────────────────────┘                      │
 └─────────────────────────────────────▲───────────────────────────────────────┘
                                       │ WebSocket + HTTPS (家庭口令鉴权)
                                       ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│              Cloudflare Workers + Durable Objects (SQLite 免费层)            │
+│         Cloudflare Workers + R2 + Durable Objects (SQLite 免费层)            │
 │                                                                             │
-│  • 静态资源服务：托管前端 PWA 产物，注入 COOP/COEP 头支持多线程 WASM 兜底         │
+│  • 静态资源与 R2 模型分发：托管前端 PWA 与 FP16 压缩 b18/humanv0 权重（同源免 CORS）│
+│  • 隔离响应头：注入 COOP/COEP 头支持多线程 WASM 兜底                            │
 │  • Auth 中间件：校验家庭访问口令（Family Passcode），保护云端 API Key            │
 │  • GameCoachDO (每盘棋/每个账号绑定的 Durable Object 实例 + 内置 SQLite)：      │
 │      1. 持久化存储：棋谱 SGF 树、当前自适应段位等级、学情错题统计、完整对话流       │
@@ -68,7 +69,7 @@
 ```
 
 ### Cloudflare 运行时成本与性能边界验证
-- **零成本运行**：基于 [Cloudflare Workers 定价](https://developers.cloudflare.com/workers/platform/pricing/) 与 [Durable Objects 免费配额](https://developers.cloudflare.com/durable-objects/platform/pricing/)，免费层每日提供 100,000 次请求、500 万行 SQLite 读取、100,000 行写入及 5 GB 持久化存储，且出站带宽免费。
+- **零成本运行**：基于 [Cloudflare Workers 与 R2 定价](https://developers.cloudflare.com/workers/platform/pricing/) 及 [Durable Objects 免费配额](https://developers.cloudflare.com/durable-objects/platform/pricing/)，免费层每日提供 100,000 次请求、500 万行 SQLite 读取、100,000 行写入、5 GB SQLite 存储以及 10 GB R2 对象存储（模型分发零出站带宽费）。
 - **严守 10ms CPU 红线**：根据 [Cloudflare Workers 运行时限制](https://developers.cloudflare.com/workers/platform/limits/) 与 [Durable Objects 限制](https://developers.cloudflare.com/durable-objects/platform/limits/)，免费层单次调用限制 10ms CPU 计算时间，但等待上游 OpenAI 响应及 SSE 流式转发的挂钟时间（Wall Time）不计入 CPU 时间且无硬上限。因此服务端**绝不运行围棋搜索或大图解码**，仅执行轻量 SQLite 读写、Prompt 组装与流透传（单次 CPU < 3ms）。
 
 ---
@@ -76,11 +77,12 @@
 ## 4. 核心模块详细设计
 
 ### 4.1 19 路围棋引擎与自适应升降级陪练
-1. **双模型协同策略**：
-   - **快速启动层**：内置 ~3.6MB 轻量网络（`g170-b6c96`），首屏秒开即可体验基础落子与规则验证。
-   - **主力陪练与教练层**：首次进入后台静默下载并持久化缓存 [`kata1-b18c384nbt` 主模型](https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b18c384nbt-s9996604416-d4316597426.bin.gz)（用于精准胜率、目差、领地归属与教练复盘推演）以及 [`b18c384nbt-humanv0` 人类棋风模型](https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz)（用于拟真段位对弈）。
+1. **弃用低阶测试小网，全量直上 `b18` + R2 同源分发 + OPFS 永久缓存**：
+   - **彻底剔除 `g170-b6c96` 小网络**：早期 6 残差块小测试网在 19 路上不仅棋力不足，且缺少 v10+ 不确定性加权，单点领地归属（`ownership`）在不同对称视角下的偏差最高达 `0.25`，用于死活判断和复盘打分会误导学棋。
+   - **Cloudflare R2 同源托管 + FP16 半精度压缩**：将 [`kata1-b18c384nbt` 主力网络](https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b18c384nbt-s9996604416-d4316597426.bin.gz)（负责精准胜率、目差、领地归属与教练复盘推演）与 [`b18c384nbt-humanv0` 人类棋风网络](https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz)（负责拟真段位落子）离线打包为 `@F16@` 半精度格式（单模型体积由 ~96MB 压缩至 ~48MB），托管至同域名 [Cloudflare R2](https://developers.cloudflare.com/workers/platform/pricing/)，彻底解决官方 GitHub Releases 缺少 CORS 响应头导致浏览器跨域拉取失败的问题。
+   - **首次明示进度条 + 本地秒开 + 显存自适应**：首次打开展示清晰的“正在准备围棋老师引擎”下载进度条并写入浏览器 OPFS / IndexedDB，后续访问毫秒级本地直读；同时按设备内存自动分级——大内存设备（Mac / M 系列芯片 iPad）同时挂载 `b18 + humanv0` 双网，小内存旧款 iPad 默认单载 `b18`（复盘算路保持职业级精度，对弈自动切换为单网校准段位温度采样）。
 2. **19 路自适应段位阶梯（20k → 6d）**：
-   - 利用 `humanSLProfile`（`rank_20k` 至 `rank_6d`）结合动态温度采样生成符合对应级位人类棋手直觉的落子，避免传统高水平 AI“故意随机送死一串大龙”的割裂感。
+   - 双网模式下利用 `humanSLProfile`（`rank_20k` 至 `rank_6d`）采样生成对应级位人类棋手的真实习惯走法（单网低内存模式回退至 KaTrain 校准段位采样策略），避免传统强 AI“前面神之一手、突然随机送死大龙”的割裂体验。
    - **双向平滑升降级**：记录最近对局表现与净胜局分（例如赢 1 局升 1 级，连输或大败自动降 1 级，同时支持让子辅助过渡），自动匹配孩子当前真实的舒适挑战区间（Flow Zone）。
 3. **iPad 触屏防误触与性能优化**：
    - 19 路棋盘在平板端采用**“落子预览十字准星 + 二次点按确认（或放大镜偏移确认）”**开关，防止手指遮挡交叉点误触。
@@ -138,8 +140,8 @@ go-coach/
 ├── shared/                      # 前后端共享纯类型与轻量常量（零重计算依赖）
 │   ├── protocol.ts              # WebSocket 消息协议、Client Tool 定义
 │   └── types.ts                 # MoveFactSheet、段位枚举、对局元数据结构
-├── worker/                      # Cloudflare Worker + Durable Object 后端
-│   ├── index.ts                 # 路由入口、家庭口令鉴权、静态资源响应头(COOP/COEP)
+├── worker/                      # Cloudflare Worker + R2 + Durable Object 后端
+│   ├── index.ts                 # 路由入口、R2 模型同源流式下发、口令鉴权、COOP/COEP 头
 │   ├── gameCoachDO.ts           # Durable Object：SQLite 会话管理、Resume、WS 协调
 │   ├── prompt.ts                # >1024 tokens 静态少儿教练 System Prompt 与 Tool Schema
 │   └── openaiStream.ts          # OpenAI 流式请求与 Prompt Caching 封装
@@ -151,7 +153,7 @@ go-coach/
 │   │   ├── explain19.ts         # 19 路棋形、战术、威胁与九大区域事实提取器
 │   │   └── rankLadder.ts        # 20k~6d 自适应双向升降级逻辑
 │   ├── engine/                  # 浏览器端 KataGo 推理层
-│   │   ├── katagoWorker.ts      # WebGPU/WASM 模型加载、Batch 调度与 MCTS 搜索
+│   │   ├── katagoWorker.ts      # WebGPU/WASM FP16 模型加载、Batch 调度与 MCTS 搜索
 │   │   ├── modelCache.ts        # OPFS / IndexedDB 模型下载进度与本地持久化
 │   │   └── client.ts            # 主线程引擎调用封装（对弈走子 + 教练 4 路分析队列）
 │   ├── kifu-ocr/                # 拍照识谱模块
@@ -163,25 +165,26 @@ go-coach/
 │   │   ├── CoachPanel.tsx       # 教练流式对话、一键错手重试、赛后 3 关键手卡片
 │   │   ├── LevelBadge.tsx       # 段位徽章与升降级进度动效
 │   │   ├── PhotoImportModal.tsx # 拍棋盘/拍棋书四角对齐与校对弹窗
-│   │   └── SettingsDialog.tsx   # 家庭口令 / 模型管理 / 防误触设置
+│   │   └── SettingsDialog.tsx   # 家庭口令 / 模型缓存管理 / 防误触设置
 │   └── hooks/
 │       └── useCoachSession.ts   # WebSocket 自动重连、离线缓存与 Client Tool 执行器
-├── public/
-│   └── models/                  # 内置小网络与 PWA 清单图标
+├── scripts/
+│   └── packModelFp16.ts         # 将官方 b18 / humanv0 权重离线转为 @F16@ 半精度包并上传 R2
+├── public/                      # PWA 清单、图标与静态资源
 ├── test/                        # Vitest 单元测试（棋盘规则、19 路事实提取、SGF、识谱几何）
 ├── package.json
 ├── vite.config.ts
-└── wrangler.jsonc               # Cloudflare Workers + Durable Objects SQLite 配置
+└── wrangler.jsonc               # Cloudflare Workers + R2 模型桶 + Durable Objects SQLite 配置
 ```
 
 ---
 
 ## 6. 分阶段交付里程碑（Milestones）
 
-### Milestone 1：工程底座与 19 路本地 KataGo 对弈闭环
-- 初始化 Vite + React 19 + TypeScript + Tailwind CSS v4 + Cloudflare Wrangler（配置 `GameCoachDO` SQLite 与 `COOP/COEP` 响应头）。
+### Milestone 1：工程底座与 19 路本地 KataGo `b18` 对弈闭环
+- 初始化 Vite + React 19 + TypeScript + Tailwind CSS v4 + Cloudflare Wrangler（配置 R2 模型绑定、`GameCoachDO` SQLite 与 `COOP/COEP` 响应头）。
 - 实现 `core/board19.ts`、`core/sgf.ts`、`core/ladder.ts` 与 `Board19Svg.tsx`（含 iPad 触屏二段落子防误触、星位、坐标、提子与气数可选提示）。
-- 接入浏览器 WebGPU / WASM KataGo Worker，跑通内置小模型秒开 + IndexedDB/OPFS 按需加载 `b18c384nbt` 与 `b18c384nbt-humanv0` 人类棋风网络。
+- 实现 `scripts/packModelFp16.ts` 与浏览器 WebGPU / WASM KataGo Worker，跑通首次加载进度条、OPFS / IndexedDB 永久缓存以及显存自适应挂载 `b18c384nbt` + `b18c384nbt-humanv0`。
 - 实现 `20k ~ 6d` 自适应段位对弈与胜负自动升降级闭环，补齐核心单元测试。
 
 ### Milestone 2：19 路棋理提取器 + 云端 Durable Object Coach Agent
