@@ -1,0 +1,10 @@
+{
+  "name": "围棋教练 · 19路智能陪练",
+  "short_name": "围棋教练",
+  "description": "面向少儿学棋与进阶复盘的 19 路 KataGo 陪练与 AI 老师",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8f7f4",
+  "theme_color": "#f8f7f4",
+  "orientation": "any"
+}

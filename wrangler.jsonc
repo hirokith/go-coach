@@ -1,0 +1,35 @@
+{
+  "name": "go-coach",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "vars": {
+    "OPENAI_MODEL_FAST": "gpt-6-luna",
+    "OPENAI_MODEL_DEEP": "gpt-6-luna",
+    "OPENAI_BASE_URL": "https://api.openai.com/v1"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GAME_COACH_DO",
+        "class_name": "GameCoachDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["GameCoachDO"]
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MODEL_BUCKET",
+      "bucket_name": "go-coach-models"
+    }
+  ]
+}

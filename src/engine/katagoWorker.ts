@@ -1,0 +1,362 @@
+/**
+ * KataGo 19×19 专用后台推理 Web Worker
+ *
+ * 按 WebGPU -> WebGL -> WASM -> CPU 顺序自动探测最快后端，
+ * 管理 `b18c384nbt` 主网与可选 `b18c384nbt-humanv0` 人类棋风网，
+ * 支持单局面搜索、拟真段位应手选择与 4 路对比搜索（before/after/threat/baseline）。
+ */
+import * as tf from '@tensorflow/tfjs';
+import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
+import '@tensorflow/tfjs-backend-webgpu';
+
+import { kyuToHumanSlProfile } from '../../shared/types';
+import { AREA, BLACK, EMPTY, PASS, POINTS } from '../core/board19';
+import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
+import { getRankBotParams } from '../core/rankLadder';
+import type { PositionRecipe19 } from '../core/sgf';
+import { parseKataGoModel } from './katagoParser';
+import { KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
+import {
+  BatchedNetEvaluator19,
+  buildPositionFromRecipe19,
+  MctsSearch19,
+  selectBotMoveForKyu19,
+} from './mcts19';
+import {
+  DEFAULT_HUMAN_MODEL_URLS,
+  DEFAULT_MAIN_MODEL_URLS,
+  HUMAN_B18_CACHE_KEY,
+  loadOrDownloadModelBytes,
+  MAIN_B18_CACHE_KEY,
+  type ModelLoadProgress,
+  saveCustomModelToCache,
+  shouldEnableDualNetByDefault,
+} from './modelCache';
+
+export type EngineWorkerRequest =
+  | {
+      type: 'init';
+      id: string;
+      mainUrls?: string[];
+      humanUrls?: string[];
+      enableDualNet?: boolean;
+    }
+  | {
+      type: 'upload_model';
+      id: string;
+      slot: 'main' | 'human';
+      bytes: Uint8Array;
+    }
+  | {
+      type: 'bot_move';
+      id: string;
+      recipe: PositionRecipe19;
+      kyu: number;
+    }
+  | {
+      type: 'analyze';
+      id: string;
+      recipe: PositionRecipe19;
+      visits: number;
+      kyu?: number;
+    }
+  | {
+      type: 'analyze_four_way';
+      id: string;
+      beforeRecipe: PositionRecipe19;
+      move: number;
+      visits: number;
+      kyu: number;
+    }
+  | {
+      type: 'cancel';
+      targetId?: string;
+    };
+
+export type EngineWorkerResponse =
+  | {
+      type: 'progress';
+      progress: ModelLoadProgress;
+    }
+  | {
+      type: 'ready';
+      id: string;
+      backend: string;
+      mainModelName: string;
+      humanModelName: string | null;
+    }
+  | {
+      type: 'bot_move_done';
+      id: string;
+      move: number;
+      analysis: PositionAnalysis19;
+    }
+  | {
+      type: 'analyze_done';
+      id: string;
+      analysis: PositionAnalysis19;
+    }
+  | {
+      type: 'four_way_done';
+      id: string;
+      reads: FourWayReads19;
+    }
+  | {
+      type: 'error';
+      id?: string;
+      message: string;
+    };
+
+let activeBackend = 'cpu';
+let mainNet: KataGoTfNet19 | null = null;
+let humanNet: KataGoTfNet19 | null = null;
+let mainEval: BatchedNetEvaluator19 | null = null;
+let humanEval: BatchedNetEvaluator19 | null = null;
+const cancelledIds = new Set<string>();
+
+function post(msg: EngineWorkerResponse): void {
+  self.postMessage(msg);
+}
+
+async function selectBestTfBackend(): Promise<{ backend: string; gpu: boolean }> {
+  setWasmPaths('/tfjs/');
+  const hasSab = typeof SharedArrayBuffer !== 'undefined';
+  tf.env().set('WASM_HAS_MULTITHREAD_SUPPORT', hasSab);
+
+  const candidates = ['webgpu', 'webgl', 'wasm', 'cpu'] as const;
+  for (const b of candidates) {
+    if (b === 'webgpu' && !(typeof navigator !== 'undefined' && 'gpu' in navigator)) continue;
+    try {
+      const ok = await tf.setBackend(b);
+      if (!ok) continue;
+      await tf.ready();
+      return { backend: b, gpu: b === 'webgpu' || b === 'webgl' };
+    } catch {
+      // try next backend
+    }
+  }
+  await tf.setBackend('cpu');
+  await tf.ready();
+  return { backend: 'cpu', gpu: false };
+}
+
+async function warmUpNet(net: KataGoTfNet19, gpu: boolean): Promise<BatchedNetEvaluator19> {
+  const batch = gpu ? 8 : 4;
+  if (gpu) net.fixedBatch = batch;
+  const ev = new BatchedNetEvaluator19(net, batch, 6000);
+  const emptyBuilt = buildPositionFromRecipe19({
+    setup: [],
+    whiteFirst: false,
+    moves: [],
+    komi: 7.5,
+    resetPasses: false,
+  });
+  const warmSearch = new MctsSearch19(emptyBuilt, { komi: 7.5, evaluator: ev, batchSize: batch });
+  await warmSearch.runPlayouts(1);
+  return ev;
+}
+
+async function queryHumanPolicy(recipe: PositionRecipe19, kyu: number): Promise<Float32Array | undefined> {
+  if (!humanEval) return undefined;
+  const built = buildPositionFromRecipe19(recipe);
+  const b = built.board;
+  const legal = new Uint8Array(AREA + 1);
+  legal[AREA] = 1;
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (b.color[p] === EMPTY && b.isLegal(p)) legal[i] = 1;
+  }
+  const snaps = built.history.slice(-3).map((h) => ({
+    stones: h.board.toFlatStones(),
+    ko: h.board.ko ? POINTS.indexOf(h.board.ko) : -1,
+  }));
+  const cur = snaps[snaps.length - 1]!;
+  const recent = built.history
+    .slice(1)
+    .slice(-6)
+    .map((h) => ({ move: h.move === PASS ? AREA : POINTS.indexOf(h.move), color: h.color }));
+
+  const [out] = await humanEval.evaluatePositions(
+    [
+      {
+        pos: {
+          stones: cur.stones,
+          ko: cur.ko,
+          pla: b.toPlay,
+          recent,
+          komi: recipe.komi,
+          banned: null,
+          prev: snaps[snaps.length - 2],
+          prevPrev: snaps[snaps.length - 3],
+        },
+        key: `hsl:${b.hashA},${b.hashB},${b.toPlay}`,
+      },
+    ],
+    kyuToHumanSlProfile(kyu),
+  );
+  return out ? maskedPolicySoftmax(out.policyLogits, legal) : undefined;
+}
+
+async function runSingleAnalysis(
+  recipe: PositionRecipe19,
+  visits: number,
+  reqId: string,
+  withHumanKyu?: number,
+): Promise<PositionAnalysis19> {
+  if (!mainEval) throw new Error('KataGo b18 引擎尚未初始化完成');
+  const built = buildPositionFromRecipe19(recipe);
+  const search = new MctsSearch19(built, { komi: recipe.komi, evaluator: mainEval });
+  await search.runPlayouts(visits, {
+    maxTimeMs: 12000,
+    shouldAbort: () => cancelledIds.has(reqId),
+  });
+  const humanPol = withHumanKyu !== undefined ? await queryHumanPolicy(recipe, withHumanKyu) : undefined;
+  return search.toAnalysis(12, humanPol);
+}
+
+self.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
+  const msg = ev.data;
+  handleMessage(msg).catch((err) => {
+    post({
+      type: 'error',
+      id: 'id' in msg ? msg.id : undefined,
+      message: err instanceof Error ? err.message : String(err),
+    });
+  });
+};
+
+async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
+  if (msg.type === 'cancel') {
+    if (msg.targetId) cancelledIds.add(msg.targetId);
+    return;
+  }
+
+  if (msg.type === 'init') {
+    const { backend, gpu } = await selectBestTfBackend();
+    activeBackend = backend;
+
+    if (!mainNet) {
+      const mainBytes = await loadOrDownloadModelBytes(
+        MAIN_B18_CACHE_KEY,
+        msg.mainUrls ?? DEFAULT_MAIN_MODEL_URLS,
+        (progress) => post({ type: 'progress', progress }),
+      );
+      post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'compiling_gpu' } });
+      const parsedMain = parseKataGoModel(mainBytes);
+      mainNet = new KataGoTfNet19(parsedMain);
+      mainEval = await warmUpNet(mainNet, gpu);
+      post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
+    }
+
+    const wantDual = msg.enableDualNet ?? shouldEnableDualNetByDefault();
+    if (wantDual && !humanNet) {
+      try {
+        const humanBytes = await loadOrDownloadModelBytes(
+          HUMAN_B18_CACHE_KEY,
+          msg.humanUrls ?? DEFAULT_HUMAN_MODEL_URLS,
+          (progress) => post({ type: 'progress', progress }),
+        );
+        post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'compiling_gpu' } });
+        const parsedHuman = parseKataGoModel(humanBytes);
+        humanNet = new KataGoTfNet19(parsedHuman);
+        humanEval = await warmUpNet(humanNet, gpu);
+        post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready' } });
+      } catch {
+        // 若同源 R2 尚未上传 humanv0 模型，优雅回退至 b18 单网校准段位模式
+        humanNet = null;
+        humanEval = null;
+      }
+    }
+
+    post({
+      type: 'ready',
+      id: msg.id,
+      backend: activeBackend,
+      mainModelName: mainNet.modelName,
+      humanModelName: humanNet?.modelName ?? null,
+    });
+    return;
+  }
+
+  if (msg.type === 'upload_model') {
+    const { gpu } = activeBackend ? { gpu: activeBackend === 'webgpu' || activeBackend === 'webgl' } : await selectBestTfBackend();
+    const key = msg.slot === 'main' ? MAIN_B18_CACHE_KEY : HUMAN_B18_CACHE_KEY;
+    const unpacked = await saveCustomModelToCache(key, msg.bytes);
+    const parsed = parseKataGoModel(unpacked);
+
+    if (msg.slot === 'main') {
+      mainNet?.dispose();
+      mainNet = new KataGoTfNet19(parsed);
+      mainEval = await warmUpNet(mainNet, gpu);
+    } else {
+      humanNet?.dispose();
+      humanNet = new KataGoTfNet19(parsed);
+      humanEval = await warmUpNet(humanNet, gpu);
+    }
+
+    post({
+      type: 'ready',
+      id: msg.id,
+      backend: activeBackend,
+      mainModelName: mainNet?.modelName ?? 'unloaded',
+      humanModelName: humanNet?.modelName ?? null,
+    });
+    return;
+  }
+
+  if (msg.type === 'bot_move') {
+    const params = getRankBotParams(msg.kyu);
+    const built = buildPositionFromRecipe19(msg.recipe);
+    const analysis = await runSingleAnalysis(msg.recipe, params.visits, msg.id, msg.kyu);
+    const chosen = selectBotMoveForKyu19({
+      board: built.board,
+      komi: msg.recipe.komi,
+      kyu: msg.kyu,
+      analysis,
+    });
+    post({ type: 'bot_move_done', id: msg.id, move: chosen, analysis });
+    return;
+  }
+
+  if (msg.type === 'analyze') {
+    const analysis = await runSingleAnalysis(msg.recipe, msg.visits, msg.id, msg.kyu);
+    post({ type: 'analyze_done', id: msg.id, analysis });
+    return;
+  }
+
+  if (msg.type === 'analyze_four_way') {
+    const beforeBuilt = buildPositionFromRecipe19(msg.beforeRecipe);
+    const mover = beforeBuilt.board.toPlay;
+    const opp = mover === BLACK ? 2 : 1;
+
+    const afterRecipe: PositionRecipe19 = {
+      ...msg.beforeRecipe,
+      moves: [...msg.beforeRecipe.moves, [msg.move, mover]],
+      resetPasses: msg.move === PASS && beforeBuilt.board.passes >= 1,
+    };
+
+    const threatRecipe: PositionRecipe19 = {
+      ...afterRecipe,
+      moves: [...afterRecipe.moves, [PASS, opp]],
+      resetPasses: true,
+    };
+
+    const baselineRecipe: PositionRecipe19 = {
+      ...msg.beforeRecipe,
+      moves: [...msg.beforeRecipe.moves, [PASS, mover]],
+      resetPasses: true,
+    };
+
+    const subVisits = Math.max(24, Math.round(msg.visits * 0.5));
+    const before = await runSingleAnalysis(msg.beforeRecipe, msg.visits, msg.id, msg.kyu);
+    const after = await runSingleAnalysis(afterRecipe, msg.visits, msg.id);
+    const threat = msg.move !== PASS ? await runSingleAnalysis(threatRecipe, subVisits, msg.id) : null;
+    const baseline = msg.move !== PASS ? await runSingleAnalysis(baselineRecipe, subVisits, msg.id) : null;
+
+    post({
+      type: 'four_way_done',
+      id: msg.id,
+      reads: { before, after, threat, baseline },
+    });
+  }
+}

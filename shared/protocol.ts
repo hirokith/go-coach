@@ -1,0 +1,110 @@
+import type {
+  BoardDemoInstruction,
+  KeyMomentItem,
+  MoveFactSheet,
+  PlayerColor,
+  PlayerProfileState,
+} from './types';
+
+export type ChatMessageStatus = 'streaming' | 'waiting_client_tool' | 'done' | 'error';
+
+export interface ChatMessageRecord {
+  id: string;
+  gameId: string;
+  nodeId: string;
+  moveNum: number;
+  role: 'user' | 'assistant';
+  content: string;
+  status: ChatMessageStatus;
+  demo?: BoardDemoInstruction;
+  createdAt: number;
+}
+
+export type CoachTriggerMode = 'move_review' | 'game_summary' | 'free_question';
+
+export type ClientToServerMessage =
+  | {
+      type: 'sync_game';
+      gameId: string;
+      title?: string;
+      sgf: string;
+      playerColor: PlayerColor;
+      currentKyu: number;
+    }
+  | {
+      type: 'ask_coach';
+      requestId: string;
+      mode: CoachTriggerMode;
+      nodeId: string;
+      moveNum: number;
+      switchedBranch?: boolean;
+      factSheet?: MoveFactSheet;
+      keyMoments?: KeyMomentItem[];
+      question?: string;
+    }
+  | {
+      type: 'tool_result';
+      callId: string;
+      output: unknown;
+    }
+  | {
+      type: 'record_game_result';
+      outcome: 'win' | 'loss' | 'draw';
+      margin?: number;
+      mistakeTags?: string[];
+    };
+
+export type ClientToolCallPayload =
+  | {
+      name: 'analyze_variation';
+      args: {
+        fromNodeId: string;
+        moves: string[];
+        reason?: string;
+      };
+    }
+  | {
+      name: 'demonstrate_on_board';
+      args: BoardDemoInstruction;
+    };
+
+export type ServerToClientMessage =
+  | {
+      type: 'session_state';
+      gameId: string;
+      sgf: string;
+      playerColor: PlayerColor;
+      profile: PlayerProfileState;
+      messages: ChatMessageRecord[];
+    }
+  | {
+      type: 'profile_updated';
+      profile: PlayerProfileState;
+      levelStep: 'up' | 'down' | 'same' | 'top' | 'bottom';
+    }
+  | {
+      type: 'message_start';
+      message: ChatMessageRecord;
+    }
+  | {
+      type: 'message_delta';
+      messageId: string;
+      delta: string;
+    }
+  | {
+      type: 'message_done';
+      messageId: string;
+      content: string;
+      demo?: BoardDemoInstruction;
+    }
+  | {
+      type: 'message_error';
+      messageId?: string;
+      error: string;
+    }
+  | {
+      type: 'client_tool_call';
+      callId: string;
+      messageId: string;
+      tool: ClientToolCallPayload;
+    };
