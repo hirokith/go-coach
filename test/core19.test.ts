@@ -314,4 +314,116 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     await botSearch.runPlayouts(1);
     expect(batchCalls).toBe(1);
   });
+
+  it('终局自动收束与认输判定：官子收完自动停一手、落后时亦礼貌响应玩家 PASS、中高段位大劣自动认输', async () => {
+    const {
+      isTerritorySettledForPass19,
+      selectBotMoveForKyu19,
+      shouldAiResign19,
+    } = await import('../src/engine/mcts19');
+
+    const b = new Board19();
+    // 构造第 9 列黑墙与第 10 列白墙，将盘面彻底分隔为左黑右白且无单官
+    for (let y = 0; y < 19; y++) {
+      b.toPlay = BLACK;
+      b.play(pt(9, y));
+      b.toPlay = WHITE;
+      b.play(pt(10, y));
+    }
+    b.moveCount = 120;
+    b.toPlay = WHITE;
+
+    const settledOwnership = new Float32Array(361);
+    for (let y = 0; y < 19; y++) {
+      for (let x = 0; x < 19; x++) {
+        settledOwnership[y * 19 + x] = x <= 9 ? 0.92 : -0.92;
+      }
+    }
+
+    expect(isTerritorySettledForPass19(b, settledOwnership, 'proactive')).toBe(true);
+
+    // 即使 AI（白棋）当前落后 12 目且 raw passProb 很低，官子收完时也会主动停一手，且在玩家 PASS 后同样响应 PASS
+    const lowPassPolicy = new Float32Array(362).fill(0.002);
+    lowPassPolicy[0] = 0.45;
+    lowPassPolicy[361] = 0.005;
+
+    const losingEndgameAnalysis: PositionAnalysis19 = {
+      toPlay: WHITE,
+      visits: 16,
+      blackWinrate: 0.96,
+      blackScoreLead: 12.5,
+      blackOwnership: settledOwnership,
+      moves: [
+        {
+          move: pt(0, 0),
+          visits: 10,
+          winrate: 0.04,
+          blackWinrate: 0.96,
+          blackScoreLead: 12.5,
+          prior: 0.45,
+          pv: [],
+        },
+      ],
+      policy: lowPassPolicy,
+    };
+
+    expect(
+      selectBotMoveForKyu19({
+        board: b,
+        komi: 7.5,
+        kyu: 5,
+        analysis: losingEndgameAnalysis,
+      }),
+    ).toBe(PASS);
+
+    b.toPlay = BLACK;
+    b.play(PASS); // 玩家先停一手，轮到白棋
+    expect(b.lastMove).toBe(PASS);
+    expect(
+      selectBotMoveForKyu19({
+        board: b,
+        komi: 7.5,
+        kyu: 15,
+        analysis: losingEndgameAnalysis,
+      }),
+    ).toBe(PASS);
+
+    // 中高段位（1段，kyu=0）120 手后胜率 <1% 且落后 >=35 目时主动投子认输；初级（10级）不提前认输
+    const hopelessAnalysis: PositionAnalysis19 = {
+      ...losingEndgameAnalysis,
+      blackWinrate: 0.996,
+      blackScoreLead: 42,
+    };
+    expect(shouldAiResign19({ board: b, kyu: 0, analysis: hopelessAnalysis })).toBe(true);
+    expect(shouldAiResign19({ board: b, kyu: 10, analysis: hopelessAnalysis })).toBe(false);
+  });
+
+  it('形势判断 buildTerritoryJudgment19：准确汇总黑白预估子空、稳固实空与贴目后目差', async () => {
+    const { buildTerritoryJudgment19 } = await import('../src/engine/mcts19');
+    const b = new Board19();
+    b.play(coordToPt('Q16')!);
+    b.play(coordToPt('D4')!);
+
+    const own = new Float32Array(361);
+    // 前 200 个点偏黑 (+0.8)，后 161 个点偏白 (-0.8)
+    for (let i = 0; i < 361; i++) {
+      own[i] = i < 200 ? 0.8 : -0.8;
+    }
+
+    const tj = buildTerritoryJudgment19({
+      board: b,
+      moveNum: 2,
+      komi: 7.5,
+      blackOwnership: own,
+      blackWinrate: 0.78,
+    });
+
+    expect(tj.fromEngine).toBe(true);
+    expect(tj.blackEst + tj.whiteEst).toBeCloseTo(361, 1);
+    expect(tj.leader).toBe(BLACK);
+    expect(tj.netLead).toBeCloseTo(tj.boardDiff - 7.5, 1);
+    expect(tj.firmBlackTerritory).toBeGreaterThan(190);
+    expect(tj.firmWhiteTerritory).toBeGreaterThan(150);
+    expect(tj.blackWinratePct).toBe(78);
+  });
 });

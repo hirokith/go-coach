@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Calculator,
   Camera,
   ChevronDown,
   ChevronFirst,
@@ -9,14 +10,17 @@ import {
   ChevronRight,
   Download,
   FileUp,
+  Flag,
   FolderOpen,
   Lightbulb,
   Link2,
   Play,
   Plus,
   RotateCcw,
+  Scale,
   Settings,
   SkipForward,
+  Sparkles,
   Swords,
   Target,
 } from 'lucide-react';
@@ -26,6 +30,7 @@ import { formatStandardRank } from '../shared/types';
 import { buildLocalFallbackCoachReply } from '../worker/localCoachFallback';
 import { Board19Svg } from './components/Board19Svg';
 import { BoardPresentationOverlay } from './components/BoardPresentationOverlay';
+import { BoardScoringOverlay, type ScoringBreakdown } from './components/BoardScoringOverlay';
 import { BrandLogoIcon } from './components/BrandLogoIcon';
 import { CoachPanel, type ReviewTaskProgress } from './components/CoachPanel';
 import { DrillsBookView } from './components/DrillsBookView';
@@ -70,14 +75,65 @@ import {
 } from './core/presentation19';
 import { applyGameOutcomeToProfile } from './core/rankLadder';
 import { buildBoardSelectionContext19 } from './core/selection19';
-import { GameTree19, ILLEGAL_REASON_ZH } from './core/sgf';
+import { type GameNode19, GameTree19, ILLEGAL_REASON_ZH } from './core/sgf';
 import { type EngineReadyStatus, KataGoClient19 } from './engine/client';
 import { clearCachedModels, type ModelLoadProgress } from './engine/modelCache';
-import { estimateDeadStones19, type WinratePoint19 } from './engine/mcts19';
+import {
+  buildTerritoryJudgment19,
+  estimateDeadStones19,
+  shouldAiResign19,
+  type TerritoryJudgment19,
+  type WinratePoint19,
+} from './engine/mcts19';
 import { useCoachSession } from './hooks/useCoachSession';
 import { useSpeechSynthesis } from './hooks/useSpeechSynthesis';
 
 const INITIAL_ROUTE = resolveInitialGameRoute();
+
+export interface ActiveScoringState {
+  mode: 'confirming' | 'finished';
+  overlayVisible: boolean;
+  headlineZh: string;
+  sublineZh?: string;
+  deadStones: Set<number>;
+  score: (ScoringBreakdown & { owner: Int8Array }) | null;
+}
+
+function deriveFinishedScoringFromTree(tree: GameTree19): ActiveScoringState | null {
+  const re = (tree.info.RE ?? '').trim();
+  if (!re && !tree.isOver()) return null;
+
+  if (/^[BW]\+R$/i.test(re)) {
+    const isBlack = re.toUpperCase().startsWith('B');
+    return {
+      mode: 'finished',
+      overlayVisible: false,
+      headlineZh: `${isBlack ? '黑' : '白'}中盘胜`,
+      deadStones: new Set<number>(),
+      score: null,
+    };
+  }
+
+  const sc = tree.scoreChinese(new Set<number>());
+  let headlineZh = sc.resultZh;
+  if (re === '0' || /^draw$/i.test(re)) {
+    headlineZh = '和棋';
+  } else {
+    const m = /^([BW])\+([0-9.]+)$/i.exec(re);
+    if (m) {
+      const isBlack = m[1]!.toUpperCase() === 'B';
+      headlineZh = `${isBlack ? '黑胜' : '白胜'} ${m[2]} 目（中国规则贴 ${tree.komi} 目）`;
+    }
+  }
+
+  return {
+    mode: 'finished',
+    overlayVisible: false,
+    headlineZh,
+    deadStones: new Set<number>(),
+    score: { ...sc, deadCount: 0 },
+  };
+}
 
 function goToMainLineMove(tree: GameTree19, moveNum: number | null | undefined): void {
   const line = tree.mainLine(tree.root);
@@ -157,6 +213,21 @@ export default function App() {
   const [mistakes, setMistakes] = useState<MistakeDrillItem[]>(initialMistakes);
   const [kifuMenuOpen, setKifuMenuOpen] = useState(false);
   const kifuMenuRef = useRef<HTMLDivElement>(null);
+  const [endMenuOpen, setEndMenuOpen] = useState(false);
+  const endMenuRef = useRef<HTMLDivElement>(null);
+
+  const [scoringState, setScoringState] = useState<ActiveScoringState | null>(() =>
+    deriveFinishedScoringFromTree(initialHydration.tree),
+  );
+  const scoringStateRef = useRef<ActiveScoringState | null>(scoringState);
+  scoringStateRef.current = scoringState;
+  const settledGamesRef = useRef<Set<string>>(
+    new Set(
+      initialHydration.tree.info.RE || initialHydration.tree.isOver()
+        ? [INITIAL_ROUTE.gameId]
+        : [],
+    ),
+  );
 
   const pendingInitialSyncGameRef = useRef<string | null>(null);
   const pendingRouteJumpRef = useRef<{
@@ -224,6 +295,11 @@ export default function App() {
   const [winrateCurve, setWinrateCurve] = useState<WinratePoint19[]>([]);
   const [boardDemo, setBoardDemo] = useState<BoardDemoInstruction | null>(null);
   const [presentationState, setPresentationState] = useState<PresentationPlaybackState | null>(null);
+  const [judgmentOpen, setJudgmentOpen] = useState(false);
+  const [judgmentData, setJudgmentData] = useState<TerritoryJudgment19 | null>(null);
+  const [judgmentLoading, setJudgmentLoading] = useState(false);
+  const judgmentCacheRef = useRef<Map<string, TerritoryJudgment19>>(new Map());
+  const judgmentReqEpochRef = useRef(0);
   const [hintCoord, setHintCoord] = useState<string | null>(null);
   const [spotlightCoord, setSpotlightCoord] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -280,6 +356,10 @@ export default function App() {
       setBoardDemo(null);
       setSpotlightCoord(null);
       setAnnotateMode(false);
+      setJudgmentOpen(false);
+      setScoringState((prev) =>
+        prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+      );
       setPresentationState({
         slides,
         slideIdx: safeIdx,
@@ -354,14 +434,21 @@ export default function App() {
   }, [activePresentationBranch, presentationState?.playing, presentationState?.step]);
 
   useEffect(() => {
-    if (!kifuMenuOpen) return;
+    if (!kifuMenuOpen && !endMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (kifuMenuRef.current && !kifuMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (kifuMenuOpen && kifuMenuRef.current && !kifuMenuRef.current.contains(target)) {
         setKifuMenuOpen(false);
+      }
+      if (endMenuOpen && endMenuRef.current && !endMenuRef.current.contains(target)) {
+        setEndMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setKifuMenuOpen(false);
+      if (e.key === 'Escape') {
+        setKifuMenuOpen(false);
+        setEndMenuOpen(false);
+      }
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -369,7 +456,7 @@ export default function App() {
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [kifuMenuOpen]);
+  }, [endMenuOpen, kifuMenuOpen]);
 
   const currentKyuRef = useRef(15);
 
@@ -505,6 +592,11 @@ export default function App() {
 
           treeRef.current = loaded;
           setPlayerColor(remoteColor);
+          const derivedScoring = deriveFinishedScoringFromTree(loaded);
+          setScoringState(derivedScoring);
+          if (derivedScoring) {
+            settledGamesRef.current.add(hydratedId);
+          }
           saveLocalGameSnapshot(hydratedId, {
             sgf,
             playerColor: remoteColor,
@@ -568,6 +660,7 @@ export default function App() {
 
       abortAiInFlight();
       setKifuMenuOpen(false);
+      setEndMenuOpen(false);
       setHintCoord(null);
       setSpotlightCoord(null);
       setSelectedPoints([]);
@@ -577,6 +670,8 @@ export default function App() {
 
       const switchingGame = targetGameId !== gameId;
       if (switchingGame) {
+        setJudgmentOpen(false);
+        setJudgmentData(null);
         pendingInitialSyncGameRef.current = null;
         factsMapRef.current.clear();
         setActiveFact(null);
@@ -586,6 +681,11 @@ export default function App() {
         const hydrated = hydrateTreeFromLocal(targetGameId, moveNum ?? null, drillItem);
         treeRef.current = hydrated.tree;
         setPlayerColor(hydrated.playerColor);
+        const derivedScoring = deriveFinishedScoringFromTree(hydrated.tree);
+        setScoringState(derivedScoring);
+        if (derivedScoring) {
+          settledGamesRef.current.add(targetGameId);
+        }
 
         if (!hydrated.hydrated && (moveNum !== undefined || drillItem)) {
           pendingRouteJumpRef.current = {
@@ -599,6 +699,9 @@ export default function App() {
         setGameId(targetGameId);
       } else {
         pendingRouteJumpRef.current = null;
+        setScoringState((prev) =>
+          prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+        );
         if (drillItem) {
           goToMainLineMove(treeRef.current, Math.max(0, drillItem.moveNum - 1));
         } else if (moveNum !== undefined) {
@@ -670,6 +773,7 @@ export default function App() {
     (view: 'games' | 'drills', pushUrl = true) => {
       abortAiInFlight();
       setKifuMenuOpen(false);
+      setEndMenuOpen(false);
       setAnnotateMode(false);
       setReviewTask(null);
       setPresentationState(null);
@@ -747,7 +851,7 @@ export default function App() {
     if (activeView !== 'play' && activeView !== 'review') return;
     const tree = treeRef.current;
     const moveCount = Math.max(0, tree.mainLine(tree.root).length - 1);
-    if (moveCount <= 0 && tree.setup.length === 0) return;
+    if (moveCount <= 0 && tree.setup.length === 0 && !tree.info.RE) return;
 
     const now = Date.now();
     const isReview = activeView === 'review';
@@ -816,6 +920,22 @@ export default function App() {
         }
       }
 
+      if (scoringState?.overlayVisible && e.key === 'Escape') {
+        e.preventDefault();
+        if (scoringState.mode === 'confirming') {
+          setScoringState(null);
+        } else {
+          setScoringState((prev) => (prev ? { ...prev, overlayVisible: false } : null));
+        }
+        return;
+      }
+
+      if (judgmentOpen && e.key === 'Escape') {
+        e.preventDefault();
+        setJudgmentOpen(false);
+        return;
+      }
+
       if (activeView !== 'review') return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -842,11 +962,102 @@ export default function App() {
     activeView,
     bumpTree,
     isWorkbenchView,
+    judgmentOpen,
     newGameOpen,
     photoModalOpen,
     presentationState,
+    scoringState,
     settingsOpen,
   ]);
+
+  const refreshTerritoryJudgment = useCallback(
+    async (node: GameNode19) => {
+      const tree = treeRef.current;
+      const cacheKey = `${gameId}:${node.id}`;
+      const cached = judgmentCacheRef.current.get(cacheKey);
+      if (cached && (cached.fromEngine || !engineReady)) {
+        setJudgmentData(cached);
+        setJudgmentLoading(false);
+        return;
+      }
+
+      const myEpoch = ++judgmentReqEpochRef.current;
+      const engine = engineRef.current;
+
+      if (!engine || !engineReady) {
+        const fallback = buildTerritoryJudgment19({
+          board: node.board,
+          moveNum: node.depth,
+          komi: tree.komi,
+          handicapBonus: tree.handicapBonus,
+        });
+        setJudgmentData(fallback);
+        setJudgmentLoading(false);
+        return;
+      }
+
+      setJudgmentLoading(true);
+      setJudgmentData((prev) =>
+        prev ??
+        buildTerritoryJudgment19({
+          board: node.board,
+          moveNum: node.depth,
+          komi: tree.komi,
+          handicapBonus: tree.handicapBonus,
+        }),
+      );
+
+      try {
+        const { promise } = engine.analyzePosition(
+          tree.recipe(node),
+          16,
+          currentKyuRef.current,
+        );
+        const an = await promise;
+        if (judgmentReqEpochRef.current !== myEpoch) return;
+        const next = buildTerritoryJudgment19({
+          board: node.board,
+          moveNum: node.depth,
+          komi: tree.komi,
+          handicapBonus: tree.handicapBonus,
+          blackOwnership: an.blackOwnership,
+          blackWinrate: an.blackWinrate,
+        });
+        judgmentCacheRef.current.set(cacheKey, next);
+        setJudgmentData(next);
+      } catch {
+        // 引擎繁忙时保留几何围空降级结果
+      } finally {
+        if (judgmentReqEpochRef.current === myEpoch) {
+          setJudgmentLoading(false);
+        }
+      }
+    },
+    [engineReady, gameId],
+  );
+
+  const handleToggleTerritoryJudgment = useCallback(() => {
+    if (judgmentOpen) {
+      judgmentReqEpochRef.current += 1;
+      setJudgmentOpen(false);
+      setJudgmentLoading(false);
+      return;
+    }
+    setEndMenuOpen(false);
+    setPresentationState(null);
+    setBoardDemo(null);
+    setAnnotateMode(false);
+    setScoringState((prev) =>
+      prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+    );
+    setJudgmentOpen(true);
+    void refreshTerritoryJudgment(treeRef.current.current);
+  }, [judgmentOpen, refreshTerritoryJudgment]);
+
+  useEffect(() => {
+    if (!judgmentOpen || !isWorkbenchView) return;
+    void refreshTerritoryJudgment(treeRef.current.current);
+  }, [boardVersion, engineReady, isWorkbenchView, judgmentOpen, refreshTerritoryJudgment]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -867,6 +1078,98 @@ export default function App() {
   }, []);
 
   const playerNumColor: StoneNumColor = playerColor === 'black' ? BLACK : WHITE;
+
+  /**
+   * 统一终局结算：写入 SGF `RE[...]`、同步本地快照与后端会话、记录升降级阶梯，并在棋盘上展示点目/胜负结算卡片
+   */
+  const finalizeGameSettlement = useCallback(
+    (args: {
+      resultCode: string;
+      resultZh: string;
+      sublineZh?: string;
+      winner: StoneNumColor | 0;
+      marginAbs: number;
+      deadStones?: Set<number>;
+      score?: (ScoringBreakdown & { owner: Int8Array }) | null;
+      recordRankOutcome?: boolean;
+    }) => {
+      const tree = treeRef.current;
+      const kyu = currentKyuRef.current;
+      tree.info.RE = args.resultCode;
+
+      setEndMenuOpen(false);
+      setJudgmentOpen(false);
+      setPresentationState(null);
+      setBoardDemo(null);
+      setHintCoord(null);
+      setSpotlightCoord(null);
+      setAnnotateMode(false);
+      setSelectedPoints([]);
+
+      setScoringState({
+        mode: 'finished',
+        overlayVisible: true,
+        headlineZh: args.resultZh,
+        ...(args.sublineZh ? { sublineZh: args.sublineZh } : {}),
+        deadStones: args.deadStones ?? new Set<number>(),
+        score: args.score ?? null,
+      });
+
+      const sgf = tree.toSGF();
+      const now = Date.now();
+      saveLocalGameSnapshot(gameId, {
+        sgf,
+        playerColor,
+        studyMode: activeViewRef.current === 'review',
+        updatedAt: now,
+      });
+      syncGame({
+        sgf,
+        playerColor,
+        currentKyu: kyu,
+      });
+
+      if (args.recordRankOutcome !== false && !settledGamesRef.current.has(gameId)) {
+        settledGamesRef.current.add(gameId);
+        const outcome =
+          args.winner === 0 ? 'draw' : args.winner === playerNumColor ? 'win' : 'loss';
+        const mistakeTags = [...factsMapRef.current.values()].flatMap(
+          (v) => v.fact.tacticalTags,
+        );
+        recordOutcome(outcome, args.marginAbs, mistakeTags);
+        setProfile((prev) =>
+          applyGameOutcomeToProfile(prev, outcome, {
+            marginAbs: args.marginAbs,
+            mistakeTags,
+          }).next,
+        );
+      }
+
+      setRecentGames(
+        upsertRecentGame({
+          gameId,
+          title: getCurrentGameTitle(false, kyu),
+          moveCount: Math.max(0, tree.mainLine(tree.root).length - 1),
+          kyu,
+          playerColor,
+          studyMode: false,
+          resultZh: args.resultZh,
+          updatedAt: now,
+        }),
+      );
+      bumpTree();
+    },
+    [
+      bumpTree,
+      gameId,
+      getCurrentGameTitle,
+      playerColor,
+      playerNumColor,
+      recordOutcome,
+      setProfile,
+      syncGame,
+    ],
+  );
 
   const evaluateMoveNode = useCallback(
     async (
@@ -1233,7 +1536,7 @@ export default function App() {
     const engine = engineRef.current;
     const tree = treeRef.current;
     if (!engine || !engineReady || activeView !== 'play' || drillState) return;
-    if (tree.isOver() || tree.toPlay === playerNumColor) return;
+    if (scoringStateRef.current !== null || tree.isOver() || tree.toPlay === playerNumColor) return;
 
     if (aiInFlightNodeIdRef.current !== null) return;
 
@@ -1253,11 +1556,29 @@ export default function App() {
         aiEpochRef.current !== myEpoch ||
         aiInFlightNodeIdRef.current !== targetNodeId ||
         activeViewRef.current !== 'play' ||
+        scoringStateRef.current !== null ||
         treeRef.current !== tree ||
         tree.current.id !== targetNodeId ||
         tree.toPlay !== expectedAiColor ||
         tree.toPlay === playerNumColor
       ) {
+        return;
+      }
+
+      // 中高段位 AI 在大局已定且目差悬殊时礼貌投子认输，避免无意义垃圾时间
+      if (shouldAiResign19({ board: targetNode.board, kyu, analysis })) {
+        aiInFlightNodeIdRef.current = null;
+        setAiThinking(false);
+        const winnerColor = playerNumColor;
+        const resultCode = winnerColor === BLACK ? 'B+R' : 'W+R';
+        const resultZh = `${winnerColor === BLACK ? '黑' : '白'}中盘胜（AI 投子认输）`;
+        finalizeGameSettlement({
+          resultCode,
+          resultZh,
+          sublineZh: '盘面差距已难以挽回，AI 主动投子认输',
+          winner: winnerColor,
+          marginAbs: Math.max(20, Math.abs(analysis.blackScoreLead)),
+        });
         return;
       }
 
@@ -1267,38 +1588,29 @@ export default function App() {
       bumpTree();
 
       if (child) {
+        if (tree.isOver()) {
+          const dead = estimateDeadStones19(tree.board, analysis.blackOwnership);
+          const sc = tree.scoreChinese(dead);
+          finalizeGameSettlement({
+            resultCode: sc.resultCode,
+            resultZh: sc.resultZh,
+            sublineZh: '双方连续停一手，按中国规则自动数子结算',
+            winner: sc.winner,
+            marginAbs: Math.abs(sc.margin),
+            deadStones: dead,
+            score: { ...sc, deadCount: dead.size },
+          });
+          return;
+        }
+
         syncGame({
           sgf: tree.toSGF(),
           playerColor,
           currentKyu: kyu,
         });
 
-        if (tree.isOver()) {
-          const dead = estimateDeadStones19(tree.board, analysis.blackOwnership);
-          const sc = tree.scoreChinese(dead);
-          showToast(`对局结束：${sc.resultZh}`);
-          const outcome =
-            sc.winner === 0 ? 'draw' : sc.winner === playerNumColor ? 'win' : 'loss';
-          const mistakeTags = [...factsMapRef.current.values()].flatMap((v) => v.fact.tacticalTags);
-          recordOutcome(outcome, Math.abs(sc.margin), mistakeTags);
-          setProfile((prev) =>
-            applyGameOutcomeToProfile(prev, outcome, {
-              marginAbs: Math.abs(sc.margin),
-              mistakeTags,
-            }).next,
-          );
-          setRecentGames(
-            upsertRecentGame({
-              gameId,
-              title: getCurrentGameTitle(false, kyu),
-              moveCount: Math.max(0, tree.mainLine(tree.root).length - 1),
-              kyu,
-              playerColor,
-              studyMode: false,
-              resultZh: sc.resultZh,
-              updatedAt: Date.now(),
-            }),
-          );
+        if (move === PASS) {
+          showToast('AI 判断官子已收完，选择停一手（点下方“停一手”或“结束 → 点目结算”即可终局）');
         }
       }
     } catch (err) {
@@ -1316,25 +1628,38 @@ export default function App() {
     bumpTree,
     drillState,
     engineReady,
-    gameId,
-    getCurrentGameTitle,
+    finalizeGameSettlement,
     playerColor,
     playerNumColor,
-    recordOutcome,
-    setProfile,
     showToast,
     syncGame,
   ]);
 
   useEffect(() => {
-    if (engineReady && activeView === 'play' && !drillState && treeRef.current.toPlay !== playerNumColor) {
+    if (
+      engineReady &&
+      activeView === 'play' &&
+      !drillState &&
+      !scoringState &&
+      !treeRef.current.isOver() &&
+      treeRef.current.toPlay !== playerNumColor
+    ) {
       void triggerAiReplyIfNeeded();
     }
-  }, [boardVersion, engineReady, activeView, drillState, playerNumColor, triggerAiReplyIfNeeded]);
+  }, [
+    boardVersion,
+    engineReady,
+    activeView,
+    drillState,
+    playerNumColor,
+    scoringState,
+    triggerAiReplyIfNeeded,
+  ]);
 
   const handlePlayPoint = useCallback(
     (p: number) => {
       if (aiThinking || aiInFlightNodeIdRef.current !== null) return;
+      if (scoringStateRef.current !== null && !studyMode && !drillState) return;
       const tree = treeRef.current;
 
       if (!studyMode && !drillState && tree.toPlay !== playerNumColor) {
@@ -1409,31 +1734,184 @@ export default function App() {
     ],
   );
 
-  const handlePass = () => {
+  const handlePass = useCallback(async () => {
     if (aiThinking || aiInFlightNodeIdRef.current !== null) return;
+    if (scoringStateRef.current !== null && !studyMode && !drillState) return;
     if (!studyMode && !drillState && treeRef.current.toPlay !== playerNumColor) return;
-    const node = treeRef.current.pass();
+
+    const tree = treeRef.current;
+    const node = tree.pass();
     if (!node) return;
+
+    setEndMenuOpen(false);
     setPresentationState(null);
     setBoardDemo(null);
     setSelectedPoints([]);
     setAnnotateMode(false);
     bumpTree();
+
+    if (!studyMode && tree.isOver()) {
+      let dead = new Set<number>();
+      const engine = engineRef.current;
+      if (engine && engineReady) {
+        const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 180);
+        try {
+          const { promise } = engine.analyzePosition(
+            tree.recipe(tree.current),
+            48,
+            currentKyuRef.current,
+          );
+          const an = await promise;
+          dead = estimateDeadStones19(tree.board, an.blackOwnership);
+        } catch {
+          // 降级使用纯净空盘面数子
+        } finally {
+          window.clearTimeout(busyTimer);
+          setAnalyzingMove(false);
+        }
+      }
+      const sc = tree.scoreChinese(dead);
+      finalizeGameSettlement({
+        resultCode: sc.resultCode,
+        resultZh: sc.resultZh,
+        sublineZh: '双方连续停一手，按中国规则自动数子结算',
+        winner: sc.winner,
+        marginAbs: Math.abs(sc.margin),
+        deadStones: dead,
+        score: { ...sc, deadCount: dead.size },
+      });
+      return;
+    }
+
     syncGame({
-      sgf: treeRef.current.toSGF(),
+      sgf: tree.toSGF(),
       playerColor,
       currentKyu: currentKyuRef.current,
     });
-  };
+  }, [
+    aiThinking,
+    bumpTree,
+    drillState,
+    engineReady,
+    finalizeGameSettlement,
+    playerColor,
+    playerNumColor,
+    studyMode,
+    syncGame,
+  ]);
+
+  const handleOpenManualCounting = useCallback(async () => {
+    setEndMenuOpen(false);
+    setJudgmentOpen(false);
+    abortAiInFlight();
+    const tree = treeRef.current;
+    setPresentationState(null);
+    setBoardDemo(null);
+    setHintCoord(null);
+    setSpotlightCoord(null);
+    setSelectedPoints([]);
+    setAnnotateMode(false);
+
+    let dead = new Set<number>();
+    const engine = engineRef.current;
+    if (engine && engineReady) {
+      const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 160);
+      try {
+        const { promise } = engine.analyzePosition(
+          tree.recipe(tree.current),
+          48,
+          currentKyuRef.current,
+        );
+        const an = await promise;
+        dead = estimateDeadStones19(tree.board, an.blackOwnership);
+      } catch {
+        // 引擎繁忙时允许直接手动点击死子
+      } finally {
+        window.clearTimeout(busyTimer);
+        setAnalyzingMove(false);
+      }
+    }
+
+    const sc = tree.scoreChinese(dead);
+    setScoringState({
+      mode: 'confirming',
+      overlayVisible: true,
+      headlineZh: sc.resultZh,
+      sublineZh: '轻点棋盘上的棋块可手动切换死子/活棋，核对无误后点击“确认终局结算”',
+      deadStones: dead,
+      score: { ...sc, deadCount: dead.size },
+    });
+  }, [abortAiInFlight, engineReady]);
+
+  const handleToggleDeadStoneChain = useCallback((p: number) => {
+    setScoringState((prev) => {
+      if (!prev || prev.mode !== 'confirming') return prev;
+      const tree = treeRef.current;
+      const chain = tree.board.chainStones(p);
+      if (chain.length === 0) return prev;
+      const nextDead = new Set(prev.deadStones);
+      if (nextDead.has(p)) {
+        for (const sp of chain) nextDead.delete(sp);
+      } else {
+        for (const sp of chain) nextDead.add(sp);
+      }
+      const sc = tree.scoreChinese(nextDead);
+      return {
+        ...prev,
+        headlineZh: sc.resultZh,
+        deadStones: nextDead,
+        score: { ...sc, deadCount: nextDead.size },
+      };
+    });
+  }, []);
+
+  const handleConfirmManualScore = useCallback(() => {
+    const cur = scoringStateRef.current;
+    const dead = cur?.deadStones ?? new Set<number>();
+    const sc = treeRef.current.scoreChinese(dead);
+    finalizeGameSettlement({
+      resultCode: sc.resultCode,
+      resultZh: sc.resultZh,
+      sublineZh: '已按盘面死子确认完成中国规则数子结算',
+      winner: sc.winner,
+      marginAbs: Math.abs(sc.margin),
+      deadStones: dead,
+      score: { ...sc, deadCount: dead.size },
+    });
+  }, [finalizeGameSettlement]);
+
+  const handleManualResign = useCallback(() => {
+    setEndMenuOpen(false);
+    abortAiInFlight();
+    const aiColor: StoneNumColor = playerNumColor === BLACK ? WHITE : BLACK;
+    const resultCode = aiColor === BLACK ? 'B+R' : 'W+R';
+    const resultZh = `${aiColor === BLACK ? '黑' : '白'}中盘胜（投子认输）`;
+    finalizeGameSettlement({
+      resultCode,
+      resultZh,
+      sublineZh: '本局已投子认输，可点击“整盘复盘”查看关键胜负处',
+      winner: aiColor,
+      marginAbs: 15,
+    });
+  }, [abortAiInFlight, finalizeGameSettlement, playerNumColor]);
 
   const handleUndo = () => {
     abortAiInFlight();
     const tree = treeRef.current;
+    setEndMenuOpen(false);
     setPresentationState(null);
     setBoardDemo(null);
     setDrillState(null);
     setSelectedPoints([]);
     setAnnotateMode(false);
+    if (scoringState?.mode === 'confirming') {
+      setScoringState(null);
+      return;
+    }
+    if (scoringState?.mode === 'finished') {
+      delete tree.info.RE;
+      setScoringState(null);
+    }
     tree.undo();
     if (!studyMode && tree.current.parent && tree.toPlay !== playerNumColor) {
       tree.undo();
@@ -1498,6 +1976,9 @@ export default function App() {
     setKeyMoments([]);
     setWinrateCurve([]);
     setPresentationState(null);
+    setScoringState(null);
+    setJudgmentOpen(false);
+    setJudgmentData(null);
     setBoardDemo(null);
     setHintCoord(null);
     setSpotlightCoord(null);
@@ -1505,6 +1986,7 @@ export default function App() {
     setSelectedPoints([]);
     setAnnotateMode(false);
     setKifuMenuOpen(false);
+    setEndMenuOpen(false);
     setReviewTask(null);
     setPlayerColor(opts.playerColor);
     currentKyuRef.current = opts.kyu;
@@ -1730,6 +2212,10 @@ export default function App() {
       return;
     }
 
+    setScoringState((prev) =>
+      prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+    );
+
     const engine = engineRef.current;
     if (!engine || !engineReady) {
       setReviewTask({
@@ -1950,12 +2436,18 @@ export default function App() {
       setKeyMoments([]);
       setWinrateCurve([]);
       setPresentationState(null);
+      const derivedScoring = asStudy ? null : deriveFinishedScoringFromTree(loaded);
+      setScoringState(derivedScoring);
+      if (derivedScoring) {
+        settledGamesRef.current.add(newId);
+      }
       setBoardDemo(null);
       setSpotlightCoord(null);
       setDrillState(null);
       setSelectedPoints([]);
       setAnnotateMode(false);
       setKifuMenuOpen(false);
+      setEndMenuOpen(false);
       setReviewTask(null);
       setMessages([]);
 
@@ -2022,10 +2514,16 @@ export default function App() {
         const hydrated = hydrateTreeFromLocal(fallback.gameId, null, null);
         treeRef.current = hydrated.tree;
         setPlayerColor(hydrated.playerColor);
+        const derivedScoring = deriveFinishedScoringFromTree(hydrated.tree);
+        setScoringState(derivedScoring);
+        if (derivedScoring) {
+          settledGamesRef.current.add(fallback.gameId);
+        }
         setGameId(fallback.gameId);
       } else {
         const freshId = createGameId();
         treeRef.current = new GameTree19({ komi: 7.5 });
+        setScoringState(null);
         setGameId(freshId);
       }
       bumpTree();
@@ -2036,8 +2534,13 @@ export default function App() {
   const currentBoard = treeRef.current.board;
   const currentNode = treeRef.current.current;
   const totalMainLineMoves = Math.max(0, treeRef.current.mainLine(treeRef.current.root).length - 1);
+  const isPlayFinished = !studyMode && !drillState && scoringState?.mode === 'finished';
+  const isCountingConfirm = !studyMode && scoringState?.mode === 'confirming';
   const canHumanPlayNow =
-    !aiThinking && (studyMode || Boolean(drillState) || currentBoard.toPlay === playerNumColor);
+    !aiThinking &&
+    !isCountingConfirm &&
+    !isPlayFinished &&
+    (studyMode || Boolean(drillState) || currentBoard.toPlay === playerNumColor);
 
   const unsolvedMistakeCount = useMemo(
     () => mistakes.filter((m) => m.solvedCount === 0).length,
@@ -2528,6 +3031,72 @@ export default function App() {
                   };
                 });
               }}
+              scoringView={
+                !studyMode &&
+                !presentationState &&
+                !boardDemo &&
+                scoringState?.score &&
+                (scoringState.mode === 'confirming' || scoringState.overlayVisible)
+                  ? {
+                      deadStones: scoringState.deadStones,
+                      owner: scoringState.score.owner,
+                      interactiveDeadToggle: scoringState.mode === 'confirming',
+                    }
+                  : null
+              }
+              territoryView={
+                !presentationState &&
+                !boardDemo &&
+                !isCountingConfirm &&
+                !(scoringState?.overlayVisible) &&
+                judgmentOpen &&
+                judgmentData
+                  ? {
+                      blackOwnership: judgmentData.blackOwnership,
+                      deadStones: judgmentData.deadStones,
+                    }
+                  : null
+              }
+              onDismissTerritoryView={() => setJudgmentOpen(false)}
+              scoringOverlay={
+                !studyMode && scoringState?.overlayVisible ? (
+                  <BoardScoringOverlay
+                    mode={scoringState.mode}
+                    playerNumColor={playerNumColor}
+                    headlineZh={scoringState.headlineZh}
+                    sublineZh={scoringState.sublineZh}
+                    score={scoringState.score}
+                    onConfirmScore={handleConfirmManualScore}
+                    onCancelConfirm={() => setScoringState(null)}
+                    onRequestGameSummary={() => void handleRequestGameSummary()}
+                    onStartNewGame={() => setNewGameOpen(true)}
+                    onClose={() => {
+                      if (scoringState.mode === 'confirming') {
+                        setScoringState(null);
+                      } else {
+                        setScoringState((prev) =>
+                          prev ? { ...prev, overlayVisible: false } : null,
+                        );
+                      }
+                    }}
+                  />
+                ) : judgmentOpen && judgmentData ? (
+                  <BoardScoringOverlay
+                    mode="judgment"
+                    playerNumColor={playerNumColor}
+                    headlineZh={judgmentData.headlineZh}
+                    judgment={judgmentData}
+                    judgmentLoading={judgmentLoading}
+                    canEnterCounting={!studyMode && !isPlayFinished && currentNode.depth >= 20}
+                    onEnterCounting={() => {
+                      setJudgmentOpen(false);
+                      void handleOpenManualCounting();
+                    }}
+                    onClose={() => setJudgmentOpen(false)}
+                  />
+                ) : null
+              }
+              onToggleDeadStoneChain={handleToggleDeadStoneChain}
               drillPromptMove={Boolean(drillState)}
               annotateMode={annotateMode}
               selectedPoints={selectedPoints}
@@ -2545,7 +3114,7 @@ export default function App() {
               onPlayPoint={handlePlayPoint}
             />
 
-            {/* 棋盘下方单一固定高度控制栏（严格锁定 h-11 = 44px，对弈/复盘切换零抖动） */}
+            {/* 棋盘下方单一固定高度控制栏（严格锁定 h-11 = 44px，对弈/点目/终局/复盘切换零抖动） */}
             <div className="flex h-11 w-full max-w-[760px] shrink-0 items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-white px-3.5 text-xs shadow-2xs">
               {studyMode ? (
                 <>
@@ -2607,36 +3176,40 @@ export default function App() {
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => openBoardRoute({ view: 'play', targetGameId: gameId })}
-                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-xs font-medium text-stone-700 transition hover:bg-stone-100 hover:text-stone-900"
-                    title={`切换至 ${buildAppUrl({ view: 'play', gameId })} 由 AI 继续对弈`}
-                  >
-                    <Play className="h-3 w-3" /> 续弈
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleToggleTerritoryJudgment}
+                      aria-pressed={judgmentOpen}
+                      className={[
+                        'inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition',
+                        judgmentOpen
+                          ? 'bg-stone-900 text-white'
+                          : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 hover:text-stone-900',
+                      ].join(' ')}
+                      title="一键查看当前手黑白领地与目数形势判断"
+                    >
+                      <Scale className="h-3.5 w-3.5" />
+                      <span>形势判断</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openBoardRoute({ view: 'play', targetGameId: gameId })}
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-xs font-medium text-stone-700 transition hover:bg-stone-100 hover:text-stone-900"
+                      title={`切换至 ${buildAppUrl({ view: 'play', gameId })} 由 AI 继续对弈`}
+                    >
+                      <Play className="h-3 w-3" /> 续弈
+                    </button>
+                  </div>
                 </>
-              ) : (
+              ) : isPlayFinished && scoringState ? (
                 <>
-                  <div className="flex min-w-0 items-center gap-2.5 truncate text-xs text-stone-600">
-                    <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-stone-800">
-                      <span
-                        className={[
-                          'h-2.5 w-2.5 rounded-full',
-                          currentBoard.toPlay === BLACK
-                            ? 'bg-stone-900'
-                            : 'bg-white ring-1 ring-stone-400',
-                        ].join(' ')}
-                      />
-                      {aiThinking
-                        ? 'AI 思考中...'
-                        : `轮到${currentBoard.toPlay === BLACK ? '黑棋' : '白棋'} · 第 ${currentNode.depth} 手`}
+                  <div className="flex min-w-0 items-center gap-2 truncate text-xs">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                    <span className="truncate font-semibold text-stone-800">
+                      已终局 · {scoringState.headlineZh}
                     </span>
-                    {(currentBoard.captures[BLACK] > 0 || currentBoard.captures[WHITE] > 0) && (
-                      <span className="truncate text-stone-400">
-                        提子 黑{currentBoard.captures[BLACK]}·白{currentBoard.captures[WHITE]}
-                      </span>
-                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
@@ -2644,26 +3217,170 @@ export default function App() {
                       type="button"
                       onClick={handleUndo}
                       disabled={!currentNode.parent}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+                      title="撤回终局状态并退回上一手"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" /> 悔棋
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleTerritoryJudgment}
+                      aria-pressed={judgmentOpen}
+                      className={[
+                        'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition',
+                        judgmentOpen
+                          ? 'bg-stone-900 text-white'
+                          : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
+                      ].join(' ')}
+                    >
+                      <Scale className="h-3.5 w-3.5" />
+                      <span>形势判断</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJudgmentOpen(false);
+                        setScoringState((prev) =>
+                          prev ? { ...prev, overlayVisible: !prev.overlayVisible } : null,
+                        );
+                      }}
+                      className={[
+                        'inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition',
+                        scoringState.overlayVisible
+                          ? 'bg-stone-900 text-white'
+                          : 'bg-stone-100 text-stone-700 hover:bg-stone-200/80 hover:text-stone-900',
+                      ].join(' ')}
+                    >
+                      <Calculator className="h-3.5 w-3.5" />
+                      <span>{scoringState.overlayVisible ? '收起结算' : '结算结果'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRequestGameSummary()}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-500/25"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-amber-600" /> 整盘复盘
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex min-w-0 items-center gap-2 truncate text-xs text-stone-600">
+                    <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-stone-800">
+                      <span
+                        className={[
+                          'h-2.5 w-2.5 rounded-full',
+                          isCountingConfirm
+                            ? 'bg-emerald-500'
+                            : currentBoard.toPlay === BLACK
+                              ? 'bg-stone-900'
+                              : 'bg-white ring-1 ring-stone-400',
+                        ].join(' ')}
+                      />
+                      {isCountingConfirm
+                        ? '点目确认中（点击死子可切换归属）'
+                        : aiThinking
+                          ? 'AI 思考中...'
+                          : `轮到${currentBoard.toPlay === BLACK ? '黑棋' : '白棋'} · 第 ${currentNode.depth} 手`}
+                    </span>
+                    {!isCountingConfirm &&
+                      currentNode.isPass &&
+                      currentNode.color !== playerNumColor && (
+                        <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                          AI 已停一手
+                        </span>
+                      )}
+                    {!isCountingConfirm &&
+                      (currentBoard.captures[BLACK] > 0 || currentBoard.captures[WHITE] > 0) && (
+                        <span className="hidden truncate text-stone-400 sm:inline">
+                          提子 黑{currentBoard.captures[BLACK]}·白{currentBoard.captures[WHITE]}
+                        </span>
+                      )}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleUndo}
+                      disabled={!currentNode.parent && !isCountingConfirm}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> 悔棋
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleHint()}
-                      disabled={!engineReady || aiThinking}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+                      disabled={!engineReady || aiThinking || isCountingConfirm}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
                     >
                       <Lightbulb className="h-3.5 w-3.5 text-amber-600" /> 支一招
                     </button>
                     <button
                       type="button"
-                      onClick={handlePass}
+                      onClick={handleToggleTerritoryJudgment}
+                      disabled={isCountingConfirm}
+                      aria-pressed={judgmentOpen}
+                      className={[
+                        'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition disabled:opacity-35',
+                        judgmentOpen
+                          ? 'bg-stone-900 text-white'
+                          : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
+                      ].join(' ')}
+                      title="一键查看当前黑白领地分布与目数形势判断"
+                    >
+                      <Scale className="h-3.5 w-3.5" />
+                      <span>
+                        形势<span className="hidden sm:inline">判断</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handlePass()}
                       disabled={!canHumanPlayNow}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
                     >
                       <SkipForward className="h-3.5 w-3.5" /> 停一手
                     </button>
+
+                    <div ref={endMenuRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setEndMenuOpen((v) => !v)}
+                        disabled={!currentNode.parent && treeRef.current.setup.length === 0}
+                        aria-expanded={endMenuOpen}
+                        className={[
+                          'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition disabled:opacity-35',
+                          endMenuOpen || isCountingConfirm
+                            ? 'bg-stone-900 text-white'
+                            : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
+                        ].join(' ')}
+                      >
+                        <Flag className="h-3.5 w-3.5" />
+                        <span>结束</span>
+                      </button>
+
+                      {endMenuOpen && (
+                        <div className="absolute right-0 bottom-9 z-40 w-44 overflow-hidden rounded-xl border border-stone-200/90 bg-white py-1 text-xs shadow-lg">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenManualCounting()}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50"
+                          >
+                            <Calculator className="h-3.5 w-3.5 text-emerald-600" />
+                            <span>点目结算</span>
+                          </button>
+                          <div className="my-1 border-t border-stone-100" />
+                          <button
+                            type="button"
+                            onClick={handleManualResign}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium text-rose-600 transition hover:bg-rose-50/70"
+                          >
+                            <Flag className="h-3.5 w-3.5 text-rose-500" />
+                            <span>投子认输</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </>
               )}
@@ -2697,6 +3414,7 @@ export default function App() {
             onToggleAnnotateMode={() => {
               setDrillState(null);
               setPresentationState(null);
+              setJudgmentOpen(false);
               setAnnotateMode((v) => !v);
             }}
             onClearSelection={() => {

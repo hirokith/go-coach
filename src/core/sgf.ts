@@ -227,7 +227,7 @@ export class GameTree19 {
     const resultZh =
       margin === 0
         ? '和棋'
-        : `${margin > 0 ? '黑胜' : '白胜'} ${absMargin} 子（中国规则贴 ${this.komi} 目）`;
+        : `${margin > 0 ? '黑胜' : '白胜'} ${absMargin} 目（中国规则贴 ${this.komi} 目）`;
     return {
       black,
       white,

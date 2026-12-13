@@ -109,6 +109,145 @@ export function estimateDeadStones19(board: Board19, blackOwnership: Float32Arra
   return dead;
 }
 
+export interface TerritoryJudgment19 {
+  moveNum: number;
+  blackOwnership: Float32Array;
+  deadStones: Set<number>;
+  blackEst: number;
+  whiteEst: number;
+  firmBlackTerritory: number;
+  firmWhiteTerritory: number;
+  komi: number;
+  bonus: number;
+  boardDiff: number;
+  netLead: number;
+  blackWinratePct: number;
+  leader: StoneNumColor | 0;
+  headlineZh: string;
+  fromEngine: boolean;
+}
+
+/**
+ * 基于 KataGo 逐点归属度（`blackOwnership`）生成对局中/复盘中的实时形势判断数据；
+ * 若引擎尚未加载完成（`blackOwnership` 为空），平滑降级为当前已闭合围空的几何统计。
+ */
+export function buildTerritoryJudgment19(args: {
+  board: Board19;
+  moveNum: number;
+  komi: number;
+  handicapBonus?: number;
+  blackOwnership?: Float32Array | number[] | null;
+  blackWinrate?: number | null;
+}): TerritoryJudgment19 {
+  const { board, moveNum, komi, handicapBonus = 0 } = args;
+
+  if (args.blackOwnership && args.blackOwnership.length >= AREA) {
+    const ownArr = new Float32Array(AREA);
+    for (let i = 0; i < AREA; i++) {
+      ownArr[i] = Math.max(-1, Math.min(1, args.blackOwnership[i] ?? 0));
+    }
+    const deadStones = estimateDeadStones19(board, ownArr, 0.38);
+
+    let rawBlackArea = 0;
+    let firmBlackTerritory = 0;
+    let firmWhiteTerritory = 0;
+
+    for (let i = 0; i < AREA; i++) {
+      const p = POINTS[i]!;
+      const c = board.color[p];
+      const own = ownArr[i]!;
+      rawBlackArea += (1 + own) * 0.5;
+      const isDead = deadStones.has(p);
+      if (c === EMPTY || isDead) {
+        if (own >= 0.52 || (c === WHITE && isDead)) firmBlackTerritory++;
+        else if (own <= -0.52 || (c === BLACK && isDead)) firmWhiteTerritory++;
+      }
+    }
+
+    const blackEst = Math.round(rawBlackArea * 2) / 2;
+    const whiteEst = +(AREA - blackEst).toFixed(1);
+    const boardDiff = +(blackEst - whiteEst).toFixed(1);
+    const netLead = +(boardDiff - komi - handicapBonus).toFixed(1);
+    const absLead = Math.abs(netLead);
+    const leader: StoneNumColor | 0 = absLead < 1.0 ? 0 : netLead > 0 ? BLACK : WHITE;
+    const boardDiffText =
+      Math.abs(boardDiff) < 0.5
+        ? '盘面相当'
+        : `${boardDiff > 0 ? '盘面黑多' : '盘面白多'} ${Math.abs(boardDiff)} 目`;
+    const headlineZh =
+      leader === 0
+        ? `双方形势接近（${netLead === 0 ? '持平' : `${netLead > 0 ? '黑' : '白'}稍优 ${absLead} 目`}）`
+        : `${leader === BLACK ? '黑' : '白'}方领先约 ${absLead} 目（${boardDiffText}）`;
+
+    const blackWinratePct =
+      typeof args.blackWinrate === 'number' && Number.isFinite(args.blackWinrate)
+        ? +Math.max(0, Math.min(100, args.blackWinrate * 100)).toFixed(1)
+        : +(50 + Math.atan(netLead / 12) * (100 / Math.PI)).toFixed(1);
+
+    return {
+      moveNum,
+      blackOwnership: ownArr,
+      deadStones,
+      blackEst,
+      whiteEst,
+      firmBlackTerritory,
+      firmWhiteTerritory,
+      komi,
+      bonus: handicapBonus,
+      boardDiff,
+      netLead,
+      blackWinratePct,
+      leader,
+      headlineZh,
+      fromEngine: true,
+    };
+  }
+
+  // 引擎未就绪时的几何围空降级统计
+  const deadStones = new Set<number>();
+  const { black, white, owner } = board.areaScore(deadStones);
+  const ownArr = new Float32Array(AREA);
+  let firmBlackTerritory = 0;
+  let firmWhiteTerritory = 0;
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    const ow = owner[p];
+    if (ow === BLACK) {
+      ownArr[i] = 1;
+      if (board.color[p] === EMPTY) firmBlackTerritory++;
+    } else if (ow === WHITE) {
+      ownArr[i] = -1;
+      if (board.color[p] === EMPTY) firmWhiteTerritory++;
+    }
+  }
+  const boardDiff = +(black - white).toFixed(1);
+  const netLead = +(boardDiff - komi - handicapBonus).toFixed(1);
+  const absLead = Math.abs(netLead);
+  const leader: StoneNumColor | 0 = absLead < 1.0 ? 0 : netLead > 0 ? BLACK : WHITE;
+  const headlineZh =
+    leader === 0
+      ? '已围闭合子空相当'
+      : `${leader === BLACK ? '黑' : '白'}方已围子空领先约 ${absLead} 目`;
+
+  return {
+    moveNum,
+    blackOwnership: ownArr,
+    deadStones,
+    blackEst: black,
+    whiteEst: white,
+    firmBlackTerritory,
+    firmWhiteTerritory,
+    komi,
+    bonus: handicapBonus,
+    boardDiff,
+    netLead,
+    blackWinratePct: 50,
+    leader,
+    headlineZh,
+    fromEngine: false,
+  };
+}
+
 class MctsNode {
   readonly move: number; // 0..360 or 361 (PASS_FLAT)
   readonly prior: number;
@@ -766,6 +905,81 @@ function selectDomesticBeginnerMove19(
 }
 
 /**
+ * 判断盘面边界与单官是否已收束完毕、适合停一手进入点目：
+ * - 若仍存在一气提子或救打吃战术，返回 false；
+ * - 'proactive'（AI 主动停一手）：要求手数 >= 60，且所有合法非自眼空点的归属度均已高度明确（|ownership| >= 0.74），即无未定边界也无公共单官；
+ * - 'reply_to_pass'（玩家已先停一手，AI 判断是否响应停一手终局）：不论 AI 当前领先或落后，只要无死活未定的边界争夺点（|ownership| < 0.55 的空点不超过 2 个纯单官），即礼貌响应 PASS 结束对局。
+ */
+export function isTerritorySettledForPass19(
+  board: Board19,
+  blackOwnership: Float32Array | number[],
+  mode: 'proactive' | 'reply_to_pass',
+): boolean {
+  if (findNoviceOneLibReflexMove(board) !== null) return false;
+  if (mode === 'proactive' && board.moveCount < 60) return false;
+  if (mode === 'reply_to_pass' && board.moveCount < 20) return false;
+
+  const me = board.toPlay;
+  let unsettledCount = 0;
+  let semiNeutralCount = 0;
+
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (board.color[p] !== EMPTY || !board.isLegal(p, me)) continue;
+    if (board.isEyeish(p, me)) continue;
+
+    const ownAbs = Math.abs(blackOwnership[i] ?? 0);
+    if (mode === 'proactive') {
+      if (ownAbs < 0.74) return false;
+    } else {
+      if (ownAbs < 0.35) {
+        semiNeutralCount++;
+        if (semiNeutralCount > 2) return false;
+      } else if (ownAbs < 0.62) {
+        unsettledCount++;
+        if (unsettledCount > 0) return false;
+      }
+    }
+  }
+
+  // 检查盘面上是否仍有归属高度摇摆（|avgOwn| < 0.48）的死活未定棋块
+  const seenHeads = new Set<number>();
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    const c = board.color[p];
+    if (c !== BLACK && c !== WHITE) continue;
+    const h = board.head[p]!;
+    if (seenHeads.has(h)) continue;
+    seenHeads.add(h);
+    const stones = board.chainStones(p);
+    if (stones.length < 2) continue;
+    let sum = 0;
+    for (const sp of stones) sum += blackOwnership[toFlatIndex(sp)] ?? 0;
+    const avgAbs = Math.abs(sum / stones.length);
+    if (avgAbs < 0.48) return false;
+  }
+
+  return true;
+}
+
+/**
+ * 中高段位（2级 ~ 6段）AI 在大局已定、胜率低于 1% 且目差落后超过 35 目时主动投子认输，避免无意义垃圾时间；
+ * 初中级（25级 ~ 3级）AI 不提前认输，陪伴学棋者完整体验收官与点目数子。
+ */
+export function shouldAiResign19(args: {
+  board: Board19;
+  kyu: number;
+  analysis: PositionAnalysis19;
+}): boolean {
+  const { board, kyu, analysis } = args;
+  if (kyu > 2 || board.moveCount < 110) return false;
+  const s = sign(board.toPlay);
+  const aiWinrate = board.toPlay === BLACK ? analysis.blackWinrate : 1 - analysis.blackWinrate;
+  const aiLead = analysis.blackScoreLead * s;
+  return aiWinrate < 0.01 && aiLead <= -35;
+}
+
+/**
  * 按国内标准级段位（25级 ~ 6段，对齐新博/弈客少儿教学阶梯与野狐等级体系）选择 AI 的实战应手：
  * 1. 国内 25级 ~ 10级（刚入门吃子期 -> 初学围空期）：无论本机是否缓存 `humanv0`，一律走 `selectDomesticBeginnerMove19`
  *    本土新手行为模型（彻底避免 `humanv0` 最低档 `rank_20k` 按欧美 KGS 20k 下出正规星小目布局与定式）；
@@ -779,7 +993,7 @@ export function selectBotMoveForKyu19(args: {
   analysis: PositionAnalysis19;
   rand?: () => number;
 }): number {
-  const { board, komi, kyu, analysis } = args;
+  const { board, kyu, analysis } = args;
   const rand = args.rand ?? Math.random;
   const params = getRankBotParams(kyu);
   const s = sign(board.toPlay);
@@ -787,20 +1001,26 @@ export function selectBotMoveForKyu19(args: {
   const top = analysis.moves[0];
   if (!top || top.move === PASS) return PASS;
   const passProb = analysis.policy[PASS_FLAT] ?? 0;
+  const humanPassProb = analysis.humanPolicy?.[PASS_FLAT] ?? 0;
 
-  if (board.lastMove === PASS && board.moveCount > 30) {
-    if (params.kyu >= 10 && passProb > 0.04) return PASS;
-    const dead = estimateDeadStones19(board, analysis.blackOwnership);
-    const sc = board.areaScore(dead);
-    const margin = (sc.black - sc.white - komi) * s;
-    if (margin > 0.5 && Math.abs(sc.black - sc.white - komi - analysis.blackScoreLead) < 6) {
+  // 1. 玩家刚停一手（PASS）：不论 AI 当前领先还是落后，只要盘面已无重大未定边界或 pass 先验达标，立即礼貌响应 PASS 终局
+  if (board.lastMove === PASS && board.moveCount >= 20) {
+    if (passProb >= 0.025 || humanPassProb >= 0.035) return PASS;
+    if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'reply_to_pass')) {
+      return PASS;
+    }
+  }
+
+  // 2. 官子与单官已全部收完：AI 主动停一手提示终局点目
+  if (board.moveCount >= 60) {
+    if (passProb >= 0.24 || humanPassProb >= 0.24) return PASS;
+    if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'proactive')) {
       return PASS;
     }
   }
 
   // 0. 国内 25级 ~ 10级（入门吃子 ~ 初学围空）：优先走本土新手行为模型，绝不被缓存的 humanv0 rank_20k 或 b18 尖峰先验拉高棋力
   if (params.kyu >= 10) {
-    if (passProb > 0.25 && board.moveCount > 120) return PASS;
     const basePol = analysis.humanPolicy ?? analysis.policy;
     return selectDomesticBeginnerMove19(board, params.kyu, basePol, rand);
   }
@@ -877,7 +1097,7 @@ export function selectBotMoveForKyu19(args: {
     { move: PASS, prob: passProb, isPass: true },
   ].sort((a, b) => b.prob - a.prob);
   const top5Pass = allWithPass.slice(0, 5).some((m) => m.isPass);
-  if (top5Pass && board.moveCount > 130) {
+  if (top5Pass && board.moveCount > 110) {
     return allWithPass[0]!.move;
   }
 
@@ -902,8 +1122,8 @@ export function selectBotMoveForKyu19(args: {
   }
   const sampled = copy.slice(0, limit).sort((a, b) => b.prob - a.prob);
   const picked = sampled[0] ?? first;
-  if (passProb > picked.prob && board.moveCount > 110) {
-    return first.move;
+  if (passProb > picked.prob && board.moveCount > 100) {
+    return PASS;
   }
   return picked.move;
 }

@@ -61,6 +61,18 @@ export interface Board19SvgProps {
   presentationOverlay?: React.ReactNode;
   onSelectPresentationStep?: (step: number) => void;
   onTogglePresentationBranch?: () => void;
+  scoringView?: {
+    deadStones: ReadonlySet<number>;
+    owner: Int8Array;
+    interactiveDeadToggle: boolean;
+  } | null;
+  territoryView?: {
+    blackOwnership: Float32Array;
+    deadStones: ReadonlySet<number>;
+  } | null;
+  onDismissTerritoryView?: () => void;
+  scoringOverlay?: React.ReactNode;
+  onToggleDeadStoneChain?: (p: number) => void;
   drillPromptMove?: boolean;
   annotateMode?: boolean;
   selectedPoints?: readonly number[];
@@ -84,6 +96,11 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   presentationOverlay,
   onSelectPresentationStep,
   onTogglePresentationBranch,
+  scoringView = null,
+  territoryView = null,
+  onDismissTerritoryView,
+  scoringOverlay,
+  onToggleDeadStoneChain,
   drillPromptMove,
   annotateMode = false,
   selectedPoints = [],
@@ -118,12 +135,14 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   const renderBoard = activePresentation
     ? activePresentation.activeFrame.boardAfter
     : (demoBaseBoard ?? board);
-  const effectiveLastMove = activePresentation
+  const effectiveLastMove = activePresentation || scoringView || territoryView
     ? PASS
     : isLegacyHistoricalPreview
       ? renderBoard.lastMove
       : lastMove;
-  const isPreviewLocked = Boolean(activePresentation || isLegacyHistoricalPreview);
+  const isPreviewLocked = Boolean(
+    activePresentation || scoringView || territoryView || isLegacyHistoricalPreview,
+  );
 
   const woodGrainPaths = useMemo(() => {
     let seed = 19;
@@ -299,6 +318,22 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   };
 
   const handleBoardClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (scoringView) {
+      if (scoringView.interactiveDeadToggle && onToggleDeadStoneChain) {
+        const clickedPt = eventToBoardPoint(e);
+        if (
+          clickedPt !== null &&
+          (renderBoard.color[clickedPt] === BLACK || renderBoard.color[clickedPt] === WHITE)
+        ) {
+          onToggleDeadStoneChain(clickedPt);
+        }
+      }
+      return;
+    }
+    if (territoryView) {
+      onDismissTerritoryView?.();
+      return;
+    }
     if (activePresentation) {
       const clickedPt = eventToBoardPoint(e);
       if (clickedPt !== null) {
@@ -352,9 +387,10 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
   return (
     <div className="relative flex min-h-0 w-full flex-1 items-center justify-center select-none lg:[container-type:size]">
-      {/* 棋盘叠加式视频 / PPT 幻灯播放器浮层（内部采用与 SVG 等大的方形定位层，精准对齐棋盘边缘） */}
+      {/* 棋盘叠加式视频 / PPT 幻灯播放器与点目结算浮层 */}
       <div className="relative flex aspect-square w-full max-w-[min(82dvh,740px)] items-center justify-center lg:h-[min(100cqw,100cqh,760px)] lg:w-[min(100cqw,100cqh,760px)] lg:max-w-none">
         {!annotateMode && presentationOverlay}
+        {!annotateMode && !presentationOverlay && scoringOverlay}
 
         {/* 旧式无播放器静态历史回放提示浮条 */}
         {!annotateMode && !presentationOverlay && isLegacyHistoricalPreview && onExitDemoPreview && (
@@ -613,22 +649,104 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             </g>
           )}
 
-          {/* 盘面棋子（在 presentation 模式下即为当前帧真实推演后的盘面，被提掉的棋子已自动移除） */}
+          {/* 盘面棋子（点目或形势判断下被判定为死子的棋子自动半透明化，方便直观核对领地归属） */}
           <g filter="url(#stoneShadow)">
             {POINTS.map((p) => {
               const c = renderBoard.color[p];
               if (c !== BLACK && c !== WHITE) return null;
+              const isDead = Boolean(
+                scoringView?.deadStones.has(p) ||
+                  (!scoringView && territoryView?.deadStones.has(p)),
+              );
               return (
                 <circle
                   key={p}
                   cx={posX(ptX(p))}
                   cy={posY(ptY(p))}
                   r={STONE_R}
+                  opacity={isDead ? 0.34 : 1}
+                  className={scoringView?.interactiveDeadToggle ? 'cursor-pointer' : undefined}
                   fill={c === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
                 />
               );
             })}
           </g>
+
+          {/* 实时形势判断模式下的逐点归属领地方块（方块大小随归属确信度自适应缩放） */}
+          {!scoringView && territoryView && (
+            <g pointerEvents="none">
+              {POINTS.map((p, idx) => {
+                const own = territoryView.blackOwnership[idx] ?? 0;
+                const absOwn = Math.abs(own);
+                if (absOwn < 0.24) return null;
+                const c = renderBoard.color[p];
+                const isDead = territoryView.deadStones.has(p);
+                if (c !== EMPTY && !isDead) return null;
+
+                const cx = posX(ptX(p));
+                const cy = posY(ptY(p));
+                const strength = Math.min(1, (absOwn - 0.2) / 0.72);
+                const size = +(7.6 + strength * 7.4).toFixed(1);
+                const half = +(size / 2).toFixed(2);
+                const isBlack = own > 0;
+                return (
+                  <rect
+                    key={`tj-${p}`}
+                    x={cx - half}
+                    y={cy - half}
+                    width={size}
+                    height={size}
+                    rx={size >= 11 ? 3 : 2.2}
+                    fill={isBlack ? '#111827' : '#ffffff'}
+                    fillOpacity={+(0.56 + strength * 0.36).toFixed(2)}
+                    stroke={isBlack ? '#ffffff' : '#1c1917'}
+                    strokeOpacity={+(0.48 + strength * 0.42).toFixed(2)}
+                    strokeWidth={1.45}
+                  />
+                );
+              })}
+            </g>
+          )}
+
+          {/* 点目数子模式下的黑白领地方块与死子叉号标记 */}
+          {scoringView && (
+            <g pointerEvents="none">
+              {POINTS.map((p) => {
+                const ow = scoringView.owner[p];
+                const c = renderBoard.color[p];
+                const isDead = scoringView.deadStones.has(p);
+                const cx = posX(ptX(p));
+                const cy = posY(ptY(p));
+                const showTerritoryMark =
+                  (ow === BLACK || ow === WHITE) && (c === EMPTY || isDead);
+                return (
+                  <React.Fragment key={`sc-${p}`}>
+                    {isDead && (
+                      <path
+                        d={`M ${cx - 8} ${cy - 8} L ${cx + 8} ${cy + 8} M ${cx + 8} ${cy - 8} L ${cx - 8} ${cy + 8}`}
+                        stroke="#dc2626"
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                      />
+                    )}
+                    {showTerritoryMark && (
+                      <rect
+                        x={cx - 6.5}
+                        y={cy - 6.5}
+                        width={13}
+                        height={13}
+                        rx={3}
+                        fill={ow === BLACK ? '#111827' : '#ffffff'}
+                        stroke={ow === BLACK ? '#ffffff' : '#1c1917'}
+                        strokeOpacity={0.88}
+                        strokeWidth={1.5}
+                      />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </g>
+          )}
 
           {/* 最新落子圆环标记与气数预警 */}
           <g pointerEvents="none">
