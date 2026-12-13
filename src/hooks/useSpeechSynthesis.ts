@@ -1,20 +1,24 @@
 /**
  * 浏览器原生中文语音朗读 Hook（Web Speech API，预留云端 TTS 扩展口）
+ *
+ * 默认静音（`initialEnabled = false`），仅当用户主动开启顶部“朗读”开关或点击单条“朗读”时播报。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+
+const AUTO_SPEAK_STORAGE_KEY = 'go-coach:auto-speak-v2';
 
 function cleanCoachTextForSpeech(markdown: string): string {
   return markdown
     .replace(/```[\s\S]*?```/g, '')
-    .replace(/[*_#>`~-]/g, ' ')
+    .replace(/[*_#>`~•-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function useSpeechSynthesis(initialEnabled = true) {
+export function useSpeechSynthesis(initialEnabled = false) {
   const [autoSpeak, setAutoSpeak] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('go-coach:auto-speak');
+      const saved = localStorage.getItem(AUTO_SPEAK_STORAGE_KEY);
       return saved === null ? initialEnabled : saved === '1';
     } catch {
       return initialEnabled;
@@ -28,7 +32,7 @@ export function useSpeechSynthesis(initialEnabled = true) {
     setAutoSpeak((prev) => {
       const val = next ?? !prev;
       try {
-        localStorage.setItem('go-coach:auto-speak', val ? '1' : '0');
+        localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, val ? '1' : '0');
       } catch {
         // ignore
       }

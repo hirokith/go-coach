@@ -2,7 +2,8 @@
  * OpenAI `/v1/responses` (Responses API) 轻量原生 SSE 流式客户端
  *
  * 零重型 SDK 依赖，确保在 Cloudflare Workers Free 层单次 CPU 消耗低于 2ms；
- * 原生支持 `gpt-6-luna` / `gpt-6-sol` 的多档 `reasoning.effort` 调节与 `prompt_cache_key`。
+ * 原生支持 `gpt-6-luna` / `gpt-6-sol` 的多档 `reasoning.effort`、`previous_response_id` 推理链续接与 `prompt_cache_key`，
+ * 并完整捕获 HTTP 与 SSE 流内 `error` / `response.failed` 事件以实现零静默吞错。
  */
 import { COACH_CLIENT_TOOLS_SCHEMA, STATIC_COACH_INSTRUCTIONS } from './prompt';
 
@@ -37,11 +38,13 @@ export interface StreamResponsesOptions {
   model: string;
   effort: ReasoningEffortLevel;
   promptCacheKey: string;
+  previousResponseId?: string | null;
   input: ResponseInputItem[];
   onTextDelta: (delta: string) => void;
 }
 
 export interface StreamResponsesResult {
+  responseId: string | null;
   fullText: string;
   functionCalls: ParsedFunctionCall[];
 }
@@ -60,6 +63,10 @@ export async function streamOpenAiResponses(
     stream: true,
   };
 
+  if (opts.previousResponseId) {
+    body.previous_response_id = opts.previousResponseId;
+  }
+
   if (opts.effort !== 'none') {
     body.reasoning = { effort: opts.effort };
   }
@@ -71,19 +78,31 @@ export async function streamOpenAiResponses(
       Authorization: `Bearer ${opts.apiKey}`,
     },
     body: JSON.stringify(body),
+    signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(55_000) : undefined,
   });
 
   if (!res.ok || !res.body) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`OpenAI Responses API 请求失败 (${res.status}): ${errText.slice(0, 300)}`);
+    let conciseReason = errText.slice(0, 260);
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.error?.message) {
+        conciseReason = String(parsed.error.message);
+      }
+    } catch {
+      // keep raw slice
+    }
+    throw new Error(`OpenAI API HTTP ${res.status}: ${conciseReason}`);
   }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let responseId: string | null = null;
   let fullText = '';
   const functionCalls: ParsedFunctionCall[] = [];
   const seenCallIds = new Set<string>();
+  let streamError: string | null = null;
 
   const processEventLine = (dataStr: string) => {
     if (!dataStr || dataStr === '[DONE]') return;
@@ -91,6 +110,22 @@ export async function streamOpenAiResponses(
     try {
       evt = JSON.parse(dataStr);
     } catch {
+      return;
+    }
+
+    if (evt.response?.id && typeof evt.response.id === 'string') {
+      responseId = evt.response.id;
+    }
+
+    if (evt.type === 'error') {
+      streamError = String(evt.error?.message || evt.message || '云端大模型返回流式错误');
+      return;
+    }
+
+    if (evt.type === 'response.failed') {
+      streamError = String(
+        evt.response?.error?.message || '云端大模型响应中断 (response.failed)',
+      );
       return;
     }
 
@@ -140,6 +175,9 @@ export async function streamOpenAiResponses(
       buffer = buffer.slice(nl + 1);
       if (line.startsWith('data:')) {
         processEventLine(line.slice(5).trim());
+        if (streamError) {
+          throw new Error(streamError);
+        }
       }
       nl = buffer.indexOf('\n');
     }
@@ -147,7 +185,10 @@ export async function streamOpenAiResponses(
 
   if (buffer.trim().startsWith('data:')) {
     processEventLine(buffer.trim().slice(5).trim());
+    if (streamError) {
+      throw new Error(streamError);
+    }
   }
 
-  return { fullText, functionCalls };
+  return { responseId, fullText, functionCalls };
 }

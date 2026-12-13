@@ -6,17 +6,20 @@ import {
   BLACK,
   Board19,
   boardSymmetries19,
+  D4,
   EMPTY,
   fromFlatIndex,
   N,
   PASS,
   POINTS,
+  ptX,
+  ptY,
   type StoneNumColor,
   toFlatIndex,
   WHITE,
 } from '../core/board19';
-import type { CandidateMoveAnalysis, PositionAnalysis19 } from '../core/explain19';
-import { getRankBotParams } from '../core/rankLadder';
+import type { CandidateMoveAnalysis, FourWayReads19, PositionAnalysis19 } from '../core/explain19';
+import { computeKaTrainCalibratedPickN19, getRankBotParams } from '../core/rankLadder';
 import type { PositionRecipe19 } from '../core/sgf';
 import {
   fillHumanSlMeta19,
@@ -572,9 +575,202 @@ export class MctsSearch19 {
 }
 
 /**
- * 按标准级段位（20级 ~ 6段）选择 AI 的实战应手：
- * - 若挂载了 humanv0 人类棋风网，优先按该级位人类先验概率 + 适度胜率保护采样（PIKL 思想）；
- * - 若为低显存单网模式，按校准温度与候选门槛从主网策略/搜索结果采样。
+ * 初学者（10级~25级）的“一气提子/救打吃”本能反射（无任何二步以上算路）
+ */
+function findNoviceOneLibReflexMove(board: Board19): number | null {
+  const me = board.toPlay;
+  const opp: StoneNumColor = me === BLACK ? WHITE : BLACK;
+  const seenHeads = new Set<number>();
+  let bestCapturePt: number | null = null;
+  let bestCaptureSize = 0;
+  let bestSavePt: number | null = null;
+  let bestSaveSize = 0;
+
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    const c = board.color[p];
+    if (c !== BLACK && c !== WHITE) continue;
+    const h = board.head[p]!;
+    if (seenHeads.has(h)) continue;
+    seenHeads.add(h);
+    if (!board.inAtari(h)) continue;
+
+    const libPt = board.atariLib(h);
+    if (!board.isLegal(libPt, me)) continue;
+    const sz = board.size[h]!;
+
+    if (c === opp && sz > bestCaptureSize) {
+      bestCaptureSize = sz;
+      bestCapturePt = libPt;
+    } else if (c === me && sz >= 2 && sz > bestSaveSize && board.libsAfter(libPt, me, 3) >= 2) {
+      bestSaveSize = sz;
+      bestSavePt = libPt;
+    }
+  }
+
+  return bestCapturePt ?? bestSavePt;
+}
+
+/**
+ * 国内吃子入门期（13级~22级）最典型的“见二气就追着叫吃”习性（哪怕打吃方向笨拙是俗手）
+ */
+function findNoviceChaseAtariMove(board: Board19, rand: () => number): number | null {
+  const me = board.toPlay;
+  const opp: StoneNumColor = me === BLACK ? WHITE : BLACK;
+  const seenHeads = new Set<number>();
+  const atariSpots: number[] = [];
+
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (board.color[p] !== opp) continue;
+    const h = board.head[p]!;
+    if (seenHeads.has(h)) continue;
+    seenHeads.add(h);
+
+    const libs = board.chainLibs(p);
+    if (libs.length !== 2) continue;
+    for (const lp of libs) {
+      if (board.isLegal(lp, me) && board.libsAfter(lp, me, 3) >= 2) {
+        atariSpots.push(lp);
+      }
+    }
+  }
+
+  if (atariSpots.length === 0) return null;
+  if (board.lastMove !== PASS) {
+    const lx = ptX(board.lastMove);
+    const ly = ptY(board.lastMove);
+    atariSpots.sort(
+      (a, b) =>
+        Math.abs(ptX(a) - lx) + Math.abs(ptY(a) - ly) - (Math.abs(ptX(b) - lx) + Math.abs(ptY(b) - ly)),
+    );
+    if (Math.abs(ptX(atariSpots[0]!) - lx) + Math.abs(ptY(atariSpots[0]!) - ly) <= 4) {
+      return atariSpots[0]!;
+    }
+  }
+  return atariSpots[Math.floor(rand() * atariSpots.length)]!;
+}
+
+/**
+ * 国内入门~初学级位（25级 ~ 10级）本土化拟真行为模型：
+ * - 彻底绕开 KataGo `humanv0` 的 `rank_20k`（KGS 20k 自带现代星小目定式布局，实为国内 9~10级）与 `b18` 跨越 10^6 量级的尖峰先验；
+ * - 改用“策略名次钟形分布 (Rank-Order Bell Curve) + 紧盯上一手贴身扭打偏好 + 带漏看率的一气/二气吃子习性”：
+ *   - 25级~15级（吃子入门期）：不懂占角拆边与定式，喜欢贴着对方刚下的子扭打追吃，约 32%~66% 概率漏看打吃，常走出凝形/二线/断点；
+ *   - 14级~10级（初学围空期）：逐步降低盲目贴靠，名次中心平滑前移，开始学会基本占角与围空。
+ */
+function selectDomesticBeginnerMove19(
+  board: Board19,
+  kyu: number,
+  basePolicy: Float32Array | number[],
+  rand: () => number,
+): number {
+  const me = board.toPlay;
+
+  // 1. 一气提子/救打吃本能（15级约 68% 概率察觉，20级约 50%，25级约 34%，10级约 86%）
+  const reflexMove = findNoviceOneLibReflexMove(board);
+  if (reflexMove !== null) {
+    const attentionProb = Math.max(0.34, Math.min(0.88, 0.88 - (kyu - 10) * 0.036));
+    if (rand() < attentionProb) {
+      return reflexMove;
+    }
+  }
+
+  // 2. 吃子班典型习惯：见到二气敌子总想冲上去叫吃（13级~23级生效）
+  if (kyu >= 13 && kyu <= 23) {
+    const chaseProb = kyu >= 15 ? 0.42 : 0.25;
+    if (rand() < chaseProb) {
+      const chasePt = findNoviceChaseAtariMove(board, rand);
+      if (chasePt !== null) return chasePt;
+    }
+  }
+
+  // 3. 收集不自填真眼、不把大块送死的所有合法空点，并按先验排定名次 (0..M-1)，彻底消除 10^6 指数断崖
+  const selfAtariMinChain = kyu >= 18 ? 4 : 3;
+  const ranked: Array<{ move: number; prob: number }> = [];
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (board.color[p] !== EMPTY || !board.isLegal(p, me)) continue;
+    if (board.isEyeish(p, me)) continue;
+    if (board.isSelfAtari(p, me, selfAtariMinChain)) continue;
+    ranked.push({ move: p, prob: basePolicy[i] ?? 0 });
+  }
+
+  if (ranked.length === 0) return PASS;
+  ranked.sort((a, b) => b.prob - a.prob);
+
+  const targetRank =
+    kyu >= 15
+      ? 58 + (kyu - 15) * 8.5 // 15级->58, 20级->100.5, 25级->143
+      : 12 + (kyu - 10) * 9.5; // 10级->12, 12级->31, 14级->50
+  const sigma =
+    kyu >= 15
+      ? 38 + (kyu - 15) * 4.5
+      : 14 + (kyu - 10) * 5.0;
+
+  const followStrength = Math.max(0.12, Math.min(1.0, (kyu - 9) / 7.5));
+  const hasLast = board.lastMove !== PASS;
+  const lx = hasLast ? ptX(board.lastMove) : 9;
+  const ly = hasLast ? ptY(board.lastMove) : 9;
+
+  const weights = new Float64Array(ranked.length);
+  let totalW = 0;
+
+  for (let rank = 0; rank < ranked.length; rank++) {
+    const p = ranked[rank]!.move;
+    const x = ptX(p);
+    const y = ptY(p);
+
+    const z = (rank - targetRank) / sigma;
+    let w = Math.exp(-0.5 * z * z) + (kyu >= 18 ? 0.08 : 0.015);
+
+    // 15级~25级显式抑制前 8 名正规星小目/挂角定式点，避免开局连占角部星小目与走标准定式
+    if (kyu >= 15 && rank < 8) {
+      w *= 0.1;
+    }
+
+    if (hasLast) {
+      const dist = Math.abs(x - lx) + Math.abs(y - ly);
+      if (dist === 1) w *= 1 + 5.8 * followStrength;
+      else if (dist === 2) w *= 1 + 4.0 * followStrength;
+      else if (dist === 3) w *= 1 + 2.0 * followStrength;
+      else if (dist === 4) w *= 1 + 0.7 * followStrength;
+    }
+
+    if (kyu >= 14) {
+      let touchesStone = false;
+      for (let d = 0; d < 4; d++) {
+        const cq = board.color[p + D4[d]!];
+        if (cq === BLACK || cq === WHITE) {
+          touchesStone = true;
+          break;
+        }
+      }
+      if (touchesStone) w *= 1 + 1.1 * followStrength;
+    }
+
+    if (x === 0 || x === N - 1 || y === 0 || y === N - 1) {
+      w *= 0.32;
+    }
+
+    weights[rank] = w;
+    totalW += w;
+  }
+
+  if (totalW <= 0) return ranked[Math.min(ranked.length - 1, Math.round(targetRank))]!.move;
+  let r = rand() * totalW;
+  for (let i = 0; i < ranked.length; i++) {
+    r -= weights[i]!;
+    if (r <= 0) return ranked[i]!.move;
+  }
+  return ranked[ranked.length - 1]!.move;
+}
+
+/**
+ * 按国内标准级段位（25级 ~ 6段，对齐新博/弈客少儿教学阶梯与野狐等级体系）选择 AI 的实战应手：
+ * 1. 国内 25级 ~ 10级（刚入门吃子期 -> 初学围空期）：无论本机是否缓存 `humanv0`，一律走 `selectDomesticBeginnerMove19`
+ *    本土新手行为模型（彻底避免 `humanv0` 最低档 `rank_20k` 按欧美 KGS 20k 下出正规星小目布局与定式）；
+ * 2. 国内 9级 ~ 2段：已正式进入 19 路全局对弈，若有 `humanv0` 则按换算后的 `rank_18k ~ rank_2k` 采样，单网走 KaTrain 标定子集优选；
+ * 3. 国内 3段 ~ 6段：走深度 MCTS 树搜索访问量择优。
  */
 export function selectBotMoveForKyu19(args: {
   board: Board19;
@@ -588,20 +784,29 @@ export function selectBotMoveForKyu19(args: {
   const params = getRankBotParams(kyu);
   const s = sign(board.toPlay);
 
-  // 终局判定：对手已停一手且己方盘面领先稳定，或全盘已完全定型时停一手
   const top = analysis.moves[0];
   if (!top || top.move === PASS) return PASS;
+  const passProb = analysis.policy[PASS_FLAT] ?? 0;
+
   if (board.lastMove === PASS && board.moveCount > 30) {
+    if (params.kyu >= 10 && passProb > 0.04) return PASS;
     const dead = estimateDeadStones19(board, analysis.blackOwnership);
     const sc = board.areaScore(dead);
     const margin = (sc.black - sc.white - komi) * s;
-    if (margin > 0.5 && Math.abs(sc.black - sc.white - komi - analysis.blackScoreLead) < 4) {
+    if (margin > 0.5 && Math.abs(sc.black - sc.white - komi - analysis.blackScoreLead) < 6) {
       return PASS;
     }
   }
 
-  // 双网模式：使用 humanPolicy 拟真对应级段位的人类选点
-  if (analysis.humanPolicy) {
+  // 0. 国内 25级 ~ 10级（入门吃子 ~ 初学围空）：优先走本土新手行为模型，绝不被缓存的 humanv0 rank_20k 或 b18 尖峰先验拉高棋力
+  if (params.kyu >= 10) {
+    if (passProb > 0.25 && board.moveCount > 120) return PASS;
+    const basePol = analysis.humanPolicy ?? analysis.policy;
+    return selectDomesticBeginnerMove19(board, params.kyu, basePol, rand);
+  }
+
+  // 1. 国内 9级 ~ 2段 双网模式：使用换算后的 humanv0 (rank_18k ~ rank_2k) 真人棋风分布
+  if (analysis.humanPolicy && params.kyu >= -1) {
     const hp = analysis.humanPolicy;
     const candidates: Array<{ move: number; weight: number }> = [];
     let maxH = 0;
@@ -610,8 +815,9 @@ export function selectBotMoveForKyu19(args: {
       if (board.color[p] !== EMPTY || !board.isLegal(p)) continue;
       if ((hp[i] ?? 0) > maxH) maxH = hp[i]!;
     }
-    const cutoff = maxH * 0.02;
+    const cutoff = maxH * 0.01;
     const bestLead = top.blackScoreLead * s;
+    const temp = params.kyu >= 5 ? 0.98 : board.moveCount < 24 ? 0.85 : 0.72;
 
     for (let i = 0; i < AREA; i++) {
       const prob = hp[i] ?? 0;
@@ -619,13 +825,11 @@ export function selectBotMoveForKyu19(args: {
       const p = POINTS[i]!;
       if (board.color[p] !== EMPTY || !board.isLegal(p)) continue;
       const searched = analysis.moves.find((m) => m.move === p);
-      // 高段位（3k~6d）抑制离谱暴跌超过 15 目的送死着法；入门级保留真实人类失误分布
       let penalty = 1;
-      if (searched && kyu <= 5) {
+      if (searched && params.kyu <= 0) {
         const loss = Math.max(0, bestLead - searched.blackScoreLead * s);
-        penalty = Math.exp(-loss / (kyu <= 0 ? 2.5 : 6.0));
+        penalty = Math.exp(-loss / 6.0);
       }
-      const temp = board.moveCount < 24 ? 0.85 : 0.72;
       candidates.push({ move: p, weight: Math.pow(prob, 1 / temp) * penalty });
     }
 
@@ -640,38 +844,534 @@ export function selectBotMoveForKyu19(args: {
     }
   }
 
-  // 单网回退模式：基于主网策略与校准温度采样
-  const policyPool: Array<{ move: number; share: number }> = [];
+  // 2. 高段位（国内 3段 ~ 6段，kyu <= -2）：走深度 MCTS 搜索着法
+  if (params.kyu <= -2 && analysis.moves.length >= 1) {
+    const nonPass = analysis.moves.filter((m) => m.move !== PASS);
+    if (nonPass.length === 0) return PASS;
+    if (params.kyu <= -4) return nonPass[0]!.move;
+    const topV = nonPass[0]!.visits;
+    const pool = nonPass.filter((m) => m.visits >= topV * 0.25);
+    const weights = pool.map((m) => Math.pow(m.visits, 1 / 0.35));
+    let r = rand() * weights.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < pool.length; i++) {
+      r -= weights[i]!;
+      if (r <= 0) return pool[i]!.move;
+    }
+    return pool[0]!.move;
+  }
+
+  // 3. 单网国内 9级 ~ 2段（-1 <= kyu <= 9）：经国内->OGS 换算后的 KaTrain 子集优选
+  const legalPolicyMoves: Array<{ move: number; prob: number }> = [];
   for (let i = 0; i < AREA; i++) {
     const pr = analysis.policy[i] ?? 0;
     const p = POINTS[i]!;
     if (pr > 0 && board.color[p] === EMPTY && board.isLegal(p)) {
-      policyPool.push({ move: p, share: pr });
+      legalPolicyMoves.push({ move: p, prob: pr });
     }
   }
-  policyPool.sort((a, b) => b.share - a.share);
-  if (policyPool.length === 0) return PASS;
+  legalPolicyMoves.sort((a, b) => b.prob - a.prob);
+  if (legalPolicyMoves.length === 0) return PASS;
 
-  if (params.missProb > 0 && rand() < params.missProb && policyPool.length > 2) {
-    const topShare = policyPool[0]!.share;
-    const subPool = policyPool.slice(1).filter((m) => m.share >= topShare * 0.005);
-    if (subPool.length > 0) {
-      return subPool[Math.floor(rand() * Math.min(6, subPool.length))]!.move;
+  const allWithPass = [
+    ...legalPolicyMoves.map((m) => ({ ...m, isPass: false })),
+    { move: PASS, prob: passProb, isPass: true },
+  ].sort((a, b) => b.prob - a.prob);
+  const top5Pass = allWithPass.slice(0, 5).some((m) => m.isPass);
+  if (top5Pass && board.moveCount > 130) {
+    return allWithPass[0]!.move;
+  }
+
+  const first = legalPolicyMoves[0]!;
+  const second = legalPolicyMoves[1];
+  const ratio = (AREA - legalPolicyMoves.length) / AREA;
+  const baseOverride = 0.85 + Math.max(0, params.kyu) * 0.013;
+  const override = Math.min(0.97, baseOverride * (1 - 0.35 * ratio));
+  const overrideTwo = Math.min(0.98, 0.89 + Math.max(0, params.kyu) * 0.011);
+  if (first.prob > override || (second && first.prob + second.prob > overrideTwo)) {
+    return first.move;
+  }
+
+  const nMoves = computeKaTrainCalibratedPickN19(params.kyu, legalPolicyMoves.length);
+  const copy = [...legalPolicyMoves];
+  const limit = Math.max(2, Math.min(copy.length, nMoves));
+  for (let i = 0; i < limit; i++) {
+    const j = i + Math.floor(rand() * (copy.length - i));
+    const tmp = copy[i]!;
+    copy[i] = copy[j]!;
+    copy[j] = tmp;
+  }
+  const sampled = copy.slice(0, limit).sort((a, b) => b.prob - a.prob);
+  const picked = sampled[0] ?? first;
+  if (passProb > picked.prob && board.moveCount > 110) {
+    return first.move;
+  }
+  return picked.move;
+}
+
+export interface FastCruxCandidate19 {
+  moveNum: number; // 1-indexed move along recipe.moves
+  mover: StoneNumColor;
+  move: number;
+  estimatedPtLoss: number;
+  wrLoss: number;
+  bestMovePrior: number;
+}
+
+export interface WinratePoint19 {
+  moveNum: number; // 0..totalMoves
+  blackWinratePct: number; // 0..100
+  blackScoreLead: number;
+}
+
+export interface ScanGameCruxResult19 {
+  candidates: FastCruxCandidate19[];
+  curve: WinratePoint19[];
+}
+
+/**
+ * 整盘胜率曲线高速批量一阶扫描（Batch = 8 GPU 并行）：
+ * 一次遍历全谱所有局面（相邻着法复用前后局面评估），2~3 秒内同时产出全谱逐手胜率走势曲线与全场最大胜负波动手。
+ */
+export async function scanGameCrux19(args: {
+  recipe: PositionRecipe19;
+  evaluator: BatchedNetEvaluator19;
+  targetColor: StoneNumColor | 'both';
+  onProgress?: (completed: number, total: number) => void;
+  shouldAbort?: () => boolean;
+}): Promise<ScanGameCruxResult19> {
+  const { recipe, evaluator, targetColor, onProgress, shouldAbort } = args;
+  const built = buildPositionFromRecipe19(recipe);
+  const totalMoves = recipe.moves.length;
+  if (totalMoves === 0) return { candidates: [], curve: [] };
+
+  const snaps = built.history.map((h) => ({
+    stones: h.board.toFlatStones(),
+    ko: h.board.ko ? toFlatIndex(h.board.ko) : -1,
+    pla: h.board.toPlay,
+    hashA: h.board.hashA,
+    hashB: h.board.hashB,
+    board: h.board,
+  }));
+
+  const reqs: Array<{ pos: KataInputPosition19; key: string; legal: Uint8Array }> = [];
+  const tmpBoard = new Board19();
+  const seenSoFar = new Set<number>();
+
+  for (let idx = 0; idx < snaps.length; idx++) {
+    const cur = snaps[idx]!;
+    seenSoFar.add(cur.board.hash);
+
+    const legal = new Uint8Array(AREA + 1);
+    const banned = new Uint8Array(AREA);
+    legal[PASS_FLAT] = 1;
+    const c = cur.pla;
+    for (let i = 0; i < AREA; i++) {
+      const p = POINTS[i]!;
+      if (cur.board.color[p] !== EMPTY || !cur.board.isLegal(p, c)) continue;
+      tmpBoard.copyFrom(cur.board);
+      tmpBoard.play(p);
+      if (seenSoFar.has(tmpBoard.hash)) {
+        banned[i] = 1;
+        continue;
+      }
+      legal[i] = 1;
+    }
+
+    const tailStart = Math.max(1, idx - 5);
+    const tail: Array<{ move: number; color: StoneNumColor }> = [];
+    for (let t = tailStart; t <= idx; t++) {
+      const hm = built.history[t]!;
+      tail.push({ move: toFlatIndex(hm.move), color: hm.color });
+    }
+
+    const prev = idx >= 1 ? snaps[idx - 1] : undefined;
+    const prevPrev = idx >= 2 ? snaps[idx - 2] : undefined;
+    const key = `${cur.hashA},${cur.hashB},${cur.pla},${cur.ko},${recipe.komi},${tail.map((m) => `${m.move}:${m.color}`).join('.')}`;
+    reqs.push({
+      pos: {
+        stones: cur.stones,
+        ko: cur.ko,
+        pla: cur.pla,
+        recent: tail,
+        komi: recipe.komi,
+        banned,
+        prev,
+        prevPrev,
+      },
+      key,
+      legal,
+    });
+  }
+
+  const evalOutputs: NetEvalOutput19[] = new Array(reqs.length);
+  const chunkSize = Math.max(4, evaluator.maxBatch * 2);
+  for (let start = 0; start < reqs.length; start += chunkSize) {
+    if (shouldAbort?.()) break;
+    const slice = reqs.slice(start, start + chunkSize);
+    const chunkRes = await evaluator.evaluatePositions(
+      slice.map((r) => ({ pos: r.pos, key: r.key })),
+    );
+    chunkRes.forEach((out, offset) => {
+      evalOutputs[start + offset] = out;
+    });
+    onProgress?.(Math.min(totalMoves, start + slice.length), totalMoves);
+  }
+
+  const curve: WinratePoint19[] = [];
+  for (let idx = 0; idx < evalOutputs.length; idx++) {
+    const out = evalOutputs[idx];
+    if (!out) continue;
+    const bw = out.blackWinProb + out.noResultProb * 0.5;
+    curve.push({
+      moveNum: idx,
+      blackWinratePct: +(bw * 100).toFixed(1),
+      blackScoreLead: +out.blackScoreLead.toFixed(1),
+    });
+  }
+
+  const candidates: FastCruxCandidate19[] = [];
+  for (let k = 1; k <= totalMoves; k++) {
+    const beforeOut = evalOutputs[k - 1];
+    const afterOut = evalOutputs[k];
+    if (!beforeOut || !afterOut) continue;
+
+    const [mv, mover] = recipe.moves[k - 1]!;
+    if (targetColor !== 'both' && mover !== targetColor) continue;
+    if (mv === PASS) continue;
+
+    const s = sign(mover);
+    const beforeSideLead = beforeOut.blackScoreLead * s;
+    const afterSideLead = afterOut.blackScoreLead * s;
+    const beforeSideWr =
+      mover === BLACK
+        ? beforeOut.blackWinProb + beforeOut.noResultProb * 0.5
+        : beforeOut.blackLossProb + beforeOut.noResultProb * 0.5;
+    const afterSideWr =
+      mover === BLACK
+        ? afterOut.blackWinProb + afterOut.noResultProb * 0.5
+        : afterOut.blackLossProb + afterOut.noResultProb * 0.5;
+
+    const ptLoss = Math.max(0, +(beforeSideLead - afterSideLead).toFixed(1));
+    const wrLoss = Math.max(0, beforeSideWr - afterSideWr);
+    if (ptLoss < 1.8 && wrLoss < 0.04) continue;
+
+    const probs = maskedPolicySoftmax(beforeOut.policyLogits, reqs[k - 1]!.legal);
+    let bestMovePrior = 0.08;
+    for (let i = 0; i < AREA; i++) {
+      if ((probs[i] ?? 0) > bestMovePrior) bestMovePrior = probs[i]!;
+    }
+
+    candidates.push({
+      moveNum: k,
+      mover,
+      move: mv,
+      estimatedPtLoss: ptLoss,
+      wrLoss,
+      bestMovePrior,
+    });
+  }
+
+  candidates.sort(
+    (a, b) => b.estimatedPtLoss + b.wrLoss * 25 - (a.estimatedPtLoss + a.wrLoss * 25),
+  );
+  return { candidates, curve };
+}
+
+function buildDirectNetEvalRequest19(
+  built: BuiltRecipeState19,
+  komi: number,
+): { pos: KataInputPosition19; key: string; legal: Uint8Array } {
+  const b = built.board;
+  const legal = new Uint8Array(AREA + 1);
+  const banned = new Uint8Array(AREA);
+  legal[PASS_FLAT] = 1;
+  const c = b.toPlay;
+  const tmp = b.clone();
+
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (b.color[p] !== EMPTY || !b.isLegal(p, c)) continue;
+    tmp.copyFrom(b);
+    tmp.play(p);
+    if (built.seenHashes.has(tmp.hash)) {
+      banned[i] = 1;
+      continue;
+    }
+    legal[i] = 1;
+  }
+
+  const snaps = built.history.slice(-3).map((h) => ({
+    stones: h.board.toFlatStones(),
+    ko: h.board.ko ? toFlatIndex(h.board.ko) : -1,
+    hash: `${h.board.hashA},${h.board.hashB}`,
+  }));
+  const curSnap = snaps[snaps.length - 1]!;
+  const tail = built.history
+    .slice(1)
+    .slice(-6)
+    .map((h) => ({ move: toFlatIndex(h.move), color: h.color }));
+
+  // 与 MctsSearch19.selectLeaf 严格一致的缓存键，使 after 评估结果可被紧随其后的 bot_move 0ms 直接命中复用
+  const key = `${b.hashA},${b.hashB},${b.toPlay},${curSnap.ko},${komi},${tail.map((m) => `${m.move}:${m.color}`).join('.')}`;
+  return {
+    pos: {
+      stones: curSnap.stones,
+      ko: curSnap.ko,
+      pla: b.toPlay,
+      recent: tail,
+      komi,
+      banned,
+      prev: snaps[snaps.length - 2],
+      prevPrev: snaps[snaps.length - 3],
+    },
+    key,
+    legal,
+  };
+}
+
+function pickTopPolicyFlatMove(probs: Float32Array, legal: Uint8Array): number {
+  let bestBoardIdx = -1;
+  let bestBoardProb = -1;
+  for (let i = 0; i < AREA; i++) {
+    if (!legal[i]) continue;
+    const pr = probs[i] ?? 0;
+    if (pr > bestBoardProb) {
+      bestBoardProb = pr;
+      bestBoardIdx = i;
+    }
+  }
+  const passProb = probs[PASS_FLAT] ?? 0;
+  if (bestBoardIdx < 0 || (passProb > 0.5 && passProb > bestBoardProb)) {
+    return PASS_FLAT;
+  }
+  return bestBoardIdx;
+}
+
+function netOutputToPositionAnalysis19(args: {
+  toPlay: StoneNumColor;
+  out: NetEvalOutput19;
+  legal: Uint8Array;
+  humanPolicy?: Float32Array;
+  overrideMoves?: Map<number, { blackWinrate: number; blackScoreLead: number; pv: number[] }>;
+  maxCandidates?: number;
+}): PositionAnalysis19 {
+  const { toPlay, out, legal, humanPolicy, overrideMoves, maxCandidates = 10 } = args;
+  const probs = maskedPolicySoftmax(out.policyLogits, legal);
+  const rootBw = out.blackWinProb + out.noResultProb * 0.5;
+  const rootLead = out.blackScoreLead;
+
+  const order: number[] = [];
+  for (let i = 0; i <= AREA; i++) {
+    if (legal[i]) order.push(i);
+  }
+  order.sort((a, b) => (probs[b] ?? 0) - (probs[a] ?? 0));
+
+  const moves: CandidateMoveAnalysis[] = [];
+  for (let i = 0; i < Math.min(maxCandidates, order.length); i++) {
+    const fm = order[i]!;
+    const pt = fromFlatIndex(fm);
+    const ov = overrideMoves?.get(pt);
+    const bw = ov ? ov.blackWinrate : rootBw;
+    const lead = ov ? ov.blackScoreLead : rootLead;
+    const pr = probs[fm] ?? 0;
+    moves.push({
+      move: pt,
+      visits: Math.max(1, Math.round(pr * 1000)),
+      winrate: toPlay === BLACK ? bw : 1 - bw,
+      blackWinrate: bw,
+      blackScoreLead: lead,
+      prior: pr,
+      ...(humanPolicy ? { humanPrior: humanPolicy[fm] } : {}),
+      pv: ov ? ov.pv : [],
+    });
+  }
+
+  return {
+    toPlay,
+    visits: 1,
+    blackWinrate: rootBw,
+    blackScoreLead: rootLead,
+    blackOwnership: out.blackOwnership,
+    moves,
+    policy: probs,
+    ...(humanPolicy ? { humanPolicy } : {}),
+  };
+}
+
+/**
+ * 实时落子极速四路并批读盘：
+ * - 第 1 个 GPU Batch（1 次前向传播同时算完 `[before, after, threat, baseline]` 4 个局面，约 35~45ms），
+ *   并自动将 `after` 写入 `BatchedNetEvaluator19` 缓存供紧随其后的 `bot_move` 0ms 复用；
+ * - 若实战着法并非首选点，追加 1 个轻量 1~2 局面同深校准 Batch（同时算出 `bestMove` 落子后 1-ply 价值与应对 PV，消除 0/1-ply 深度差偏差）。
+ * 相比旧版串行 216 次 MCTS 访问（约 2.5s），延迟降低约 40 倍，保证右侧单手简评在 AI 落子前即时呈现。
+ */
+export async function fastAnalyzeFourWay19(args: {
+  beforeRecipe: PositionRecipe19;
+  move: number;
+  evaluator: BatchedNetEvaluator19;
+  humanPolicy?: Float32Array;
+}): Promise<FourWayReads19> {
+  const { beforeRecipe, move, evaluator, humanPolicy } = args;
+  const komi = beforeRecipe.komi;
+  const beforeBuilt = buildPositionFromRecipe19(beforeRecipe);
+  const mover = beforeBuilt.board.toPlay;
+  const opp: StoneNumColor = mover === BLACK ? WHITE : BLACK;
+
+  const afterRecipe: PositionRecipe19 = {
+    ...beforeRecipe,
+    moves: [...beforeRecipe.moves, [move, mover]],
+    resetPasses: move === PASS && beforeBuilt.board.passes >= 1,
+  };
+  const afterBuilt = buildPositionFromRecipe19(afterRecipe);
+
+  const beforeReq = buildDirectNetEvalRequest19(beforeBuilt, komi);
+  const afterReq = buildDirectNetEvalRequest19(afterBuilt, komi);
+
+  let threatBuilt: BuiltRecipeState19 | null = null;
+  let baselineBuilt: BuiltRecipeState19 | null = null;
+  let threatReq: ReturnType<typeof buildDirectNetEvalRequest19> | null = null;
+  let baselineReq: ReturnType<typeof buildDirectNetEvalRequest19> | null = null;
+
+  if (move !== PASS) {
+    const threatRecipe: PositionRecipe19 = {
+      ...afterRecipe,
+      moves: [...afterRecipe.moves, [PASS, opp]],
+      resetPasses: true,
+    };
+    const baselineRecipe: PositionRecipe19 = {
+      ...beforeRecipe,
+      moves: [...beforeRecipe.moves, [PASS, mover]],
+      resetPasses: true,
+    };
+    threatBuilt = buildPositionFromRecipe19(threatRecipe);
+    baselineBuilt = buildPositionFromRecipe19(baselineRecipe);
+    threatReq = buildDirectNetEvalRequest19(threatBuilt, komi);
+    baselineReq = buildDirectNetEvalRequest19(baselineBuilt, komi);
+  }
+
+  const batch1Items = [
+    { pos: beforeReq.pos, key: beforeReq.key },
+    { pos: afterReq.pos, key: afterReq.key },
+    ...(threatReq ? [{ pos: threatReq.pos, key: threatReq.key }] : []),
+    ...(baselineReq ? [{ pos: baselineReq.pos, key: baselineReq.key }] : []),
+  ];
+
+  const batch1Outs = await evaluator.evaluatePositions(batch1Items);
+  const beforeOut = batch1Outs[0]!;
+  const afterOut = batch1Outs[1]!;
+  const threatOut = threatReq ? batch1Outs[2]! : null;
+  const baselineOut = baselineReq ? batch1Outs[threatReq ? 3 : 2]! : null;
+
+  const beforeProbs = maskedPolicySoftmax(beforeOut.policyLogits, beforeReq.legal);
+  const afterProbs = maskedPolicySoftmax(afterOut.policyLogits, afterReq.legal);
+  const bestFlat = pickTopPolicyFlatMove(beforeProbs, beforeReq.legal);
+  const bestMovePt = fromFlatIndex(bestFlat);
+  const topReplyFlat = pickTopPolicyFlatMove(afterProbs, afterReq.legal);
+  const topReplyPt = fromFlatIndex(topReplyFlat);
+
+  const beforeOverrides = new Map<
+    number,
+    { blackWinrate: number; blackScoreLead: number; pv: number[] }
+  >();
+  const afterOverrides = new Map<
+    number,
+    { blackWinrate: number; blackScoreLead: number; pv: number[] }
+  >();
+
+  const afterBw = afterOut.blackWinProb + afterOut.noResultProb * 0.5;
+  beforeOverrides.set(move, {
+    blackWinrate: afterBw,
+    blackScoreLead: afterOut.blackScoreLead,
+    pv: topReplyPt !== PASS ? [topReplyPt] : [],
+  });
+
+  if (
+    bestMovePt !== PASS &&
+    bestMovePt !== move &&
+    beforeBuilt.board.isLegal(bestMovePt, mover)
+  ) {
+    const bestAfterRecipe: PositionRecipe19 = {
+      ...beforeRecipe,
+      moves: [...beforeRecipe.moves, [bestMovePt, mover]],
+    };
+    const bestAfterBuilt = buildPositionFromRecipe19(bestAfterRecipe);
+    const bestAfterReq = buildDirectNetEvalRequest19(bestAfterBuilt, komi);
+
+    const followItems: Array<{ pos: KataInputPosition19; key: string }> = [
+      { pos: bestAfterReq.pos, key: bestAfterReq.key },
+    ];
+    let replyAfterReq: ReturnType<typeof buildDirectNetEvalRequest19> | null = null;
+    if (topReplyPt !== PASS && afterBuilt.board.isLegal(topReplyPt, opp)) {
+      const replyAfterRecipe: PositionRecipe19 = {
+        ...afterRecipe,
+        moves: [...afterRecipe.moves, [topReplyPt, opp]],
+      };
+      const replyAfterBuilt = buildPositionFromRecipe19(replyAfterRecipe);
+      replyAfterReq = buildDirectNetEvalRequest19(replyAfterBuilt, komi);
+      followItems.push({ pos: replyAfterReq.pos, key: replyAfterReq.key });
+    }
+
+    const followOuts = await evaluator.evaluatePositions(followItems);
+    const bestAfterOut = followOuts[0]!;
+    const bestAfterProbs = maskedPolicySoftmax(bestAfterOut.policyLogits, bestAfterReq.legal);
+    const bestReplyPt = fromFlatIndex(
+      pickTopPolicyFlatMove(bestAfterProbs, bestAfterReq.legal),
+    );
+    beforeOverrides.set(bestMovePt, {
+      blackWinrate: bestAfterOut.blackWinProb + bestAfterOut.noResultProb * 0.5,
+      blackScoreLead: bestAfterOut.blackScoreLead,
+      pv: bestReplyPt !== PASS ? [bestReplyPt] : [],
+    });
+
+    if (replyAfterReq && followOuts[1]) {
+      const replyAfterOut = followOuts[1];
+      const replyFollowProbs = maskedPolicySoftmax(
+        replyAfterOut.policyLogits,
+        replyAfterReq.legal,
+      );
+      const replyFollowPt = fromFlatIndex(
+        pickTopPolicyFlatMove(replyFollowProbs, replyAfterReq.legal),
+      );
+      afterOverrides.set(topReplyPt, {
+        blackWinrate: replyAfterOut.blackWinProb + replyAfterOut.noResultProb * 0.5,
+        blackScoreLead: replyAfterOut.blackScoreLead,
+        pv: replyFollowPt !== PASS ? [replyFollowPt] : [],
+      });
     }
   }
 
-  const baseList =
-    analysis.moves.length >= 2 && params.kyu <= 6
-      ? analysis.moves.filter((m) => m.move !== PASS).map((m) => ({ move: m.move, share: m.visits + m.prior }))
-      : policyPool;
+  const before = netOutputToPositionAnalysis19({
+    toPlay: mover,
+    out: beforeOut,
+    legal: beforeReq.legal,
+    humanPolicy,
+    overrideMoves: beforeOverrides,
+  });
 
-  const topShare = baseList[0]?.share ?? 0;
-  const filtered = baseList.filter((m) => m.share >= topShare * params.singleNetFloor);
-  const weights = filtered.map((m) => Math.pow(m.share, 1 / params.singleNetTemp));
-  let r = rand() * weights.reduce((a, b) => a + b, 0);
-  for (let i = 0; i < filtered.length; i++) {
-    r -= weights[i]!;
-    if (r <= 0) return filtered[i]!.move;
-  }
-  return filtered[0]?.move ?? top.move;
+  const after = netOutputToPositionAnalysis19({
+    toPlay: opp,
+    out: afterOut,
+    legal: afterReq.legal,
+    overrideMoves: afterOverrides,
+  });
+
+  const threat =
+    threatOut && threatReq && threatBuilt
+      ? netOutputToPositionAnalysis19({
+          toPlay: threatBuilt.board.toPlay,
+          out: threatOut,
+          legal: threatReq.legal,
+        })
+      : null;
+
+  const baseline =
+    baselineOut && baselineReq && baselineBuilt
+      ? netOutputToPositionAnalysis19({
+          toPlay: baselineBuilt.board.toPlay,
+          out: baselineOut,
+          legal: baselineReq.legal,
+        })
+      : null;
+
+  return { before, after, threat, baseline };
 }

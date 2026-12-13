@@ -1,5 +1,6 @@
 import type {
   BoardDemoInstruction,
+  BoardSelectionContext,
   KeyMomentItem,
   MoveFactSheet,
   PlayerColor,
@@ -37,10 +38,13 @@ export type ClientToServerMessage =
       mode: CoachTriggerMode;
       nodeId: string;
       moveNum: number;
+      autoTriggered?: boolean;
       switchedBranch?: boolean;
       factSheet?: MoveFactSheet;
       keyMoments?: KeyMomentItem[];
       question?: string;
+      displayQuestion?: string;
+      boardSelection?: BoardSelectionContext;
     }
   | {
       type: 'tool_result';
@@ -76,6 +80,7 @@ export type ServerToClientMessage =
       playerColor: PlayerColor;
       profile: PlayerProfileState;
       messages: ChatMessageRecord[];
+      llmConfigured: boolean;
     }
   | {
       type: 'profile_updated';

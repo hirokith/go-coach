@@ -327,10 +327,6 @@ function describeImmediateTacticZh(before: Board19, after: Board19, move: number
   if (lineHeight === 1 && before.moveCount < 50 && captured.length === 0 && rescuedStones.length === 0 && atariEnemyPoints.length === 0) {
     tags.push('early_first_line');
     notes.push('布局/中盘阶段过早走在一线（死亡线），围空效率极低');
-  } else if (before.moveCount < 36 && tags.length === 0) {
-    if (lineHeight === 3) notes.push('三线实地着法，侧重抢占角部或边上根据地');
-    else if (lineHeight === 4) notes.push('四线外势着法，侧重面向中腹发展模样与速度');
-    else if (DIAG.some((d) => before.color[move + d] === c)) notes.push('小尖行棋，棋形富有弹性不易被断');
   }
 
   return { tags, notes, rescuedStones, capturedCount: captured.length, cutTargets };
@@ -338,13 +334,14 @@ function describeImmediateTacticZh(before: Board19, after: Board19, move: number
 
 export function buildMoveFactSheet19(args: {
   moveNum: number;
+  beforeNodeId?: string;
   beforeBoard: Board19;
   afterBoard: Board19;
   move: number;
   kyu: number;
   reads: FourWayReads19;
 }): MoveFactSheet {
-  const { moveNum, beforeBoard, afterBoard, move, kyu, reads } = args;
+  const { moveNum, beforeNodeId, beforeBoard, afterBoard, move, kyu, reads } = args;
   const moverNum = beforeBoard.toPlay;
   const mover: PlayerColor = moverNum === BLACK ? 'black' : 'white';
   const s = signOf(moverNum);
@@ -376,6 +373,18 @@ export function buildMoveFactSheet19(args: {
   const immediate = describeImmediateTacticZh(beforeBoard, afterBoard, move);
   const tags = [...immediate.tags];
   const notes = [...immediate.notes];
+
+  // 仅在好手（best/good）时附加正向布局/棋形描述，避免失误手出现“小尖好形”矛盾
+  if ((grade === 'best' || grade === 'good') && move !== PASS && beforeBoard.moveCount < 36 && tags.length === 0) {
+    const x = ptX(move);
+    const y = ptY(move);
+    const lineHeight = Math.min(x, y, N - 1 - x, N - 1 - y) + 1;
+    if (lineHeight === 3) notes.push('三线实地着法，稳健抢占角边根据地');
+    else if (lineHeight === 4) notes.push('四线外势着法，面向中腹发展模样与速度');
+    else if (DIAG.some((d) => beforeBoard.color[move + d] === moverNum)) notes.push('小尖行棋，棋形富有弹性不易被断');
+  } else if ((grade === 'inaccuracy' || grade === 'mistake' || grade === 'blunder') && notes.length === 0 && bestMove !== PASS) {
+    notes.push(`局部行棋方向偏缓，错过了 ${REGION_ZH[regionOf19(bestMove)]} ${ptToCoord(bestMove)} 的要点`);
+  }
 
   // 1. 前瞻验证（是否真切断、救死棋、吃废子、送死己方活棋）
   if (move !== PASS) {
@@ -559,6 +568,7 @@ export function buildMoveFactSheet19(args: {
 
   return {
     moveNum,
+    ...(beforeNodeId ? { beforeNodeId } : {}),
     mover,
     playerRankLabel: formatStandardRank(kyu),
     coachTier: kyuToCoachTier(kyu),

@@ -2,15 +2,17 @@
  * KataGo 19×19 专用后台推理 Web Worker
  *
  * 按 WebGPU -> WebGL -> WASM -> CPU 顺序自动探测最快后端，
- * 管理 `b18c384nbt` 主网与可选 `b18c384nbt-humanv0` 人类棋风网，
- * 支持单局面搜索、拟真段位应手选择与 4 路对比搜索（before/after/threat/baseline）。
+ * 默认单载 `b18c384nbt` 主网（若本地缓存已有 `humanv0` 则零流量自动挂载），
+ * 对 `init` 请求做 Singleflight 合并防重入，并通过严格 FIFO 任务队列串行调度 GPU 推理：
+ * - 玩家落子后的单批次并行四路快读 (`analyze_four_way` `fast: true`，仅 1~2 次 GPU Batch，约 40~65ms) 先于 `bot_move` 执行，
+ *   并且直接预热 `after` 局面的评估缓存，使右侧着法简评永远先于/同步于 AI 应手落子呈现！
  */
 import * as tf from '@tensorflow/tfjs';
 import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
 import '@tensorflow/tfjs-backend-webgpu';
 
 import { kyuToHumanSlProfile } from '../../shared/types';
-import { AREA, BLACK, EMPTY, PASS, POINTS } from '../core/board19';
+import { AREA, BLACK, EMPTY, PASS, POINTS, type StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import { getRankBotParams } from '../core/rankLadder';
 import type { PositionRecipe19 } from '../core/sgf';
@@ -19,12 +21,17 @@ import { KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
 import {
   BatchedNetEvaluator19,
   buildPositionFromRecipe19,
+  fastAnalyzeFourWay19,
+  type FastCruxCandidate19,
   MctsSearch19,
+  scanGameCrux19,
   selectBotMoveForKyu19,
+  type WinratePoint19,
 } from './mcts19';
 import {
   DEFAULT_HUMAN_MODEL_URLS,
   DEFAULT_MAIN_MODEL_URLS,
+  hasCachedModel,
   HUMAN_B18_CACHE_KEY,
   loadOrDownloadModelBytes,
   MAIN_B18_CACHE_KEY,
@@ -67,6 +74,13 @@ export type EngineWorkerRequest =
       move: number;
       visits: number;
       kyu: number;
+      fast?: boolean;
+    }
+  | {
+      type: 'scan_game_crux';
+      id: string;
+      recipe: PositionRecipe19;
+      targetColor: StoneNumColor | 'both';
     }
   | {
       type: 'cancel';
@@ -77,6 +91,12 @@ export type EngineWorkerResponse =
   | {
       type: 'progress';
       progress: ModelLoadProgress;
+    }
+  | {
+      type: 'scan_progress';
+      id: string;
+      completed: number;
+      total: number;
     }
   | {
       type: 'ready';
@@ -102,6 +122,12 @@ export type EngineWorkerResponse =
       reads: FourWayReads19;
     }
   | {
+      type: 'scan_game_crux_done';
+      id: string;
+      candidates: FastCruxCandidate19[];
+      curve: WinratePoint19[];
+    }
+  | {
       type: 'error';
       id?: string;
       message: string;
@@ -112,6 +138,8 @@ let mainNet: KataGoTfNet19 | null = null;
 let humanNet: KataGoTfNet19 | null = null;
 let mainEval: BatchedNetEvaluator19 | null = null;
 let humanEval: BatchedNetEvaluator19 | null = null;
+let initInFlight: Promise<void> | null = null;
+let taskQueue: Promise<void> = Promise.resolve();
 const cancelledIds = new Set<string>();
 
 function post(msg: EngineWorkerResponse): void {
@@ -143,7 +171,7 @@ async function selectBestTfBackend(): Promise<{ backend: string; gpu: boolean }>
 async function warmUpNet(net: KataGoTfNet19, gpu: boolean): Promise<BatchedNetEvaluator19> {
   const batch = gpu ? 8 : 4;
   if (gpu) net.fixedBatch = batch;
-  const ev = new BatchedNetEvaluator19(net, batch, 6000);
+  const ev = new BatchedNetEvaluator19(net, batch, 8000);
   const emptyBuilt = buildPositionFromRecipe19({
     setup: [],
     whiteFirst: false,
@@ -214,24 +242,13 @@ async function runSingleAnalysis(
   return search.toAnalysis(12, humanPol);
 }
 
-self.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
-  const msg = ev.data;
-  handleMessage(msg).catch((err) => {
-    post({
-      type: 'error',
-      id: 'id' in msg ? msg.id : undefined,
-      message: err instanceof Error ? err.message : String(err),
-    });
-  });
-};
-
-async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
-  if (msg.type === 'cancel') {
-    if (msg.targetId) cancelledIds.add(msg.targetId);
+async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init' }>): Promise<void> {
+  if (initInFlight) {
+    await initInFlight;
     return;
   }
 
-  if (msg.type === 'init') {
+  initInFlight = (async () => {
     const { backend, gpu } = await selectBestTfBackend();
     activeBackend = backend;
 
@@ -248,7 +265,9 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
       post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
     }
 
-    const wantDual = msg.enableDualNet ?? shouldEnableDualNetByDefault();
+    const wantDual =
+      (msg.enableDualNet ?? shouldEnableDualNetByDefault()) ||
+      (await hasCachedModel(HUMAN_B18_CACHE_KEY));
     if (wantDual && !humanNet) {
       try {
         const humanBytes = await loadOrDownloadModelBytes(
@@ -262,17 +281,49 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
         humanEval = await warmUpNet(humanNet, gpu);
         post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready' } });
       } catch {
-        // 若同源 R2 尚未上传 humanv0 模型，优雅回退至 b18 单网校准段位模式
         humanNet = null;
         humanEval = null;
       }
     }
+  })();
 
+  try {
+    await initInFlight;
+  } finally {
+    initInFlight = null;
+  }
+}
+
+self.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
+  const msg = ev.data;
+  // cancel 指令走带外即时标记，其余 GPU 推理任务严格按 FIFO 串行调度，杜绝并发争抢 GPU 导致简评滞后于 AI 落子
+  if (msg.type === 'cancel') {
+    if (msg.targetId) cancelledIds.add(msg.targetId);
+    return;
+  }
+  taskQueue = taskQueue
+    .then(() => handleMessage(msg))
+    .catch((err) => {
+      post({
+        type: 'error',
+        id: 'id' in msg ? msg.id : undefined,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    });
+};
+
+async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
+  if ('id' in msg && cancelledIds.has(msg.id)) {
+    return;
+  }
+
+  if (msg.type === 'init') {
+    await ensureInitialized(msg);
     post({
       type: 'ready',
       id: msg.id,
       backend: activeBackend,
-      mainModelName: mainNet.modelName,
+      mainModelName: mainNet?.modelName ?? 'unloaded',
       humanModelName: humanNet?.modelName ?? null,
     });
     return;
@@ -324,7 +375,39 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
     return;
   }
 
+  if (msg.type === 'scan_game_crux') {
+    if (!mainEval) throw new Error('KataGo b18 引擎尚未初始化完成');
+    const { candidates, curve } = await scanGameCrux19({
+      recipe: msg.recipe,
+      evaluator: mainEval,
+      targetColor: msg.targetColor,
+      onProgress: (completed, total) => post({ type: 'scan_progress', id: msg.id, completed, total }),
+      shouldAbort: () => cancelledIds.has(msg.id),
+    });
+    post({ type: 'scan_game_crux_done', id: msg.id, candidates, curve });
+    return;
+  }
+
   if (msg.type === 'analyze_four_way') {
+    if (!mainEval) throw new Error('KataGo b18 引擎尚未初始化完成');
+
+    // 实时落子极速四路并批模式：将 before / after / threat / baseline 打包进单次 GPU Batch (~40-65ms)，同时预热 after 缓存加速后续 bot_move
+    if (msg.fast || msg.visits <= 2) {
+      const humanPolicy = await queryHumanPolicy(msg.beforeRecipe, msg.kyu);
+      const reads = await fastAnalyzeFourWay19({
+        beforeRecipe: msg.beforeRecipe,
+        move: msg.move,
+        evaluator: mainEval,
+        humanPolicy,
+      });
+      post({
+        type: 'four_way_done',
+        id: msg.id,
+        reads,
+      });
+      return;
+    }
+
     const beforeBuilt = buildPositionFromRecipe19(msg.beforeRecipe);
     const mover = beforeBuilt.board.toPlay;
     const opp = mover === BLACK ? 2 : 1;

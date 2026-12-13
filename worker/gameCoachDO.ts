@@ -3,8 +3,10 @@
  *
  * 职责：
  * 1. 持久化保存对局 SGF、标准级段位进度、只追加（Append-only）消息流与 LLM 上下文轨迹；
- * 2. WebSocket Hibernation 实时广播流式讲解，iPad 锁屏断连期间后台继续收完 OpenAI 流并落库（真·Resume）；
- * 3. 客户端工具挂起与恢复（`analyze_variation` 下发给浏览器跑本地 KataGo，回传后无缝续接对话）。
+ * 2. 完全通过服务端环境变量控制走 Google Gemini (`GEMINI_API_KEY` / `GOOGLE_API_KEY`) 还是 OpenAI (`OPENAI_API_KEY`)，前端零感知；
+ * 3. WebSocket Hibernation 实时广播流式讲解，iPad 锁屏断连期间后台继续收完流并落库（真·Resume）；
+ * 4. 客户端工具挂起与恢复（`analyze_variation` 下发给浏览器跑本地 KataGo，回传后无缝续接对话）；
+ * 5. 未配置任何云端 API Key 时降级本地确定性棋理简评；当云端 API 调用报错时，透出明确错误诊断并附带本地 KataGo 保底解析与摆图。
  */
 import { DurableObject } from 'cloudflare:workers';
 import type {
@@ -21,33 +23,54 @@ import {
   WEAKEST_KYU,
 } from '../shared/types';
 import {
+  type GeminiContent,
+  type GeminiPart,
+  streamGeminiResponses,
+} from './geminiResponses';
+import {
+  type LlmEnvVars,
+  type ResolvedLlmTarget,
+  resolveLlmCandidates,
+  shouldFailoverToBackupProvider,
+} from './llmProvider';
+import { buildLocalFallbackCoachReply } from './localCoachFallback';
+import {
   type ReasoningEffortLevel,
   type ResponseInputItem,
   streamOpenAiResponses,
 } from './openaiResponses';
 
-export interface WorkerEnv {
+export interface WorkerEnv extends LlmEnvVars {
   ASSETS: Fetcher;
   GAME_COACH_DO: DurableObjectNamespace<GameCoachDO>;
   MODEL_BUCKET?: R2Bucket;
-  OPENAI_API_KEY?: string;
-  OPENAI_BASE_URL?: string;
-  OPENAI_MODEL_FAST?: string;
-  OPENAI_MODEL_DEEP?: string;
   FAMILY_PASSCODE?: string;
 }
 
 interface PendingClientToolState {
+  provider: 'gemini' | 'openai';
+  target: ResolvedLlmTarget;
   callId: string;
+  rawCallId?: string;
+  toolName: string;
   messageId: string;
   gameId: string;
   effort: ReasoningEffortLevel;
   useDeepModel: boolean;
+  previousResponseId: string | null;
+  priorOutputs: ResponseInputItem[];
+  geminiBaseContents?: GeminiContent[];
+  geminiPriorResponseParts?: GeminiPart[];
+  fallbackReply?: { text: string; demo?: BoardDemoInstruction };
 }
 
 export class GameCoachDO extends DurableObject<WorkerEnv> {
   private initialized = false;
   private pendingTool: PendingClientToolState | null = null;
+
+  private hasApiKey(): boolean {
+    return resolveLlmCandidates(this.env, false).length > 0;
+  }
 
   private ensureSchema(): void {
     if (this.initialized) return;
@@ -88,6 +111,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         item_json TEXT NOT NULL
       );
     `);
+
+    this.ctx.storage.sql.exec(
+      `DELETE FROM ui_messages WHERE status = 'error' AND content LIKE '尚未在 Cloudflare Worker 环境变量中配置%'`,
+    );
 
     const profRows = this.ctx.storage.sql.exec('SELECT id FROM player_profile WHERE id = 1').toArray();
     if (profRows.length === 0) {
@@ -197,6 +224,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         playerColor: meta.playerColor,
         profile: this.readProfile(),
         messages: this.readUiMessages(),
+        llmConfigured: this.hasApiKey(),
       };
       server.send(JSON.stringify(stateMsg));
       return new Response(null, { status: 101, webSocket: client });
@@ -211,6 +239,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         playerColor: meta.playerColor,
         profile: this.readProfile(),
         messages: this.readUiMessages(),
+        llmConfigured: this.hasApiKey(),
       } satisfies ServerToClientMessage);
     }
 
@@ -319,42 +348,109 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       if (this.pendingTool && this.pendingTool.callId === msg.callId) {
         const pending = this.pendingTool;
         this.pendingTool = null;
-        this.appendLlmItem({
-          type: 'function_call_output',
-          call_id: msg.callId,
-          output: JSON.stringify(msg.output),
-        });
-        this.ctx.waitUntil(
-          this.runModelTurn({
-            messageId: pending.messageId,
-            gameId: pending.gameId,
-            effort: pending.effort,
-            useDeepModel: pending.useDeepModel,
-          }),
-        );
+
+        if (pending.provider === 'gemini') {
+          const structuredResponse: Record<string, unknown> =
+            msg.output && typeof msg.output === 'object' && !Array.isArray(msg.output)
+              ? (msg.output as Record<string, unknown>)
+              : { result: msg.output };
+
+          const fnRespPart: GeminiPart = {
+            functionResponse: {
+              name: pending.toolName,
+              ...(pending.rawCallId ? { id: pending.rawCallId } : {}),
+              response: structuredResponse,
+            },
+          };
+
+          const nextGeminiContents: GeminiContent[] = [
+            ...(pending.geminiBaseContents ?? []),
+            {
+              role: 'user',
+              parts: [...(pending.geminiPriorResponseParts ?? []), fnRespPart],
+            },
+          ];
+
+          this.ctx.waitUntil(
+            this.runModelTurn({
+              candidates: [pending.target],
+              messageId: pending.messageId,
+              gameId: pending.gameId,
+              effort: pending.effort,
+              useDeepModel: pending.useDeepModel,
+              geminiContinuationContents: nextGeminiContents,
+              fallbackReply: pending.fallbackReply,
+            }),
+          );
+        } else {
+          const toolOutputItem: ResponseInputItem = {
+            type: 'function_call_output',
+            call_id: msg.callId,
+            output: JSON.stringify(msg.output),
+          };
+          this.ctx.waitUntil(
+            this.runModelTurn({
+              candidates: [pending.target],
+              messageId: pending.messageId,
+              gameId: pending.gameId,
+              effort: pending.effort,
+              useDeepModel: pending.useDeepModel,
+              previousResponseId: pending.previousResponseId,
+              continuationItems: [...pending.priorOutputs, toolOutputItem],
+              fallbackReply: pending.fallbackReply,
+            }),
+          );
+        }
       }
     }
   }
 
   private async handleAskCoach(msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>): Promise<void> {
+    const effort: ReasoningEffortLevel = msg.mode === 'move_review' ? 'low' : 'medium';
+    const useDeepModel = msg.mode !== 'move_review';
+    const candidates = resolveLlmCandidates(this.env, useDeepModel);
+    const apiKeyConfigured = candidates.length > 0;
+
+    if (!apiKeyConfigured && msg.autoTriggered) {
+      return;
+    }
+
     const meta = this.readGameMeta();
     const now = Date.now();
 
-    // 若用户输入了自然语言追问，先记录一条用户可见气泡
-    if (msg.question?.trim()) {
+    if (msg.question?.trim() || msg.boardSelection) {
+      const shownQuestion = (msg.displayQuestion ?? msg.question ?? '').trim();
+      const bubbleContent = msg.boardSelection
+        ? `[圈选：${msg.boardSelection.summaryZh}]${shownQuestion ? `\n${shownQuestion}` : ''}`
+        : shownQuestion;
+      const selectionDemo: BoardDemoInstruction | undefined = msg.boardSelection
+        ? {
+            fromNodeId: msg.nodeId,
+            moves: [],
+            highlights: msg.boardSelection.selectedCoords.slice(0, 24).map((coord, idx) => ({
+              coord,
+              tone: 'focus' as const,
+              ...(msg.boardSelection?.labeledPoints?.[idx]
+                ? { label: msg.boardSelection.labeledPoints[idx]!.label }
+                : {}),
+            })),
+          }
+        : undefined;
+
       const userUiMsg: ChatMessageRecord = {
         id: `u_${msg.requestId}`,
         gameId: meta.gameId,
         nodeId: msg.nodeId,
         moveNum: msg.moveNum,
         role: 'user',
-        content: msg.question.trim(),
+        content: bubbleContent,
         status: 'done',
+        ...(selectionDemo ? { demo: selectionDemo } : {}),
         createdAt: now,
       };
       this.ctx.storage.sql.exec(
         `INSERT OR REPLACE INTO ui_messages (id, game_id, node_id, move_num, role, content, status, demo_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         userUiMsg.id,
         userUiMsg.gameId,
         userUiMsg.nodeId,
@@ -362,12 +458,48 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         userUiMsg.role,
         userUiMsg.content,
         userUiMsg.status,
+        selectionDemo ? JSON.stringify(selectionDemo) : null,
         userUiMsg.createdAt,
       );
       this.broadcast({ type: 'message_start', message: userUiMsg });
     }
 
-    // 仅在消息队列最尾部追加紧凑的动态载荷，严格保持历史前缀不可变
+    const assistantMsgId = `a_${msg.requestId}`;
+    const localReply = buildLocalFallbackCoachReply(msg);
+
+    if (!apiKeyConfigured) {
+      const localRecord: ChatMessageRecord = {
+        id: assistantMsgId,
+        gameId: meta.gameId,
+        nodeId: msg.nodeId,
+        moveNum: msg.moveNum,
+        role: 'assistant',
+        content: localReply.text,
+        status: 'done',
+        ...(localReply.demo ? { demo: localReply.demo } : {}),
+        createdAt: now + 1,
+      };
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO ui_messages (id, game_id, node_id, move_num, role, content, status, demo_json, created_at)
+         VALUES (?, ?, ?, ?, 'assistant', ?, 'done', ?, ?)`,
+        localRecord.id,
+        localRecord.gameId,
+        localRecord.nodeId,
+        localRecord.moveNum,
+        localRecord.content,
+        localReply.demo ? JSON.stringify(localReply.demo) : null,
+        localRecord.createdAt,
+      );
+      this.broadcast({ type: 'message_start', message: localRecord });
+      this.broadcast({
+        type: 'message_done',
+        messageId: assistantMsgId,
+        content: localReply.text,
+        ...(localReply.demo ? { demo: localReply.demo } : {}),
+      });
+      return;
+    }
+
     const contextHeader = msg.switchedBranch ? `[学生已切换至棋盘第 ${msg.moveNum} 手 (nodeId=${msg.nodeId})]\n` : '';
     const turnPayload = JSON.stringify({
       mode: msg.mode,
@@ -375,6 +507,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       moveNum: msg.moveNum,
       ...(msg.factSheet ? { factSheet: msg.factSheet } : {}),
       ...(msg.keyMoments ? { keyMoments: msg.keyMoments } : {}),
+      ...(msg.boardSelection ? { boardSelection: msg.boardSelection } : {}),
       ...(msg.question ? { studentQuestion: msg.question } : {}),
     });
 
@@ -383,7 +516,6 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       content: `${contextHeader}${turnPayload}`,
     });
 
-    const assistantMsgId = `a_${msg.requestId}`;
     const assistantRecord: ChatMessageRecord = {
       id: assistantMsgId,
       gameId: meta.gameId,
@@ -406,41 +538,29 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     );
     this.broadcast({ type: 'message_start', message: assistantRecord });
 
-    // 单手点评使用 low 推理强度秒回；整盘复盘或追问切换至 medium 推理强度（GPT-6 不破缓存）
-    const effort: ReasoningEffortLevel = msg.mode === 'move_review' ? 'low' : 'medium';
-    const useDeepModel = msg.mode !== 'move_review';
-
     await this.runModelTurn({
+      candidates,
       messageId: assistantMsgId,
       gameId: meta.gameId,
       effort,
       useDeepModel,
+      fallbackReply: localReply,
     });
   }
 
   private async runModelTurn(args: {
+    candidates: ResolvedLlmTarget[];
     messageId: string;
     gameId: string;
     effort: ReasoningEffortLevel;
     useDeepModel: boolean;
+    previousResponseId?: string | null;
+    continuationItems?: ResponseInputItem[];
+    geminiContinuationContents?: GeminiContent[];
+    fallbackReply?: { text: string; demo?: BoardDemoInstruction };
   }): Promise<void> {
-    const apiKey = this.env.OPENAI_API_KEY;
-    if (!apiKey) {
-      const fallbackText =
-        '尚未在 Cloudflare Worker 环境变量中配置 `OPENAI_API_KEY`。本地开发可在 `.dev.vars` 中设置 `OPENAI_API_KEY=sk-...` 后重启 Worker 即可启用 AI 围棋老师流式讲解。';
-      this.ctx.storage.sql.exec(
-        `UPDATE ui_messages SET content = ?, status = 'error' WHERE id = ?`,
-        fallbackText,
-        args.messageId,
-      );
-      this.broadcast({ type: 'message_error', messageId: args.messageId, error: fallbackText });
-      return;
-    }
-
-    const model = args.useDeepModel
-      ? this.env.OPENAI_MODEL_DEEP || 'gpt-6-luna'
-      : this.env.OPENAI_MODEL_FAST || 'gpt-6-luna';
-    const baseUrl = this.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
+    const target = args.candidates[0];
+    if (!target) return;
 
     let accumulated = '';
     const existingRow = this.ctx.storage.sql
@@ -449,94 +569,215 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     if (existingRow?.content) {
       accumulated = String(existingRow.content);
     }
+    const initialLen = accumulated.length;
 
     let capturedDemo: BoardDemoInstruction | undefined;
 
     try {
-      const history = this.readLlmHistory();
-      const result = await streamOpenAiResponses({
-        apiKey,
-        baseUrl,
-        model,
-        effort: args.effort,
-        promptCacheKey: `go-coach:${args.gameId}`,
-        input: history,
-        onTextDelta: (delta) => {
-          accumulated += delta;
-          this.broadcast({ type: 'message_delta', messageId: args.messageId, delta });
-        },
-      });
-
-      if (result.fullText.trim()) {
-        this.appendLlmItem({ role: 'assistant', content: result.fullText });
-      }
-
-      for (const fc of result.functionCalls) {
-        this.appendLlmItem({
-          type: 'function_call',
-          call_id: fc.callId,
-          name: fc.name,
-          arguments: fc.argumentsJson,
+      if (target.provider === 'gemini') {
+        const result = await streamGeminiResponses({
+          apiKey: target.apiKey,
+          baseUrl: target.baseUrl,
+          model: target.model,
+          effort: args.effort,
+          input: this.readLlmHistory(),
+          continuationContents: args.geminiContinuationContents,
+          onTextDelta: (delta) => {
+            accumulated += delta;
+            this.broadcast({ type: 'message_delta', messageId: args.messageId, delta });
+          },
         });
 
-        let parsedArgs: any = {};
-        try {
-          parsedArgs = JSON.parse(fc.argumentsJson);
-        } catch {
-          parsedArgs = {};
+        if (result.fullText.trim()) {
+          this.appendLlmItem({ role: 'assistant', content: result.fullText });
         }
 
-        if (fc.name === 'demonstrate_on_board') {
-          capturedDemo = {
-            fromNodeId: parsedArgs.fromNodeId,
-            moves: Array.isArray(parsedArgs.moves) ? parsedArgs.moves : [],
-            highlights: Array.isArray(parsedArgs.highlights) ? parsedArgs.highlights : [],
-          };
-          this.broadcast({
-            type: 'client_tool_call',
-            callId: fc.callId,
-            messageId: args.messageId,
-            tool: { name: 'demonstrate_on_board', args: capturedDemo },
-          });
-          this.appendLlmItem({
-            type: 'function_call_output',
-            call_id: fc.callId,
-            output: '{"shown":true}',
-          });
-        } else if (fc.name === 'analyze_variation') {
-          this.pendingTool = {
-            callId: fc.callId,
-            messageId: args.messageId,
-            gameId: args.gameId,
-            effort: args.effort,
-            useDeepModel: args.useDeepModel,
-          };
-          this.ctx.storage.sql.exec(
-            `UPDATE ui_messages SET content = ?, status = 'waiting_client_tool' WHERE id = ?`,
-            accumulated,
-            args.messageId,
-          );
-          this.broadcast({
-            type: 'client_tool_call',
-            callId: fc.callId,
-            messageId: args.messageId,
-            tool: {
-              name: 'analyze_variation',
-              args: {
-                fromNodeId: String(parsedArgs.fromNodeId || 'root'),
-                moves: Array.isArray(parsedArgs.moves) ? parsedArgs.moves.map(String) : [],
-                ...(parsedArgs.reason ? { reason: String(parsedArgs.reason) } : {}),
+        const modelTurnContent: GeminiContent = {
+          role: 'model',
+          parts: result.rawModelParts,
+        };
+        const immediateResponseParts: GeminiPart[] = [];
+
+        for (const fc of result.functionCalls) {
+          let parsedArgs: any = {};
+          try {
+            parsedArgs = JSON.parse(fc.argumentsJson);
+          } catch {
+            parsedArgs = {};
+          }
+
+          if (fc.name === 'demonstrate_on_board') {
+            capturedDemo = {
+              fromNodeId: parsedArgs.fromNodeId,
+              moves: Array.isArray(parsedArgs.moves) ? parsedArgs.moves : [],
+              highlights: Array.isArray(parsedArgs.highlights) ? parsedArgs.highlights : [],
+            };
+            this.broadcast({
+              type: 'client_tool_call',
+              callId: fc.callId,
+              messageId: args.messageId,
+              tool: { name: 'demonstrate_on_board', args: capturedDemo },
+            });
+            immediateResponseParts.push({
+              functionResponse: {
+                name: 'demonstrate_on_board',
+                ...(fc.rawId ? { id: fc.rawId } : {}),
+                response: { shown: true },
               },
-            },
+            });
+          } else if (fc.name === 'analyze_variation') {
+            this.pendingTool = {
+              provider: 'gemini',
+              target,
+              callId: fc.callId,
+              ...(fc.rawId ? { rawCallId: fc.rawId } : {}),
+              toolName: 'analyze_variation',
+              messageId: args.messageId,
+              gameId: args.gameId,
+              effort: args.effort,
+              useDeepModel: args.useDeepModel,
+              previousResponseId: null,
+              priorOutputs: [],
+              geminiBaseContents: [...result.requestContents, modelTurnContent],
+              geminiPriorResponseParts: immediateResponseParts,
+              fallbackReply: args.fallbackReply,
+            };
+            this.ctx.storage.sql.exec(
+              `UPDATE ui_messages SET content = ?, status = 'waiting_client_tool' WHERE id = ?`,
+              accumulated,
+              args.messageId,
+            );
+            this.broadcast({
+              type: 'client_tool_call',
+              callId: fc.callId,
+              messageId: args.messageId,
+              tool: {
+                name: 'analyze_variation',
+                args: {
+                  fromNodeId: String(parsedArgs.fromNodeId || 'root'),
+                  moves: Array.isArray(parsedArgs.moves) ? parsedArgs.moves.map(String) : [],
+                  ...(parsedArgs.reason ? { reason: String(parsedArgs.reason) } : {}),
+                },
+              },
+            });
+            return;
+          }
+        }
+
+        if (!accumulated.trim() && immediateResponseParts.length > 0) {
+          await this.runModelTurn({
+            ...args,
+            effort: 'low',
+            candidates: [target],
+            geminiContinuationContents: [
+              ...result.requestContents,
+              modelTurnContent,
+              { role: 'user', parts: immediateResponseParts },
+            ],
           });
-          return; // 挂起等待浏览器本地 KataGo 回传 tool_result
+          return;
+        }
+      } else {
+        const inputItems =
+          args.previousResponseId && args.continuationItems
+            ? args.continuationItems
+            : this.readLlmHistory();
+        const result = await streamOpenAiResponses({
+          apiKey: target.apiKey,
+          baseUrl: target.baseUrl,
+          model: target.model,
+          effort: args.effort,
+          promptCacheKey: `go-coach:${args.gameId}`,
+          previousResponseId: args.previousResponseId,
+          input: inputItems,
+          onTextDelta: (delta) => {
+            accumulated += delta;
+            this.broadcast({ type: 'message_delta', messageId: args.messageId, delta });
+          },
+        });
+
+        if (result.fullText.trim()) {
+          this.appendLlmItem({ role: 'assistant', content: result.fullText });
+        }
+
+        const immediateOutputs: ResponseInputItem[] = [];
+
+        for (const fc of result.functionCalls) {
+          let parsedArgs: any = {};
+          try {
+            parsedArgs = JSON.parse(fc.argumentsJson);
+          } catch {
+            parsedArgs = {};
+          }
+
+          if (fc.name === 'demonstrate_on_board') {
+            capturedDemo = {
+              fromNodeId: parsedArgs.fromNodeId,
+              moves: Array.isArray(parsedArgs.moves) ? parsedArgs.moves : [],
+              highlights: Array.isArray(parsedArgs.highlights) ? parsedArgs.highlights : [],
+            };
+            this.broadcast({
+              type: 'client_tool_call',
+              callId: fc.callId,
+              messageId: args.messageId,
+              tool: { name: 'demonstrate_on_board', args: capturedDemo },
+            });
+            immediateOutputs.push({
+              type: 'function_call_output',
+              call_id: fc.callId,
+              output: '{"shown":true}',
+            });
+          } else if (fc.name === 'analyze_variation') {
+            this.pendingTool = {
+              provider: 'openai',
+              target,
+              callId: fc.callId,
+              toolName: 'analyze_variation',
+              messageId: args.messageId,
+              gameId: args.gameId,
+              effort: args.effort,
+              useDeepModel: args.useDeepModel,
+              previousResponseId: result.responseId,
+              priorOutputs: immediateOutputs,
+              fallbackReply: args.fallbackReply,
+            };
+            this.ctx.storage.sql.exec(
+              `UPDATE ui_messages SET content = ?, status = 'waiting_client_tool' WHERE id = ?`,
+              accumulated,
+              args.messageId,
+            );
+            this.broadcast({
+              type: 'client_tool_call',
+              callId: fc.callId,
+              messageId: args.messageId,
+              tool: {
+                name: 'analyze_variation',
+                args: {
+                  fromNodeId: String(parsedArgs.fromNodeId || 'root'),
+                  moves: Array.isArray(parsedArgs.moves) ? parsedArgs.moves.map(String) : [],
+                  ...(parsedArgs.reason ? { reason: String(parsedArgs.reason) } : {}),
+                },
+              },
+            });
+            return;
+          }
+        }
+
+        if (!accumulated.trim() && immediateOutputs.length > 0 && result.responseId) {
+          await this.runModelTurn({
+            ...args,
+            effort: 'low',
+            candidates: [target],
+            previousResponseId: result.responseId,
+            continuationItems: immediateOutputs,
+          });
+          return;
         }
       }
 
-      // 若调用了 demonstrate_on_board 但模型尚未输出正文，自动续跑一轮生成讲解文字
-      if (!accumulated.trim() && result.functionCalls.some((c) => c.name === 'demonstrate_on_board')) {
-        await this.runModelTurn(args);
-        return;
+      if (!accumulated.trim() && args.fallbackReply) {
+        accumulated = args.fallbackReply.text;
+        capturedDemo = capturedDemo ?? args.fallbackReply.demo;
       }
 
       this.ctx.storage.sql.exec(
@@ -553,12 +794,51 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+
+      // 若尚未吐出任何增量文本且存在已配置的备选大模型引擎，自动无缝灾备切换
+      if (
+        accumulated.length === initialLen &&
+        args.candidates.length > 1 &&
+        shouldFailoverToBackupProvider(errMsg)
+      ) {
+        await this.runModelTurn({
+          ...args,
+          candidates: args.candidates.slice(1),
+          previousResponseId: undefined,
+          continuationItems: undefined,
+          geminiContinuationContents: undefined,
+        });
+        return;
+      }
+
+      const fallbackBlock =
+        !accumulated.trim() && args.fallbackReply
+          ? `\n\n【本地 KataGo b18 保底复盘解析】\n${args.fallbackReply.text}`
+          : '';
+      const finalErrorContent = accumulated.trim()
+        ? `${accumulated}\n\n⚠️ 云端流中断：${errMsg}`
+        : `⚠️ 云端老师请求异常：${errMsg}${fallbackBlock}`;
+      const fallbackDemo = args.fallbackReply?.demo;
+
       this.ctx.storage.sql.exec(
-        `UPDATE ui_messages SET content = ?, status = 'error' WHERE id = ?`,
-        accumulated || errMsg,
+        `UPDATE ui_messages SET content = ?, status = 'error', demo_json = ? WHERE id = ?`,
+        finalErrorContent,
+        fallbackDemo ? JSON.stringify(fallbackDemo) : null,
         args.messageId,
       );
-      this.broadcast({ type: 'message_error', messageId: args.messageId, error: errMsg });
+      if (fallbackDemo) {
+        this.broadcast({
+          type: 'client_tool_call',
+          callId: `fallback_${Date.now()}`,
+          messageId: args.messageId,
+          tool: { name: 'demonstrate_on_board', args: fallbackDemo },
+        });
+      }
+      this.broadcast({
+        type: 'message_error',
+        messageId: args.messageId,
+        error: finalErrorContent,
+      });
     }
   }
 }

@@ -1,7 +1,7 @@
 /**
  * 云端 GameCoachDO WebSocket 会话管理、自动断线重连（Resume）与客户端本地 KataGo 工具桥
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChatMessageRecord,
   ClientToolCallPayload,
@@ -11,17 +11,24 @@ import type {
 } from '../../shared/protocol';
 import type {
   BoardDemoInstruction,
+  BoardSelectionContext,
   KeyMomentItem,
   MoveFactSheet,
   PlayerColor,
   PlayerProfileState,
 } from '../../shared/types';
-import { createInitialProfile } from '../core/rankLadder';
+import { loadLocalPlayerProfile, saveLocalPlayerProfile } from '../core/gameRouter';
 
 export interface UseCoachSessionOptions {
   gameId: string;
   passcode: string;
-  onRemoteSessionHydrate?: (data: { sgf: string; playerColor: PlayerColor; profile: PlayerProfileState }) => void;
+  onSocketReadyForGame?: (gameId: string) => void;
+  onRemoteSessionHydrate?: (data: {
+    gameId: string;
+    sgf: string;
+    playerColor: PlayerColor;
+    profile: PlayerProfileState;
+  }) => void;
   onBoardDemo?: (demo: BoardDemoInstruction) => void;
   onAnalyzeVariationTool?: (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>;
   onAssistantMessageComplete?: (msg: ChatMessageRecord) => void;
@@ -38,7 +45,7 @@ function resolveWsEndpoint(gameId: string, passcode: string): string {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     wsOrigin = `${proto}//${window.location.host}`;
   } else {
-    wsOrigin = 'ws://127.0.0.1:8787';
+    wsOrigin = 'ws://localhost:8787';
   }
   const qs = passcode.trim() ? `?passcode=${encodeURIComponent(passcode.trim())}` : '';
   return `${wsOrigin}/api/session/${encodeURIComponent(gameId)}/ws${qs}`;
@@ -46,15 +53,29 @@ function resolveWsEndpoint(gameId: string, passcode: string): string {
 
 export function useCoachSession(opts: UseCoachSessionOptions) {
   const [connected, setConnected] = useState(false);
+  const [llmConfigured, setLlmConfigured] = useState(false);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
-  const [profile, setProfile] = useState<PlayerProfileState>(() => createInitialProfile(15));
+  const [profile, setProfileState] = useState<PlayerProfileState>(() => loadLocalPlayerProfile(15));
   const [levelBanner, setLevelBanner] = useState<'up' | 'down' | null>(null);
   const [runningToolLabel, setRunningToolLabel] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const activeGameIdRef = useRef<string>(opts.gameId);
+  activeGameIdRef.current = opts.gameId;
   const reconnectTimerRef = useRef<number | null>(null);
   const callbacksRef = useRef(opts);
   callbacksRef.current = opts;
+
+  const setProfile = useCallback(
+    (updater: PlayerProfileState | ((prev: PlayerProfileState) => PlayerProfileState)) => {
+      setProfileState((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        saveLocalPlayerProfile(next);
+        return next;
+      });
+    },
+    [],
+  );
 
   const sendRaw = useCallback((msg: ClientToServerMessage): boolean => {
     const ws = wsRef.current;
@@ -66,23 +87,30 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   useEffect(() => {
     let disposed = false;
     let attempt = 0;
+    const boundGameId = opts.gameId;
+    setConnected(false);
+    setRunningToolLabel(null);
+    setMessages([]);
 
     const connect = () => {
       if (disposed) return;
       let ws: WebSocket;
       try {
-        ws = new WebSocket(resolveWsEndpoint(opts.gameId, opts.passcode));
+        ws = new WebSocket(resolveWsEndpoint(boundGameId, opts.passcode));
       } catch {
         return;
       }
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (disposed || activeGameIdRef.current !== boundGameId) return;
         attempt = 0;
         setConnected(true);
+        callbacksRef.current.onSocketReadyForGame?.(boundGameId);
       };
 
       ws.onmessage = (ev) => {
+        if (disposed || activeGameIdRef.current !== boundGameId) return;
         let data: ServerToClientMessage;
         try {
           data = JSON.parse(String(ev.data)) as ServerToClientMessage;
@@ -91,9 +119,19 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'session_state') {
-          setProfile(data.profile);
+          setLlmConfigured(Boolean(data.llmConfigured));
+          setProfileState((localProf) => {
+            const localTotal = localProf.wins + localProf.losses;
+            const remoteTotal = data.profile.wins + data.profile.losses;
+            if (remoteTotal > localTotal) {
+              saveLocalPlayerProfile(data.profile);
+              return data.profile;
+            }
+            return localProf;
+          });
           setMessages(data.messages);
           callbacksRef.current.onRemoteSessionHydrate?.({
+            gameId: boundGameId,
             sgf: data.sgf,
             playerColor: data.playerColor,
             profile: data.profile,
@@ -168,8 +206,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       };
 
       ws.onclose = () => {
-        setConnected(false);
-        if (disposed) return;
+        if (wsRef.current === ws) {
+          setConnected(false);
+        }
+        if (disposed || activeGameIdRef.current !== boundGameId) return;
         const delay = Math.min(8000, 800 * 2 ** Math.min(attempt++, 4));
         reconnectTimerRef.current = window.setTimeout(connect, delay);
       };
@@ -216,7 +256,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
     };
-  }, [opts.gameId, opts.passcode, sendRaw]);
+  }, [opts.gameId, opts.passcode, sendRaw, setProfile]);
 
   const syncGame = useCallback(
     (args: { sgf: string; playerColor: PlayerColor; currentKyu: number; title?: string }) => {
@@ -234,10 +274,13 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       mode: CoachTriggerMode;
       nodeId: string;
       moveNum: number;
+      autoTriggered?: boolean;
       switchedBranch?: boolean;
       factSheet?: MoveFactSheet;
       keyMoments?: KeyMomentItem[];
       question?: string;
+      displayQuestion?: string;
+      boardSelection?: BoardSelectionContext;
     }): boolean => {
       const requestId = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       return sendRaw({
@@ -256,16 +299,31 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     [sendRaw],
   );
 
-  return {
-    connected,
-    messages,
-    setMessages,
-    profile,
-    setProfile,
-    levelBanner,
-    runningToolLabel,
-    syncGame,
-    askCoach,
-    recordOutcome,
-  };
+  return useMemo(
+    () => ({
+      connected,
+      llmConfigured,
+      messages,
+      setMessages,
+      profile,
+      setProfile,
+      levelBanner,
+      runningToolLabel,
+      syncGame,
+      askCoach,
+      recordOutcome,
+    }),
+    [
+      connected,
+      llmConfigured,
+      messages,
+      profile,
+      setProfile,
+      levelBanner,
+      runningToolLabel,
+      syncGame,
+      askCoach,
+      recordOutcome,
+    ],
+  );
 }

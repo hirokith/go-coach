@@ -1,8 +1,16 @@
 /**
- * 极简少儿友好“围棋老师”对话与错手重练卡片
+ * 极简少儿友好“围棋老师”定高滚动卡片：
+ * - 严格锁定面板高度（桌面端 `lg:h-full min-h-0` 与左侧棋盘等高，移动端固定 `h-[540px]`），消息区独立滚动；
+ * - 胜率走势索引台（`ReviewDeck`）+ 左侧棋盘叠加式“视频 / PPT 幻灯”走势推演联动；
+ * - 低噪内联坐标与手数联动：点击正文内任意 `第 55 手` 或气泡底部的“棋盘播放推演”，即刻在左侧棋盘叠加逐帧动画与同步字幕；
+ * - 全局单一加载态原则：所有读盘/复盘/推演进度统一收拢至底部单条待回复气泡内，零布局跳动。
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowDown,
+  Lasso,
+  Loader2,
   Play,
   RotateCcw,
   Send,
@@ -10,30 +18,70 @@ import {
   Square,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { ChatMessageRecord } from '../../shared/protocol';
-import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
+import type {
+  BoardDemoInstruction,
+  BoardSelectionContext,
+  KeyMomentItem,
+  MoveFactSheet,
+  PlayerColor,
+} from '../../shared/types';
+import { extractProseMoveNumbers19 } from '../core/presentation19';
+import { getQuickQuestionsForSelection } from '../core/selection19';
+import type { WinratePoint19 } from '../engine/mcts19';
+import { ReviewDeck } from './ReviewDeck';
+
+export interface ReviewTaskProgress {
+  kind: 'game_summary' | 'move_review';
+  stage: 'scanning' | 'deep_checking' | 'waiting_coach' | 'error';
+  detail: string;
+  percent: number;
+  startedAt: number;
+  error?: string;
+}
 
 export interface CoachPanelProps {
   connected: boolean;
+  llmConfigured: boolean;
   messages: ChatMessageRecord[];
   latestFact: MoveFactSheet | null;
   keyMoments: KeyMomentItem[];
+  winrateCurve: WinratePoint19[];
+  currentMoveNum: number;
+  totalMoves: number;
+  playerColor: PlayerColor;
+  activeSpotlightCoord: string | null;
+  presentationOpen: boolean;
+  activeSlideMoveNum: number | null;
   drillActive: boolean;
   drillFeedback: string | null;
   analyzingMove: boolean;
+  reviewTask: ReviewTaskProgress | null;
   runningToolLabel: string | null;
   speechSupported: boolean;
   autoSpeak: boolean;
   speakingId: string | null;
+  annotateMode: boolean;
+  selectionContext: BoardSelectionContext | null;
+  onDismissReviewError: () => void;
+  onToggleAnnotateMode: () => void;
+  onClearSelection: () => void;
   onToggleAutoSpeak: () => void;
   onSpeakMessage: (msg: ChatMessageRecord) => void;
   onStopSpeaking: () => void;
   onStartDrill: () => void;
+  onOpenLatestFactPresentation: () => void;
+  onOpenMomentSlide: (momentIdx: number) => void;
+  onOpenMovePresentation: (moveNum: number, contextMsg?: ChatMessageRecord) => void;
+  onOpenMessagePresentation: (msg: ChatMessageRecord) => void;
   onAskMoveWhy: () => void;
   onRequestGameSummary: () => void;
   onJumpToNode: (nodeId: string, demo?: BoardDemoInstruction) => void;
-  onSendQuestion: (question: string) => void;
+  onJumpToMoveNumber: (moveNum: number) => void;
+  onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
+  onSendQuestion: (question: string, displayLabel?: string) => void;
 }
 
 const GRADE_PILL_STYLE: Record<MoveFactSheet['grade'], string> = {
@@ -44,41 +92,220 @@ const GRADE_PILL_STYLE: Record<MoveFactSheet['grade'], string> = {
   blunder: 'bg-rose-50 text-rose-700 ring-rose-200',
 };
 
+const INTERACTIVE_TOKEN_RE =
+  /(\*\*[^*]+\*\*|第\s*\d{1,3}\s*手|(?<![A-Za-z0-9])[A-HJ-T](?:1[0-9]|[1-9])(?![A-Za-z0-9]))/g;
+const MOVE_TOKEN_RE = /^第\s*(\d{1,3})\s*手$/;
+const COORD_TOKEN_RE = /^[A-HJ-T](?:1[0-9]|[1-9])$/;
+
+function renderInteractiveCoachText(
+  text: string,
+  opts: {
+    msg: ChatMessageRecord;
+    activeSpotlightCoord: string | null;
+    onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
+    onOpenMovePresentation: (moveNum: number, contextMsg?: ChatMessageRecord) => void;
+  },
+): React.ReactNode {
+  const parts = text.split(INTERACTIVE_TOKEN_RE);
+  return parts.map((seg, i) => {
+    if (!seg) return null;
+
+    if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) {
+      return (
+        <strong key={i} className="font-semibold text-stone-950">
+          {renderInteractiveCoachText(seg.slice(2, -2), opts)}
+        </strong>
+      );
+    }
+
+    const moveMatch = MOVE_TOKEN_RE.exec(seg);
+    if (moveMatch) {
+      const moveNum = Number(moveMatch[1]);
+      return (
+        <button
+          key={i}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            opts.onOpenMovePresentation(moveNum, opts.msg);
+          }}
+          className="cursor-pointer font-semibold text-stone-900 underline decoration-stone-400/80 decoration-dotted underline-offset-4 transition hover:text-emerald-700 hover:decoration-emerald-500"
+          title={`点击在棋盘上播放第 ${moveNum} 手走势推演`}
+        >
+          {seg.replace(/\s+/g, '')}
+        </button>
+      );
+    }
+
+    if (COORD_TOKEN_RE.test(seg)) {
+      const isLit = opts.activeSpotlightCoord === seg;
+      return (
+        <button
+          key={i}
+          type="button"
+          onMouseEnter={() => opts.onSpotlightCoord(seg)}
+          onMouseLeave={() => opts.onSpotlightCoord(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            opts.onSpotlightCoord(seg, opts.msg);
+          }}
+          className={[
+            'cursor-pointer font-mono text-[13px] font-semibold underline decoration-dotted underline-offset-4 transition',
+            isLit
+              ? 'rounded-xs bg-amber-100 px-0.5 text-amber-950 decoration-amber-600'
+              : 'text-stone-900 decoration-stone-400/80 hover:text-amber-700 hover:decoration-amber-500',
+          ].join(' ')}
+          title={`悬停或点击在左侧棋盘高亮定位 ${seg}`}
+        >
+          {seg}
+        </button>
+      );
+    }
+
+    return <React.Fragment key={i}>{seg}</React.Fragment>;
+  });
+}
+
 export const CoachPanel: React.FC<CoachPanelProps> = ({
   connected,
+  llmConfigured,
   messages,
   latestFact,
   keyMoments,
+  winrateCurve,
+  currentMoveNum,
+  totalMoves,
+  playerColor,
+  activeSpotlightCoord,
+  presentationOpen,
+  activeSlideMoveNum,
   drillActive,
   drillFeedback,
   analyzingMove,
+  reviewTask,
   runningToolLabel,
   speechSupported,
   autoSpeak,
   speakingId,
+  annotateMode,
+  selectionContext,
+  onDismissReviewError,
+  onToggleAnnotateMode,
+  onClearSelection,
   onToggleAutoSpeak,
   onSpeakMessage,
   onStopSpeaking,
   onStartDrill,
+  onOpenLatestFactPresentation,
+  onOpenMomentSlide,
+  onOpenMovePresentation,
+  onOpenMessagePresentation,
   onAskMoveWhy,
   onRequestGameSummary,
   onJumpToNode,
+  onJumpToMoveNumber,
+  onSpotlightCoord,
   onSendQuestion,
 }) => {
   const [questionText, setQuestionText] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
+
   const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const prevMsgCountRef = useRef(messages.length);
+
+  const lastMessage = messages[messages.length - 1];
+  const hasPendingAssistantBubble = Boolean(
+    lastMessage &&
+      lastMessage.role === 'assistant' &&
+      (lastMessage.status === 'streaming' || lastMessage.status === 'waiting_client_tool'),
+  );
+
+  const isTaskRunning = Boolean(reviewTask && reviewTask.stage !== 'error');
+  const isCoachBusy = isTaskRunning || hasPendingAssistantBubble || Boolean(runningToolLabel);
+
+  const scrollToBottom = useCallback((smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    setHasUnreadBelow(false);
+    if (smooth && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 72;
+    stickToBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setHasUnreadBelow(false);
+    }
+  }, []);
 
   useEffect(() => {
+    if (messages.length > prevMsgCountRef.current || reviewTask) {
+      prevMsgCountRef.current = messages.length;
+      requestAnimationFrame(() => scrollToBottom(false));
+      return;
+    }
+    prevMsgCountRef.current = messages.length;
+  }, [messages.length, reviewTask, scrollToBottom]);
+
+  const lastMsgSignature = useMemo(() => {
+    return lastMessage ? `${lastMessage.id}:${lastMessage.status}:${lastMessage.content.length}` : '';
+  }, [lastMessage]);
+
+  useEffect(() => {
+    if (!lastMsgSignature && !runningToolLabel) return;
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, runningToolLabel]);
+    if (!el) return;
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    } else if (el.scrollHeight > el.clientHeight + 40) {
+      setHasUnreadBelow(true);
+    }
+  }, [lastMsgSignature, runningToolLabel]);
+
+  const activeStartTime = useMemo(() => {
+    if (reviewTask && reviewTask.stage !== 'error') return reviewTask.startedAt;
+    if (hasPendingAssistantBubble && lastMessage && !lastMessage.content) {
+      return lastMessage.createdAt;
+    }
+    return null;
+  }, [hasPendingAssistantBubble, lastMessage, reviewTask]);
+
+  useEffect(() => {
+    if (!activeStartTime) {
+      setElapsedSec(0);
+      return;
+    }
+    const update = () => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - activeStartTime) / 1000)));
+    };
+    update();
+    const timer = window.setInterval(update, 500);
+    return () => window.clearInterval(timer);
+  }, [activeStartTime]);
+
+  const quickChips = useMemo(
+    () => (selectionContext ? getQuickQuestionsForSelection(selectionContext) : []),
+    [selectionContext],
+  );
 
   const submitQuestion = (e: React.FormEvent) => {
     e.preventDefault();
     const q = questionText.trim();
-    if (!q) return;
+    if (!q && !selectionContext) return;
+    const finalQuestion = q || quickChips[0]?.question || '请帮我分析一下我圈选的这片位置。';
     setQuestionText('');
-    onSendQuestion(q);
+    stickToBottomRef.current = true;
+    onSendQuestion(finalQuestion, q || quickChips[0]?.label);
   };
 
   const isMistake =
@@ -87,21 +314,48 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       latestFact.grade === 'mistake' ||
       latestFact.grade === 'blunder');
 
+  const latestFactHasVariation = Boolean(
+    latestFact &&
+      (latestFact.bestPv.length > 0 || latestFact.playedPv.length > 0 || isMistake),
+  );
+
+  const showStandalonePreBubble = isTaskRunning && !hasPendingAssistantBubble;
+  const showStandaloneErrorBubble = Boolean(reviewTask && reviewTask.stage === 'error');
+  const hasVisualReviewDeck = winrateCurve.length > 1 || keyMoments.length > 0;
+
   return (
-    <aside className="flex h-full min-h-[420px] flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xs">
-      {/* 顶栏 */}
-      <div className="flex items-center justify-between border-b border-stone-100 px-4 py-3">
+    <aside className="flex h-[540px] max-h-[78dvh] min-h-0 flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xs lg:h-full lg:max-h-none">
+      {/* 顶栏 (shrink-0) */}
+      <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-4 py-2.5">
         <div className="flex items-center gap-2">
           <span
             className={[
               'h-2 w-2 rounded-full',
-              connected ? 'bg-emerald-500' : 'bg-amber-400',
+              connected && llmConfigured
+                ? 'bg-emerald-500'
+                : connected
+                  ? 'bg-sky-500'
+                  : 'bg-amber-400',
             ].join(' ')}
-            title={connected ? '云端教练已连接' : '本地离线模式'}
+            title={
+              connected && llmConfigured
+                ? '云端 AI 教练已连接'
+                : connected
+                  ? '本地 KataGo 棋理简评模式'
+                  : '本地离线模式'
+            }
           />
           <h2 className="text-sm font-semibold text-stone-900">围棋老师</h2>
-          {analyzingMove && (
-            <span className="text-xs text-stone-400">正在读盘...</span>
+          {connected && !llmConfigured && (
+            <span
+              className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[11px] font-medium text-stone-500"
+              title="在服务端环境变量配置云端密钥后自动启用深度流式对话"
+            >
+              本地简评
+            </span>
+          )}
+          {analyzingMove && !isCoachBusy && (
+            <span className="text-xs text-stone-400">读盘中…</span>
           )}
         </div>
 
@@ -111,196 +365,428 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               type="button"
               onClick={onToggleAutoSpeak}
               className={[
-                'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition',
+                'grid h-7 w-7 place-items-center rounded-lg transition',
                 autoSpeak
-                  ? 'bg-stone-900 text-white'
-                  : 'bg-stone-100 text-stone-600 hover:bg-stone-200',
+                  ? 'bg-stone-100 text-stone-800 hover:bg-stone-200'
+                  : 'text-stone-400 hover:bg-stone-100 hover:text-stone-600',
               ].join(' ')}
-              title="切换老师评语自动语音朗读"
+              title={autoSpeak ? '自动语音朗读：已开启（点击静音）' : '自动语音朗读：已静音（点击开启）'}
+              aria-label={autoSpeak ? '关闭自动朗读' : '开启自动朗读'}
             >
               {autoSpeak ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-              <span>{autoSpeak ? '朗读开' : '静音'}</span>
             </button>
           )}
           <button
             type="button"
-            onClick={onRequestGameSummary}
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 ring-1 ring-amber-200/80 transition hover:bg-amber-100"
+            disabled={isCoachBusy}
+            onClick={() => {
+              stickToBottomRef.current = true;
+              onRequestGameSummary();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-45"
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className="h-3.5 w-3.5 text-amber-600" />
             <span>整盘复盘</span>
           </button>
         </div>
       </div>
 
-      {/* 当前手速览与“先自己重找好点” */}
-      {latestFact && (
-        <div className="border-b border-stone-100 bg-stone-50/70 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-stone-500">
-                第 {latestFact.moveNum} 手 ({latestFact.playedCoord})
-              </span>
-              <span
-                className={[
-                  'rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1',
-                  GRADE_PILL_STYLE[latestFact.grade],
-                ].join(' ')}
-              >
-                {latestFact.gradeLabelZh}
-                {latestFact.ptLoss >= 1 ? ` · -${latestFact.ptLoss}目` : ''}
-              </span>
-            </div>
+      {/* 全谱胜率走势图与关键手幻灯索引（详细变化播放在左侧棋盘叠加浮层上呈现） */}
+      {hasVisualReviewDeck ? (
+        <ReviewDeck
+          curve={winrateCurve}
+          keyMoments={keyMoments}
+          currentMoveNum={currentMoveNum}
+          playerColor={playerColor}
+          activeSlideMoveNum={activeSlideMoveNum}
+          presentationOpen={presentationOpen}
+          onJumpToMove={onJumpToMoveNumber}
+          onOpenMomentSlide={onOpenMomentSlide}
+        />
+      ) : (
+        latestFact && (
+          <div className="shrink-0 border-b border-stone-100 bg-stone-50/70 px-4 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-stone-500">
+                  第 {latestFact.moveNum} 手 ({latestFact.playedCoord})
+                </span>
+                <span
+                  className={[
+                    'rounded-full px-2 py-0.5 text-xs font-semibold ring-1',
+                    GRADE_PILL_STYLE[latestFact.grade],
+                  ].join(' ')}
+                >
+                  {latestFact.gradeLabelZh}
+                  {latestFact.ptLoss >= 1 ? ` · -${latestFact.ptLoss}目` : ''}
+                </span>
+              </div>
 
-            <div className="flex items-center gap-1.5">
-              {isMistake && !drillActive && (
+              <div className="flex items-center gap-2.5">
+                {latestFactHasVariation && !drillActive && (
+                  <button
+                    type="button"
+                    onClick={onOpenLatestFactPresentation}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-stone-700 hover:text-stone-950 hover:underline"
+                    title="在左侧棋盘上像视频一样逐手播放预期变化"
+                  >
+                    <Play className="h-2.5 w-2.5 fill-current" />
+                    <span>推演</span>
+                  </button>
+                )}
+                {isMistake && !drillActive && (
+                  <button
+                    type="button"
+                    onClick={onStartDrill}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>重练</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={onStartDrill}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700"
+                  disabled={isCoachBusy}
+                  onClick={() => {
+                    stickToBottomRef.current = true;
+                    onAskMoveWhy();
+                  }}
+                  className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 transition hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>重下一遍</span>
+                  请老师讲这手
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={onAskMoveWhy}
-                className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 transition hover:bg-stone-100"
-              >
-                请老师讲这手
-              </button>
+              </div>
             </div>
-          </div>
 
-          {/* 隐藏剧透模式 vs 正常提示 */}
-          {drillActive ? (
-            <p className="mt-2 text-xs font-medium text-emerald-700">
-              {drillFeedback ?? '已退回落子前局面并隐藏答案，请在棋盘上找找看更好的选点！'}
-            </p>
-          ) : (
-            latestFact.tacticalNotesZh.length > 0 && (
-              <p className="mt-1.5 text-xs leading-relaxed text-stone-600">
-                {latestFact.tacticalNotesZh.slice(0, 2).join('；')}。
+            {drillActive ? (
+              <p className="mt-1.5 text-xs font-medium text-emerald-700">
+                {drillFeedback ?? '已退回落子前局面并隐藏答案，请在棋盘上找找看更好的选点！'}
               </p>
-            )
+            ) : (
+              latestFact.tacticalNotesZh.length > 0 && (
+                <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                  {latestFact.tacticalNotesZh.slice(0, 2).join('；')}。
+                </p>
+              )
+            )}
+          </div>
+        )
+      )}
+
+      {hasVisualReviewDeck && drillActive && (
+        <div className="shrink-0 border-b border-emerald-200/80 bg-emerald-50/80 px-4 py-2 text-xs font-medium text-emerald-800">
+          {drillFeedback ?? '已退回该手落子前局面并遮住答案，直接在左侧棋盘点选你认为更好的位置！'}
+        </div>
+      )}
+
+      {/* 定高独立滚动对话消息流 */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3"
+        >
+          {messages.length === 0 && !showStandalonePreBubble && !showStandaloneErrorBubble ? (
+            <div className="flex h-full flex-col items-center justify-center py-8 text-center">
+              <p className="text-sm font-medium text-stone-600">落子开始对局，老师会在关键处为你支招</p>
+              <p className="mt-1 max-w-[260px] text-xs text-stone-400">
+                看不懂某块棋时，点下方“圈选”直接在棋盘上画圈或点选，免打字一键问老师
+              </p>
+            </div>
+          ) : (
+            messages.map((m, idx) => {
+              const isUser = m.role === 'user';
+              const isError = m.status === 'error';
+              const isSpeaking = speakingId === m.id;
+              const isLastPending =
+                !isUser &&
+                idx === messages.length - 1 &&
+                (m.status === 'streaming' || m.status === 'waiting_client_tool');
+              const pendingStatusText =
+                runningToolLabel ||
+                (reviewTask && reviewTask.stage !== 'error' ? reviewTask.detail : '') ||
+                '正在结合棋理组织讲评...';
+
+              const mentionedMoves =
+                !isUser && !isError && !isLastPending && m.content
+                  ? extractProseMoveNumbers19(m.content).filter((n) => n >= 1 && n <= totalMoves)
+                  : [];
+              const hasDemoMoves = Boolean(
+                !isUser &&
+                  !isLastPending &&
+                  m.demo &&
+                  (m.demo.moves.length > 0 || (m.demo.highlights && m.demo.highlights.length > 0)),
+              );
+              const showPlayableFooter = mentionedMoves.length > 0 || hasDemoMoves;
+              const playableLabelZh =
+                mentionedMoves.length >= 2
+                  ? `在棋盘上播放幻灯推演（共 ${mentionedMoves.length} 幕）`
+                  : '在棋盘上播放走势推演';
+
+              return (
+                <div
+                  key={m.id}
+                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                >
+                  <div
+                    onClick={() => m.nodeId && onJumpToNode(m.nodeId, m.demo)}
+                    className={[
+                      'group max-w-[94%] cursor-pointer rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed transition',
+                      isUser
+                        ? 'bg-stone-900 text-white'
+                        : isError
+                          ? 'border border-rose-200 bg-rose-50/90 text-rose-950 hover:bg-rose-50'
+                          : 'bg-stone-100/80 text-stone-800 hover:bg-stone-100',
+                    ].join(' ')}
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-stone-400">
+                      <span
+                        className={`inline-flex items-center gap-1 ${isUser ? 'text-stone-300' : isError ? 'text-rose-700' : ''}`}
+                      >
+                        {isError && <AlertCircle className="h-3 w-3 text-rose-600" />}
+                        {isUser ? '提问' : isError ? '异常提示 / 保底复盘' : '围棋老师'} · 第 {m.moveNum} 手
+                      </span>
+                      {isLastPending && !m.content && elapsedSec >= 1 ? (
+                        <span className="font-mono text-[11px] text-stone-400">{elapsedSec}s</span>
+                      ) : !isUser && speechSupported && m.content ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isSpeaking) onStopSpeaking();
+                            else onSpeakMessage(m);
+                          }}
+                          className={[
+                            'inline-flex items-center gap-0.5 rounded px-1 py-0.5 transition hover:bg-black/5 hover:text-stone-700',
+                            isSpeaking
+                              ? 'opacity-100 text-stone-800'
+                              : 'sm:opacity-0 sm:group-hover:opacity-100',
+                          ].join(' ')}
+                        >
+                          {isSpeaking ? (
+                            <>
+                              <Square className="h-2.5 w-2.5" /> 停止
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-2.5 w-2.5" /> 朗读
+                            </>
+                          )}
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="whitespace-pre-wrap">
+                      {m.content ? (
+                        <>
+                          {isUser
+                            ? m.content
+                            : renderInteractiveCoachText(m.content, {
+                                msg: m,
+                                activeSpotlightCoord,
+                                onSpotlightCoord,
+                                onOpenMovePresentation,
+                              })}
+                          {isLastPending && runningToolLabel && (
+                            <div className="mt-2 flex items-center gap-1.5 border-t border-stone-200/70 pt-1.5 text-xs text-stone-500">
+                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-stone-400" />
+                              <span>{runningToolLabel}</span>
+                            </div>
+                          )}
+                        </>
+                      ) : isLastPending ? (
+                        <span className="inline-flex items-center gap-2 text-xs text-stone-500">
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-stone-400" />
+                          <span>{pendingStatusText}</span>
+                        </span>
+                      ) : (
+                        ''
+                      )}
+                    </div>
+
+                    {showPlayableFooter && (
+                      <div className="mt-2 border-t border-stone-200/70 pt-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenMessagePresentation(m);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-stone-800 shadow-2xs ring-1 ring-stone-200/90 transition hover:bg-stone-900 hover:text-white hover:ring-stone-900"
+                        >
+                          <Play className="h-3 w-3 fill-current" />
+                          <span>{playableLabelZh}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+
+          {showStandalonePreBubble && reviewTask && (
+            <div className="flex flex-col items-start">
+              <div className="w-full max-w-[94%] rounded-2xl bg-stone-100/90 px-3.5 py-2.5 text-xs text-stone-700">
+                <div className="mb-1.5 flex items-center justify-between gap-3 text-[11px] text-stone-500">
+                  <span>
+                    围棋老师 · {reviewTask.kind === 'game_summary' ? '整盘复盘' : '单手分析'}
+                  </span>
+                  {elapsedSec >= 1 && <span className="font-mono text-stone-400">{elapsedSec}s</span>}
+                </div>
+                <div className="flex items-center gap-2 text-stone-600">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-stone-400" />
+                  <span>{reviewTask.detail}</span>
+                </div>
+                {reviewTask.kind === 'game_summary' && reviewTask.stage !== 'waiting_coach' && (
+                  <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-stone-200">
+                    <div
+                      className="h-full rounded-full bg-stone-600 transition-all duration-300"
+                      style={{ width: `${Math.max(6, Math.min(100, reviewTask.percent))}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showStandaloneErrorBubble && reviewTask && (
+            <div className="flex flex-col items-start">
+              <div className="w-full max-w-[94%] rounded-2xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs text-rose-900">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-1.5">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                    <div className="leading-relaxed">{reviewTask.error || reviewTask.detail}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stickToBottomRef.current = true;
+                        if (reviewTask.kind === 'game_summary') onRequestGameSummary();
+                        else onAskMoveWhy();
+                      }}
+                      className="rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700"
+                    >
+                      重试
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDismissReviewError}
+                      className="grid h-5 w-5 place-items-center rounded text-rose-600 hover:bg-rose-100"
+                      aria-label="关闭错误提示"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {hasUnreadBelow && (
+          <button
+            type="button"
+            onClick={() => scrollToBottom(true)}
+            className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1 rounded-full bg-stone-900/92 px-3 py-1 text-xs font-semibold text-white shadow-lg backdrop-blur hover:bg-stone-800"
+          >
+            <ArrowDown className="h-3.5 w-3.5" /> 查看最新讲解
+          </button>
+        )}
+      </div>
+
+      {(annotateMode || selectionContext) && (
+        <div className="shrink-0 border-t border-sky-100 bg-sky-50/75 px-3.5 py-2.5">
+          {selectionContext ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-semibold text-sky-900">
+                  已圈选：{selectionContext.summaryZh}
+                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  {!annotateMode && (
+                    <button
+                      type="button"
+                      onClick={onToggleAnnotateMode}
+                      className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100"
+                    >
+                      调整
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClearSelection}
+                    className="grid h-5 w-5 place-items-center rounded-md text-sky-700 hover:bg-sky-100"
+                    aria-label="清除圈选区域"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {quickChips.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() => {
+                      stickToBottomRef.current = true;
+                      onSendQuestion(chip.question, chip.label);
+                    }}
+                    className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-sky-800 shadow-2xs ring-1 ring-sky-200/90 transition hover:bg-sky-600 hover:text-white hover:ring-sky-600"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs font-medium text-sky-800">
+              正在圈选模式：直接在棋盘上画圈框住棋子，或轻点标出选点即可一键提问
+            </p>
           )}
         </div>
       )}
 
-      {/* 赛后三大关键手快捷条 */}
-      {keyMoments.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-stone-100 px-4 py-2">
-          <span className="shrink-0 text-[11px] font-medium text-stone-400">关键手:</span>
-          {keyMoments.map((km) => (
-            <button
-              key={km.nodeId}
-              type="button"
-              onClick={() =>
-                onJumpToNode(km.nodeId, {
-                  fromNodeId: km.nodeId,
-                  moves: km.factSheet.bestPv.slice(0, 3),
-                  highlights: [{ coord: km.bestCoord, tone: 'good', label: '正解' }],
-                })
-              }
-              className={[
-                'shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium transition',
-                km.isTurningPoint
-                  ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'
-                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200',
-              ].join(' ')}
-            >
-              第{km.moveNum}手 {km.isTurningPoint ? '· 胜负处' : `(-${km.ptLoss}目)`}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* 对话消息流 */}
-      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
-        {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center py-8 text-center">
-            <p className="text-sm font-medium text-stone-600">落子开始对局，老师会在关键处为你支招</p>
-            <p className="mt-1 max-w-[240px] text-xs text-stone-400">
-              遇到不明白的棋形，随时在下方输入“如果我走 Q16 呢？”让老师推演给你看
-            </p>
-          </div>
-        ) : (
-          messages.map((m) => {
-            const isUser = m.role === 'user';
-            const isSpeaking = speakingId === m.id;
-            return (
-              <div
-                key={m.id}
-                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-              >
-                <div
-                  onClick={() => m.nodeId && onJumpToNode(m.nodeId, m.demo)}
-                  className={[
-                    'max-w-[92%] cursor-pointer rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed transition',
-                    isUser
-                      ? 'bg-stone-900 text-white'
-                      : 'bg-stone-100/90 text-stone-800 hover:bg-stone-100',
-                  ].join(' ')}
-                >
-                  <div className="mb-1 flex items-center justify-between gap-3 text-[11px] opacity-65">
-                    <span>{isUser ? '提问' : '围棋老师'} · 第 {m.moveNum} 手</span>
-                    {!isUser && speechSupported && m.content && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (isSpeaking) onStopSpeaking();
-                          else onSpeakMessage(m);
-                        }}
-                        className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-black/5"
-                      >
-                        {isSpeaking ? (
-                          <>
-                            <Square className="h-3 w-3" /> 停止
-                          </>
-                        ) : (
-                          <>
-                            <Play className="h-3 w-3" /> 朗读
-                          </>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                  <div className="whitespace-pre-wrap">
-                    {m.content || (m.status === 'streaming' ? '正在思考...' : '')}
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-
-        {runningToolLabel && (
-          <div className="inline-flex items-center gap-2 rounded-xl bg-sky-50 px-3 py-2 text-xs font-medium text-sky-700">
-            <span className="h-2 w-2 animate-ping rounded-full bg-sky-500" />
-            <span>{runningToolLabel}</span>
-          </div>
-        )}
-      </div>
-
-      {/* 追问输入框 */}
-      <form onSubmit={submitQuestion} className="border-t border-stone-100 p-3">
+      <form onSubmit={submitQuestion} className="shrink-0 border-t border-stone-100 p-3">
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleAnnotateMode}
+            className={[
+              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition',
+              annotateMode
+                ? 'bg-sky-600 font-semibold text-white shadow-xs hover:bg-sky-700'
+                : selectionContext
+                  ? 'bg-sky-50 font-semibold text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100'
+                  : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-50 hover:text-stone-900',
+            ].join(' ')}
+            title="在棋盘上画圈或点选区域提问"
+          >
+            <Lasso className="h-3.5 w-3.5" />
+            <span>{annotateMode ? '圈选中' : '圈选'}</span>
+          </button>
+
           <input
             type="text"
             value={questionText}
             onChange={(e) => setQuestionText(e.target.value)}
-            placeholder="问问老师，例如：我先在 C5 冲断可以吗？"
-            className="min-h-10 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none"
+            placeholder={
+              selectionContext
+                ? '直接点上方问题，或补充想问的话...'
+                : '点“圈选”在棋盘画圈，或直接问老师...'
+            }
+            className="min-h-9 min-w-0 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none"
           />
+
           <button
             type="submit"
-            disabled={!questionText.trim()}
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-stone-900 text-white transition hover:bg-stone-800 disabled:opacity-35"
+            disabled={!questionText.trim() && !selectionContext}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-stone-900 text-white transition hover:bg-stone-800 disabled:opacity-30"
             aria-label="发送问题"
           >
-            <Send className="h-4 w-4" />
+            <Send className="h-3.5 w-3.5" />
           </button>
         </div>
       </form>

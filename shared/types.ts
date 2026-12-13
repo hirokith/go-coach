@@ -17,34 +17,74 @@ export const BOARD_SIZE_19 = 19 as const;
 export const BOARD_AREA_19 = 361 as const;
 
 /**
- * 标准围棋级段位内部数值：
- * 20 = 20级, ..., 1 = 1级, 0 = 1段, -1 = 2段, ..., -5 = 6段
+ * 对齐《中国围棋业余段位级位制》与国内主流少儿围棋教学/线上平台标准：
+ * - 25级 ~ 15级：刚入门·吃子训练期（对应新博/弈客少儿 25~15级吃子阶段、野狐 18k~15k 刚注册萌新）
+ * - 14级 ~ 10级：初学围空过渡期
+ * - 9级 ~ 1级：19 路正规全局对弈进阶期
+ * - 1段 ~ 6段 (0 ~ -5)：业余段位实战期
  */
-export const WEAKEST_KYU = 20;
+export const WEAKEST_KYU = 25;
 export const STRONGEST_KYU = -5;
 
 export function clampKyu(kyu: number): number {
-  const r = Math.round(Number.isFinite(kyu) ? kyu : 18);
+  const r = Math.round(Number.isFinite(kyu) ? kyu : 15);
   return Math.min(WEAKEST_KYU, Math.max(STRONGEST_KYU, r));
 }
 
-/** 标准中文级段位展示，如 18 -> "18级"，0 -> "1段"，-5 -> "6段" */
+/** 标准中文级段位展示，如 25 -> "25级"，15 -> "15级"，0 -> "1段"，-5 -> "6段" */
 export function formatStandardRank(kyu: number): string {
   const c = clampKyu(kyu);
   return c >= 1 ? `${c}级` : `${1 - c}段`;
 }
 
-/** 转换为 KataGo humanSLProfile 参数，如 18 -> "rank_18k"，0 -> "rank_1d" */
-export function kyuToHumanSlProfile(kyu: number): string {
+/** 国内级段位阶段简注（对齐国内少儿围棋行业分界：25~15级吃子入门、14~10级初学围空、9级起19路正规对弈） */
+export function describeChineseRankStage(kyu: number): string {
   const c = clampKyu(kyu);
-  return c >= 1 ? `rank_${c}k` : `rank_${1 - c}d`;
+  if (c >= 21) return '零基础启蒙';
+  if (c >= 15) return '刚入门·练吃子';
+  if (c >= 10) return '初学围空';
+  if (c >= 5) return '19路进阶';
+  if (c >= 1) return '冲段预备';
+  if (c >= -1) return '业余初低段';
+  return '业余高段';
 }
 
-/** 根据当前级段位划分教练讲解深度档位 */
+/**
+ * 将国内业余级段位换算为欧美 OGS / KGS / KataGo 标定体系的等效级位：
+ * 国内少儿培训 25级~15级 尚处吃子入门，9级 起才正式上 19 路全局对弈（约对应 KGS/OGS 18k~20k）。
+ */
+export function chineseKyuToOgsEffectiveKyu(kyu: number): number {
+  const c = clampKyu(kyu);
+  if (c >= 15) {
+    // 15级 -> 26k, 20级 -> 31k, 25级 -> 36k（显著低于 KataGo humanv0 最低的 KGS rank_20k）
+    return 26 + (c - 15) * 1.0;
+  }
+  if (c >= 10) {
+    // 10级 -> 19.5k, 14级 -> 24.7k
+    return 19.5 + (c - 10) * 1.3;
+  }
+  if (c >= 1) {
+    // 1级 -> 4.5k, 5级 -> 11.2k, 9级 -> 17.8k
+    return 4.5 + ((c - 1) * (17.8 - 4.5)) / 8;
+  }
+  // 段位区：1段(0) -> 3.0k, 2段(-1) -> 1.5k, 3段(-2) -> 0k(1d), 6段(-5) -> -4.5k(5d+)
+  return 3.0 + c * 1.5;
+}
+
+/** 转换为 KataGo humanSLProfile 参数（9级~6段使用；10级~25级由本土入门行为模型接管，不直采 rank_20k） */
+export function kyuToHumanSlProfile(kyu: number): string {
+  const ogsKyu = Math.round(chineseKyuToOgsEffectiveKyu(kyu));
+  if (ogsKyu >= 1) {
+    return `rank_${Math.min(20, ogsKyu)}k`;
+  }
+  return `rank_${Math.min(9, 1 - ogsKyu)}d`;
+}
+
+/** 根据国内级段位划分教练讲解深度档位（10级~25级均为启蒙鼓励档） */
 export function kyuToCoachTier(kyu: number): 'beginner' | 'improving' | 'strong' {
   const c = clampKyu(kyu);
   if (c >= 10) return 'beginner';
-  if (c >= 2) return 'improving';
+  if (c >= 3) return 'improving';
   return 'strong';
 }
 
@@ -70,12 +110,9 @@ export interface RefutationFact {
   pv: string[];
 }
 
-/**
- * 本地 19 路引擎与 4 路搜索对比产出的紧凑确定性棋理数据包（~150 tokens），
- * 供云端 Coach Agent 直接转化为自然语言少儿教学点评，零死活与目数幻觉。
- */
 export interface MoveFactSheet {
   moveNum: number;
+  beforeNodeId?: string;
   mover: PlayerColor;
   playerRankLabel: string;
   coachTier: 'beginner' | 'improving' | 'strong';
@@ -117,6 +154,40 @@ export interface BoardDemoInstruction {
   fromNodeId?: string;
   moves: string[];
   highlights?: BoardHighlight[];
+}
+
+export interface BoardSelectionChainFact {
+  color: PlayerColor;
+  repCoord: string;
+  stoneCount: number;
+  coords: string[];
+  liberties: number;
+  inAtari: boolean;
+  survivalScore?: number;
+  survivalZh?: '基本活棋' | '死活未定' | '大概率被吃(死子)';
+}
+
+export interface BoardSelectionContext {
+  kind: 'single_empty' | 'multi_empty' | 'stone_region';
+  summaryZh: string;
+  regionZh: string;
+  bboxCoordRange: string;
+  selectedCoords: string[];
+  labeledPoints?: Array<{
+    label: string;
+    coord: string;
+    cellState: 'empty' | 'black' | 'white';
+  }>;
+  chains: BoardSelectionChainFact[];
+  emptyCoords: string[];
+  candidateMoveFact?: MoveFactSheet;
+  localBestMoves?: Array<{
+    coord: string;
+    inSelection: boolean;
+    blackWinratePct: number;
+    blackScoreLead: number;
+    pv: string[];
+  }>;
 }
 
 export interface PlayerProfileState {

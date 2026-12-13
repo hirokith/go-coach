@@ -3,11 +3,12 @@
  *
  * 特性：
  * - 真实柔和榧木纹理与立体黑白云子光影；
- * - iPad 触屏二段防误触准星确认（点击交叉点先出十字准星与落子预览，再点确认落子）；
- * - 可选显示气数预警（1气红字闪烁预警、2气橙字提醒）；
- * - 教练动态摆图演示（顺序编号棋子 + 好点绿圈 / 错点红圈 / 焦点蓝圈高亮）。
+ * - 棋盘叠加式“视频 / PPT 幻灯”走势推演（`presentation` + `presentationOverlay`）：
+ *   逐帧真实模拟盘面（被提棋子实时消失并标出提子残影、打吃红环预警、跨区脱先虚线轨迹箭头、当前手脉冲光环及分叉对比虚影）；
+ * - 评语坐标悬浮聚光灯（`spotlightCoord`：悬停或点击右侧评语中的任意坐标如 `F4`，棋盘立即亮起十字导引线与金色聚光信标）；
+ * - iPad 触屏二段防误触准星确认与手指画圈套索（Lasso）标注提问。
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { BoardDemoInstruction } from '../../shared/types';
 import {
   BLACK,
@@ -19,46 +20,110 @@ import {
   PASS,
   POINTS,
   pt,
+  ptToCoord,
   ptX,
   ptY,
   STAR_POINTS_19,
   type StoneNumColor,
   WHITE,
 } from '../core/board19';
+import type { PresentationBranch } from '../core/presentation19';
+import { type GridFloatPoint, resolveStrokeToPoints19 } from '../core/selection19';
 
 const CELL = 52;
 const MARGIN = 44;
 const VIEW_SIZE = MARGIN * 2 + CELL * (N - 1); // 1024
 const STONE_R = 24.4;
+const LABEL_CHARS = ['A', 'B', 'C', 'D'] as const;
 
 const posX = (x: number): number => MARGIN + x * CELL;
 const posY = (y: number): number => MARGIN + y * CELL;
 
+interface StrokeSample extends GridFloatPoint {
+  svgX: number;
+  svgY: number;
+}
+
 export interface Board19SvgProps {
   board: Board19;
+  demoBaseBoard?: Board19 | null;
   lastMove: number;
   interactive: boolean;
   confirmTap: boolean;
   showLiberties: boolean;
   hintCoord?: string | null;
+  spotlightCoord?: string | null;
   demo?: BoardDemoInstruction | null;
+  presentation?: {
+    branch: PresentationBranch;
+    step: number;
+  } | null;
+  presentationOverlay?: React.ReactNode;
+  onSelectPresentationStep?: (step: number) => void;
+  onTogglePresentationBranch?: () => void;
   drillPromptMove?: boolean;
+  annotateMode?: boolean;
+  selectedPoints?: readonly number[];
+  onChangeSelectedPoints?: (pts: number[]) => void;
+  onExitAnnotateMode?: () => void;
+  onExitDemoPreview?: () => void;
   onPlayPoint: (p: number) => void;
 }
 
 export const Board19Svg: React.FC<Board19SvgProps> = ({
   board,
+  demoBaseBoard,
   lastMove,
   interactive,
   confirmTap,
   showLiberties,
   hintCoord,
+  spotlightCoord,
   demo,
+  presentation = null,
+  presentationOverlay,
+  onSelectPresentationStep,
+  onTogglePresentationBranch,
   drillPromptMove,
+  annotateMode = false,
+  selectedPoints = [],
+  onChangeSelectedPoints,
+  onExitAnnotateMode,
+  onExitDemoPreview,
   onPlayPoint,
 }) => {
   const [hoverPt, setHoverPt] = useState<number | null>(null);
   const [pendingPt, setPendingPt] = useState<number | null>(null);
+  const [liveStroke, setLiveStroke] = useState<StrokeSample[]>([]);
+  const activePointerIdRef = useRef<number | null>(null);
+  const strokeRef = useRef<StrokeSample[]>([]);
+
+  const activePresentation = useMemo(() => {
+    if (!presentation || presentation.branch.frames.length === 0) return null;
+    const total = presentation.branch.frames.length;
+    const clamped = Math.max(1, Math.min(total, presentation.step));
+    return {
+      branch: presentation.branch,
+      step: clamped,
+      activeFrame: presentation.branch.frames[clamped - 1]!,
+      prevFrame: clamped >= 2 ? presentation.branch.frames[clamped - 2]! : null,
+      playedFrames: presentation.branch.frames.slice(0, clamped),
+    };
+  }, [presentation]);
+
+  // 优先渲染逐帧真实推演盘面（含真实提子后的棋形），其次为静态历史预演盘面，最后为当前实战盘面
+  const isLegacyHistoricalPreview = Boolean(
+    !activePresentation && demoBaseBoard && demoBaseBoard !== board,
+  );
+  const renderBoard = activePresentation
+    ? activePresentation.activeFrame.boardAfter
+    : (demoBaseBoard ?? board);
+  const effectiveLastMove = activePresentation
+    ? PASS
+    : isLegacyHistoricalPreview
+      ? renderBoard.lastMove
+      : lastMove;
+  const isPreviewLocked = Boolean(activePresentation || isLegacyHistoricalPreview);
 
   const woodGrainPaths = useMemo(() => {
     let seed = 19;
@@ -84,17 +149,17 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     const map = new Map<number, number>();
     if (!showLiberties) return map;
     for (const p of POINTS) {
-      const c = board.color[p];
+      const c = renderBoard.color[p];
       if (c !== BLACK && c !== WHITE) continue;
-      const h = board.head[p]!;
-      if (!map.has(h)) map.set(h, board.libCount(p));
+      const h = renderBoard.head[p]!;
+      if (!map.has(h)) map.set(h, renderBoard.libCount(p));
     }
     return map;
-  }, [board, showLiberties]);
+  }, [renderBoard, showLiberties]);
 
   const demoOverlay = useMemo(() => {
-    if (!demo) return { stones: [], highlights: [] };
-    const bClone = board.clone();
+    if (activePresentation || !demo) return { stones: [], highlights: [] };
+    const bClone = renderBoard.clone();
     const stones: Array<{ p: number; color: StoneNumColor; step: number }> = [];
     const seen = new Set<number>();
 
@@ -103,7 +168,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       if (p === null || p === PASS) return;
       const mover = bClone.toPlay;
       if (bClone.color[p] === EMPTY && bClone.isLegal(p, mover)) {
-        if (!seen.has(p)) {
+        if (!seen.has(p) && renderBoard.color[p] === EMPTY) {
           seen.add(p);
           stones.push({ p, color: mover, step: idx + 1 });
         }
@@ -120,13 +185,53 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
     return { stones, highlights };
-  }, [board, demo]);
+  }, [activePresentation, demo, renderBoard]);
 
   const hintPoint = useMemo(() => {
     if (!hintCoord) return null;
     const p = coordToPt(hintCoord);
     return p !== null && p !== PASS ? p : null;
   }, [hintCoord]);
+
+  const spotlightPoint = useMemo(() => {
+    if (!spotlightCoord) return null;
+    const p = coordToPt(spotlightCoord);
+    return p !== null && p !== PASS ? p : null;
+  }, [spotlightCoord]);
+
+  const selectionBounds = useMemo(() => {
+    if (selectedPoints.length < 2) return null;
+    let minX = N - 1;
+    let maxX = 0;
+    let minY = N - 1;
+    let maxY = 0;
+    for (const p of selectedPoints) {
+      const x = ptX(p);
+      const y = ptY(p);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    return {
+      x: posX(minX) - CELL * 0.48,
+      y: posY(minY) - CELL * 0.48,
+      width: (maxX - minX) * CELL + CELL * 0.96,
+      height: (maxY - minY) * CELL + CELL * 0.96,
+    };
+  }, [selectedPoints]);
+
+  const pointerToSample = (e: React.PointerEvent<SVGSVGElement>): StrokeSample => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const svgX = ((e.clientX - rect.left) / rect.width) * VIEW_SIZE;
+    const svgY = ((e.clientY - rect.top) / rect.height) * VIEW_SIZE;
+    return {
+      svgX,
+      svgY,
+      gx: (svgX - MARGIN) / CELL,
+      gy: (svgY - MARGIN) / CELL,
+    };
+  };
 
   const eventToBoardPoint = (e: React.MouseEvent<SVGSVGElement>): number | null => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -139,8 +244,85 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     return pt(gx, gy);
   };
 
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!annotateMode) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer events
+    }
+    activePointerIdRef.current = e.pointerId;
+    const first = pointerToSample(e);
+    strokeRef.current = [first];
+    setLiveStroke([first]);
+    setPendingPt(null);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!annotateMode) return;
+    if (activePointerIdRef.current !== e.pointerId) return;
+    e.preventDefault();
+    const cur = pointerToSample(e);
+    const prev = strokeRef.current[strokeRef.current.length - 1];
+    if (prev && Math.hypot(cur.svgX - prev.svgX, cur.svgY - prev.svgY) < 4.5) return;
+    const next = [...strokeRef.current, cur];
+    strokeRef.current = next;
+    setLiveStroke(next);
+  };
+
+  const finishAnnotateStroke = (e: React.PointerEvent<SVGSVGElement>, cancelled: boolean) => {
+    if (!annotateMode) return;
+    if (activePointerIdRef.current !== e.pointerId) return;
+    activePointerIdRef.current = null;
+    const samples = strokeRef.current;
+    strokeRef.current = [];
+    setLiveStroke([]);
+    if (cancelled || samples.length === 0 || !onChangeSelectedPoints) return;
+
+    const resolved = resolveStrokeToPoints19(samples, renderBoard);
+    if (resolved.mode === 'tap') {
+      const p = resolved.points[0];
+      if (p === undefined) return;
+      const exists = selectedPoints.includes(p);
+      const next = exists
+        ? selectedPoints.filter((x) => x !== p)
+        : [...selectedPoints.slice(-35), p];
+      onChangeSelectedPoints(next);
+      return;
+    }
+
+    if (resolved.points.length > 0) {
+      onChangeSelectedPoints(resolved.points);
+    }
+  };
+
   const handleBoardClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!interactive) return;
+    if (activePresentation) {
+      const clickedPt = eventToBoardPoint(e);
+      if (clickedPt !== null) {
+        const hitStep = activePresentation.playedFrames.find((f) => f.pt === clickedPt);
+        if (hitStep && onSelectPresentationStep) {
+          onSelectPresentationStep(hitStep.step);
+          return;
+        }
+        if (
+          activePresentation.branch.compareMarker &&
+          activePresentation.branch.compareMarker.pt === clickedPt &&
+          onTogglePresentationBranch
+        ) {
+          onTogglePresentationBranch();
+          return;
+        }
+      }
+      return;
+    }
+    if (isLegacyHistoricalPreview && onExitDemoPreview) {
+      onExitDemoPreview();
+      return;
+    }
+    if (annotateMode || !interactive) return;
     const p = eventToBoardPoint(e);
     if (p === null) {
       setPendingPt(null);
@@ -162,310 +344,944 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     onPlayPoint(p);
   };
 
-  const activePreviewPt = pendingPt ?? hoverPt;
+  const activePreviewPt = annotateMode || isPreviewLocked ? null : (pendingPt ?? hoverPt);
+  const axisHighlightPt =
+    spotlightPoint ??
+    (activePresentation ? activePresentation.activeFrame.pt : activePreviewPt);
+  const livePointsAttr = liveStroke.map((s) => `${s.svgX.toFixed(1)},${s.svgY.toFixed(1)}`).join(' ');
 
   return (
-    <div className="relative flex w-full items-center justify-center select-none">
-      <svg
-        viewBox={`0 0 ${VIEW_SIZE} ${VIEW_SIZE}`}
-        className={[
-          'aspect-square w-full max-w-[min(86vh,760px)] rounded-2xl shadow-[0_12px_36px_rgba(68,45,18,0.16)] ring-1 ring-amber-950/15',
-          drillPromptMove ? 'ring-2 ring-emerald-500' : '',
-        ].join(' ')}
-        onMouseMove={(e) => {
-          if (!interactive) return;
-          setHoverPt(eventToBoardPoint(e));
-        }}
-        onMouseLeave={() => setHoverPt(null)}
-        onClick={handleBoardClick}
-        role="application"
-        aria-label="19路围棋棋盘"
-      >
-        <defs>
-          <linearGradient id="kayaWood" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#e7c382" />
-            <stop offset="52%" stopColor="#ddb46e" />
-            <stop offset="100%" stopColor="#cfa35a" />
-          </linearGradient>
-          <radialGradient id="blackStoneGrad" cx="34%" cy="30%" r="72%">
-            <stop offset="0%" stopColor="#5c5c5c" />
-            <stop offset="32%" stopColor="#262626" />
-            <stop offset="100%" stopColor="#090909" />
-          </radialGradient>
-          <radialGradient id="whiteStoneGrad" cx="34%" cy="30%" r="76%">
-            <stop offset="0%" stopColor="#ffffff" />
-            <stop offset="58%" stopColor="#f2f0eb" />
-            <stop offset="100%" stopColor="#c9c4b8" />
-          </radialGradient>
-          <filter id="stoneShadow" x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="1.5" dy="2.8" stdDeviation="2.1" floodColor="#2b1905" floodOpacity="0.34" />
-          </filter>
-        </defs>
+    <div className="relative flex min-h-0 w-full flex-1 items-center justify-center select-none lg:[container-type:size]">
+      {/* 棋盘叠加式视频 / PPT 幻灯播放器浮层（内部采用与 SVG 等大的方形定位层，精准对齐棋盘边缘） */}
+      <div className="relative flex aspect-square w-full max-w-[min(82dvh,740px)] items-center justify-center lg:h-[min(100cqw,100cqh,760px)] lg:w-[min(100cqw,100cqh,760px)] lg:max-w-none">
+        {!annotateMode && presentationOverlay}
 
-        {/* 榧木底板与木纹 */}
-        <rect width={VIEW_SIZE} height={VIEW_SIZE} rx="18" fill="url(#kayaWood)" />
-        <g pointerEvents="none">
-          {woodGrainPaths.map((g, idx) => (
-            <path
-              key={idx}
-              d={g.d}
-              stroke="#6b3f0f"
-              strokeOpacity={g.opacity}
-              strokeWidth={g.width}
-              fill="none"
-            />
-          ))}
-        </g>
+        {/* 旧式无播放器静态历史回放提示浮条 */}
+        {!annotateMode && !presentationOverlay && isLegacyHistoricalPreview && onExitDemoPreview && (
+          <button
+            type="button"
+            onClick={onExitDemoPreview}
+            className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur transition hover:bg-stone-800"
+          >
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            <span>正在回放第 {renderBoard.moveCount} 手后的变化演示</span>
+            <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
+              回到当前局面
+            </span>
+          </button>
+        )}
 
-        {/* 19×19 网格线与加粗外框 */}
-        <g stroke="#3d2912" strokeWidth="1.55" strokeLinecap="square">
-          {Array.from({ length: N }, (_, i) => {
-            const coord = MARGIN + i * CELL;
-            return (
-              <React.Fragment key={i}>
-                <line x1={MARGIN} y1={coord} x2={VIEW_SIZE - MARGIN} y2={coord} />
-                <line x1={coord} y1={MARGIN} x2={coord} y2={VIEW_SIZE - MARGIN} />
-              </React.Fragment>
-            );
-          })}
-        </g>
-        <rect
-          x={MARGIN}
-          y={MARGIN}
-          width={VIEW_SIZE - 2 * MARGIN}
-          height={VIEW_SIZE - 2 * MARGIN}
-          fill="none"
-          stroke="#35220d"
-          strokeWidth="2.8"
-        />
+        {/* 圈选模式顶部轻浮条（iPad 单手友好） */}
+        {annotateMode && (
+          <div className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/88 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur">
+            <span className="h-2 w-2 rounded-full bg-sky-400" />
+            <span className="whitespace-nowrap">画圈框住区域，或轻点标出选点</span>
+            {selectedPoints.length > 0 && onChangeSelectedPoints && (
+              <button
+                type="button"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  onChangeSelectedPoints([]);
+                }}
+                className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold hover:bg-white/25"
+              >
+                清空
+              </button>
+            )}
+            {onExitAnnotateMode && (
+              <button
+                type="button"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  onExitAnnotateMode();
+                }}
+                className="rounded-full bg-sky-500 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-400"
+              >
+                完成
+              </button>
+            )}
+          </div>
+        )}
 
-        {/* 九星位 */}
-        <g fill="#35220d">
-          {STAR_POINTS_19.map(([sx, sy]) => (
-            <circle key={`${sx}-${sy}`} cx={posX(sx)} cy={posY(sy)} r="4.6" />
-          ))}
-        </g>
-
-        {/* 四边标准坐标 */}
-        <g
-          fill="#5c4020"
-          fontSize="15.5"
-          fontWeight="600"
-          fontFamily="ui-sans-serif, system-ui, sans-serif"
-          textAnchor="middle"
-          dominantBaseline="central"
-          pointerEvents="none"
+        <svg
+          viewBox={`0 0 ${VIEW_SIZE} ${VIEW_SIZE}`}
+          style={annotateMode ? { touchAction: 'none' } : undefined}
+          className={[
+            'h-full w-full rounded-2xl shadow-[0_12px_36px_rgba(68,45,18,0.16)] ring-1 ring-amber-950/15 transition-shadow',
+            drillPromptMove ? 'ring-2 ring-emerald-500' : '',
+            annotateMode ? 'cursor-crosshair ring-2 ring-sky-500' : '',
+          ].join(' ')}
+          onMouseMove={(e) => {
+            if (annotateMode || !interactive || isPreviewLocked) return;
+            setHoverPt(eventToBoardPoint(e));
+          }}
+          onMouseLeave={() => setHoverPt(null)}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={(e) => finishAnnotateStroke(e, false)}
+          onPointerCancel={(e) => finishAnnotateStroke(e, true)}
+          onClick={handleBoardClick}
+          role="application"
+          aria-label="19路围棋棋盘"
         >
-          {Array.from({ length: N }, (_, i) => {
-            const c = MARGIN + i * CELL;
-            const activeCol = activePreviewPt !== null && ptX(activePreviewPt) === i;
-            const activeRow = activePreviewPt !== null && ptY(activePreviewPt) === i;
-            return (
-              <React.Fragment key={i}>
-                <text x={c} y={MARGIN * 0.42} fill={activeCol ? '#b45309' : undefined}>
-                  {COLS_19[i]}
-                </text>
-                <text x={c} y={VIEW_SIZE - MARGIN * 0.42} fill={activeCol ? '#b45309' : undefined}>
-                  {COLS_19[i]}
-                </text>
-                <text x={MARGIN * 0.42} y={c} fill={activeRow ? '#b45309' : undefined}>
-                  {N - i}
-                </text>
-                <text x={VIEW_SIZE - MARGIN * 0.42} y={c} fill={activeRow ? '#b45309' : undefined}>
-                  {N - i}
-                </text>
-              </React.Fragment>
-            );
-          })}
-        </g>
+          <defs>
+            <linearGradient id="kayaWood" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#e7c382" />
+              <stop offset="52%" stopColor="#ddb46e" />
+              <stop offset="100%" stopColor="#cfa35a" />
+            </linearGradient>
+            <radialGradient id="blackStoneGrad" cx="34%" cy="30%" r="72%">
+              <stop offset="0%" stopColor="#5c5c5c" />
+              <stop offset="32%" stopColor="#262626" />
+              <stop offset="100%" stopColor="#090909" />
+            </radialGradient>
+            <radialGradient id="whiteStoneGrad" cx="34%" cy="30%" r="76%">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="58%" stopColor="#f2f0eb" />
+              <stop offset="100%" stopColor="#c9c4b8" />
+            </radialGradient>
+            <filter id="stoneShadow" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="1.5" dy="2.8" stdDeviation="2.1" floodColor="#2b1905" floodOpacity="0.34" />
+            </filter>
+          </defs>
 
-        {/* 落子准星十字引导线（二段确认时清晰防遮挡） */}
-        {pendingPt !== null && (
-          <g stroke="#0284c7" strokeWidth="1.8" strokeDasharray="5 4" pointerEvents="none">
-            <line
-              x1={MARGIN}
-              y1={posY(ptY(pendingPt))}
-              x2={VIEW_SIZE - MARGIN}
-              y2={posY(ptY(pendingPt))}
-            />
-            <line
-              x1={posX(ptX(pendingPt))}
-              y1={MARGIN}
-              x2={posX(ptX(pendingPt))}
-              y2={VIEW_SIZE - MARGIN}
-            />
-          </g>
-        )}
-
-        {/* 盘面棋子 */}
-        <g filter="url(#stoneShadow)">
-          {POINTS.map((p) => {
-            const c = board.color[p];
-            if (c !== BLACK && c !== WHITE) return null;
-            return (
-              <circle
-                key={p}
-                cx={posX(ptX(p))}
-                cy={posY(ptY(p))}
-                r={STONE_R}
-                fill={c === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
+          {/* 榧木底板与木纹 */}
+          <rect width={VIEW_SIZE} height={VIEW_SIZE} rx="18" fill="url(#kayaWood)" />
+          <g pointerEvents="none">
+            {woodGrainPaths.map((g, idx) => (
+              <path
+                key={idx}
+                d={g.d}
+                stroke="#6b3f0f"
+                strokeOpacity={g.opacity}
+                strokeWidth={g.width}
+                fill="none"
               />
-            );
-          })}
-        </g>
-
-        {/* 最新落子圆环标记与气数预警 */}
-        <g pointerEvents="none">
-          {POINTS.map((p) => {
-            const c = board.color[p];
-            if (c !== BLACK && c !== WHITE) return null;
-            const cx = posX(ptX(p));
-            const cy = posY(ptY(p));
-            const isLast = p === lastMove;
-            const libs = showLiberties ? libertyByHead.get(board.head[p]!) : undefined;
-
-            return (
-              <React.Fragment key={p}>
-                {isLast && !showLiberties && (
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r="8.5"
-                    fill="none"
-                    stroke={c === BLACK ? '#f5f5f4' : '#1c1917'}
-                    strokeWidth="2.8"
-                  />
-                )}
-                {libs !== undefined && libs <= 3 && (
-                  <text
-                    x={cx}
-                    y={cy + 1}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fontSize="17"
-                    fontWeight="700"
-                    fill={libs === 1 ? '#ef4444' : libs === 2 ? '#f59e0b' : c === BLACK ? '#e7e5e4' : '#292524'}
-                  >
-                    {libs}
-                  </text>
-                )}
-                {libs === 1 && (
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={STONE_R + 1.5}
-                    fill="none"
-                    stroke="#ef4444"
-                    strokeWidth="2.6"
-                    strokeDasharray="6 4"
-                  />
-                )}
-              </React.Fragment>
-            );
-          })}
-        </g>
-
-        {/* 提示选点（绿圈呼吸灯） */}
-        {hintPoint !== null && (
-          <g pointerEvents="none">
-            <circle
-              cx={posX(ptX(hintPoint))}
-              cy={posY(ptY(hintPoint))}
-              r={STONE_R - 1}
-              fill="#10b981"
-              fillOpacity="0.24"
-              stroke="#059669"
-              strokeWidth="3.5"
-            />
-          </g>
-        )}
-
-        {/* 老师动态摆图变化与要点高亮 */}
-        {(demoOverlay.stones.length > 0 || demoOverlay.highlights.length > 0) && (
-          <g pointerEvents="none">
-            {demoOverlay.stones.map((st) => (
-              <g key={`demo-${st.p}-${st.step}`}>
-                <circle
-                  cx={posX(ptX(st.p))}
-                  cy={posY(ptY(st.p))}
-                  r={STONE_R}
-                  fill={st.color === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
-                  opacity="0.84"
-                />
-                <text
-                  x={posX(ptX(st.p))}
-                  y={posY(ptY(st.p)) + 1}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fontSize="18"
-                  fontWeight="800"
-                  fill={st.step === 1 ? '#10b981' : st.color === BLACK ? '#fafaf9' : '#1c1917'}
-                >
-                  {st.step}
-                </text>
-              </g>
             ))}
-            {demoOverlay.highlights.map((hl, idx) => {
-              const stroke =
-                hl.tone === 'good' ? '#10b981' : hl.tone === 'bad' ? '#ef4444' : '#0284c7';
+          </g>
+
+          {/* 19×19 网格线与加粗外框 */}
+          <g stroke="#3d2912" strokeWidth="1.55" strokeLinecap="square">
+            {Array.from({ length: N }, (_, i) => {
+              const coord = MARGIN + i * CELL;
               return (
-                <g key={`hl-${idx}-${hl.p}`}>
-                  <circle
-                    cx={posX(ptX(hl.p))}
-                    cy={posY(ptY(hl.p))}
-                    r={STONE_R + 2.5}
-                    fill={stroke}
-                    fillOpacity="0.16"
-                    stroke={stroke}
-                    strokeWidth="3.6"
-                  />
-                  {hl.label && (
-                    <text
-                      x={posX(ptX(hl.p))}
-                      y={posY(ptY(hl.p)) - STONE_R - 8}
-                      textAnchor="middle"
-                      fontSize="13.5"
-                      fontWeight="700"
-                      fill={stroke}
-                    >
-                      {hl.label}
-                    </text>
-                  )}
-                </g>
+                <React.Fragment key={i}>
+                  <line x1={MARGIN} y1={coord} x2={VIEW_SIZE - MARGIN} y2={coord} />
+                  <line x1={coord} y1={MARGIN} x2={coord} y2={VIEW_SIZE - MARGIN} />
+                </React.Fragment>
               );
             })}
           </g>
-        )}
+          <rect
+            x={MARGIN}
+            y={MARGIN}
+            width={VIEW_SIZE - 2 * MARGIN}
+            height={VIEW_SIZE - 2 * MARGIN}
+            fill="none"
+            stroke="#35220d"
+            strokeWidth="2.8"
+          />
 
-        {/* 悬停或待确认半透明预览棋子 */}
-        {interactive && activePreviewPt !== null && board.color[activePreviewPt] === EMPTY && board.isLegal(activePreviewPt) && (
-          <g pointerEvents="none">
-            <circle
-              cx={posX(ptX(activePreviewPt))}
-              cy={posY(ptY(activePreviewPt))}
-              r={STONE_R}
-              fill={board.toPlay === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
-              opacity={pendingPt !== null ? 0.8 : 0.45}
-            />
-            {pendingPt !== null && (
-              <circle
-                cx={posX(ptX(pendingPt))}
-                cy={posY(ptY(pendingPt))}
-                r={STONE_R + 3}
-                fill="none"
-                stroke="#0284c7"
-                strokeWidth="3.2"
-              />
-            )}
+          {/* 九星位 */}
+          <g fill="#35220d">
+            {STAR_POINTS_19.map(([sx, sy]) => (
+              <circle key={`${sx}-${sy}`} cx={posX(sx)} cy={posY(sy)} r="4.6" />
+            ))}
           </g>
-        )}
-      </svg>
 
-      {pendingPt !== null && (
-        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-stone-900/85 px-3.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur">
-          再次轻点同一位置确认落子
-        </div>
-      )}
+          {/* 四边标准坐标 */}
+          <g
+            fill="#5c4020"
+            fontSize="15.5"
+            fontWeight="600"
+            fontFamily="ui-sans-serif, system-ui, sans-serif"
+            textAnchor="middle"
+            dominantBaseline="central"
+            pointerEvents="none"
+          >
+            {Array.from({ length: N }, (_, i) => {
+              const c = MARGIN + i * CELL;
+              const activeCol = axisHighlightPt !== null && ptX(axisHighlightPt) === i;
+              const activeRow = axisHighlightPt !== null && ptY(axisHighlightPt) === i;
+              return (
+                <React.Fragment key={i}>
+                  <text
+                    x={c}
+                    y={MARGIN * 0.42}
+                    fill={activeCol ? '#b45309' : undefined}
+                    fontWeight={activeCol ? '800' : undefined}
+                  >
+                    {COLS_19[i]}
+                  </text>
+                  <text
+                    x={c}
+                    y={VIEW_SIZE - MARGIN * 0.42}
+                    fill={activeCol ? '#b45309' : undefined}
+                    fontWeight={activeCol ? '800' : undefined}
+                  >
+                    {COLS_19[i]}
+                  </text>
+                  <text
+                    x={MARGIN * 0.42}
+                    y={c}
+                    fill={activeRow ? '#b45309' : undefined}
+                    fontWeight={activeRow ? '800' : undefined}
+                  >
+                    {N - i}
+                  </text>
+                  <text
+                    x={VIEW_SIZE - MARGIN * 0.42}
+                    y={c}
+                    fill={activeRow ? '#b45309' : undefined}
+                    fontWeight={activeRow ? '800' : undefined}
+                  >
+                    {N - i}
+                  </text>
+                </React.Fragment>
+              );
+            })}
+          </g>
+
+          {/* 评语坐标悬停十字导引线 */}
+          {spotlightPoint !== null && (
+            <g stroke="#d97706" strokeOpacity="0.65" strokeWidth="2.4" strokeDasharray="7 5" pointerEvents="none">
+              <line
+                x1={MARGIN}
+                y1={posY(ptY(spotlightPoint))}
+                x2={VIEW_SIZE - MARGIN}
+                y2={posY(ptY(spotlightPoint))}
+              />
+              <line
+                x1={posX(ptX(spotlightPoint))}
+                y1={MARGIN}
+                x2={posX(ptX(spotlightPoint))}
+                y2={VIEW_SIZE - MARGIN}
+              />
+            </g>
+          )}
+
+          {/* 用户手指圈选区域底色衬垫 */}
+          {selectedPoints.length > 0 && (
+            <g pointerEvents="none">
+              {selectionBounds && selectedPoints.length > 4 && (
+                <rect
+                  x={selectionBounds.x}
+                  y={selectionBounds.y}
+                  width={selectionBounds.width}
+                  height={selectionBounds.height}
+                  rx="16"
+                  fill="#0ea5e9"
+                  fillOpacity="0.08"
+                  stroke="#0284c7"
+                  strokeWidth="2.4"
+                  strokeDasharray="8 6"
+                />
+              )}
+              {selectedPoints.map((p) => (
+                <rect
+                  key={`sel-pad-${p}`}
+                  x={posX(ptX(p)) - CELL * 0.44}
+                  y={posY(ptY(p)) - CELL * 0.44}
+                  width={CELL * 0.88}
+                  height={CELL * 0.88}
+                  rx="11"
+                  fill="#0ea5e9"
+                  fillOpacity="0.22"
+                  stroke="#0284c7"
+                  strokeOpacity="0.55"
+                  strokeWidth="1.8"
+                />
+              ))}
+            </g>
+          )}
+
+          {/* 二段确认落子十字准星 */}
+          {!annotateMode && pendingPt !== null && (
+            <g stroke="#0284c7" strokeWidth="1.8" strokeDasharray="5 4" pointerEvents="none">
+              <line
+                x1={MARGIN}
+                y1={posY(ptY(pendingPt))}
+                x2={VIEW_SIZE - MARGIN}
+                y2={posY(ptY(pendingPt))}
+              />
+              <line
+                x1={posX(ptX(pendingPt))}
+                y1={MARGIN}
+                x2={posX(ptX(pendingPt))}
+                y2={VIEW_SIZE - MARGIN}
+              />
+            </g>
+          )}
+
+          {/* 盘面棋子（在 presentation 模式下即为当前帧真实推演后的盘面，被提掉的棋子已自动移除） */}
+          <g filter="url(#stoneShadow)">
+            {POINTS.map((p) => {
+              const c = renderBoard.color[p];
+              if (c !== BLACK && c !== WHITE) return null;
+              return (
+                <circle
+                  key={p}
+                  cx={posX(ptX(p))}
+                  cy={posY(ptY(p))}
+                  r={STONE_R}
+                  fill={c === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
+                />
+              );
+            })}
+          </g>
+
+          {/* 最新落子圆环标记与气数预警 */}
+          <g pointerEvents="none">
+            {POINTS.map((p) => {
+              const c = renderBoard.color[p];
+              if (c !== BLACK && c !== WHITE) return null;
+              const cx = posX(ptX(p));
+              const cy = posY(ptY(p));
+              const isLast = p === effectiveLastMove;
+              const libs = showLiberties ? libertyByHead.get(renderBoard.head[p]!) : undefined;
+
+              return (
+                <React.Fragment key={p}>
+                  {isLast && !showLiberties && (
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r="8.5"
+                      fill="none"
+                      stroke={c === BLACK ? '#f5f5f4' : '#1c1917'}
+                      strokeWidth="2.8"
+                    />
+                  )}
+                  {libs !== undefined && libs <= 3 && (
+                    <text
+                      x={cx}
+                      y={cy + 1}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize="17"
+                      fontWeight="700"
+                      fill={libs === 1 ? '#ef4444' : libs === 2 ? '#f59e0b' : c === BLACK ? '#e7e5e4' : '#292524'}
+                    >
+                      {libs}
+                    </text>
+                  )}
+                  {libs === 1 && (
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={STONE_R + 1.5}
+                      fill="none"
+                      stroke="#ef4444"
+                      strokeWidth="2.6"
+                      strokeDasharray="6 4"
+                    />
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </g>
+
+          {/* 棋盘叠加式视频 / PPT 推演逐帧视觉层（含手顺编号、跨区轨迹箭头、提子残影、打吃预警与分叉对比标记） */}
+          {activePresentation && (() => {
+            const { branch, step, activeFrame, prevFrame, playedFrames } = activePresentation;
+            const accentColor =
+              activeFrame.tone === 'good'
+                ? '#10b981'
+                : activeFrame.tone === 'bad'
+                  ? '#ef4444'
+                  : '#0ea5e9';
+            const badgeBg =
+              activeFrame.tone === 'good'
+                ? '#047857'
+                : activeFrame.tone === 'bad'
+                  ? '#dc2626'
+                  : '#0369a1';
+
+            // 计算上一帧到当前帧的视线牵引虚线箭头（当距离超过相邻格时引导跨区脱先视线）
+            let trajectoryArrow: {
+              x1: number;
+              y1: number;
+              x2: number;
+              y2: number;
+              headPoints: string;
+            } | null = null;
+            if (prevFrame) {
+              const sx = posX(ptX(prevFrame.pt));
+              const sy = posY(ptY(prevFrame.pt));
+              const tx = posX(ptX(activeFrame.pt));
+              const ty = posY(ptY(activeFrame.pt));
+              const dist = Math.hypot(tx - sx, ty - sy);
+              if (dist > CELL * 1.25) {
+                const ux = (tx - sx) / dist;
+                const uy = (ty - sy) / dist;
+                const x1 = sx + ux * (STONE_R + 4);
+                const y1 = sy + uy * (STONE_R + 4);
+                const tipX = tx - ux * (STONE_R + 6);
+                const tipY = ty - uy * (STONE_R + 6);
+                const x2 = tipX - ux * 6;
+                const y2 = tipY - uy * 6;
+                const px = -uy;
+                const py = ux;
+                const headLen = 11;
+                const headHalfW = 5.8;
+                const bx = tipX - ux * headLen;
+                const by = tipY - uy * headLen;
+                const headPoints = `${tipX.toFixed(1)},${tipY.toFixed(1)} ${(bx + px * headHalfW).toFixed(1)},${(by + py * headHalfW).toFixed(1)} ${(bx - px * headHalfW).toFixed(1)},${(by - py * headHalfW).toFixed(1)}`;
+                trajectoryArrow = { x1, y1, x2, y2, headPoints };
+              }
+            }
+
+            const cmp = branch.compareMarker;
+            const showCompare =
+              step === 1 && cmp && renderBoard.color[cmp.pt] === EMPTY && cmp.pt !== activeFrame.pt;
+
+            const isOccupiedAt = (gx: number, gy: number) => {
+              if (gx < 0 || gx >= N || gy < 0 || gy >= N) return true;
+              const q = pt(gx, gy);
+              return renderBoard.color[q] !== EMPTY || (showCompare && cmp?.pt === q);
+            };
+
+            const activeGx = ptX(activeFrame.pt);
+            const activeGy = ptY(activeFrame.pt);
+            const activeCx = posX(activeGx);
+            const activeCy = posY(activeGy);
+
+            return (
+              <g pointerEvents="none">
+                {/* 1. 本帧刚刚被提掉的棋子残影提示环 */}
+                {activeFrame.capturedPoints.map((capPt) => {
+                  const cx = posX(ptX(capPt));
+                  const cy = posY(ptY(capPt));
+                  return (
+                    <g key={`cap-ghost-${capPt}`}>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R * 0.72}
+                        fill="#ef4444"
+                        fillOpacity="0.16"
+                        stroke="#dc2626"
+                        strokeWidth="2.6"
+                        strokeDasharray="5 4"
+                      />
+                      <path
+                        d={`M ${cx - 6} ${cy - 6} L ${cx + 6} ${cy + 6} M ${cx + 6} ${cy - 6} L ${cx - 6} ${cy + 6}`}
+                        stroke="#dc2626"
+                        strokeWidth="2.6"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                })}
+
+                {/* 2. 本帧被打吃（仅剩 1 气）的敌子红环高亮 */}
+                {activeFrame.atariTargetPoints.map((atPt) => (
+                  <circle
+                    key={`atari-warn-${atPt}`}
+                    cx={posX(ptX(atPt))}
+                    cy={posY(ptY(atPt))}
+                    r={STONE_R + 2}
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth="3.2"
+                    strokeDasharray="6 4"
+                  />
+                ))}
+
+                {/* 3. 第 1 帧分叉对比虚影（例如播放“正解 F4”时标出“实战 H5”，点击可直接切换分支） */}
+                {showCompare && cmp && (() => {
+                  const cx = posX(ptX(cmp.pt));
+                  const cy = posY(ptY(cmp.pt));
+                  const cmpColor = cmp.tone === 'good' ? '#10b981' : '#ef4444';
+                  const cmpBg = cmp.tone === 'good' ? '#047857' : '#dc2626';
+                  return (
+                    <g
+                      className="cursor-pointer"
+                      pointerEvents="auto"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        onTogglePresentationBranch?.();
+                      }}
+                    >
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R - 1}
+                        fill={cmpColor}
+                        fillOpacity="0.16"
+                        stroke={cmpColor}
+                        strokeWidth="3.2"
+                        strokeDasharray="6 4"
+                      />
+                      <text
+                        x={cx}
+                        y={cy + 0.6}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="13.5"
+                        fontWeight="800"
+                        fill={cmpBg}
+                      >
+                        {cmp.labelZh}
+                      </text>
+                    </g>
+                  );
+                })()}
+
+                {/* 4. 跨区脱先视线牵引虚线箭头 */}
+                {trajectoryArrow && (
+                  <g>
+                    <line
+                      x1={trajectoryArrow.x1}
+                      y1={trajectoryArrow.y1}
+                      x2={trajectoryArrow.x2}
+                      y2={trajectoryArrow.y2}
+                      stroke="#ffffff"
+                      strokeOpacity="0.75"
+                      strokeWidth="4.6"
+                      strokeDasharray="7 5"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1={trajectoryArrow.x1}
+                      y1={trajectoryArrow.y1}
+                      x2={trajectoryArrow.x2}
+                      y2={trajectoryArrow.y2}
+                      stroke={accentColor}
+                      strokeOpacity="0.9"
+                      strokeWidth="2.6"
+                      strokeDasharray="7 5"
+                      strokeLinecap="round"
+                    />
+                    <polygon points={trajectoryArrow.headPoints} fill={accentColor} />
+                  </g>
+                )}
+
+                {/* 5. 已落下的推演手顺数字 1..step */}
+                {playedFrames.map((f) => {
+                  if (renderBoard.color[f.pt] !== f.color) return null;
+                  const cx = posX(ptX(f.pt));
+                  const cy = posY(ptY(f.pt));
+                  const isCurrent = f.step === step;
+                  return (
+                    <text
+                      key={`pstep-${f.step}-${f.pt}`}
+                      x={cx}
+                      y={cy + 0.8}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize={isCurrent ? '20' : '18.5'}
+                      fontWeight="800"
+                      fontFamily="ui-sans-serif, system-ui, sans-serif"
+                      fill={f.color === BLACK ? '#ffffff' : '#111827'}
+                      fillOpacity={isCurrent ? 1 : 0.85}
+                    >
+                      {f.step}
+                    </text>
+                  );
+                })}
+
+                {/* 6. 当前帧落子焦点双层光环与高反差胶囊标签 */}
+                <circle
+                  cx={activeCx}
+                  cy={activeCy}
+                  r={STONE_R + 2.4}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeOpacity="0.94"
+                  strokeWidth="6.4"
+                />
+                <circle
+                  cx={activeCx}
+                  cy={activeCy}
+                  r={STONE_R + 2.4}
+                  fill="none"
+                  stroke={accentColor}
+                  strokeWidth="3.8"
+                />
+
+                {activeFrame.badgeZh && (() => {
+                  let textW = 0;
+                  for (const ch of activeFrame.badgeZh) {
+                    textW += ch.charCodeAt(0) > 0x2ff ? 15.6 : 9.6;
+                  }
+                  const pillW = Math.max(44, Math.round(textW + 18));
+                  const pillH = 23;
+                  const topFree = activeGy > 0 && !isOccupiedAt(activeGx, activeGy - 1);
+                  const bottomFree = activeGy < N - 1 && !isOccupiedAt(activeGx, activeGy + 1);
+                  const placeBelow = !topFree && (bottomFree || activeGy === 0);
+                  const badgeCy = placeBelow
+                    ? activeCy + STONE_R + 13.5
+                    : activeCy - STONE_R - 13.5;
+                  const badgeCx = Math.max(
+                    pillW / 2 + 6,
+                    Math.min(VIEW_SIZE - pillW / 2 - 6, activeCx),
+                  );
+
+                  return (
+                    <g filter="url(#stoneShadow)">
+                      <rect
+                        x={badgeCx - pillW / 2}
+                        y={badgeCy - pillH / 2}
+                        width={pillW}
+                        height={pillH}
+                        rx={pillH / 2}
+                        fill={badgeBg}
+                        stroke="#ffffff"
+                        strokeWidth="2.1"
+                      />
+                      <text
+                        x={badgeCx}
+                        y={badgeCy + 0.5}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="14.5"
+                        fontWeight="800"
+                        fontFamily="ui-sans-serif, system-ui, sans-serif"
+                        fill="#ffffff"
+                      >
+                        {activeFrame.badgeZh}
+                      </text>
+                    </g>
+                  );
+                })()}
+              </g>
+            );
+          })()}
+
+          {/* 用户选中的单点/多点 (<=4) 高亮环与 A/B/C/D 标记 */}
+          {selectedPoints.length > 0 && selectedPoints.length <= 4 && (
+            <g pointerEvents="none">
+              {selectedPoints.map((p, idx) => {
+                const cx = posX(ptX(p));
+                const cy = posY(ptY(p));
+                const hasStone = renderBoard.color[p] === BLACK || renderBoard.color[p] === WHITE;
+                const tag = selectedPoints.length === 1 ? '★' : (LABEL_CHARS[idx] ?? String(idx + 1));
+                return (
+                  <g key={`sel-mark-${p}`}>
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={STONE_R + 2}
+                      fill={hasStone ? 'none' : '#0284c7'}
+                      fillOpacity={hasStone ? 0 : 0.2}
+                      stroke="#0284c7"
+                      strokeWidth="3.6"
+                    />
+                    {hasStone ? (
+                      <g transform={`translate(${cx + STONE_R * 0.68}, ${cy - STONE_R * 0.68})`}>
+                        <circle r="10.5" fill="#0284c7" />
+                        <text
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize="12.5"
+                          fontWeight="800"
+                          fill="#ffffff"
+                        >
+                          {tag}
+                        </text>
+                      </g>
+                    ) : (
+                      <text
+                        x={cx}
+                        y={cy + 0.5}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="19"
+                        fontWeight="800"
+                        fill="#0369a1"
+                      >
+                        {tag}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          )}
+
+          {/* 提示选点（绿圈） */}
+          {hintPoint !== null && (
+            <g pointerEvents="none">
+              <circle
+                cx={posX(ptX(hintPoint))}
+                cy={posY(ptY(hintPoint))}
+                r={STONE_R - 1}
+                fill="#10b981"
+                fillOpacity="0.24"
+                stroke="#059669"
+                strokeWidth="3.5"
+              />
+            </g>
+          )}
+
+          {/* 旧式静态摆图后备层（仅在未开启逐帧播放器时使用） */}
+          {!activePresentation && (demoOverlay.stones.length > 0 || demoOverlay.highlights.length > 0) && (() => {
+            const demoStonePts = new Set(demoOverlay.stones.map((s) => s.p));
+            const highlightPts = new Set(demoOverlay.highlights.map((h) => h.p));
+            const isOccupied = (gx: number, gy: number) => {
+              if (gx < 0 || gx >= N || gy < 0 || gy >= N) return true;
+              const q = pt(gx, gy);
+              return renderBoard.color[q] !== EMPTY || demoStonePts.has(q) || highlightPts.has(q);
+            };
+
+            return (
+              <g pointerEvents="none">
+                {demoOverlay.stones.map((st) => {
+                  const cx = posX(ptX(st.p));
+                  const cy = posY(ptY(st.p));
+                  const isBlack = st.color === BLACK;
+                  return (
+                    <g key={`demo-${st.p}-${st.step}`}>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R}
+                        fill={isBlack ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
+                        opacity="0.95"
+                        filter="url(#stoneShadow)"
+                      />
+                      <text
+                        x={cx}
+                        y={cy + 0.8}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="19.5"
+                        fontWeight="800"
+                        fontFamily="ui-sans-serif, system-ui, sans-serif"
+                        fill={isBlack ? '#ffffff' : '#111827'}
+                      >
+                        {st.step}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {demoOverlay.highlights.map((hl, idx) => {
+                  const cx = posX(ptX(hl.p));
+                  const cy = posY(ptY(hl.p));
+                  const ringColor =
+                    hl.tone === 'good' ? '#10b981' : hl.tone === 'bad' ? '#ef4444' : '#0ea5e9';
+                  const hasStoneHere = renderBoard.color[hl.p] !== EMPTY || demoStonePts.has(hl.p);
+                  return (
+                    <g key={`hl-ring-${idx}-${hl.p}`}>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R + 2.2}
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeOpacity="0.92"
+                        strokeWidth="6.4"
+                      />
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R + 2.2}
+                        fill={hasStoneHere ? 'none' : ringColor}
+                        fillOpacity={hasStoneHere ? 0 : 0.22}
+                        stroke={ringColor}
+                        strokeWidth="3.8"
+                      />
+                    </g>
+                  );
+                })}
+
+                {demoOverlay.highlights.map((hl, idx) => {
+                  if (!hl.label) return null;
+                  const gx = ptX(hl.p);
+                  const gy = ptY(hl.p);
+                  const cx = posX(gx);
+                  const cy = posY(gy);
+                  const badgeBg =
+                    hl.tone === 'good' ? '#047857' : hl.tone === 'bad' ? '#dc2626' : '#0369a1';
+
+                  let textW = 0;
+                  for (const ch of hl.label) {
+                    textW += ch.charCodeAt(0) > 0x2ff ? 15.8 : 9.6;
+                  }
+                  const pillW = Math.max(44, Math.round(textW + 18));
+                  const pillH = 24;
+
+                  const topFree = gy > 0 && !isOccupied(gx, gy - 1);
+                  const bottomFree = gy < N - 1 && !isOccupied(gx, gy + 1);
+                  const placeBelow = !topFree && (bottomFree || gy === 0);
+
+                  const badgeCy = placeBelow ? cy + STONE_R + 13.5 : cy - STONE_R - 13.5;
+                  const badgeCx = Math.max(
+                    pillW / 2 + 6,
+                    Math.min(VIEW_SIZE - pillW / 2 - 6, cx),
+                  );
+
+                  return (
+                    <g key={`hl-pill-${idx}-${hl.p}`} filter="url(#stoneShadow)">
+                      <rect
+                        x={badgeCx - pillW / 2}
+                        y={badgeCy - pillH / 2}
+                        width={pillW}
+                        height={pillH}
+                        rx={pillH / 2}
+                        fill={badgeBg}
+                        stroke="#ffffff"
+                        strokeWidth="2.2"
+                      />
+                      <text
+                        x={badgeCx}
+                        y={badgeCy + 0.6}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="15"
+                        fontWeight="800"
+                        fontFamily="ui-sans-serif, system-ui, sans-serif"
+                        fill="#ffffff"
+                      >
+                        {hl.label}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })()}
+
+          {/* 评语坐标悬浮聚光灯顶层信标 */}
+          {spotlightPoint !== null && (() => {
+            const gx = ptX(spotlightPoint);
+            const gy = ptY(spotlightPoint);
+            const cx = posX(gx);
+            const cy = posY(gy);
+            const label = ptToCoord(spotlightPoint);
+            const pillW = 52;
+            const pillH = 24;
+            const placeBelow = gy <= 1;
+            const badgeCy = placeBelow ? cy + STONE_R + 17 : cy - STONE_R - 17;
+            const badgeCx = Math.max(pillW / 2 + 6, Math.min(VIEW_SIZE - pillW / 2 - 6, cx));
+
+            return (
+              <g pointerEvents="none" filter="url(#stoneShadow)">
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={STONE_R + 9}
+                  fill="#f59e0b"
+                  fillOpacity="0.16"
+                  stroke="#f59e0b"
+                  strokeOpacity="0.55"
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={STONE_R + 3}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="6.5"
+                />
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={STONE_R + 3}
+                  fill="none"
+                  stroke="#d97706"
+                  strokeWidth="4"
+                />
+                <rect
+                  x={badgeCx - pillW / 2}
+                  y={badgeCy - pillH / 2}
+                  width={pillW}
+                  height={pillH}
+                  rx={pillH / 2}
+                  fill="#b45309"
+                  stroke="#ffffff"
+                  strokeWidth="2.2"
+                />
+                <text
+                  x={badgeCx}
+                  y={badgeCy + 0.6}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize="14.5"
+                  fontWeight="800"
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  fill="#ffffff"
+                >
+                  {label}
+                </text>
+              </g>
+            );
+          })()}
+
+          {/* 手指实时画圈套索墨迹层 */}
+          {liveStroke.length >= 2 && (
+            <g pointerEvents="none">
+              <polyline
+                points={livePointsAttr}
+                fill="none"
+                stroke="#38bdf8"
+                strokeOpacity="0.34"
+                strokeWidth="16"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <polyline
+                points={livePointsAttr}
+                fill="#0ea5e9"
+                fillOpacity={liveStroke.length >= 6 ? 0.08 : 0}
+                stroke="#0284c7"
+                strokeWidth="4.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {liveStroke.length >= 6 && (
+                <line
+                  x1={liveStroke[liveStroke.length - 1]!.svgX}
+                  y1={liveStroke[liveStroke.length - 1]!.svgY}
+                  x2={liveStroke[0]!.svgX}
+                  y2={liveStroke[0]!.svgY}
+                  stroke="#0284c7"
+                  strokeOpacity="0.5"
+                  strokeWidth="2.4"
+                  strokeDasharray="6 6"
+                />
+              )}
+            </g>
+          )}
+
+          {/* 悬停或待确认半透明预览棋子 */}
+          {!annotateMode &&
+            !isPreviewLocked &&
+            interactive &&
+            activePreviewPt !== null &&
+            board.color[activePreviewPt] === EMPTY &&
+            board.isLegal(activePreviewPt) && (
+              <g pointerEvents="none">
+                <circle
+                  cx={posX(ptX(activePreviewPt))}
+                  cy={posY(ptY(activePreviewPt))}
+                  r={STONE_R}
+                  fill={board.toPlay === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
+                  opacity={pendingPt !== null ? 0.8 : 0.45}
+                />
+                {pendingPt !== null && (
+                  <circle
+                    cx={posX(ptX(pendingPt))}
+                    cy={posY(ptY(pendingPt))}
+                    r={STONE_R + 3}
+                    fill="none"
+                    stroke="#0284c7"
+                    strokeWidth="3.2"
+                  />
+                )}
+              </g>
+            )}
+        </svg>
+
+        {!annotateMode && !isPreviewLocked && pendingPt !== null && (
+          <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-stone-900/85 px-3.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur">
+            再次轻点同一位置确认落子
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -1,9 +1,11 @@
 /**
  * 主线程 KataGo Worker 异步客户端封装
  */
+import type { StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import type { PositionRecipe19 } from '../core/sgf';
 import type { EngineWorkerRequest, EngineWorkerResponse } from './katagoWorker';
+import type { ScanGameCruxResult19 } from './mcts19';
 import type { ModelLoadProgress } from './modelCache';
 
 export interface EngineReadyStatus {
@@ -19,7 +21,11 @@ export class KataGoClient19 {
   private reqCounter = 0;
   private pending = new Map<
     string,
-    { resolve: (val: any) => void; reject: (err: Error) => void }
+    {
+      resolve: (val: any) => void;
+      reject: (err: Error) => void;
+      onScanProgress?: (completed: number, total: number) => void;
+    }
   >();
   private progressListeners = new Set<(p: ModelLoadProgress) => void>();
 
@@ -30,6 +36,10 @@ export class KataGoClient19 {
       const msg = ev.data;
       if (msg.type === 'progress') {
         for (const cb of this.progressListeners) cb(msg.progress);
+        return;
+      }
+      if (msg.type === 'scan_progress') {
+        this.pending.get(msg.id)?.onScanProgress?.(msg.completed, msg.total);
         return;
       }
       if (msg.type === 'error') {
@@ -55,6 +65,8 @@ export class KataGoClient19 {
         entry.resolve(msg.analysis);
       } else if (msg.type === 'four_way_done') {
         entry.resolve(msg.reads);
+      } else if (msg.type === 'scan_game_crux_done') {
+        entry.resolve({ candidates: msg.candidates, curve: msg.curve } satisfies ScanGameCruxResult19);
       }
     };
     this.worker = w;
@@ -68,11 +80,12 @@ export class KataGoClient19 {
 
   private sendRequest<T>(
     payload: DistributiveOmit<Exclude<EngineWorkerRequest, { type: 'cancel' }>, 'id'>,
+    onScanProgress?: (completed: number, total: number) => void,
   ): { id: string; promise: Promise<T> } {
     const w = this.ensureWorker();
     const id = `req_${++this.reqCounter}`;
     const promise = new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, onScanProgress });
       w.postMessage({ ...payload, id } as EngineWorkerRequest);
     });
     return { id, promise };
@@ -108,6 +121,7 @@ export class KataGoClient19 {
     move: number,
     visits = 80,
     kyu = 15,
+    fast = false,
   ): { id: string; promise: Promise<FourWayReads19> } {
     return this.sendRequest<FourWayReads19>({
       type: 'analyze_four_way',
@@ -115,7 +129,23 @@ export class KataGoClient19 {
       move,
       visits,
       kyu,
+      fast,
     });
+  }
+
+  scanGameCrux(
+    recipe: PositionRecipe19,
+    targetColor: StoneNumColor | 'both',
+    onScanProgress?: (completed: number, total: number) => void,
+  ): { id: string; promise: Promise<ScanGameCruxResult19> } {
+    return this.sendRequest<ScanGameCruxResult19>(
+      {
+        type: 'scan_game_crux',
+        recipe,
+        targetColor,
+      },
+      onScanProgress,
+    );
   }
 
   cancel(targetId: string): void {

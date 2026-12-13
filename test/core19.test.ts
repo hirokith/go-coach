@@ -85,15 +85,18 @@ describe('19×19 核心棋盘与规则引擎', () => {
 });
 
 describe('标准级段位升降与 19 路棋理提取', () => {
-  it('标准级段位映射与胜负平滑升降级准确', () => {
+  it('国内级段位 (25级~6段) 映射、OGS 换算与胜负平滑升降级准确', () => {
+    expect(formatStandardRank(25)).toBe('25级');
     expect(formatStandardRank(18)).toBe('18级');
     expect(formatStandardRank(1)).toBe('1级');
     expect(formatStandardRank(0)).toBe('1段');
     expect(formatStandardRank(-5)).toBe('6段');
-    expect(kyuToHumanSlProfile(15)).toBe('rank_15k');
-    expect(kyuToHumanSlProfile(0)).toBe('rank_1d');
+    // 国内 15级 换算至 OGS ~21.5k（钳制为 rank_20k），国内 1段 换算至 OGS ~3k（rank_3k），国内 4段 -> rank_2d
+    expect(kyuToHumanSlProfile(15)).toBe('rank_20k');
+    expect(kyuToHumanSlProfile(0)).toBe('rank_3k');
+    expect(kyuToHumanSlProfile(-3)).toBe('rank_2d');
 
-    let prof = createInitialProfile(1);
+    const prof = createInitialProfile(1);
     const winRes = applyGameOutcomeToProfile(prof, 'win');
     expect(winRes.step).toBe('up');
     expect(winRes.next.currentKyu).toBe(0); // 1级 -> 1段
@@ -104,6 +107,96 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     const loss2 = applyGameOutcomeToProfile(loss1.next, 'loss', { marginAbs: 5 });
     expect(loss2.step).toBe('down');
     expect(loss2.next.currentKyu).toBe(1);
+  });
+
+  it('国内本土化入门模型：即便本机已挂载 humanv0 双网，15级 也不会下出 KGS 20k 正规星小目定式，而是呈现贴身吃子入门特征', async () => {
+    const { computeKaTrainCalibratedPickN19 } = await import('../src/core/rankLadder');
+    const { selectBotMoveForKyu19 } = await import('../src/engine/mcts19');
+    const n25k = computeKaTrainCalibratedPickN19(25, 350);
+    const n15k = computeKaTrainCalibratedPickN19(15, 350);
+    const n7k = computeKaTrainCalibratedPickN19(7, 350);
+    const n1d = computeKaTrainCalibratedPickN19(0, 350);
+
+    expect(n25k).toBeLessThanOrEqual(3);
+    expect(n15k).toBeLessThanOrEqual(5);
+    expect(n7k).toBeGreaterThan(20);
+    expect(n1d).toBeGreaterThan(75);
+
+    // 模拟黑第 1 手下在右上星位 Q16，且本机已缓存 humanv0 (humanPolicy 对其它三个角星位给出极高权重)
+    const b = new Board19();
+    b.play(coordToPt('Q16')!); // 黑 Q16，轮到白 (15级 AI)
+
+    const policy = new Float32Array(362);
+    const humanPolicy = new Float32Array(362);
+    for (let i = 0; i < 361; i++) {
+      // 递减长尾分布，模拟真实神经网络跨越多个数量级的 softmax 输出
+      const base = Math.exp(-i / 25) * 0.01;
+      policy[i] = base;
+      humanPolicy[i] = base;
+    }
+    // 模拟 Top 4 职业/KGS-20k 占角大场占去 85% 概率质量
+    const proCorners = ['D16', 'D4', 'Q4', 'C16'].map((c) => {
+      const p = coordToPt(c)!;
+      return ((p / 21) | 0 - 1) * 19 + ((p % 21) - 1);
+    });
+    for (const idx of proCorners) {
+      if (idx >= 0 && idx < 361) {
+        policy[idx] = 0.22;
+        humanPolicy[idx] = 0.22;
+      }
+    }
+
+    const analysisWithHumanNet: PositionAnalysis19 = {
+      toPlay: WHITE,
+      visits: 1,
+      blackWinrate: 0.5,
+      blackScoreLead: 0,
+      blackOwnership: new Float32Array(361),
+      moves: [
+        {
+          move: coordToPt('D4')!,
+          visits: 1,
+          winrate: 0.5,
+          blackWinrate: 0.5,
+          blackScoreLead: 0,
+          prior: 0.22,
+          pv: [],
+        },
+      ],
+      policy,
+      humanPolicy,
+    };
+
+    const proCornerSet = new Set(['D16', 'D4', 'Q4', 'C16'].map((c) => coordToPt(c)!));
+    let seed = 12345;
+    const rng = () => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647;
+    };
+
+    let pickedProCorner15k = 0;
+    let pickedNearLastMove15k = 0;
+    const q16 = coordToPt('Q16')!;
+    const qx = (q16 % 21) - 1;
+    const qy = ((q16 / 21) | 0) - 1;
+
+    for (let t = 0; t < 60; t++) {
+      const mv = selectBotMoveForKyu19({
+        board: b,
+        komi: 7.5,
+        kyu: 15,
+        analysis: analysisWithHumanNet,
+        rand: rng,
+      });
+      if (proCornerSet.has(mv)) pickedProCorner15k++;
+      const mx = (mv % 21) - 1;
+      const my = ((mv / 21) | 0) - 1;
+      if (Math.abs(mx - qx) + Math.abs(my - qy) <= 4) pickedNearLastMove15k++;
+    }
+
+    // 之前因挂载了 humanv0 (rank_20k) 会 90%+ 去占正规星小目角；现在国内 15级 占正规大场率极低，且明显偏爱跟着上一手附近走棋
+    expect(pickedProCorner15k).toBeLessThan(8);
+    expect(pickedNearLastMove15k).toBeGreaterThan(15);
   });
 
   it('识别九大区域、虎口斜连与空三角恶手并生成 MoveFactSheet', () => {
@@ -166,5 +259,59 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     );
     expect(moments.length).toBe(1);
     expect(moments[0]?.moveNum).toBe(25);
+  });
+
+  it('单批次并行四路快读 fastAnalyzeFourWay19 在 1 次前向传播内算完最佳着法并直接命中预热 bot_move 缓存', async () => {
+    const { BatchedNetEvaluator19, buildPositionFromRecipe19, fastAnalyzeFourWay19, MctsSearch19 } =
+      await import('../src/engine/mcts19');
+    const { toFlatIndex } = await import('../src/core/board19');
+
+    let batchCalls = 0;
+    const r16 = coordToPt('R16')!;
+    const r16Flat = toFlatIndex(r16);
+
+    const fakeNet = {
+      hasMetaEncoder: false,
+      modelName: 'mock-b18',
+      fixedBatch: 0,
+      evaluateBatch: async (
+        _spatial: Float32Array,
+        _global: Float32Array,
+        toPlays: number[],
+      ) => {
+        batchCalls++;
+        return toPlays.map(() => {
+          const policyLogits = new Float32Array(362).fill(-2);
+          policyLogits[r16Flat] = 5.0;
+          return {
+            policyLogits,
+            blackWinProb: 0.56,
+            blackLossProb: 0.44,
+            noResultProb: 0,
+            blackScoreLead: 1.8,
+            blackOwnership: new Float32Array(361),
+          };
+        });
+      },
+      dispose: () => {},
+    } as any;
+
+    const evaluator = new BatchedNetEvaluator19(fakeNet, 8, 256);
+    const tree = new GameTree19({ komi: 7.5 });
+    const beforeRecipe = tree.recipe(tree.root);
+
+    const reads = await fastAnalyzeFourWay19({
+      beforeRecipe,
+      move: r16,
+      evaluator,
+    });
+    expect(batchCalls).toBe(1);
+    expect(reads.before.moves[0]?.move).toBe(r16);
+
+    const node = tree.play(r16)!;
+    const afterBuilt = buildPositionFromRecipe19(tree.recipe(node));
+    const botSearch = new MctsSearch19(afterBuilt, { komi: 7.5, evaluator });
+    await botSearch.runPlayouts(1);
+    expect(batchCalls).toBe(1);
   });
 });

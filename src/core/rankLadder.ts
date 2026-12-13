@@ -1,7 +1,18 @@
 /**
- * 19 路标准级段位（20级 ~ 6段）自适应升降级与对手走法采样参数
+ * 19 路国内标准级段位（25级 ~ 6段）自适应升降级与本土化棋力标定参数
+ *
+ * 解决欧美 OGS/KaTrain 级位比国内少儿考级/野狐紧 5~6.5 级的问题：
+ * 先通过 `chineseKyuToOgsEffectiveKyu` 换算为等效 OGS 级位再计算视野抽样数 `nMoves`：
+ * - 国内 25级 (空盘): 仅看 2 个点（零基础启蒙）
+ * - 国内 20级 (空盘): 仅看 4 个点（吃子入门）
+ * - 国内 15级 (空盘): 仅看 ~8 个点（刚上 19 路新手，经常漏看大场与定式）
+ * - 国内 10级 (空盘): 看 ~22 个点
+ * - 国内 5级  (空盘): 看 ~52 个点
+ * - 国内 1段  (空盘): 看 ~108 个点
  */
 import {
+  BOARD_AREA_19,
+  chineseKyuToOgsEffectiveKyu,
   clampKyu,
   formatStandardRank,
   kyuToHumanSlProfile,
@@ -12,41 +23,54 @@ import {
 
 export interface RankBotParams {
   kyu: number;
+  ogsEffectiveKyu: number;
   label: string;
   humanSlProfile: string;
-  /** 搜索 visits 数（双网 humanSL 模式下少量搜索辅助防低级送死，单网回退时按段位递增） */
   visits: number;
-  /** 单网回退模式下的选点温度与门槛 */
-  singleNetTemp: number;
-  singleNetFloor: number;
-  /** 极低级位（15级~20级）偶发模拟漏看局部手段的概率 */
-  missProb: number;
+}
+
+export function computeKaTrainCalibratedPickN19(chineseKyu: number, legalCount: number): number {
+  if (legalCount <= 1) return 1;
+  const kyuRank = chineseKyuToOgsEffectiveKyu(chineseKyu);
+  const boardSquares = BOARD_AREA_19; // 361
+  const normLegMoves = legalCount / boardSquares;
+
+  const origCalibAveModRank =
+    0.063015 + (0.7624 * boardSquares) / Math.pow(10, -0.05737 * kyuRank + 1.9482);
+
+  const exponentTerm =
+    3.002 * normLegMoves * normLegMoves - normLegMoves - 0.034889 * kyuRank - 0.5097;
+
+  const modifiedCalibAveModRank =
+    (0.3931 +
+      0.6559 * normLegMoves * Math.exp(-1 * exponentTerm * exponentTerm) -
+      0.01093 * kyuRank) *
+    origCalibAveModRank;
+
+  const denominator = Math.max(0.25, 1.31165 * (modifiedCalibAveModRank + 1) - 0.082653);
+  const nMoves = Math.round((boardSquares * normLegMoves) / denominator);
+  return Math.max(2, Math.min(legalCount, nMoves));
 }
 
 export function getRankBotParams(kyu: number): RankBotParams {
   const c = clampKyu(kyu);
-  // progress: 0.0 (20级) -> 1.0 (6段)
-  const progress = (WEAKEST_KYU - c) / (WEAKEST_KYU - STRONGEST_KYU);
+  const ogsEffectiveKyu = chineseKyuToOgsEffectiveKyu(c);
 
+  // 国内 25级 ~ 2段 (c >= -1)：1 visit 纯策略分布抽样，杜绝深算超纲；
+  // 国内 3段 ~ 6段 (c <= -2)：逐步加深 MCTS 算路
   let visits: number;
-  if (c >= 12) visits = 4;
-  else if (c >= 6) visits = 16;
-  else if (c >= 1) visits = 48;
-  else if (c >= -2) visits = 120;
+  if (c >= -1) visits = 1;
+  else if (c === -2) visits = 36;
+  else if (c === -3) visits = 96;
+  else if (c === -4) visits = 180;
   else visits = 280;
-
-  const singleNetTemp = Math.max(0.08, +(1.45 - progress * 1.32).toFixed(2));
-  const singleNetFloor = +(0.008 + progress * 0.14).toFixed(3);
-  const missProb = c >= 14 ? +((c - 13) * 0.06).toFixed(2) : 0;
 
   return {
     kyu: c,
+    ogsEffectiveKyu,
     label: formatStandardRank(c),
     humanSlProfile: kyuToHumanSlProfile(c),
     visits,
-    singleNetTemp,
-    singleNetFloor,
-    missProb,
   };
 }
 
@@ -61,11 +85,6 @@ export function createInitialProfile(startKyu = 15): PlayerProfileState {
   };
 }
 
-/**
- * 双向平滑升降级：
- * - 获胜：直接晋升 1 级（例如 15级 -> 14级，1级 -> 1段），封顶 6段；
- * - 失利：连续失利 2 局（或净输超过 25 子的大败）自动降 1 级保护信心，保底 20级。
- */
 export function applyGameOutcomeToProfile(
   profile: PlayerProfileState,
   outcome: 'win' | 'loss' | 'draw',

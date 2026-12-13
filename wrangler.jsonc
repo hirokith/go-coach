@@ -5,9 +5,14 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/r2-models/*"]
   },
   "vars": {
+    "LLM_PROVIDER": "auto",
+    "GEMINI_MODEL_FAST": "gemini-4-hydrogen",
+    "GEMINI_MODEL_DEEP": "gemini-4-hydrogen",
+    "GEMINI_BASE_URL": "https://generativelanguage.googleapis.com/v1beta",
     "OPENAI_MODEL_FAST": "gpt-6-luna",
     "OPENAI_MODEL_DEEP": "gpt-6-luna",
     "OPENAI_BASE_URL": "https://api.openai.com/v1"

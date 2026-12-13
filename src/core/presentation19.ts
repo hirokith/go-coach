@@ -1,0 +1,770 @@
+/**
+ * 棋盘叠加式“视频 / PPT 幻灯”走势推演引擎 (19×19)
+ *
+ * 将 KataGo 四路对比事实（MoveFactSheet / KeyMoments）、教练工具演示（BoardDemoInstruction）
+ * 或历史评语正文中的着法序列，统一编译为可在棋盘上逐帧真实模拟（含提子、打吃高亮、连线轨迹与分步字幕）的幻灯剧本。
+ */
+import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
+import {
+  BLACK,
+  type Board19,
+  coordToPt,
+  D4,
+  EMPTY,
+  N,
+  PASS,
+  POINTS,
+  ptToCoord,
+  ptX,
+  ptY,
+  type StoneNumColor,
+  WHITE,
+} from './board19';
+import { REGION_ZH, regionOf19 } from './explain19';
+
+export type PresentationTone = 'good' | 'bad' | 'info';
+export type PresentationBranchKey = 'best' | 'actual' | 'demo';
+
+export interface PresentationCompareMarker {
+  pt: number;
+  coord: string;
+  labelZh: string;
+  tone: 'good' | 'bad';
+}
+
+export interface PresentationStepFrame {
+  step: number;
+  pt: number;
+  coord: string;
+  color: StoneNumColor;
+  tone: PresentationTone;
+  badgeZh?: string;
+  captionZh: string;
+  capturedPoints: number[];
+  atariTargetPoints: number[];
+  boardAfter: Board19;
+}
+
+export interface PresentationBranch {
+  key: PresentationBranchKey;
+  labelZh: string;
+  tone: PresentationTone;
+  baseBoard: Board19;
+  compareMarker?: PresentationCompareMarker;
+  frames: PresentationStepFrame[];
+}
+
+export interface PresentationSlide {
+  id: string;
+  moveNum: number;
+  titleZh: string;
+  lossLabelZh?: string;
+  branches: PresentationBranch[];
+  defaultBranchKey: PresentationBranchKey;
+  moment?: KeyMomentItem;
+}
+
+const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧'] as const;
+
+function stepPrefix(step: number, color: StoneNumColor, coord: string): string {
+  const num = CIRCLED_NUMS[step - 1] ?? `${step}.`;
+  const colorZh = color === BLACK ? '黑' : '白';
+  return `${num} ${colorZh} ${coord}`;
+}
+
+function lineDepth19(p: number): number {
+  const x = ptX(p);
+  const y = ptY(p);
+  return Math.min(x, N - 1 - x, y, N - 1 - y) + 1;
+}
+
+function describeGenericStep19(
+  beforeBoard: Board19,
+  afterBoard: Board19,
+  p: number,
+  color: StoneNumColor,
+  capturedPoints: readonly number[],
+  atariTargetPoints: readonly number[],
+  rescuedFriendly: boolean,
+): { summaryZh: string; tacticalBadge?: string } {
+  const oppZh = color === BLACK ? '白子' : '黑子';
+  if (capturedPoints.length > 0) {
+    return {
+      summaryZh: `提掉${oppZh} ${capturedPoints.length} 颗，吃通棋筋`,
+      tacticalBadge: '提子',
+    };
+  }
+  if (atariTargetPoints.length >= 2) {
+    const c1 = ptToCoord(atariTargetPoints[0]!);
+    return {
+      summaryZh: `严厉打吃 ${c1} 等${oppZh}（仅剩 1 口气）`,
+      tacticalBadge: '打吃',
+    };
+  }
+  if (atariTargetPoints.length === 1) {
+    const c1 = ptToCoord(atariTargetPoints[0]!);
+    return {
+      summaryZh: `打吃 ${c1} 一子（仅剩 1 口气），迫使对手应对`,
+      tacticalBadge: '打吃',
+    };
+  }
+  if (rescuedFriendly) {
+    return {
+      summaryZh: `长出逃生（气数增至 ${afterBoard.libCount(p)} 口），缓解气紧`,
+      tacticalBadge: '长气',
+    };
+  }
+
+  let touchesOpp = false;
+  let connectsFriend = false;
+  const opp: StoneNumColor = color === BLACK ? WHITE : BLACK;
+  for (const d of D4) {
+    const nb = p + d;
+    if (beforeBoard.color[nb] === opp) touchesOpp = true;
+    if (beforeBoard.color[nb] === color) connectsFriend = true;
+  }
+
+  const reg = REGION_ZH[regionOf19(p)];
+  const line = lineDepth19(p);
+  if (touchesOpp && connectsFriend) {
+    return { summaryZh: `在${reg}紧贴定型，巩固自身棋形` };
+  }
+  if (touchesOpp) {
+    return { summaryZh: `在${reg}贴靠施压，争夺局部主动` };
+  }
+  if (connectsFriend) {
+    return { summaryZh: `在${reg}连贯补厚，舒展棋形` };
+  }
+  if (line === 3) {
+    return { summaryZh: `抢占${reg}三线实地要点` };
+  }
+  if (line === 4) {
+    return { summaryZh: `在${reg}四线舒展成势，呼应全局` };
+  }
+  return { summaryZh: `在${reg}顺势展开` };
+}
+
+export interface StepOverrideMeta {
+  captionZh?: string;
+  badgeZh?: string;
+}
+
+/**
+ * 在真实 19×19 棋盘上逐帧模拟落子序列，精确追踪每一步的提子、打吃、救子与棋盘快照
+ */
+export function simulateVariationFrames19(opts: {
+  baseBoard: Board19;
+  coords: readonly string[];
+  tone: PresentationTone;
+  stepOverrides?: Readonly<Record<number, StepOverrideMeta>>;
+  maxSteps?: number;
+}): PresentationStepFrame[] {
+  const { baseBoard, coords, tone, stepOverrides, maxSteps = 5 } = opts;
+  const sim = baseBoard.clone();
+  const frames: PresentationStepFrame[] = [];
+
+  for (const rawCoord of coords) {
+    if (frames.length >= maxSteps) break;
+    if (!rawCoord || rawCoord === 'PASS') continue;
+    const p = coordToPt(rawCoord);
+    if (p === null || p === PASS) continue;
+
+    const mover = sim.toPlay;
+    if (sim.color[p] !== EMPTY || !sim.isLegal(p, mover)) {
+      break;
+    }
+
+    const beforeStep = sim.clone();
+    const opp: StoneNumColor = mover === BLACK ? WHITE : BLACK;
+
+    // 检查此手是否救出原本处于 1 口气被打吃的己方棋块
+    let hadFriendlyAtariNeighbor = false;
+    for (const d of D4) {
+      const nb = p + d;
+      if (beforeStep.color[nb] === mover && beforeStep.libCount(nb) === 1) {
+        hadFriendlyAtariNeighbor = true;
+        break;
+      }
+    }
+
+    sim.play(p);
+
+    // 精确找出本帧被提掉的棋子交叉点
+    const capturedPoints: number[] = [];
+    for (const q of POINTS) {
+      if (beforeStep.color[q] === opp && sim.color[q] === EMPTY) {
+        capturedPoints.push(q);
+      }
+    }
+
+    // 找出本帧新陷入打吃（仅剩 1 口气）的相邻对方棋子代表点
+    const seenAtariHeads = new Set<number>();
+    const atariTargetPoints: number[] = [];
+    for (const d of D4) {
+      const nb = p + d;
+      if (sim.color[nb] === opp && sim.libCount(nb) === 1) {
+        const head = sim.head[nb]!;
+        if (!seenAtariHeads.has(head)) {
+          seenAtariHeads.add(head);
+          atariTargetPoints.push(nb);
+        }
+      }
+    }
+
+    const rescuedFriendly = hadFriendlyAtariNeighbor && sim.libCount(p) >= 2;
+    const step = frames.length + 1;
+    const coord = ptToCoord(p);
+    const autoDesc = describeGenericStep19(
+      beforeStep,
+      sim,
+      p,
+      mover,
+      capturedPoints,
+      atariTargetPoints,
+      rescuedFriendly,
+    );
+
+    const override = stepOverrides?.[step];
+    const prefix = stepPrefix(step, mover, coord);
+    const captionZh = override?.captionZh
+      ? `${prefix}：${override.captionZh}`
+      : `${prefix}：${autoDesc.summaryZh}`;
+    const badgeZh = override?.badgeZh ?? autoDesc.tacticalBadge;
+
+    frames.push({
+      step,
+      pt: p,
+      coord,
+      color: mover,
+      tone,
+      ...(badgeZh ? { badgeZh } : {}),
+      captionZh,
+      capturedPoints,
+      atariTargetPoints,
+      boardAfter: sim.clone(),
+    });
+  }
+
+  return frames;
+}
+
+/**
+ * 由单手棋理事实表（MoveFactSheet）构建包含“正解推演”与“实战吃亏”双分支的棋盘幻灯
+ */
+export function buildSlideFromFactSheet19(opts: {
+  id: string;
+  baseBoard: Board19;
+  fact: MoveFactSheet;
+  isTurningPoint?: boolean;
+  moment?: KeyMomentItem;
+}): PresentationSlide | null {
+  const { id, baseBoard, fact, isTurningPoint = false, moment } = opts;
+  const branches: PresentationBranch[] = [];
+
+  const bestCoords =
+    fact.bestPv.length > 0
+      ? fact.bestPv.slice(0, 5)
+      : fact.bestCoord && fact.bestCoord !== 'PASS'
+        ? [fact.bestCoord]
+        : [];
+
+  const playedPt = coordToPt(fact.playedCoord);
+  const bestPt = coordToPt(fact.bestCoord);
+  const hasDivergence =
+    fact.playedCoord !== 'PASS' &&
+    fact.bestCoord !== 'PASS' &&
+    fact.playedCoord !== fact.bestCoord;
+
+  if (bestCoords.length > 0) {
+    const firstBestWhy = fact.areaPurpose
+      ? `抢占${fact.areaPurpose.regionZh}${fact.areaPurpose.kindZh}急所${fact.ptLoss >= 1 ? `，相比实战挽回 ${fact.ptLoss} 目` : ''}`
+      : fact.ptLoss >= 1
+        ? `全局最佳选点，相比实战挽回约 ${fact.ptLoss} 目`
+        : '符合棋理的稳健好点';
+
+    const bestFrames = simulateVariationFrames19({
+      baseBoard,
+      coords: bestCoords,
+      tone: 'good',
+      stepOverrides: {
+        1: {
+          badgeZh: '正解',
+          captionZh: firstBestWhy,
+        },
+      },
+    });
+
+    if (bestFrames.length > 0) {
+      branches.push({
+        key: 'best',
+        labelZh: '正解推演',
+        tone: 'good',
+        baseBoard,
+        ...(hasDivergence && playedPt !== null && playedPt !== PASS
+          ? {
+              compareMarker: {
+                pt: playedPt,
+                coord: fact.playedCoord,
+                labelZh: '实战',
+                tone: 'bad',
+              },
+            }
+          : {}),
+        frames: bestFrames,
+      });
+    }
+  }
+
+  const showActualBranch =
+    fact.playedCoord !== 'PASS' &&
+    (hasDivergence || fact.ptLoss >= 0.8 || fact.playedPv.length > 0);
+
+  if (showActualBranch) {
+    const actualCoords = [fact.playedCoord, ...fact.playedPv.slice(0, 4)];
+    const firstActualWhy =
+      fact.tacticalNotesZh[0] ??
+      (fact.ptLoss >= 1
+        ? `${fact.gradeLabelZh}（亏损 ${fact.ptLoss} 目），错失 ${fact.bestCoord} 要点`
+        : `${fact.gradeLabelZh}`);
+
+    const stepOverrides: Record<number, StepOverrideMeta> = {
+      1: {
+        badgeZh: '实战',
+        captionZh:
+          fact.ptLoss >= 1 && !firstActualWhy.includes('目')
+            ? `${firstActualWhy}（亏损 ${fact.ptLoss} 目）`
+            : firstActualWhy,
+      },
+    };
+    if (fact.refutation && actualCoords[1] === fact.refutation.replyCoord) {
+      stepOverrides[2] = {
+        badgeZh: '反击',
+        captionZh: `对手反击，${fact.refutation.consequenceZh}`,
+      };
+    }
+
+    const actualFrames = simulateVariationFrames19({
+      baseBoard,
+      coords: actualCoords,
+      tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'info',
+      stepOverrides,
+    });
+
+    if (actualFrames.length > 0) {
+      branches.push({
+        key: 'actual',
+        labelZh: hasDivergence || fact.ptLoss >= 1.2 ? '实战吃亏' : '实战进程',
+        tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'info',
+        baseBoard,
+        ...(hasDivergence && bestPt !== null && bestPt !== PASS
+          ? {
+              compareMarker: {
+                pt: bestPt,
+                coord: fact.bestCoord,
+                labelZh: '正解',
+                tone: 'good',
+              },
+            }
+          : {}),
+        frames: actualFrames,
+      });
+    }
+  }
+
+  if (branches.length === 0) return null;
+
+  return {
+    id,
+    moveNum: fact.moveNum,
+    titleZh: `第 ${fact.moveNum} 手${isTurningPoint ? ' · 胜负处' : ''}`,
+    ...(fact.ptLoss >= 1 ? { lossLabelZh: `-${fact.ptLoss}目` } : {}),
+    branches,
+    defaultBranchKey: branches[0]!.key,
+    ...(moment ? { moment } : {}),
+  };
+}
+
+/**
+ * 由教练工具调用的 BoardDemoInstruction 构建棋盘单幕推演幻灯
+ */
+export function buildSlideFromBoardDemo19(opts: {
+  id: string;
+  moveNum: number;
+  baseBoard: Board19;
+  demo: BoardDemoInstruction;
+  titleZh?: string;
+}): PresentationSlide | null {
+  const { id, moveNum, baseBoard, demo, titleZh } = opts;
+  const badHl = demo.highlights?.find((h) => h.tone === 'bad');
+  const goodHl = demo.highlights?.find((h) => h.tone === 'good');
+
+  const coords =
+    demo.moves.length > 0
+      ? demo.moves
+      : goodHl
+        ? [goodHl.coord]
+        : demo.highlights?.[0]
+          ? [demo.highlights[0].coord]
+          : [];
+
+  const frames = simulateVariationFrames19({
+    baseBoard,
+    coords,
+    tone: 'good',
+    stepOverrides: goodHl?.label
+      ? {
+          1: {
+            badgeZh: goodHl.label,
+          },
+        }
+      : {
+          1: {
+            badgeZh: '推荐',
+          },
+        },
+  });
+
+  if (frames.length === 0) return null;
+
+  const badPt = badHl ? coordToPt(badHl.coord) : null;
+
+  return {
+    id,
+    moveNum,
+    titleZh: titleZh ?? (moveNum > 0 ? `第 ${moveNum} 手 · 棋理推演` : '棋理走势推演'),
+    branches: [
+      {
+        key: 'demo',
+        labelZh: '走势推演',
+        tone: 'good',
+        baseBoard,
+        ...(badHl && badPt !== null && badPt !== PASS && badHl.coord !== frames[0]!.coord
+          ? {
+              compareMarker: {
+                pt: badPt,
+                coord: badHl.coord,
+                labelZh: badHl.label || '实战',
+                tone: 'bad',
+              },
+            }
+          : {}),
+        frames,
+      },
+    ],
+    defaultBranchKey: 'demo',
+  };
+}
+
+const MOVE_MENTION_RE = /第\s*(\d{1,3})\s*手/g;
+const COORD_SCAN_RE = /(?<![A-Za-z0-9])([A-HJ-T](?:1[0-9]|[1-9]))(?![A-Za-z0-9])/g;
+const COUNTERFACTUAL_SPLIT_RE = /(?:当时若能|当时如果|当时应|其实这时候应该|其实刚才|如果走在|如果黑棋自己先|如果白棋自己先|若能果断|应优先在|更推荐下在)/;
+const MISSED_POINT_PREFIX_RE = /(?:错过|漏过|放过|错失)[^。，；\n]{0,12}$/;
+
+/**
+ * 提取评语文本中按段落/重点提及的手数列表（用于把历史文字复盘一键变成多幕 PPT 幻灯）
+ */
+export function extractProseMoveNumbers19(text: string): number[] {
+  const seen = new Set<number>();
+  const result: number[] = [];
+  let match: RegExpExecArray | null;
+  MOVE_MENTION_RE.lastIndex = 0;
+  while ((match = MOVE_MENTION_RE.exec(text)) !== null) {
+    const n = Number(match[1]);
+    if (n > 0 && !seen.has(n)) {
+      seen.add(n);
+      result.push(n);
+    }
+  }
+  return result;
+}
+
+function collectLegalSequenceFromClause19(
+  startBoard: Board19,
+  clause: string,
+  opts: { skipMissedCoords?: boolean; initialMovePt?: number } = {},
+): string[] {
+  const sim = startBoard.clone();
+  const seq: string[] = [];
+
+  if (opts.initialMovePt !== undefined && opts.initialMovePt !== PASS) {
+    if (sim.color[opts.initialMovePt] === EMPTY && sim.isLegal(opts.initialMovePt, sim.toPlay)) {
+      sim.play(opts.initialMovePt);
+      seq.push(ptToCoord(opts.initialMovePt));
+    }
+  }
+
+  COORD_SCAN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = COORD_SCAN_RE.exec(clause)) !== null) {
+    if (seq.length >= 5) break;
+    const coord = m[1]!;
+    if (seq[seq.length - 1] === coord) continue;
+
+    const prefix = clause.slice(Math.max(0, m.index - 16), m.index);
+    if (opts.skipMissedCoords && MISSED_POINT_PREFIX_RE.test(prefix)) {
+      continue;
+    }
+
+    // 若前文紧邻明确指定了执子方（如“白棋立刻在 E1”），校验当前轮走方一致，过滤被提及的参考坐标
+    const lastBlackIdx = prefix.lastIndexOf('黑');
+    const lastWhiteIdx = prefix.lastIndexOf('白');
+    if (lastBlackIdx >= 0 || lastWhiteIdx >= 0) {
+      const explicitColor: StoneNumColor = lastBlackIdx > lastWhiteIdx ? BLACK : WHITE;
+      // 注意排除“打吃黑棋 E2”这类宾语描述：仅在“黑棋/白棋”后紧跟动词而非“打吃/提掉”宾语时强制校验
+      const afterColor = prefix.slice(Math.max(lastBlackIdx, lastWhiteIdx));
+      const isVictimMention = /(?:打吃|提掉|吃住|断开)\s*[黑白]/.test(prefix);
+      if (!isVictimMention && !afterColor.includes('，') && sim.toPlay !== explicitColor) {
+        continue;
+      }
+    }
+
+    const p = coordToPt(coord);
+    if (p === null || p === PASS) continue;
+    // 盘面已有子的坐标（例如“打吃 E2 一子”中的 E2）自动被 color[p] === EMPTY 过滤！
+    if (sim.color[p] === EMPTY && sim.isLegal(p, sim.toPlay)) {
+      sim.play(p);
+      seq.push(coord);
+    }
+  }
+
+  return seq;
+}
+
+/**
+ * 从历史评语单手段落 + 棋谱节点盘面即时提取合法的“正解推演”与“实战吃亏”幻灯（无需重新请求大模型）
+ */
+export function buildFallbackSlideFromProse19(opts: {
+  id: string;
+  moveNum: number;
+  beforeBoard: Board19;
+  actualMovePt: number;
+  proseSection: string;
+}): PresentationSlide | null {
+  const { id, moveNum, beforeBoard, actualMovePt, proseSection } = opts;
+  if (actualMovePt === PASS || beforeBoard.color[actualMovePt] !== EMPTY) return null;
+
+  const actualCoord = ptToCoord(actualMovePt);
+  const isTurningPoint = /转折点|胜负处/.test(proseSection);
+
+  // 尝试切分实战描述与推荐假设描述（兼容“先讲推荐、再讲实战”与“先讲实战、再讲推荐”两种语序）
+  let bestClause = '';
+  let actualClause = proseSection;
+
+  const actualSplitIdx = proseSection.search(/实战[黑白]?棋?(?:走了|下在)?/);
+  const cfMatch = COUNTERFACTUAL_SPLIT_RE.exec(proseSection);
+
+  if (cfMatch && actualSplitIdx >= 0) {
+    if (cfMatch.index < actualSplitIdx) {
+      bestClause = proseSection.slice(cfMatch.index, actualSplitIdx);
+      actualClause = proseSection.slice(actualSplitIdx);
+    } else {
+      actualClause = proseSection.slice(actualSplitIdx, cfMatch.index);
+      bestClause = proseSection.slice(cfMatch.index);
+    }
+  } else if (cfMatch) {
+    actualClause = proseSection.slice(0, cfMatch.index);
+    bestClause = proseSection.slice(cfMatch.index);
+  }
+
+  // 若推荐子句为空，尝试捕获“错过了 E6 的要点 / 放过了 O10 的急所”中的单点推荐
+  let bestCoords = bestClause
+    ? collectLegalSequenceFromClause19(beforeBoard, bestClause)
+    : [];
+  if (bestCoords.length === 0) {
+    const missedMatch = /(?:错过|漏过|放过|错失|优先在)[^。，；\n]{0,10}?([A-HJ-T](?:1[0-9]|[1-9]))/.exec(
+      proseSection,
+    );
+    if (missedMatch?.[1]) {
+      bestCoords = collectLegalSequenceFromClause19(beforeBoard, missedMatch[1]);
+    }
+  }
+
+  const actualCoords = collectLegalSequenceFromClause19(beforeBoard, actualClause, {
+    skipMissedCoords: true,
+    initialMovePt: actualMovePt,
+  });
+
+  const branches: PresentationBranch[] = [];
+  const bestFirstCoord = bestCoords[0];
+  const bestFirstPt = bestFirstCoord ? coordToPt(bestFirstCoord) : null;
+  const hasDivergence = Boolean(bestFirstCoord && bestFirstCoord !== actualCoord);
+
+  if (bestCoords.length > 0) {
+    const bestFrames = simulateVariationFrames19({
+      baseBoard: beforeBoard,
+      coords: bestCoords,
+      tone: 'good',
+      stepOverrides: {
+        1: { badgeZh: '正解' },
+      },
+    });
+    if (bestFrames.length > 0) {
+      branches.push({
+        key: 'best',
+        labelZh: '正解推演',
+        tone: 'good',
+        baseBoard: beforeBoard,
+        ...(hasDivergence
+          ? {
+              compareMarker: {
+                pt: actualMovePt,
+                coord: actualCoord,
+                labelZh: '实战',
+                tone: 'bad',
+              },
+            }
+          : {}),
+        frames: bestFrames,
+      });
+    }
+  }
+
+  if (actualCoords.length > 0) {
+    const actualOverrides: Record<number, StepOverrideMeta> = {
+      1: { badgeZh: '实战' },
+    };
+    if (actualCoords.length >= 2) {
+      actualOverrides[2] = { badgeZh: '反击' };
+    }
+    const actualFrames = simulateVariationFrames19({
+      baseBoard: beforeBoard,
+      coords: actualCoords,
+      tone: 'bad',
+      stepOverrides: actualOverrides,
+    });
+    if (actualFrames.length > 0) {
+      branches.push({
+        key: 'actual',
+        labelZh: '实战吃亏',
+        tone: 'bad',
+        baseBoard: beforeBoard,
+        ...(hasDivergence && bestFirstPt !== null && bestFirstPt !== PASS
+          ? {
+              compareMarker: {
+                pt: bestFirstPt,
+                coord: bestFirstCoord!,
+                labelZh: '正解',
+                tone: 'good',
+              },
+            }
+          : {}),
+        frames: actualFrames,
+      });
+    }
+  }
+
+  if (branches.length === 0) return null;
+
+  return {
+    id,
+    moveNum,
+    titleZh: `第 ${moveNum} 手${isTurningPoint ? ' · 胜负处' : ''}`,
+    branches,
+    defaultBranchKey: branches[0]!.key,
+  };
+}
+
+export type OverlayPlacementSlot =
+  | 'bottom-center'
+  | 'top-center'
+  | 'top-right'
+  | 'top-left'
+  | 'bottom-right'
+  | 'bottom-left';
+
+interface PlacementBoxSpec {
+  slot: OverlayPlacementSlot;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  bias: number;
+}
+
+const OVERLAY_PLACEMENT_SPECS: readonly PlacementBoxSpec[] = [
+  { slot: 'bottom-center', x0: 2.6, x1: 15.4, y0: 13.5, y1: 18.6, bias: 0 },
+  { slot: 'top-center', x0: 2.6, x1: 15.4, y0: -0.6, y1: 4.5, bias: 0.25 },
+  { slot: 'top-right', x0: 6.6, x1: 18.6, y0: -0.6, y1: 4.5, bias: 0.65 },
+  { slot: 'top-left', x0: -0.6, x1: 11.4, y0: -0.6, y1: 4.5, bias: 0.65 },
+  { slot: 'bottom-right', x0: 6.6, x1: 18.6, y0: 13.5, y1: 18.6, bias: 0.85 },
+  { slot: 'bottom-left', x0: -0.6, x1: 11.4, y0: 13.5, y1: 18.6, bias: 0.85 },
+];
+
+function boxHitsPt(box: PlacementBoxSpec, p: number): boolean {
+  const x = ptX(p);
+  const y = ptY(p);
+  return x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
+}
+
+/**
+ * 基于当前帧与全分支着法 2D 包围盒碰撞检测，在 6 个停靠槽位中选出零遮挡位置：
+ * - 绝对禁止遮挡当前正在落下的那一手（含提子点与被打吃警示点）；
+ * - 强力避让本分支已落下的前序编号棋子（①②…）以及跨区脱先后的落点（如上方 G15 + 底边 J2 时自动停靠至右上空旷区）；
+ * - 在同为零遮挡的候选槽位中优先保持居中与盘面背景子更稀疏的一侧。
+ */
+export function chooseOverlayPlacement19(
+  branch: PresentationBranch,
+  currentStep = 1,
+): OverlayPlacementSlot {
+  if (branch.frames.length === 0) return 'bottom-center';
+  const clamped = Math.max(1, Math.min(branch.frames.length, currentStep));
+  const activeFrame = branch.frames[clamped - 1]!;
+  const board = activeFrame.boardAfter;
+
+  let bestSlot: OverlayPlacementSlot = 'bottom-center';
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (const spec of OVERLAY_PLACEMENT_SPECS) {
+    let score = spec.bias;
+
+    // 1. 当前帧焦点落子、提子残影与打吃敌子：最高优先级绝对避让
+    if (boxHitsPt(spec, activeFrame.pt)) score += 10000;
+    for (const cp of activeFrame.capturedPoints) {
+      if (boxHitsPt(spec, cp)) score += 6000;
+    }
+    for (const ap of activeFrame.atariTargetPoints) {
+      if (boxHitsPt(spec, ap)) score += 4000;
+    }
+
+    // 2. 已落下的前序推演手顺（1 .. currentStep - 1）
+    for (let i = 0; i < clamped - 1; i++) {
+      const f = branch.frames[i]!;
+      if (board.color[f.pt] !== EMPTY && boxHitsPt(spec, f.pt)) {
+        score += 240;
+      }
+    }
+
+    // 3. 第 1 帧才显示的分叉对比虚影（第 2 帧起已隐藏，不再计入遮挡）
+    if (clamped === 1 && branch.compareMarker && boxHitsPt(spec, branch.compareMarker.pt)) {
+      score += 180;
+    }
+
+    // 4. 后续即将落下的步骤：提前选好全程无遮挡的槽位可避免播放途中频繁跳位
+    for (let i = clamped; i < branch.frames.length; i++) {
+      if (boxHitsPt(spec, branch.frames[i]!.pt)) {
+        score += 35;
+      }
+    }
+
+    // 5. 盘面原有背景棋子密度微调（同等无遮挡时选更空旷的一角/一侧）
+    for (const p of POINTS) {
+      if (board.color[p] !== EMPTY && boxHitsPt(spec, p)) {
+        score += 0.12;
+      }
+    }
+
+    if (score < bestScore) {
+      bestScore = score;
+      bestSlot = spec.slot;
+    }
+  }
+
+  return bestSlot;
+}
+
+export function chooseOverlayDock19(
+  branch: PresentationBranch,
+  currentStep = 1,
+): 'top' | 'bottom' {
+  return chooseOverlayPlacement19(branch, currentStep).startsWith('top') ? 'top' : 'bottom';
+}

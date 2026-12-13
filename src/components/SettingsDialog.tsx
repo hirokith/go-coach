@@ -1,148 +1,69 @@
 import React, { useRef } from 'react';
-import { Trash2, Upload, X } from 'lucide-react';
-import {
-  clampKyu,
-  formatStandardRank,
-  type PlayerColor,
-  STRONGEST_KYU,
-  WEAKEST_KYU,
-} from '../../shared/types';
+import { DownloadCloud, Trash2, Upload, X } from 'lucide-react';
 
 export interface SettingsDialogProps {
   open: boolean;
   passcode: string;
-  currentKyu: number;
-  playerColor: PlayerColor;
-  handicap: number;
   confirmTap: boolean;
   showLiberties: boolean;
   engineSummary: string;
+  hasHumanNet?: boolean;
+  loadingHumanNet?: boolean;
   onClose: () => void;
   onChangePasscode: (val: string) => void;
-  onStartNewGame: (opts: { kyu: number; playerColor: PlayerColor; handicap: number }) => void;
   onToggleConfirmTap: (val: boolean) => void;
   onToggleShowLiberties: (val: boolean) => void;
+  onEnableHumanNet?: () => void;
   onUploadModelFile: (slot: 'main' | 'human', file: File) => void;
   onClearModelCache: () => void;
 }
 
-const ALL_KYUS: number[] = [];
-for (let k = WEAKEST_KYU; k >= STRONGEST_KYU; k--) ALL_KYUS.push(k);
-
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
   passcode,
-  currentKyu,
-  playerColor,
-  handicap,
   confirmTap,
   showLiberties,
   engineSummary,
+  hasHumanNet = false,
+  loadingHumanNet = false,
   onClose,
   onChangePasscode,
-  onStartNewGame,
   onToggleConfirmTap,
   onToggleShowLiberties,
+  onEnableHumanNet,
   onUploadModelFile,
   onClearModelCache,
 }) => {
   const mainFileRef = useRef<HTMLInputElement>(null);
   const humanFileRef = useRef<HTMLInputElement>(null);
-  const [draftKyu, setDraftKyu] = React.useState(currentKyu);
-  const [draftColor, setDraftColor] = React.useState<PlayerColor>(playerColor);
-  const [draftHandicap, setDraftHandicap] = React.useState(handicap);
-
-  React.useEffect(() => {
-    if (open) {
-      setDraftKyu(currentKyu);
-      setDraftColor(playerColor);
-      setDraftHandicap(handicap);
-    }
-  }, [open, currentKyu, playerColor, handicap]);
 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3.5">
-          <h3 className="text-base font-semibold text-stone-900">对局与引擎设置</h3>
+          <h3 className="text-base font-semibold text-stone-900">交互与引擎设置</h3>
           <button
             type="button"
             onClick={onClose}
             className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+            aria-label="关闭设置"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         <div className="space-y-4 p-5 text-sm">
-          {/* 新局参数 */}
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span className="text-xs font-medium text-stone-500">当前陪练级段位</span>
-              <select
-                value={draftKyu}
-                onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
-                className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-medium text-stone-800"
-              >
-                {ALL_KYUS.map((k) => (
-                  <option key={k} value={k}>
-                    {formatStandardRank(k)}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1">
-              <span className="text-xs font-medium text-stone-500">让子设置 (19路)</span>
-              <select
-                value={draftHandicap}
-                onChange={(e) => setDraftHandicap(Number(e.target.value))}
-                className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-medium text-stone-800"
-              >
-                <option value={0}>分先 (贴 7.5 目)</option>
-                {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
-                  <option key={h} value={h}>
-                    让 {h} 子
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            {(['black', 'white'] as PlayerColor[]).map((col) => (
-              <button
-                key={col}
-                type="button"
-                onClick={() => setDraftColor(col)}
-                className={[
-                  'rounded-xl border py-2 text-xs font-semibold transition',
-                  draftColor === col
-                    ? 'border-stone-900 bg-stone-900 text-white'
-                    : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
-                ].join(' ')}
-              >
-                {col === 'black' ? '我执黑先行' : '我执白后行'}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              onStartNewGame({ kyu: draftKyu, playerColor: draftColor, handicap: draftHandicap });
-              onClose();
-            }}
-            className="w-full rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700"
-          >
-            按此配置开始新对局
-          </button>
-
           {/* 交互辅助开关 */}
-          <div className="space-y-2.5 border-t border-stone-100 pt-3">
-            <label className="flex items-center justify-between">
+          <div className="space-y-2.5">
+            <label className="flex cursor-pointer items-center justify-between">
               <span className="text-xs font-medium text-stone-700">平板二次点按防误触准星</span>
               <input
                 type="checkbox"
@@ -151,7 +72,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 className="h-4 w-4 accent-stone-900"
               />
             </label>
-            <label className="flex items-center justify-between">
+            <label className="flex cursor-pointer items-center justify-between">
               <span className="text-xs font-medium text-stone-700">棋子显示气数紧气提醒 (1~3气)</span>
               <input
                 type="checkbox"
@@ -163,23 +84,40 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           </div>
 
           {/* 家庭口令 */}
-          <div className="space-y-1 border-t border-stone-100 pt-3">
+          <div className="space-y-1 border-t border-stone-100 pt-3.5">
             <label className="text-xs font-medium text-stone-500">家庭访问口令（连接云端 AI 老师）</label>
             <input
               type="password"
               value={passcode}
               onChange={(e) => onChangePasscode(e.target.value)}
               placeholder="若服务端设置了 FAMILY_PASSCODE 请在此填写"
-              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-800"
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
             />
           </div>
 
-          {/* KataGo b18 引擎缓存管理 */}
-          <div className="space-y-2 border-t border-stone-100 pt-3">
+          {/* KataGo b18 引擎与真人棋风双网管理 */}
+          <div className="space-y-2.5 border-t border-stone-100 pt-3.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-stone-500">本地引擎状态</span>
               <span className="font-mono text-stone-700">{engineSummary}</span>
             </div>
+
+            {!hasHumanNet && onEnableHumanNet && (
+              <button
+                type="button"
+                disabled={loadingHumanNet}
+                onClick={onEnableHumanNet}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:opacity-50"
+              >
+                <DownloadCloud className="h-3.5 w-3.5" />
+                <span>
+                  {loadingHumanNet
+                    ? '正在下载并缓存 humanv0 真人棋风网...'
+                    : '下载并启用 humanv0 真人级段位棋风网 (~94MB)'}
+                </span>
+              </button>
+            )}
+
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"

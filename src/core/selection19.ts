@@ -1,0 +1,367 @@
+/**
+ * 19×19 棋盘手指套索圈选 / 涂抹 / 点选几何解析与局部棋理上下文构建器
+ *
+ * 专为 iPad 触屏与桌面端设计：
+ * 1. 自动识别单指轻点（选单点/多点）、闭合/半闭合画圈套索（Ray-Casting 多边形包含）与手指涂抹扫过；
+ * 2. 提取圈选区域内的完整连通棋串（气数、打吃状态、KataGo b18 归属死活判定）与候选空点，
+ *    免去手敲坐标的繁琐，同时给云端教练提供 100% 精确的局部几何事实。
+ */
+import type {
+  BoardSelectionChainFact,
+  BoardSelectionContext,
+  MoveFactSheet,
+} from '../../shared/types';
+import {
+  AREA,
+  BLACK,
+  type Board19,
+  COLS_19,
+  EMPTY,
+  N,
+  PASS,
+  POINTS,
+  pt,
+  ptToCoord,
+  ptX,
+  ptY,
+  type StoneNumColor,
+  toFlatIndex,
+  WHITE,
+} from './board19';
+import { type PositionAnalysis19, REGION_ZH, regionOf19 } from './explain19';
+
+export interface GridFloatPoint {
+  gx: number;
+  gy: number;
+}
+
+const SELECTION_LABELS = ['A', 'B', 'C', 'D'] as const;
+
+function distToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function minDistanceToPolyline(px: number, py: number, poly: readonly GridFloatPoint[]): number {
+  if (poly.length === 0) return Infinity;
+  if (poly.length === 1) return Math.hypot(px - poly[0]!.gx, py - poly[0]!.gy);
+  let best = Infinity;
+  for (let i = 0; i < poly.length - 1; i++) {
+    const a = poly[i]!;
+    const b = poly[i + 1]!;
+    const d = distToSegment(px, py, a.gx, a.gy, b.gx, b.gy);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** 射线法判断网格点 (px, py) 是否位于闭合套索多边形内部 */
+function isPointInPolygon(px: number, py: number, poly: readonly GridFloatPoint[]): boolean {
+  if (poly.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i]!.gx;
+    const yi = poly[i]!.gy;
+    const xj = poly[j]!.gx;
+    const yj = poly[j]!.gy;
+    const intersect =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * 将手指/鼠标在棋盘网格坐标系（0..18）划出的轨迹解析为命中的交叉点集合
+ */
+export function resolveStrokeToPoints19(
+  stroke: readonly GridFloatPoint[],
+  board: Board19,
+): { mode: 'tap' | 'lasso' | 'brush'; points: number[] } {
+  if (stroke.length === 0) return { mode: 'tap', points: [] };
+
+  let totalLen = 0;
+  for (let i = 1; i < stroke.length; i++) {
+    totalLen += Math.hypot(
+      stroke[i]!.gx - stroke[i - 1]!.gx,
+      stroke[i]!.gy - stroke[i - 1]!.gy,
+    );
+  }
+
+  const first = stroke[0]!;
+  const last = stroke[stroke.length - 1]!;
+  const endGap = Math.hypot(last.gx - first.gx, last.gy - first.gy);
+
+  // 1. 轻点选点（移动幅度小于半格）
+  if (totalLen < 0.45) {
+    const rx = Math.round(first.gx);
+    const ry = Math.round(first.gy);
+    if (rx >= 0 && rx < N && ry >= 0 && ry < N) {
+      if (Math.hypot(first.gx - rx, first.gy - ry) <= 0.65) {
+        return { mode: 'tap', points: [pt(rx, ry)] };
+      }
+    }
+    return { mode: 'tap', points: [] };
+  }
+
+  // 2. 闭合/半闭合画圈套索：轨迹长度足够且首尾收拢
+  const isClosedLasso =
+    stroke.length >= 6 &&
+    totalLen >= 3.0 &&
+    (endGap <= 3.5 || endGap <= totalLen * 0.36);
+
+  if (isClosedLasso) {
+    const matched: number[] = [];
+    for (const p of POINTS) {
+      const x = ptX(p);
+      const y = ptY(p);
+      const inside = isPointInPolygon(x, y, stroke);
+      if (inside) {
+        matched.push(p);
+        continue;
+      }
+      // 手指画圈常会擦过边缘棋子中心，将紧贴圈线上的棋子一并纳入，防止漏掉边角子
+      if (board.color[p] !== EMPTY && minDistanceToPolyline(x, y, stroke) <= 0.52) {
+        matched.push(p);
+      }
+    }
+    if (matched.length > 0) {
+      return { mode: 'lasso', points: matched.slice(0, 64) };
+    }
+  }
+
+  // 3. 开放涂抹轨迹：选中手指扫过路径半径 0.62 格内的所有交叉点
+  const brushed: number[] = [];
+  for (const p of POINTS) {
+    const x = ptX(p);
+    const y = ptY(p);
+    if (minDistanceToPolyline(x, y, stroke) <= 0.62) {
+      brushed.push(p);
+    }
+  }
+  return { mode: 'brush', points: brushed.slice(0, 48) };
+}
+
+/**
+ * 基于选中的交叉点提取局部棋块气数、区域范围及（可选）KataGo b18 归属死活与推荐选点
+ */
+export function buildBoardSelectionContext19(
+  board: Board19,
+  rawPoints: readonly number[],
+  opts?: {
+    analysis?: PositionAnalysis19 | null;
+    candidateFact?: MoveFactSheet | null;
+  },
+): BoardSelectionContext | null {
+  const uniquePts: number[] = [];
+  const seenPt = new Set<number>();
+  for (const p of rawPoints) {
+    if (p === PASS || seenPt.has(p)) continue;
+    const x = ptX(p);
+    const y = ptY(p);
+    if (x < 0 || x >= N || y < 0 || y >= N) continue;
+    seenPt.add(p);
+    uniquePts.push(p);
+  }
+  if (uniquePts.length === 0) return null;
+
+  let minX = N - 1;
+  let maxX = 0;
+  let minY = N - 1;
+  let maxY = 0;
+  let sumX = 0;
+  let sumY = 0;
+
+  const emptyCoords: string[] = [];
+  let blackInSel = 0;
+  let whiteInSel = 0;
+  const chainHeads = new Set<number>();
+
+  for (const p of uniquePts) {
+    const x = ptX(p);
+    const y = ptY(p);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    sumX += x;
+    sumY += y;
+
+    const c = board.color[p];
+    if (c === BLACK) {
+      blackInSel++;
+      chainHeads.add(board.head[p]!);
+    } else if (c === WHITE) {
+      whiteInSel++;
+      chainHeads.add(board.head[p]!);
+    } else {
+      emptyCoords.push(ptToCoord(p));
+    }
+  }
+
+  const centerPt = pt(
+    Math.round(sumX / uniquePts.length),
+    Math.round(sumY / uniquePts.length),
+  );
+  const regionZh = REGION_ZH[regionOf19(centerPt)];
+
+  const topLeftCoord = `${COLS_19[minX]}${N - minY}`;
+  const bottomRightCoord = `${COLS_19[maxX]}${N - maxY}`;
+  const bboxCoordRange =
+    uniquePts.length === 1 || topLeftCoord === bottomRightCoord
+      ? ptToCoord(uniquePts[0]!)
+      : `${topLeftCoord}–${bottomRightCoord}`;
+
+  const analysis = opts?.analysis ?? null;
+
+  const chains: BoardSelectionChainFact[] = [...chainHeads].map((h) => {
+    const stones = board.chainStones(h);
+    const numColor = board.color[h] as StoneNumColor;
+    const colorSign = numColor === BLACK ? 1 : -1;
+    let survivalScore: number | undefined;
+    let survivalZh: BoardSelectionChainFact['survivalZh'];
+
+    if (analysis && analysis.blackOwnership.length >= AREA) {
+      const avgOwn =
+        stones.reduce((acc, s) => {
+          const idx = toFlatIndex(s);
+          return acc + (analysis.blackOwnership[idx] ?? 0) * colorSign;
+        }, 0) / stones.length;
+      survivalScore = +avgOwn.toFixed(2);
+      survivalZh =
+        avgOwn >= 0.45
+          ? '基本活棋'
+          : avgOwn <= -0.45
+            ? '大概率被吃(死子)'
+            : '死活未定';
+    }
+
+    return {
+      color: numColor === BLACK ? 'black' : 'white',
+      repCoord: ptToCoord(stones[0]!),
+      stoneCount: stones.length,
+      coords: stones.slice(0, 12).map(ptToCoord),
+      liberties: board.libCount(h),
+      inAtari: board.inAtari(h),
+      ...(survivalScore !== undefined ? { survivalScore, survivalZh } : {}),
+    };
+  });
+
+  const totalStonesInSel = blackInSel + whiteInSel;
+  const kind: BoardSelectionContext['kind'] =
+    uniquePts.length === 1 && totalStonesInSel === 0
+      ? 'single_empty'
+      : uniquePts.length <= 4 && totalStonesInSel === 0
+        ? 'multi_empty'
+        : 'stone_region';
+
+  const labeledPoints =
+    uniquePts.length <= 4
+      ? uniquePts.map((p, idx) => ({
+          label: SELECTION_LABELS[idx] ?? String(idx + 1),
+          coord: ptToCoord(p),
+          cellState: (board.color[p] === BLACK
+            ? 'black'
+            : board.color[p] === WHITE
+              ? 'white'
+              : 'empty') as 'empty' | 'black' | 'white',
+        }))
+      : undefined;
+
+  let summaryZh: string;
+  if (kind === 'single_empty') {
+    summaryZh = `${regionZh}选点 ${ptToCoord(uniquePts[0]!)}`;
+  } else if (kind === 'multi_empty' && labeledPoints) {
+    summaryZh = `候选点 ${labeledPoints.map((l) => `${l.label}(${l.coord})`).join('、')}`;
+  } else if (uniquePts.length === 1 && chains[0]) {
+    const ch = chains[0];
+    summaryZh = `${regionZh}${ch.color === 'black' ? '黑' : '白'}棋 ${ch.repCoord}（整块${ch.stoneCount}子·${ch.liberties}气）`;
+  } else if (totalStonesInSel > 0) {
+    const stoneParts: string[] = [];
+    if (blackInSel > 0) stoneParts.push(`黑${blackInSel}子`);
+    if (whiteInSel > 0) stoneParts.push(`白${whiteInSel}子`);
+    summaryZh = `${regionZh} ${bboxCoordRange}（${stoneParts.join('·')}）`;
+  } else {
+    summaryZh = `${regionZh} ${bboxCoordRange} 空域（${uniquePts.length}处）`;
+  }
+
+  let localBestMoves: BoardSelectionContext['localBestMoves'];
+  if (analysis) {
+    localBestMoves = analysis.moves
+      .filter((m) => m.move !== PASS)
+      .slice(0, 5)
+      .map((m) => {
+        const mx = ptX(m.move);
+        const my = ptY(m.move);
+        const inBbox =
+          seenPt.has(m.move) ||
+          (mx >= minX - 2 && mx <= maxX + 2 && my >= minY - 2 && my <= maxY + 2);
+        return {
+          coord: ptToCoord(m.move),
+          inSelection: inBbox,
+          blackWinratePct: +(m.blackWinrate * 100).toFixed(1),
+          blackScoreLead: +m.blackScoreLead.toFixed(1),
+          pv: m.pv.slice(0, 4).map(ptToCoord),
+        };
+      });
+  }
+
+  return {
+    kind,
+    summaryZh,
+    regionZh,
+    bboxCoordRange,
+    selectedCoords: uniquePts.slice(0, 36).map(ptToCoord),
+    ...(labeledPoints ? { labeledPoints } : {}),
+    chains,
+    emptyCoords: emptyCoords.slice(0, 24),
+    ...(opts?.candidateFact ? { candidateMoveFact: opts.candidateFact } : {}),
+    ...(localBestMoves ? { localBestMoves } : {}),
+  };
+}
+
+export interface QuickSelectionChip {
+  label: string;
+  question: string;
+}
+
+/** 根据用户圈选内容自动生成零打字一键提问气泡 */
+export function getQuickQuestionsForSelection(ctx: BoardSelectionContext): QuickSelectionChip[] {
+  if (ctx.kind === 'single_empty') {
+    const c = ctx.selectedCoords[0]!;
+    return [
+      { label: '走这里好吗？', question: `我下一步如果走 ${c} 好不好？后续该怎么应对？` },
+      { label: '能冲断/出击吗？', question: `在 ${c} 这里能冲断或严厉出击吗？有没有破绽？` },
+      { label: '对手抢这里怕吗？', question: `如果被对手先走到 ${c}，对我影响大不大？` },
+    ];
+  }
+  if (ctx.kind === 'multi_empty' && ctx.labeledPoints) {
+    const desc = ctx.labeledPoints.map((l) => `${l.label}(${l.coord})`).join('、');
+    return [
+      { label: '选哪个更好？', question: `我标出的 ${desc} 这几个点，现在走哪个最好？为什么？` },
+      { label: '先后手次序？', question: `关于 ${desc} 这几个位置，正确的行棋先后次序是什么？` },
+    ];
+  }
+  if (ctx.chains.length > 0) {
+    return [
+      { label: '这块棋安全吗？', question: '请帮我看看圈出来的这片棋死活安全吗？需不需要补棋？' },
+      { label: '这里该怎么走？', question: '我圈选的这片局部区域，现在下一步怎么处理最好？' },
+      { label: '哪里气紧/有断点？', question: '这片区域里哪块棋气最紧，有什么断点或弱点要注意？' },
+    ];
+  }
+  return [
+    { label: '这片空怎么围/破？', question: '请帮我看看圈出来的这片区域，现在该怎么围空或打入破空？' },
+    { label: '这里急不急？', question: '现在应该先走我圈出来的这片区域，还是去别的大场？' },
+  ];
+}
