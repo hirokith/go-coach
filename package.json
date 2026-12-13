@@ -19,7 +19,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "deploy": "pnpm run build && wrangler deploy"
+    "deploy": "pnpm run build && wrangler deploy --keep-vars"
   },
   "dependencies": {
     "@tensorflow/tfjs": "^4.22.0",
