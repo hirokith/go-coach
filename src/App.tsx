@@ -2,45 +2,38 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calculator,
-  Camera,
-  ChevronDown,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
   Download,
-  FileUp,
   Flag,
-  FolderOpen,
-  Home,
   Lightbulb,
   Link2,
   Play,
   Plus,
   RotateCcw,
   Scale,
-  Settings,
   SkipForward,
   Sparkles,
   Swords,
-  Target,
 } from 'lucide-react';
 import type { ChatMessageRecord } from '../shared/protocol';
 import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet, PlayerColor } from '../shared/types';
 import { formatStandardRank } from '../shared/types';
 import { buildLocalFallbackCoachReply } from '../worker/localCoachFallback';
+import { AppSidebar } from './components/AppSidebar';
 import { Board19Svg } from './components/Board19Svg';
 import { BoardPresentationOverlay } from './components/BoardPresentationOverlay';
 import { BoardScoringOverlay, type ScoringBreakdown } from './components/BoardScoringOverlay';
-import { BrandLogoIcon } from './components/BrandLogoIcon';
 import { CoachPanel, type ReviewTaskProgress } from './components/CoachPanel';
 import { DrillsBookView } from './components/DrillsBookView';
 import { GamesLibraryView } from './components/GamesLibraryView';
 import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
 import { PhotoImportModal } from './components/PhotoImportModal';
-import { RankBadge } from './components/RankBadge';
 import { SettingsDialog } from './components/SettingsDialog';
+import { StatsAnalysisView } from './components/StatsAnalysisView';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from './core/board19';
 import { buildMoveFactSheet19, selectKeyMoments19 } from './core/explain19';
 import {
@@ -213,8 +206,7 @@ export default function App() {
   const [gameId, setGameId] = useState<string>(INITIAL_ROUTE.gameId);
   const [recentGames, setRecentGames] = useState<RecentGameEntry[]>(() => loadRecentGames());
   const [mistakes, setMistakes] = useState<MistakeDrillItem[]>(initialMistakes);
-  const [kifuMenuOpen, setKifuMenuOpen] = useState(false);
-  const kifuMenuRef = useRef<HTMLDivElement>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [endMenuOpen, setEndMenuOpen] = useState(false);
   const endMenuRef = useRef<HTMLDivElement>(null);
 
@@ -436,19 +428,15 @@ export default function App() {
   }, [activePresentationBranch, presentationState?.playing, presentationState?.step]);
 
   useEffect(() => {
-    if (!kifuMenuOpen && !endMenuOpen) return;
+    if (!endMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (kifuMenuOpen && kifuMenuRef.current && !kifuMenuRef.current.contains(target)) {
-        setKifuMenuOpen(false);
-      }
       if (endMenuOpen && endMenuRef.current && !endMenuRef.current.contains(target)) {
         setEndMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setKifuMenuOpen(false);
         setEndMenuOpen(false);
       }
     };
@@ -458,7 +446,7 @@ export default function App() {
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [endMenuOpen, kifuMenuOpen]);
+  }, [endMenuOpen]);
 
   const currentKyuRef = useRef(15);
 
@@ -661,7 +649,7 @@ export default function App() {
       if (!targetGameId) return;
 
       abortAiInFlight();
-      setKifuMenuOpen(false);
+      setMobileNavOpen(false);
       setEndMenuOpen(false);
       setHintCoord(null);
       setSpotlightCoord(null);
@@ -772,9 +760,9 @@ export default function App() {
   );
 
   const openStandalonePage = useCallback(
-    (view: 'home' | 'games' | 'drills', pushUrl = true) => {
+    (view: 'home' | 'games' | 'drills' | 'stats', pushUrl = true) => {
       abortAiInFlight();
-      setKifuMenuOpen(false);
+      setMobileNavOpen(false);
       setEndMenuOpen(false);
       setJudgmentOpen(false);
       setAnnotateMode(false);
@@ -795,7 +783,12 @@ export default function App() {
         openStandalonePage('home', false);
         return;
       }
-      if (parsed.view === 'home' || parsed.view === 'games' || parsed.view === 'drills') {
+      if (
+        parsed.view === 'home' ||
+        parsed.view === 'games' ||
+        parsed.view === 'drills' ||
+        parsed.view === 'stats'
+      ) {
         openStandalonePage(parsed.view, false);
         return;
       }
@@ -1991,7 +1984,7 @@ export default function App() {
     setDrillState(null);
     setSelectedPoints([]);
     setAnnotateMode(false);
-    setKifuMenuOpen(false);
+    setMobileNavOpen(false);
     setEndMenuOpen(false);
     setReviewTask(null);
     setPlayerColor(opts.playerColor);
@@ -2452,7 +2445,7 @@ export default function App() {
       setDrillState(null);
       setSelectedPoints([]);
       setAnnotateMode(false);
-      setKifuMenuOpen(false);
+      setMobileNavOpen(false);
       setEndMenuOpen(false);
       setReviewTask(null);
       setMessages([]);
@@ -2623,369 +2616,288 @@ export default function App() {
     };
   }, [engineError, engineProgress, engineReady]);
 
+  const sidebarEngineState = useMemo(() => {
+    if (engineReady) {
+      return {
+        status: 'ready' as const,
+        headline: `${engineReady.backend.toUpperCase()} 本地引擎已就绪`,
+        subline: `KataGo 19 路 · ${engineReady.humanModelName ? 'b18 + humanv0' : 'b18 主干网'}`,
+      };
+    }
+    if (engineError) {
+      return {
+        status: 'error' as const,
+        headline: '本地引擎加载受阻',
+        subline: '点击打开设置导入模型',
+      };
+    }
+    return {
+      status: 'loading' as const,
+      headline: engineBootStatus?.shortLabel ?? '正在准备引擎…',
+      subline: 'KataGo 19 路 · 本地加速',
+    };
+  }, [engineBootStatus?.shortLabel, engineError, engineReady]);
+
+  const handleNavigateSidebarPlay = () => {
+    if (activeView === 'play') return;
+    const ongoing = recentGames.find((g) => !g.studyMode && !g.resultZh);
+    if (ongoing) {
+      openBoardRoute({ view: 'play', targetGameId: ongoing.gameId });
+      return;
+    }
+    if (!treeRef.current.info.RE && !treeRef.current.isOver()) {
+      openBoardRoute({ view: 'play', targetGameId: gameId });
+      return;
+    }
+    handleStartNewGame({
+      kyu: session.profile.currentKyu,
+      playerColor: 'black',
+      handicap: 0,
+    });
+  };
+
   const activeSlideMoveNum =
     presentationState?.slides[presentationState.slideIdx]?.moveNum ?? null;
 
   return (
     <div
       className={[
-        'flex min-h-dvh flex-col bg-[#f8f7f4] text-stone-900',
+        'flex min-h-dvh flex-col bg-[#f6f4f0] text-stone-900 lg:flex-row',
         isWorkbenchView ? 'lg:h-dvh lg:max-h-dvh lg:overflow-hidden' : '',
       ].join(' ')}
     >
-      {/* 极简定高顶栏（桌面端严格锁定高度 md:h-[52px] md:flex-nowrap 杜绝高度跳变） */}
-      <header className="mx-auto flex w-full max-w-7xl shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 md:h-[52px] md:flex-nowrap">
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => openStandalonePage('home')}
-            title="返回星弈首页"
-            className="flex items-center gap-2 rounded-lg py-0.5 pr-1 text-left transition hover:opacity-80"
-          >
-            <BrandLogoIcon className="h-7 w-7 shrink-0 drop-shadow-2xs" />
-            <h1 className="text-base font-semibold tracking-tight text-stone-900">星弈</h1>
-          </button>
+      {/* 全局左侧持久化导航栏 + 移动端顶部抽屉 */}
+      <AppSidebar
+        activeView={activeView}
+        drillActive={Boolean(drillState)}
+        profile={session.profile}
+        levelBanner={session.levelBanner}
+        gamesCount={recentGames.length}
+        unsolvedMistakeCount={unsolvedMistakeCount}
+        engineState={sidebarEngineState}
+        mobileOpen={mobileNavOpen}
+        onToggleMobileOpen={setMobileNavOpen}
+        onNavigateHome={() => openStandalonePage('home')}
+        onNavigatePlay={handleNavigateSidebarPlay}
+        onNavigateGames={() => openStandalonePage('games')}
+        onNavigateDrills={() => openStandalonePage('drills')}
+        onOpenPhotoImport={() => setPhotoModalOpen(true)}
+        onNavigateStats={() => openStandalonePage('stats')}
+        onOpenNewGameDialog={() => setNewGameOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
 
-          <RankBadge
+      <input
+        ref={sgfFileInputRef}
+        type="file"
+        accept=".sgf"
+        className="hidden"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const txt = await f.text();
+          handleImportSgfText(txt, true);
+          e.target.value = '';
+        }}
+      />
+
+      {/* 右侧主画布区 */}
+      <div
+        className={[
+          'flex min-w-0 flex-1 flex-col',
+          isWorkbenchView ? 'min-h-0 lg:h-dvh lg:overflow-hidden' : '',
+        ].join(' ')}
+      >
+        {activeView === 'home' && (
+          <HomeView
             profile={session.profile}
-            levelBanner={session.levelBanner}
-            onClick={() => setNewGameOpen(true)}
+            recentGames={recentGames}
+            mistakes={mistakes}
+            onStartQuickGame={handleStartNewGame}
+            onOpenPlay={(id) => openBoardRoute({ view: 'play', targetGameId: id })}
+            onOpenReview={(id) => openBoardRoute({ view: 'review', targetGameId: id })}
+            onPracticeMistake={(item) =>
+              openBoardRoute({
+                view: 'review',
+                targetGameId: item.gameId,
+                moveNum: item.moveNum,
+                drillItem: item,
+              })
+            }
+            onOpenPhotoImport={() => setPhotoModalOpen(true)}
+            onImportSgfClick={() => sgfFileInputRef.current?.click()}
+            onOpenGamesLibrary={() => openStandalonePage('games')}
+            onOpenDrillsBook={() => openStandalonePage('drills')}
           />
+        )}
 
-          <nav
-            aria-label="主路由导航"
-            className="inline-flex items-center rounded-xl border border-stone-200/90 bg-stone-100/80 p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              onClick={() => openStandalonePage('home')}
-              className={[
-                'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
-                activeView === 'home'
-                  ? 'bg-white text-stone-900 shadow-2xs'
-                  : 'text-stone-600 hover:text-stone-900',
-              ].join(' ')}
-            >
-              <Home className="h-3.5 w-3.5" /> 首页
-            </button>
+        {activeView === 'games' && (
+          <GamesLibraryView
+            currentGameId={gameId}
+            games={recentGames}
+            mistakes={mistakes}
+            onOpenPlay={(id) => openBoardRoute({ view: 'play', targetGameId: id })}
+            onOpenReview={(id) => openBoardRoute({ view: 'review', targetGameId: id })}
+            onStartNewGame={() => setNewGameOpen(true)}
+            onImportSgfClick={() => sgfFileInputRef.current?.click()}
+            onOpenPhotoImport={() => setPhotoModalOpen(true)}
+            onExportGameSgf={handleExportSavedGameSgf}
+            onCopyGameLink={async (path, label) => {
+              const fullUrl = `${window.location.origin}${path}`;
+              try {
+                await navigator.clipboard.writeText(fullUrl);
+                showToast(`已复制「${label}」独立链接`);
+              } catch {
+                showToast(fullUrl);
+              }
+            }}
+            onDeleteGame={handleDeleteSavedGame}
+          />
+        )}
 
-            {isWorkbenchView && (
-              <>
+        {activeView === 'drills' && (
+          <DrillsBookView
+            mistakes={mistakes}
+            profile={session.profile}
+            onPracticeMistake={(item) =>
+              openBoardRoute({
+                view: 'review',
+                targetGameId: item.gameId,
+                moveNum: item.moveNum,
+                drillItem: item,
+              })
+            }
+            onInspectSolution={(item) =>
+              openBoardRoute({
+                view: 'review',
+                targetGameId: item.gameId,
+                moveNum: item.moveNum,
+                inspectDemo: {
+                  moves: item.bestPv.slice(0, 4),
+                  highlights: [
+                    { coord: item.playedCoord, tone: 'bad', label: '实战' },
+                    { coord: item.bestCoord, tone: 'good', label: '正解' },
+                  ],
+                },
+              })
+            }
+            onDeleteMistake={(id) => {
+              setMistakes(deleteMistakeItem(id));
+              showToast('已从错题本移除');
+            }}
+            onBackToBoard={() => openStandalonePage('home')}
+          />
+        )}
+
+        {activeView === 'stats' && (
+          <StatsAnalysisView
+            profile={session.profile}
+            games={recentGames}
+            mistakes={mistakes}
+            onStartNewGame={() => setNewGameOpen(true)}
+            onOpenDrills={() => openStandalonePage('drills')}
+            onPracticeMistake={(item) =>
+              openBoardRoute({
+                view: 'review',
+                targetGameId: item.gameId,
+                moveNum: item.moveNum,
+                drillItem: item,
+              })
+            }
+            onOpenGames={() => openStandalonePage('games')}
+          />
+        )}
+
+        {/* 棋盘详情双栏工作台（顶部固定 48px 情境栏 + 下方等高棋盘与围棋老师面板） */}
+        {isWorkbenchView && (
+          <>
+            <div className="flex h-12 w-full shrink-0 items-center justify-between gap-3 border-b border-[#eae5dc] bg-[#fcfbf9]/85 px-4 sm:px-6">
+              <div className="flex min-w-0 items-center gap-3">
+                <h2 className="truncate text-sm font-bold text-stone-900">
+                  {drillState
+                    ? `错题闯关 · 第 ${drillState.mistakeMoveNum} 手`
+                    : getCurrentGameTitle(studyMode, session.profile.currentKyu)}
+                </h2>
+
+                <div
+                  role="tablist"
+                  aria-label="当前棋局模式切换"
+                  className="inline-flex shrink-0 items-center rounded-xl border border-[#e5dfd4] bg-[#f2eee6] p-0.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openBoardRoute({ view: 'play', targetGameId: gameId })}
+                    className={[
+                      'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
+                      activeView === 'play'
+                        ? 'bg-white text-[#c86d1f] shadow-2xs'
+                        : 'text-stone-600 hover:text-stone-900',
+                    ].join(' ')}
+                  >
+                    <Swords className="h-3.5 w-3.5" /> 对弈
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openBoardRoute({
+                        view: 'review',
+                        targetGameId: gameId,
+                        moveNum: currentNode.depth > 0 ? currentNode.depth : null,
+                      })
+                    }
+                    className={[
+                      'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
+                      activeView === 'review'
+                        ? 'bg-white text-[#c86d1f] shadow-2xs'
+                        : 'text-stone-600 hover:text-stone-900',
+                    ].join(' ')}
+                  >
+                    <BookOpen className="h-3.5 w-3.5" /> 复盘
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => openBoardRoute({ view: 'play', targetGameId: gameId })}
-                  className={[
-                    'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
-                    activeView === 'play'
-                      ? 'bg-white text-stone-900 shadow-2xs'
-                      : 'text-stone-600 hover:text-stone-900',
-                  ].join(' ')}
+                  onClick={handleExportCurrentSgf}
+                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#e5dfd4] bg-white px-2.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50"
+                  title="导出本局标准 SGF 棋谱"
                 >
-                  <Swords className="h-3.5 w-3.5" /> 对弈
+                  <Download className="h-3.5 w-3.5 text-stone-500" />
+                  <span className="hidden sm:inline">导出 SGF</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openBoardRoute({
-                      view: 'review',
-                      targetGameId: gameId,
-                      moveNum: currentNode.depth > 0 ? currentNode.depth : null,
-                    })
-                  }
-                  className={[
-                    'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
-                    activeView === 'review'
-                      ? 'bg-white text-stone-900 shadow-2xs'
-                      : 'text-stone-600 hover:text-stone-900',
-                  ].join(' ')}
-                >
-                  <BookOpen className="h-3.5 w-3.5" /> 复盘
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => openStandalonePage('games')}
-              className={[
-                'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
-                activeView === 'games'
-                  ? 'bg-white text-stone-900 shadow-2xs'
-                  : 'text-stone-600 hover:text-stone-900',
-              ].join(' ')}
-            >
-              <FolderOpen className="h-3.5 w-3.5" /> 棋谱库
-              {recentGames.length > 0 && (
-                <span className="rounded-full bg-stone-200/80 px-1.5 text-[10px] text-stone-700">
-                  {recentGames.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => openStandalonePage('drills')}
-              className={[
-                'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
-                activeView === 'drills'
-                  ? 'bg-white text-stone-900 shadow-2xs'
-                  : 'text-stone-600 hover:text-stone-900',
-              ].join(' ')}
-            >
-              <Target className="h-3.5 w-3.5" /> 错题本
-              {unsolvedMistakeCount > 0 && (
-                <span className="rounded-full bg-rose-100 px-1.5 text-[10px] font-bold text-rose-700">
-                  {unsolvedMistakeCount}
-                </span>
-              )}
-            </button>
-          </nav>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {engineBootStatus &&
-            (engineBootStatus.isError ? (
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                title={engineBootStatus.detail}
-                className="hidden h-7 items-center gap-1.5 rounded-full bg-rose-50 px-2.5 text-xs font-medium whitespace-nowrap text-rose-700 ring-1 ring-rose-200/80 transition hover:bg-rose-100 md:inline-flex"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                <span>{engineBootStatus.shortLabel}</span>
-              </button>
-            ) : (
-              <span
-                title={engineBootStatus.detail}
-                className="hidden h-7 items-center gap-1.5 rounded-full bg-stone-200/60 px-2.5 text-xs font-medium whitespace-nowrap text-stone-600 tabular-nums md:inline-flex"
-              >
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
-                <span>{engineBootStatus.shortLabel}</span>
-              </span>
-            ))}
-
-          <button
-            type="button"
-            onClick={() => setNewGameOpen(true)}
-            className="inline-flex h-8 items-center gap-1 rounded-xl bg-stone-900 px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-stone-800"
-          >
-            <Plus className="h-3.5 w-3.5" /> 新对局
-          </button>
-
-          <div ref={kifuMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setKifuMenuOpen((v) => !v)}
-              className="inline-flex h-8 items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 text-xs font-medium text-stone-700 shadow-2xs transition hover:bg-stone-50"
-              aria-expanded={kifuMenuOpen}
-            >
-              <span>棋谱</span>
-              <ChevronDown className="h-3.5 w-3.5 text-stone-400" />
-            </button>
-
-            {kifuMenuOpen && (
-              <div className="absolute top-9 right-0 z-40 w-44 overflow-hidden rounded-xl border border-stone-200/90 bg-white py-1 text-xs shadow-lg">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setKifuMenuOpen(false);
-                    setPhotoModalOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50"
-                >
-                  <Camera className="h-3.5 w-3.5 text-stone-500" />
-                  <span>拍照识谱导入</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setKifuMenuOpen(false);
-                    sgfFileInputRef.current?.click();
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50"
-                >
-                  <FileUp className="h-3.5 w-3.5 text-stone-500" />
-                  <span>导入本地 SGF</span>
-                </button>
-                {isWorkbenchView && (
-                  <>
-                    <div className="my-1 border-t border-stone-100" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setKifuMenuOpen(false);
-                        handleExportCurrentSgf();
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50"
-                    >
-                      <Download className="h-3.5 w-3.5 text-stone-500" />
-                      <span>导出当前 SGF</span>
-                    </button>
-                  </>
-                )}
-                <div className="my-1 border-t border-stone-100" />
                 <button
                   type="button"
                   onClick={async () => {
-                    setKifuMenuOpen(false);
                     try {
                       await navigator.clipboard.writeText(window.location.href);
                       const suffix =
                         activeView === 'review' && currentNode.depth > 0
                           ? `（复盘第 ${currentNode.depth} 手）`
                           : '';
-                      showToast(`已复制当前页面链接${suffix}`);
+                      showToast(`已复制当前棋局链接${suffix}`);
                     } catch {
                       showToast(`当前链接：${window.location.pathname}${window.location.search}`);
                     }
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50"
+                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#e5dfd4] bg-white px-2.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50"
+                  title="复制当前局面链接"
                 >
                   <Link2 className="h-3.5 w-3.5 text-stone-500" />
-                  <span>复制当前链接</span>
+                  <span className="hidden sm:inline">分享链接</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewGameOpen(true)}
+                  className="hidden h-8 items-center gap-1 rounded-xl bg-[#1c1b1a] px-3 text-xs font-semibold text-white transition hover:bg-stone-800 lg:inline-flex"
+                >
+                  <Plus className="h-3.5 w-3.5" /> 新对局
                 </button>
               </div>
-            )}
-          </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="grid h-8 w-8 place-items-center rounded-xl border border-stone-200 bg-white text-stone-600 shadow-2xs transition hover:bg-stone-50 hover:text-stone-900"
-            aria-label="打开设置"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-
-          <input
-            ref={sgfFileInputRef}
-            type="file"
-            accept=".sgf"
-            className="hidden"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              const txt = await f.text();
-              handleImportSgfText(txt, true);
-              e.target.value = '';
-            }}
-          />
-        </div>
-      </header>
-
-      {/* 移动端窄屏下的脱离文档流引擎下载/异常浮层 */}
-      {engineBootStatus && (engineBootStatus.isError || engineBootStatus.isDownloading) && (
-        <button
-          type="button"
-          onClick={() => {
-            if (engineBootStatus.isError) setSettingsOpen(true);
-          }}
-          className={[
-            'fixed bottom-16 left-1/2 z-40 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap shadow-lg backdrop-blur md:hidden',
-            engineBootStatus.isError
-              ? 'bg-rose-950/92 text-rose-50'
-              : 'bg-stone-900/90 text-stone-100 tabular-nums',
-          ].join(' ')}
-        >
-          <span
-            className={[
-              'h-1.5 w-1.5 rounded-full',
-              engineBootStatus.isError ? 'bg-rose-400' : 'animate-pulse bg-amber-400',
-            ].join(' ')}
-          />
-          <span>{engineBootStatus.shortLabel}</span>
-        </button>
-      )}
-
-      {activeView === 'home' && (
-        <HomeView
-          profile={session.profile}
-          recentGames={recentGames}
-          mistakes={mistakes}
-          engineIsReady={Boolean(engineReady)}
-          engineReadyLabel={
-            engineReady
-              ? `${engineReady.backend.toUpperCase()} 本地引擎已就绪`
-              : (engineBootStatus?.shortLabel ?? '引擎准备中…')
-          }
-          onStartQuickGame={handleStartNewGame}
-          onOpenPlay={(id) => openBoardRoute({ view: 'play', targetGameId: id })}
-          onOpenReview={(id) => openBoardRoute({ view: 'review', targetGameId: id })}
-          onPracticeMistake={(item) =>
-            openBoardRoute({
-              view: 'review',
-              targetGameId: item.gameId,
-              moveNum: item.moveNum,
-              drillItem: item,
-            })
-          }
-          onOpenPhotoImport={() => setPhotoModalOpen(true)}
-          onImportSgfClick={() => sgfFileInputRef.current?.click()}
-          onOpenGamesLibrary={() => openStandalonePage('games')}
-          onOpenDrillsBook={() => openStandalonePage('drills')}
-        />
-      )}
-
-      {activeView === 'games' && (
-        <GamesLibraryView
-          currentGameId={gameId}
-          games={recentGames}
-          mistakes={mistakes}
-          onOpenPlay={(id) => openBoardRoute({ view: 'play', targetGameId: id })}
-          onOpenReview={(id) => openBoardRoute({ view: 'review', targetGameId: id })}
-          onStartNewGame={() => setNewGameOpen(true)}
-          onImportSgfClick={() => sgfFileInputRef.current?.click()}
-          onOpenPhotoImport={() => setPhotoModalOpen(true)}
-          onExportGameSgf={handleExportSavedGameSgf}
-          onCopyGameLink={async (path, label) => {
-            const fullUrl = `${window.location.origin}${path}`;
-            try {
-              await navigator.clipboard.writeText(fullUrl);
-              showToast(`已复制「${label}」独立链接`);
-            } catch {
-              showToast(fullUrl);
-            }
-          }}
-          onDeleteGame={handleDeleteSavedGame}
-        />
-      )}
-
-      {activeView === 'drills' && (
-        <DrillsBookView
-          mistakes={mistakes}
-          profile={session.profile}
-          onPracticeMistake={(item) =>
-            openBoardRoute({
-              view: 'review',
-              targetGameId: item.gameId,
-              moveNum: item.moveNum,
-              drillItem: item,
-            })
-          }
-          onInspectSolution={(item) =>
-            openBoardRoute({
-              view: 'review',
-              targetGameId: item.gameId,
-              moveNum: item.moveNum,
-              inspectDemo: {
-                moves: item.bestPv.slice(0, 4),
-                highlights: [
-                  { coord: item.playedCoord, tone: 'bad', label: '实战' },
-                  { coord: item.bestCoord, tone: 'good', label: '正解' },
-                ],
-              },
-            })
-          }
-          onDeleteMistake={(id) => {
-            setMistakes(deleteMistakeItem(id));
-            showToast('已从错题本移除');
-          }}
-          onBackToBoard={() => openStandalonePage('home')}
-        />
-      )}
-
-      {/* 定高双栏主工作台 */}
-      {isWorkbenchView && (
-        <main className="mx-auto grid min-h-0 w-full max-w-7xl flex-1 grid-cols-1 gap-4 px-4 pb-4 sm:px-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(360px,0.82fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+            <main className="mx-auto grid min-h-0 w-full max-w-7xl flex-1 grid-cols-1 gap-4 px-4 py-3.5 sm:px-6 lg:grid-cols-[minmax(0,1.24fr)_minmax(352px,0.82fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
           <section className="flex min-h-0 flex-col items-center justify-center gap-2.5 lg:h-full">
             <Board19Svg
               board={currentBoard}
@@ -3540,7 +3452,9 @@ export default function App() {
             onSendQuestion={(q, label) => void handleSendQuestion(q, label)}
           />
         </main>
-      )}
+          </>
+        )}
+      </div>
 
       {toastMsg && (
         <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-stone-900/92 px-4 py-2 text-xs font-medium text-white shadow-xl backdrop-blur">

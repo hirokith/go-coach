@@ -13,6 +13,7 @@ import {
 import { formatStandardRank } from '../../shared/types';
 import { buildGamePath, buildReviewPath, type RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
+import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 
 export interface GamesLibraryViewProps {
   currentGameId: string;
@@ -60,13 +61,15 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
   const reviewCount = useMemo(() => props.games.filter((g) => g.studyMode).length, [props.games]);
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 pb-10 sm:px-6">
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-6 sm:px-8">
       {/* 顶部标题与快捷新建区 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-white px-5 py-4 shadow-2xs">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-stone-900">棋谱库</h2>
-          <p className="mt-0.5 text-xs text-stone-500">
-            每盘人机对弈（<span className="font-mono">/g/:id</span>）与复盘棋谱（<span className="font-mono">/review/:id</span>）均拥有独立固定链接，支持随时续弈或分享复盘。
+          <h1 className="text-xl font-bold tracking-tight text-stone-900">棋谱复盘与历史对局</h1>
+          <p className="mt-1 text-xs text-stone-500">
+            每盘人机对弈（<span className="font-mono">/g/:id</span>）与复盘棋谱（
+            <span className="font-mono">/review/:id</span>
+            ）均自动保存在本地，支持一键续弈、AI 全谱复盘或导出分享。
           </p>
         </div>
 
@@ -74,21 +77,21 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
           <button
             type="button"
             onClick={props.onStartNewGame}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-stone-800"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1c1b1a] px-3.5 text-xs font-semibold text-white transition hover:bg-stone-800"
           >
-            <Plus className="h-3.5 w-3.5" /> 新建人机对局
+            <Plus className="h-3.5 w-3.5" /> 新建对局
           </button>
           <button
             type="button"
             onClick={props.onOpenPhotoImport}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#e5dfd4] bg-white px-3 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
           >
-            <Camera className="h-3.5 w-3.5" /> 拍谱导入
+            <Camera className="h-3.5 w-3.5" /> 拍照识谱
           </button>
           <button
             type="button"
             onClick={props.onImportSgfClick}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#e5dfd4] bg-white px-3 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
           >
             <FileUp className="h-3.5 w-3.5" /> 导入 SGF
           </button>
@@ -98,9 +101,9 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
       {/* 分类过滤胶囊 */}
       <div className="flex items-center gap-2">
         {[
-          { key: 'all' as const, label: `全部棋局 (${props.games.length})` },
+          { key: 'all' as const, label: `全部棋谱 (${props.games.length})` },
           { key: 'play' as const, label: `人机陪练 (${playCount})` },
-          { key: 'review' as const, label: `打谱复盘 (${reviewCount})` },
+          { key: 'review' as const, label: `打谱研究 (${reviewCount})` },
         ].map((tab) => {
           const active = filter === tab.key;
           return (
@@ -111,8 +114,8 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
               className={[
                 'rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
                 active
-                  ? 'bg-stone-900 text-white'
-                  : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-50',
+                  ? 'bg-[#1c1b1a] text-white'
+                  : 'border border-[#e5dfd4] bg-white text-stone-600 hover:bg-stone-50',
               ].join(' ')}
             >
               {tab.label}
@@ -121,9 +124,9 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
         })}
       </div>
 
-      {/* 棋谱卡片网格 */}
+      {/* 棋谱卡片网格（每张配有真实 SGF 缩略棋盘） */}
       {filteredGames.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white/70 px-6 py-16 text-center">
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#ded8cd] bg-white/75 px-6 py-16 text-center">
           <BookOpen className="h-8 w-8 text-stone-300" />
           <p className="mt-3 text-sm font-medium text-stone-700">当前分类下暂无棋谱记录</p>
           <p className="mt-1 text-xs text-stone-400">
@@ -131,102 +134,106 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {filteredGames.map((g) => {
             const isCurrent = g.gameId === props.currentGameId;
             const mistakeCnt = mistakeCountByGame.get(g.gameId) ?? 0;
             const canonicalPath = g.studyMode ? buildReviewPath(g.gameId) : buildGamePath(g.gameId);
+            const isOngoing = !g.studyMode && !g.resultZh;
 
             return (
               <div
                 key={g.gameId}
                 className={[
-                  'flex flex-col justify-between gap-3.5 rounded-2xl border bg-white p-4 shadow-2xs transition',
-                  isCurrent ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-stone-200/80 hover:border-stone-300',
+                  'flex flex-col justify-between gap-3.5 rounded-2xl border bg-white p-4 shadow-[0_1px_2px_rgba(28,25,23,0.03)] transition',
+                  isCurrent
+                    ? 'border-[#dfc09a] ring-1 ring-[#f3e2ca]'
+                    : 'border-[#ebe7df] hover:border-stone-300',
                 ].join(' ')}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+                <div className="flex items-start gap-3.5">
+                  <MiniBoardThumbnail gameId={g.gameId} size={74} />
+
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={[
                           'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold',
                           g.studyMode
-                            ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/70'
-                            : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/70',
+                            ? 'bg-sky-50 text-sky-700'
+                            : isOngoing
+                              ? 'bg-[#f8efe2] text-[#b8651b]'
+                              : 'bg-emerald-50 text-emerald-700',
                         ].join(' ')}
                       >
-                        {g.studyMode ? <BookOpen className="h-3 w-3" /> : <Swords className="h-3 w-3" />}
-                        {g.studyMode ? '打谱复盘' : '人机陪练'}
+                        {g.studyMode ? (
+                          <BookOpen className="h-3 w-3" />
+                        ) : (
+                          <Swords className="h-3 w-3" />
+                        )}
+                        {g.studyMode ? '打谱复盘' : isOngoing ? '进行中' : '已完赛'}
                       </span>
-                      <span className="truncate text-sm font-semibold text-stone-900">{g.title}</span>
-                      {isCurrent && (
-                        <span className="rounded-full bg-stone-900 px-2 py-0.5 text-[10px] font-medium text-white">
-                          当前棋局
-                        </span>
-                      )}
+                      <span className="truncate text-sm font-bold text-stone-900">{g.title}</span>
                     </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
                       <span>第 {g.moveCount} 手</span>
-                      <span>·</span>
+                      <span className="text-stone-300">·</span>
                       <span>{formatStandardRank(g.kyu)}</span>
-                      <span>·</span>
+                      <span className="text-stone-300">·</span>
                       <span>玩家执{g.playerColor === 'black' ? '黑' : '白'}</span>
-                      {g.resultZh && (
-                        <>
-                          <span>·</span>
-                          <span className="font-medium text-emerald-700">{g.resultZh}</span>
-                        </>
-                      )}
                       {mistakeCnt > 0 && (
                         <>
-                          <span>·</span>
-                          <span className="font-medium text-rose-600">{mistakeCnt} 处待复盘失误</span>
+                          <span className="text-stone-300">·</span>
+                          <span className="font-medium text-rose-600">{mistakeCnt} 处失误</span>
                         </>
                       )}
                     </div>
 
-                    <div className="mt-1 font-mono text-[11px] text-stone-400">
-                      {canonicalPath} · 更新于 {formatTimeAgo(g.updatedAt)}
+                    <div className="mt-1 truncate text-[11px] text-stone-400">
+                      {g.resultZh ? (
+                        <span className="font-medium text-emerald-700">{g.resultZh}</span>
+                      ) : (
+                        <span>更新于 {formatTimeAgo(g.updatedAt)}</span>
+                      )}
                     </div>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
                   <div className="flex items-center gap-2">
-                    {g.studyMode ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenReview(g.gameId)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-stone-800"
-                        >
-                          <BookOpen className="h-3.5 w-3.5" /> 进入复盘
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenPlay(g.gameId)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-200"
-                        >
-                          <Play className="h-3.5 w-3.5" /> 转人机续弈
-                        </button>
-                      </>
-                    ) : (
+                    {isOngoing ? (
                       <>
                         <button
                           type="button"
                           onClick={() => props.onOpenPlay(g.gameId)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-stone-800"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#d47a27] px-3 text-xs font-semibold text-white transition hover:bg-[#be6a1d]"
                         >
                           <Play className="h-3.5 w-3.5" /> 继续对弈
                         </button>
                         <button
                           type="button"
                           onClick={() => props.onOpenReview(g.gameId)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
                         >
-                          <BookOpen className="h-3.5 w-3.5" /> 复盘研究
+                          <BookOpen className="h-3.5 w-3.5" /> 复盘分析
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenReview(g.gameId)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1c1b1a] px-3 text-xs font-semibold text-white transition hover:bg-stone-800"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" /> 复盘分析
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenPlay(g.gameId)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
+                        >
+                          <Play className="h-3.5 w-3.5" /> 转人机续弈
                         </button>
                       </>
                     )}
@@ -264,6 +271,6 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
           })}
         </div>
       )}
-    </main>
+    </div>
   );
 }

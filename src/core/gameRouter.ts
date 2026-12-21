@@ -2,11 +2,12 @@
  * 前端全路由管理与本地棋谱快照索引
  *
  * 支持的完整前端路由矩阵：
- * 0. `/`：星弈首页 (`view = 'home'`)，聚合快速开局工作台、未完棋局缩略续弈、错题闯关与拍谱/SGF 导入入口
+ * 0. `/`：星弈首页 (`view = 'home'`)，对弈中心、AI 错题实战特训、棋谱数字化工具箱与最近棋局
  * 1. `/g/:gameId`（可选 `?m=手数`）：人机陪练对弈详情页 (`view = 'play'`, `studyMode = false`)
  * 2. `/review/:gameId`（可选 `?m=手数`、`&drill=1`）：打谱复盘/错手重练详情页 (`view = 'review'`, `studyMode = true`)
- * 3. `/games`：独立棋谱库视图 (`view = 'games'`)
- * 4. `/drills`：独立错题本视图 (`view = 'drills'`)
+ * 3. `/games`：独立棋谱复盘库视图 (`view = 'games'`)
+ * 4. `/drills`：独立错题训练视图 (`view = 'drills'`)
+ * 5. `/stats`：独立棋力分析视图 (`view = 'stats'`)
  */
 import type { PlayerColor, PlayerProfileState } from '../../shared/types';
 import { clampKyu } from '../../shared/types';
@@ -23,8 +24,9 @@ const PLAY_PATH_RE = /^\/g\/([a-zA-Z0-9_-]{3,48})\/?$/;
 const REVIEW_PATH_RE = /^\/review\/([a-zA-Z0-9_-]{3,48})\/?$/;
 const GAMES_PATH_RE = /^\/games\/?$/;
 const DRILLS_PATH_RE = /^\/drills\/?$/;
+const STATS_PATH_RE = /^\/stats\/?$/;
 
-export type AppRouteView = 'home' | 'play' | 'review' | 'games' | 'drills';
+export type AppRouteView = 'home' | 'play' | 'review' | 'games' | 'drills' | 'stats';
 
 export interface ParsedAppRoute {
   view: AppRouteView;
@@ -110,6 +112,10 @@ export function parseAppRoute(pathname: string, search = ''): ParsedAppRoute | n
     return { view: 'drills', gameId: null, moveNum: null, drill: false };
   }
 
+  if (STATS_PATH_RE.test(cleanPath)) {
+    return { view: 'stats', gameId: null, moveNum: null, drill: false };
+  }
+
   return null;
 }
 
@@ -136,6 +142,7 @@ export function buildAppUrl(route: {
   if (route.view === 'home') return '/';
   if (route.view === 'games') return '/games';
   if (route.view === 'drills') return '/drills';
+  if (route.view === 'stats') return '/stats';
 
   const id = encodeURIComponent(route.gameId || 'default_game');
   const basePath = route.view === 'review' ? `/review/${id}` : `/g/${id}`;
@@ -168,8 +175,8 @@ function getFallbackGameId(): string {
 
 /**
  * 首屏解析完整路由：
- * - 访问根路径 `/` 时直接进入星弈首页（不再强制重定向到棋盘详情页）；
- * - 访问 `/g/:id`、`/review/:id`、`/games`、`/drills` 时严格按 URL 进入对应视图；
+ * - 访问根路径 `/` 时直接进入星弈首页；
+ * - 访问 `/g/:id`、`/review/:id`、`/games`、`/drills`、`/stats` 时严格按 URL 进入对应视图；
  * - 遇到未知路径时回退到首页 `/`。
  */
 export function resolveInitialGameRoute(): ResolvedAppRoute {
@@ -217,9 +224,6 @@ export function resolveInitialGameRoute(): ResolvedAppRoute {
   };
 }
 
-/**
- * 推入新的前端路由记录（用于返回首页 `/`、切换 `/games`、`/drills`、新建对局、切换 `/g/:id` 与 `/review/:id`）
- */
 export function pushAppRoute(route: {
   view: AppRouteView;
   gameId?: string;
@@ -245,9 +249,6 @@ export function pushAppRoute(route: {
   }
 }
 
-/**
- * 原地替换当前 URL（用于打谱前后翻手同步 `?m=手数`，避免污染浏览器后退栈）
- */
 export function replaceAppRoute(route: {
   view: AppRouteView;
   gameId?: string;
@@ -273,7 +274,6 @@ export function replaceAppRoute(route: {
   }
 }
 
-/** 兼容旧调用：推入 `/g/:gameId` */
 export function pushGameRoute(gameId: string): void {
   pushAppRoute({ view: 'play', gameId });
 }
@@ -315,7 +315,6 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem(RECENT_GAMES_STORAGE_KEY, JSON.stringify(next));
-      // 清理超出保留上限的历史 SGF 快照，防止 localStorage 膨胀
       for (const evicted of allSorted.slice(MAX_RECENT_GAMES)) {
         localStorage.removeItem(`${GAME_SGF_PREFIX}${evicted.gameId}`);
       }
@@ -366,9 +365,6 @@ export function deleteLocalGame(gameId: string): RecentGameEntry[] {
   return next;
 }
 
-/**
- * 跨对局持久化保存玩家的段位与胜负战绩（避免每开新 URL 对局段位归零）
- */
 export function loadLocalPlayerProfile(defaultKyu = 15): PlayerProfileState {
   if (typeof window === 'undefined') return createInitialProfile(defaultKyu);
   try {

@@ -324,7 +324,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   const hasVisualReviewDeck = winrateCurve.length > 1 || keyMoments.length > 0;
 
   return (
-    <aside className="flex h-[540px] max-h-[78dvh] min-h-0 flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xs lg:h-full lg:max-h-none">
+    <aside className="flex h-[540px] max-h-[78dvh] min-h-0 flex-col overflow-hidden rounded-2xl border border-[#ebe7df] bg-white shadow-[0_1px_3px_rgba(28,25,23,0.03)] lg:h-full lg:max-h-none">
       {/* 顶栏 (shrink-0) */}
       <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-4 py-2.5">
         <div className="flex items-center gap-2">

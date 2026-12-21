@@ -15,7 +15,7 @@ import {
   recordMistakeFromFact,
 } from '../src/core/mistakeBook';
 
-describe('前端全路由解析与生成 (/g/:id, /review/:id?m=, /games, /drills)', () => {
+describe('前端全路由解析与生成 (/, /g/:id, /review/:id?m=, /games, /drills, /stats)', () => {
   it('正确解析与生成 /g/:gameId 对弈路由及 ?m=手数 参数', () => {
     const id = createGameId();
     const path = buildGamePath(id);
@@ -47,10 +47,11 @@ describe('前端全路由解析与生成 (/g/:id, /review/:id?m=, /games, /drill
     expect(parseGameIdFromPathname(pathname!)).toBe(id);
   });
 
-  it('正确解析与生成 / 首页、/games 棋谱库与 /drills 错题本路由，并过滤非法路径/参数', () => {
+  it('正确解析与生成 / 首页、/games 棋谱复盘、/drills 错题训练与 /stats 棋力分析路由', () => {
     expect(buildAppUrl({ view: 'home' })).toBe('/');
     expect(buildAppUrl({ view: 'games' })).toBe('/games');
     expect(buildAppUrl({ view: 'drills' })).toBe('/drills');
+    expect(buildAppUrl({ view: 'stats' })).toBe('/stats');
 
     expect(parseAppRoute('/')).toEqual({
       view: 'home',
@@ -66,6 +67,12 @@ describe('前端全路由解析与生成 (/g/:id, /review/:id?m=, /games, /drill
     });
     expect(parseAppRoute('/drills/')).toEqual({
       view: 'drills',
+      gameId: null,
+      moveNum: null,
+      drill: false,
+    });
+    expect(parseAppRoute('/stats')).toEqual({
+      view: 'stats',
       gameId: null,
       moveNum: null,
       drill: false,
