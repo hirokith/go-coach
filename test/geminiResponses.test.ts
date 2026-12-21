@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  compactHistoricalUserPayloadJson,
+  createStreamWatchdog,
   resolveEffectiveGeminiBaseUrl,
   resolveLlmCandidates,
+  shouldFailoverToBackupProvider,
 } from '../worker/llmProvider';
 import {
   buildGeminiThinkingConfig,
@@ -215,5 +218,60 @@ describe('Google Gemini API 协议适配与纯环境变量双引擎路由', () =
     );
     expect(rescued).toHaveLength(1);
     expect(rescued[0]?.provider).toBe('gemini');
+  });
+
+  it('流式看门狗、超时自动切换备选引擎与历史大 JSON 瘦身正常工作', async () => {
+    expect(shouldFailoverToBackupProvider('The operation was aborted due to timeout')).toBe(true);
+    expect(shouldFailoverToBackupProvider('[gemini/gemini-4-hydrogen] 连接上游超时（45s 未收到 HTTP 响应头）')).toBe(true);
+    expect(shouldFailoverToBackupProvider('[gemini/gemini-4-hydrogen] Gemini API HTTP 400: API key not valid')).toBe(true);
+
+    // 模拟持续收到分片的流不会因单次间隔之和超过初始空闲阈值而被误杀
+    const wd = createStreamWatchdog({
+      label: 'openai/gpt-6-luna',
+      headersTimeoutMs: 60,
+      firstChunkTimeoutMs: 60,
+      idleChunkTimeoutMs: 60,
+    });
+    wd.markHeadersReceived();
+    await new Promise((r) => setTimeout(r, 35));
+    wd.touchChunk();
+    await new Promise((r) => setTimeout(r, 35));
+    wd.touchChunk();
+    expect(wd.signal.aborted).toBe(false);
+    wd.clear();
+
+    // 模拟真正卡死无后续分片时准确抛出带模型名与阶段的超时诊断
+    const stalled = createStreamWatchdog({
+      label: 'openai/gpt-6-luna',
+      headersTimeoutMs: 25,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(stalled.signal.aborted).toBe(true);
+    expect(stalled.formatAbortReason(new Error('aborted'))).toContain(
+      '[openai/gpt-6-luna] 连接上游超时',
+    );
+    stalled.clear();
+
+    // 历史 user 消息剥离重型 factSheet / keyMoments 原始树，仅保留核心摘要
+    const heavyPayload = `[学生已切换至棋盘第 55 手 (nodeId=n55)]\n${JSON.stringify({
+      mode: 'move_review',
+      nodeId: 'n55',
+      moveNum: 55,
+      studentQuestion: '这手为什么亏了？',
+      factSheet: {
+        moveNum: 55,
+        playedCoord: 'H5',
+        bestCoord: 'F4',
+        ptLoss: 8.4,
+        severity: 'mistake',
+        bestPv: ['F4', 'D12', 'F5', 'C12'],
+        tacticalNotesZh: new Array(30).fill('冗长历史细节'),
+      },
+    })}`;
+    const slimmed = compactHistoricalUserPayloadJson(heavyPayload);
+    expect(slimmed).toContain('[学生已切换至棋盘第 55 手 (nodeId=n55)]');
+    expect(slimmed).toContain('"factSummary"');
+    expect(slimmed).toContain('"studentQuestion":"这手为什么亏了？"');
+    expect(slimmed).not.toContain('冗长历史细节');
   });
 });

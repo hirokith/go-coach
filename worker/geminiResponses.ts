@@ -5,8 +5,10 @@
  * 1. 支持 Gemini 4 (`gemini-4-hydrogen` / `gemini-4-neon` / `gemini-4-carbon`)、Gemini 3.x 与 Gemini 2.5 系列模型；
  * 2. 自动按模型代际映射推理配置（Gemini 3/4 使用 `thinkingLevel`，Gemini 2.5 使用 `thinkingBudget`）；
  * 3. 自动剥离 JSON Schema 中 Gemini `Schema` Proto 不支持的 `additionalProperties` 字段，避免 400 校验错误；
- * 4. 完整保留工具调用轮次的原始 `parts`（含 `thought: true` 与 `thoughtSignature`），同时严禁内部思考文本混入对外讲评流。
+ * 4. 完整保留工具调用轮次的原始 `parts`（含 `thought: true` 与 `thoughtSignature`），同时严禁内部思考文本混入对外讲评流；
+ * 5. 采用分阶段流式活跃看门狗（收到任意思考块或正文增量即自动续期），避免固定总时长截断长回复。
  */
+import { createStreamWatchdog } from './llmProvider';
 import type {
   ParsedFunctionCall,
   ReasoningEffortLevel,
@@ -164,145 +166,158 @@ export async function streamGeminiResponses(
     ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}),
   };
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': opts.apiKey,
-    },
-    body: JSON.stringify(body),
-    signal:
-      typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-        ? AbortSignal.timeout(55_000)
-        : undefined,
+  const watchdog = createStreamWatchdog({
+    label: `gemini/${cleanModel}`,
+    headersTimeoutMs: 45_000,
+    firstChunkTimeoutMs: 95_000,
+    idleChunkTimeoutMs: 60_000,
   });
 
-  if (!res.ok || !res.body) {
-    const errText = await res.text().catch(() => '');
-    let conciseReason = errText.slice(0, 260);
-    try {
-      const parsed = JSON.parse(errText);
-      const msg = Array.isArray(parsed)
-        ? parsed[0]?.error?.message
-        : parsed?.error?.message;
-      if (msg) {
-        conciseReason = String(msg);
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': opts.apiKey,
+      },
+      body: JSON.stringify(body),
+      signal: watchdog.signal,
+    });
+
+    watchdog.markHeadersReceived();
+
+    if (!res.ok || !res.body) {
+      const errText = await res.text().catch(() => '');
+      let conciseReason = errText.slice(0, 260);
+      try {
+        const parsed = JSON.parse(errText);
+        const msg = Array.isArray(parsed)
+          ? parsed[0]?.error?.message
+          : parsed?.error?.message;
+        if (msg) {
+          conciseReason = String(msg);
+        }
+      } catch {
+        // keep raw slice
       }
-    } catch {
-      // keep raw slice
-    }
-    throw new Error(`Gemini API HTTP ${res.status}: ${conciseReason}`);
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  let fullText = '';
-  const functionCalls: ParsedGeminiFunctionCall[] = [];
-  const rawModelParts: GeminiPart[] = [];
-  let streamError: string | null = null;
-
-  const appendRawPart = (part: GeminiPart) => {
-    const prev = rawModelParts[rawModelParts.length - 1];
-    const isPlainMergeableText =
-      typeof part.text === 'string' &&
-      !part.thought &&
-      !part.thoughtSignature &&
-      !part.functionCall &&
-      prev &&
-      typeof prev.text === 'string' &&
-      !prev.thought &&
-      !prev.thoughtSignature &&
-      !prev.functionCall;
-
-    if (isPlainMergeableText && prev) {
-      prev.text = `${prev.text}${part.text}`;
-    } else {
-      rawModelParts.push(part);
-    }
-  };
-
-  const processEventLine = (dataStr: string) => {
-    if (!dataStr || dataStr === '[DONE]') return;
-    let evt: any;
-    try {
-      evt = JSON.parse(dataStr);
-    } catch {
-      return;
+      throw new Error(`[gemini/${cleanModel}] Gemini API HTTP ${res.status}: ${conciseReason}`);
     }
 
-    if (evt.error) {
-      streamError = String(evt.error.message || 'Gemini 流式响应返回错误');
-      return;
-    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let fullText = '';
+    const functionCalls: ParsedGeminiFunctionCall[] = [];
+    const rawModelParts: GeminiPart[] = [];
+    let streamError: string | null = null;
 
-    if (evt.promptFeedback?.blockReason) {
-      streamError = `Gemini 请求被安全策略拦截 (${String(evt.promptFeedback.blockReason)})`;
-      return;
-    }
+    const appendRawPart = (part: GeminiPart) => {
+      const prev = rawModelParts[rawModelParts.length - 1];
+      const isPlainMergeableText =
+        typeof part.text === 'string' &&
+        !part.thought &&
+        !part.thoughtSignature &&
+        !part.functionCall &&
+        prev &&
+        typeof prev.text === 'string' &&
+        !prev.thought &&
+        !prev.thoughtSignature &&
+        !prev.functionCall;
 
-    const candidate = evt.candidates?.[0];
-    if (!candidate) return;
+      if (isPlainMergeableText && prev) {
+        prev.text = `${prev.text}${part.text}`;
+      } else {
+        rawModelParts.push(part);
+      }
+    };
 
-    const parts: unknown[] = Array.isArray(candidate.content?.parts)
-      ? candidate.content.parts
-      : [];
-
-    for (const rawPart of parts) {
-      if (!rawPart || typeof rawPart !== 'object') continue;
-      const part = rawPart as GeminiPart;
-      appendRawPart(part);
-
-      if (!part.thought && typeof part.text === 'string' && part.text.length > 0) {
-        fullText += part.text;
-        opts.onTextDelta(part.text);
+    const processEventLine = (dataStr: string) => {
+      if (!dataStr || dataStr === '[DONE]') return;
+      let evt: any;
+      try {
+        evt = JSON.parse(dataStr);
+      } catch {
+        return;
       }
 
-      if (part.functionCall && typeof part.functionCall.name === 'string') {
-        const rawId =
-          typeof part.functionCall.id === 'string' && part.functionCall.id
-            ? part.functionCall.id
-            : undefined;
-        const callId = rawId ?? `gemini_call_${functionCalls.length + 1}_${Date.now()}`;
-        functionCalls.push({
-          callId,
-          ...(rawId ? { rawId } : {}),
-          name: part.functionCall.name,
-          argumentsJson: JSON.stringify(part.functionCall.args ?? {}),
-        });
+      if (evt.error) {
+        streamError = String(evt.error.message || 'Gemini 流式响应返回错误');
+        return;
       }
-    }
-  };
 
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl = buffer.indexOf('\n');
-    while (nl >= 0) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (line.startsWith('data:')) {
-        processEventLine(line.slice(5).trim());
-        if (streamError) {
-          throw new Error(streamError);
+      if (evt.promptFeedback?.blockReason) {
+        streamError = `Gemini 请求被安全策略拦截 (${String(evt.promptFeedback.blockReason)})`;
+        return;
+      }
+
+      const candidate = evt.candidates?.[0];
+      if (!candidate) return;
+
+      const parts: unknown[] = Array.isArray(candidate.content?.parts)
+        ? candidate.content.parts
+        : [];
+
+      for (const rawPart of parts) {
+        if (!rawPart || typeof rawPart !== 'object') continue;
+        const part = rawPart as GeminiPart;
+        appendRawPart(part);
+
+        if (!part.thought && typeof part.text === 'string' && part.text.length > 0) {
+          fullText += part.text;
+          opts.onTextDelta(part.text);
+        }
+
+        if (part.functionCall && typeof part.functionCall.name === 'string') {
+          const rawId =
+            typeof part.functionCall.id === 'string' && part.functionCall.id
+              ? part.functionCall.id
+              : undefined;
+          const callId = rawId ?? `gemini_call_${functionCalls.length + 1}_${Date.now()}`;
+          functionCalls.push({
+            callId,
+            ...(rawId ? { rawId } : {}),
+            name: part.functionCall.name,
+            argumentsJson: JSON.stringify(part.functionCall.args ?? {}),
+          });
         }
       }
-      nl = buffer.indexOf('\n');
-    }
-  }
+    };
 
-  if (buffer.trim().startsWith('data:')) {
-    processEventLine(buffer.trim().slice(5).trim());
-    if (streamError) {
-      throw new Error(streamError);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      watchdog.touchChunk();
+      buffer += decoder.decode(value, { stream: true });
+      let nl = buffer.indexOf('\n');
+      while (nl >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (line.startsWith('data:')) {
+          processEventLine(line.slice(5).trim());
+          if (streamError) {
+            throw new Error(`[gemini/${cleanModel}] ${streamError}`);
+          }
+        }
+        nl = buffer.indexOf('\n');
+      }
     }
-  }
 
-  return {
-    fullText,
-    functionCalls,
-    requestContents,
-    rawModelParts,
-  };
+    if (buffer.trim().startsWith('data:')) {
+      processEventLine(buffer.trim().slice(5).trim());
+      if (streamError) {
+        throw new Error(`[gemini/${cleanModel}] ${streamError}`);
+      }
+    }
+
+    return {
+      fullText,
+      functionCalls,
+      requestContents,
+      rawModelParts,
+    };
+  } catch (err) {
+    throw new Error(watchdog.formatAbortReason(err));
+  } finally {
+    watchdog.clear();
+  }
 }

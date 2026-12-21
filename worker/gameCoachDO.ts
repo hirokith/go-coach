@@ -28,6 +28,7 @@ import {
   streamGeminiResponses,
 } from './geminiResponses';
 import {
+  compactHistoricalUserPayloadJson,
   type LlmEnvVars,
   type ResolvedLlmTarget,
   resolveLlmCandidates,
@@ -190,10 +191,31 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
 
   private readLlmHistory(): ResponseInputItem[] {
     this.ensureSchema();
+    // 倒序取最近 12 条再反转为时间正序，修复超过上限后丢失最新提问的问题，并对非最新轮的旧大体积 JSON 瘦身
     const rows = this.ctx.storage.sql
-      .exec('SELECT item_json FROM llm_items ORDER BY seq ASC LIMIT 120')
-      .toArray() as Array<Record<string, unknown>>;
-    return rows.map((r) => JSON.parse(String(r.item_json)) as ResponseInputItem);
+      .exec('SELECT item_json FROM llm_items ORDER BY seq DESC LIMIT 12')
+      .toArray()
+      .reverse() as Array<Record<string, unknown>>;
+
+    const rawItems = rows.map((r) => JSON.parse(String(r.item_json)) as ResponseInputItem);
+    let latestUserIdx = -1;
+    for (let i = rawItems.length - 1; i >= 0; i--) {
+      const it = rawItems[i];
+      if (it && 'role' in it && it.role === 'user') {
+        latestUserIdx = i;
+        break;
+      }
+    }
+
+    return rawItems.map((it, idx) => {
+      if (idx !== latestUserIdx && 'role' in it && it.role === 'user') {
+        return {
+          role: 'user',
+          content: compactHistoricalUserPayloadJson(it.content),
+        };
+      }
+      return it;
+    });
   }
 
   private broadcast(msg: ServerToClientMessage): void {
@@ -405,8 +427,17 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     }
   }
 
+  private resolveEffortForTurn(): ReasoningEffortLevel {
+    const raw = (this.env.LLM_REASONING_EFFORT ?? '').trim().toLowerCase();
+    if (raw === 'none' || raw === 'low' || raw === 'medium' || raw === 'high') {
+      return raw;
+    }
+    // 本地 KataGo b18 已预先完成全部算路与目差事实计算，默认使用 low 推理档位可将首字延迟从 40s+ 降至 3~6s
+    return 'low';
+  }
+
   private async handleAskCoach(msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>): Promise<void> {
-    const effort: ReasoningEffortLevel = msg.mode === 'move_review' ? 'low' : 'medium';
+    const effort: ReasoningEffortLevel = this.resolveEffortForTurn();
     const useDeepModel = msg.mode !== 'move_review';
     const candidates = resolveLlmCandidates(this.env, useDeepModel);
     const apiKeyConfigured = candidates.length > 0;
