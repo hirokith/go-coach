@@ -47,10 +47,17 @@ describe('前端全路由解析与生成 (/g/:id, /review/:id?m=, /games, /drill
     expect(parseGameIdFromPathname(pathname!)).toBe(id);
   });
 
-  it('正确解析与生成 /games 棋谱库与 /drills 错题本路由，并过滤非法路径/参数', () => {
+  it('正确解析与生成 / 首页、/games 棋谱库与 /drills 错题本路由，并过滤非法路径/参数', () => {
+    expect(buildAppUrl({ view: 'home' })).toBe('/');
     expect(buildAppUrl({ view: 'games' })).toBe('/games');
     expect(buildAppUrl({ view: 'drills' })).toBe('/drills');
 
+    expect(parseAppRoute('/')).toEqual({
+      view: 'home',
+      gameId: null,
+      moveNum: null,
+      drill: false,
+    });
     expect(parseAppRoute('/games')).toEqual({
       view: 'games',
       gameId: null,
@@ -68,7 +75,6 @@ describe('前端全路由解析与生成 (/g/:id, /review/:id?m=, /games, /drill
     expect(parseMoveNumFromSearch('?m=999')).toEqual({ moveNum: null, drill: false });
     expect(parseMoveNumFromSearch('?m=abc&drill=1')).toEqual({ moveNum: null, drill: true });
 
-    expect(parseAppRoute('/')).toBeNull();
     expect(parseAppRoute('/g/ab')).toBeNull();
     expect(parseAppRoute('/review/x')).toBeNull();
     expect(parseAppRoute('/unknown')).toBeNull();

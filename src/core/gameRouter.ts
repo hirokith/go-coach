@@ -2,10 +2,11 @@
  * 前端全路由管理与本地棋谱快照索引
  *
  * 支持的完整前端路由矩阵：
- * 1. `/g/:gameId`（可选 `?m=手数`）：人机陪练对弈模式 (`view = 'play'`, `studyMode = false`)
- * 2. `/review/:gameId`（可选 `?m=手数`、`&drill=1`）：打谱复盘/错手重练模式 (`view = 'review'`, `studyMode = true`)，刷新后永不触发 AI 自动落子
- * 3. `/games`：独立棋谱库视图 (`view = 'games'`)，汇总全部本地对局与导入棋谱，支持筛选、导出 SGF、删除与一键进入对弈/复盘
- * 4. `/drills`：独立错题本视图 (`view = 'drills'`)，汇总历史对局中的失误与恶手，支持按薄弱棋理标签筛选与一键上盘重练
+ * 0. `/`：星弈首页 (`view = 'home'`)，聚合快速开局工作台、未完棋局缩略续弈、错题闯关与拍谱/SGF 导入入口
+ * 1. `/g/:gameId`（可选 `?m=手数`）：人机陪练对弈详情页 (`view = 'play'`, `studyMode = false`)
+ * 2. `/review/:gameId`（可选 `?m=手数`、`&drill=1`）：打谱复盘/错手重练详情页 (`view = 'review'`, `studyMode = true`)
+ * 3. `/games`：独立棋谱库视图 (`view = 'games'`)
+ * 4. `/drills`：独立错题本视图 (`view = 'drills'`)
  */
 import type { PlayerColor, PlayerProfileState } from '../../shared/types';
 import { clampKyu } from '../../shared/types';
@@ -17,12 +18,13 @@ const GAME_SGF_PREFIX = 'go-coach:sgf-v1:';
 const PROFILE_STORAGE_KEY = 'go-coach:player-profile-v1';
 const MAX_RECENT_GAMES = 50;
 
+const HOME_PATH_RE = /^\/$/;
 const PLAY_PATH_RE = /^\/g\/([a-zA-Z0-9_-]{3,48})\/?$/;
 const REVIEW_PATH_RE = /^\/review\/([a-zA-Z0-9_-]{3,48})\/?$/;
 const GAMES_PATH_RE = /^\/games\/?$/;
 const DRILLS_PATH_RE = /^\/drills\/?$/;
 
-export type AppRouteView = 'play' | 'review' | 'games' | 'drills';
+export type AppRouteView = 'home' | 'play' | 'review' | 'games' | 'drills';
 
 export interface ParsedAppRoute {
   view: AppRouteView;
@@ -80,11 +82,15 @@ export function parseMoveNumFromSearch(search: string): { moveNum: number | null
 }
 
 /**
- * 解析当前 URL 的 pathname + search 为结构化前端路由；根路径 `/` 或未知路径返回 `null`
+ * 解析当前 URL 的 pathname + search 为结构化前端路由；未知非法路径返回 `null`
  */
 export function parseAppRoute(pathname: string, search = ''): ParsedAppRoute | null {
   const cleanPath = pathname.trim();
   const { moveNum, drill } = parseMoveNumFromSearch(search);
+
+  if (HOME_PATH_RE.test(cleanPath)) {
+    return { view: 'home', gameId: null, moveNum: null, drill: false };
+  }
 
   const playMatch = PLAY_PATH_RE.exec(cleanPath);
   if (playMatch) {
@@ -127,6 +133,7 @@ export function buildAppUrl(route: {
   moveNum?: number | null;
   drill?: boolean;
 }): string {
+  if (route.view === 'home') return '/';
   if (route.view === 'games') return '/games';
   if (route.view === 'drills') return '/drills';
 
@@ -143,46 +150,38 @@ export function buildAppUrl(route: {
   return qs ? `${basePath}?${qs}` : basePath;
 }
 
-function getFallbackGameIdAndMode(): { gameId: string; studyMode: boolean } {
-  let fallbackId: string | null = null;
+function getFallbackGameId(): string {
   try {
     const saved = localStorage.getItem(LAST_GAME_STORAGE_KEY);
     if (saved && /^[a-zA-Z0-9_-]{3,48}$/.test(saved)) {
-      fallbackId = saved;
+      return saved;
     }
   } catch {
     // ignore
   }
   const recent = loadRecentGames();
-  if (fallbackId) {
-    const entry = recent.find((x) => x.gameId === fallbackId);
-    const snap = loadLocalGameSnapshot(fallbackId);
-    return {
-      gameId: fallbackId,
-      studyMode: snap?.studyMode ?? entry?.studyMode ?? false,
-    };
-  }
   if (recent[0]) {
-    return { gameId: recent[0].gameId, studyMode: recent[0].studyMode };
+    return recent[0].gameId;
   }
-  return { gameId: createGameId(), studyMode: false };
+  return createGameId();
 }
 
 /**
  * 首屏解析完整路由：
- * - 若 URL 已是 `/g/:id`、`/review/:id`、`/games`、`/drills`，严格按 URL 渲染；
- * - 若访问根路径 `/`，自动恢复最近一局对应的 `/g/:id` 或 `/review/:id` 并 `replaceState`。
+ * - 访问根路径 `/` 时直接进入星弈首页（不再强制重定向到棋盘详情页）；
+ * - 访问 `/g/:id`、`/review/:id`、`/games`、`/drills` 时严格按 URL 进入对应视图；
+ * - 遇到未知路径时回退到首页 `/`。
  */
 export function resolveInitialGameRoute(): ResolvedAppRoute {
   if (typeof window === 'undefined') {
-    return { view: 'play', gameId: 'default_game', moveNum: null, drill: false, fromUrl: false };
+    return { view: 'home', gameId: 'default_game', moveNum: null, drill: false, fromUrl: false };
   }
 
   const parsed = parseAppRoute(window.location.pathname, window.location.search);
-  const fallback = getFallbackGameIdAndMode();
+  const fallbackId = getFallbackGameId();
 
   if (parsed) {
-    const activeGameId = parsed.gameId ?? fallback.gameId;
+    const activeGameId = parsed.gameId ?? fallbackId;
     if (parsed.gameId) {
       try {
         localStorage.setItem(LAST_GAME_STORAGE_KEY, parsed.gameId);
@@ -199,37 +198,27 @@ export function resolveInitialGameRoute(): ResolvedAppRoute {
     };
   }
 
-  const { moveNum, drill } = parseMoveNumFromSearch(window.location.search);
-  const initialView: AppRouteView = fallback.studyMode ? 'review' : 'play';
-  const targetUrl = buildAppUrl({
-    view: initialView,
-    gameId: fallback.gameId,
-    moveNum,
-    drill,
-  });
-
   try {
-    localStorage.setItem(LAST_GAME_STORAGE_KEY, fallback.gameId);
     window.history.replaceState(
-      { view: initialView, gameId: fallback.gameId, moveNum },
+      { view: 'home', gameId: null, moveNum: null },
       '',
-      `${targetUrl}${window.location.hash || ''}`,
+      `/${window.location.hash || ''}`,
     );
   } catch {
     // ignore
   }
 
   return {
-    view: initialView,
-    gameId: fallback.gameId,
-    moveNum,
-    drill,
+    view: 'home',
+    gameId: fallbackId,
+    moveNum: null,
+    drill: false,
     fromUrl: false,
   };
 }
 
 /**
- * 推入新的前端路由记录（用于切换页面 `/games`、`/drills`、新建对局、切换 `/g/:id` 与 `/review/:id`）
+ * 推入新的前端路由记录（用于返回首页 `/`、切换 `/games`、`/drills`、新建对局、切换 `/g/:id` 与 `/review/:id`）
  */
 export function pushAppRoute(route: {
   view: AppRouteView;

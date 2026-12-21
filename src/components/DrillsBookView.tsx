@@ -163,7 +163,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
             onClick={props.onBackToBoard}
             className="mt-4 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800"
           >
-            返回棋盘下棋
+            返回首页开局
           </button>
         </div>
       ) : (

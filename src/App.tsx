@@ -12,6 +12,7 @@ import {
   FileUp,
   Flag,
   FolderOpen,
+  Home,
   Lightbulb,
   Link2,
   Play,
@@ -35,6 +36,7 @@ import { BrandLogoIcon } from './components/BrandLogoIcon';
 import { CoachPanel, type ReviewTaskProgress } from './components/CoachPanel';
 import { DrillsBookView } from './components/DrillsBookView';
 import { GamesLibraryView } from './components/GamesLibraryView';
+import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
 import { PhotoImportModal } from './components/PhotoImportModal';
 import { RankBadge } from './components/RankBadge';
@@ -770,10 +772,11 @@ export default function App() {
   );
 
   const openStandalonePage = useCallback(
-    (view: 'games' | 'drills', pushUrl = true) => {
+    (view: 'home' | 'games' | 'drills', pushUrl = true) => {
       abortAiInFlight();
       setKifuMenuOpen(false);
       setEndMenuOpen(false);
+      setJudgmentOpen(false);
       setAnnotateMode(false);
       setReviewTask(null);
       setPresentationState(null);
@@ -788,8 +791,11 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const parsed = parseAppRoute(window.location.pathname, window.location.search);
-      if (!parsed) return;
-      if (parsed.view === 'games' || parsed.view === 'drills') {
+      if (!parsed) {
+        openStandalonePage('home', false);
+        return;
+      }
+      if (parsed.view === 'home' || parsed.view === 'games' || parsed.view === 'drills') {
         openStandalonePage(parsed.view, false);
         return;
       }
@@ -2632,8 +2638,9 @@ export default function App() {
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => openBoardRoute({ view: 'play', targetGameId: gameId })}
-            className="flex items-center gap-2 text-left"
+            onClick={() => openStandalonePage('home')}
+            title="返回星弈首页"
+            className="flex items-center gap-2 rounded-lg py-0.5 pr-1 text-left transition hover:opacity-80"
           >
             <BrandLogoIcon className="h-7 w-7 shrink-0 drop-shadow-2xs" />
             <h1 className="text-base font-semibold tracking-tight text-stone-900">星弈</h1>
@@ -2651,34 +2658,52 @@ export default function App() {
           >
             <button
               type="button"
-              onClick={() => openBoardRoute({ view: 'play', targetGameId: gameId })}
+              onClick={() => openStandalonePage('home')}
               className={[
                 'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
-                activeView === 'play'
+                activeView === 'home'
                   ? 'bg-white text-stone-900 shadow-2xs'
                   : 'text-stone-600 hover:text-stone-900',
               ].join(' ')}
             >
-              <Swords className="h-3.5 w-3.5" /> 对弈
+              <Home className="h-3.5 w-3.5" /> 首页
             </button>
-            <button
-              type="button"
-              onClick={() =>
-                openBoardRoute({
-                  view: 'review',
-                  targetGameId: gameId,
-                  moveNum: currentNode.depth > 0 ? currentNode.depth : null,
-                })
-              }
-              className={[
-                'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
-                activeView === 'review'
-                  ? 'bg-white text-stone-900 shadow-2xs'
-                  : 'text-stone-600 hover:text-stone-900',
-              ].join(' ')}
-            >
-              <BookOpen className="h-3.5 w-3.5" /> 复盘
-            </button>
+
+            {isWorkbenchView && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openBoardRoute({ view: 'play', targetGameId: gameId })}
+                  className={[
+                    'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
+                    activeView === 'play'
+                      ? 'bg-white text-stone-900 shadow-2xs'
+                      : 'text-stone-600 hover:text-stone-900',
+                  ].join(' ')}
+                >
+                  <Swords className="h-3.5 w-3.5" /> 对弈
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openBoardRoute({
+                      view: 'review',
+                      targetGameId: gameId,
+                      moveNum: currentNode.depth > 0 ? currentNode.depth : null,
+                    })
+                  }
+                  className={[
+                    'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition',
+                    activeView === 'review'
+                      ? 'bg-white text-stone-900 shadow-2xs'
+                      : 'text-stone-600 hover:text-stone-900',
+                  ].join(' ')}
+                >
+                  <BookOpen className="h-3.5 w-3.5" /> 复盘
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={() => openStandalonePage('games')}
@@ -2781,18 +2806,23 @@ export default function App() {
                   <FileUp className="h-3.5 w-3.5 text-stone-500" />
                   <span>导入本地 SGF</span>
                 </button>
+                {isWorkbenchView && (
+                  <>
+                    <div className="my-1 border-t border-stone-100" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKifuMenuOpen(false);
+                        handleExportCurrentSgf();
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50"
+                    >
+                      <Download className="h-3.5 w-3.5 text-stone-500" />
+                      <span>导出当前 SGF</span>
+                    </button>
+                  </>
+                )}
                 <div className="my-1 border-t border-stone-100" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setKifuMenuOpen(false);
-                    handleExportCurrentSgf();
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50"
-                >
-                  <Download className="h-3.5 w-3.5 text-stone-500" />
-                  <span>导出当前 SGF</span>
-                </button>
                 <button
                   type="button"
                   onClick={async () => {
@@ -2866,6 +2896,35 @@ export default function App() {
         </button>
       )}
 
+      {activeView === 'home' && (
+        <HomeView
+          profile={session.profile}
+          recentGames={recentGames}
+          mistakes={mistakes}
+          engineIsReady={Boolean(engineReady)}
+          engineReadyLabel={
+            engineReady
+              ? `${engineReady.backend.toUpperCase()} 本地引擎已就绪`
+              : (engineBootStatus?.shortLabel ?? '引擎准备中…')
+          }
+          onStartQuickGame={handleStartNewGame}
+          onOpenPlay={(id) => openBoardRoute({ view: 'play', targetGameId: id })}
+          onOpenReview={(id) => openBoardRoute({ view: 'review', targetGameId: id })}
+          onPracticeMistake={(item) =>
+            openBoardRoute({
+              view: 'review',
+              targetGameId: item.gameId,
+              moveNum: item.moveNum,
+              drillItem: item,
+            })
+          }
+          onOpenPhotoImport={() => setPhotoModalOpen(true)}
+          onImportSgfClick={() => sgfFileInputRef.current?.click()}
+          onOpenGamesLibrary={() => openStandalonePage('games')}
+          onOpenDrillsBook={() => openStandalonePage('drills')}
+        />
+      )}
+
       {activeView === 'games' && (
         <GamesLibraryView
           currentGameId={gameId}
@@ -2920,7 +2979,7 @@ export default function App() {
             setMistakes(deleteMistakeItem(id));
             showToast('已从错题本移除');
           }}
-          onBackToBoard={() => openBoardRoute({ view: 'play', targetGameId: gameId })}
+          onBackToBoard={() => openStandalonePage('home')}
         />
       )}
 
