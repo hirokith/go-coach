@@ -63,15 +63,8 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-6 sm:px-8">
       {/* 顶部标题与快捷新建区 */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-stone-900">棋谱复盘与历史对局</h1>
-          <p className="mt-1 text-xs text-stone-500">
-            每盘人机对弈（<span className="font-mono">/g/:id</span>）与复盘棋谱（
-            <span className="font-mono">/review/:id</span>
-            ）均自动保存在本地，支持一键续弈、AI 全谱复盘或导出分享。
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold tracking-tight text-stone-900">棋谱复盘</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <button

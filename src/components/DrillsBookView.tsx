@@ -66,13 +66,8 @@ export function DrillsBookView(props: DrillsBookViewProps) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-6 sm:px-8">
       {/* 顶部错题概览与一键闯关 */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-stone-900">AI 错题实战特训</h1>
-          <p className="mt-1 text-xs text-stone-500">
-            自动收录对弈与复盘中亏损 ≥ 2 目的关键失误，点击即可退回失误前一刻重新寻找最佳好点。
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-xl font-bold tracking-tight text-stone-900">错题训练</h1>
 
         <div className="flex items-center gap-2.5">
           <span className="rounded-full bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 tabular-nums">

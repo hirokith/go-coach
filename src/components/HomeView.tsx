@@ -7,7 +7,6 @@ import {
   RotateCcw,
   ScanLine,
   Shuffle,
-  Sparkles,
 } from 'lucide-react';
 import {
   clampKyu,
@@ -112,12 +111,12 @@ export function HomeView(props: HomeViewProps) {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-5 py-6 sm:px-8">
-      {/* 顶部问候与今日成长状态栏 */}
+      {/* 顶部状态栏 */}
       <header>
         <h1 className="text-xl font-bold tracking-tight text-stone-900 sm:text-[22px]">
-          你好，棋友 · 开启今日棋道成长
+          你好，棋友
         </h1>
-        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-stone-500">
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-500">
           <span>
             当前棋力：
             <strong className="font-semibold text-[#c86d1f]">
@@ -126,7 +125,7 @@ export function HomeView(props: HomeViewProps) {
           </span>
           <span className="text-stone-300">|</span>
           <span className="tabular-nums">
-            错题待攻克 {unsolvedMistakes.length} · 棋谱 {props.recentGames.length}
+            待练错题 {unsolvedMistakes.length} · 棋谱 {props.recentGames.length}
           </span>
         </div>
       </header>
@@ -143,10 +142,10 @@ export function HomeView(props: HomeViewProps) {
                 <div>
                   <span className="inline-flex items-center rounded-md bg-[#f8efe2] px-2.5 py-0.5 text-[11px] font-semibold text-[#b8651b]">
                     {featuredGame.resultZh
-                      ? '最近完赛 · 可复盘精讲'
+                      ? '已完赛'
                       : featuredGame.studyMode
-                        ? '打谱研究 · 随时推演'
-                        : '进行中对局 · 随时续弈'}
+                        ? '打谱研究'
+                        : '进行中'}
                   </span>
                 </div>
 
@@ -159,13 +158,15 @@ export function HomeView(props: HomeViewProps) {
                     </h3>
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                      <span>玩家执{featuredGame.playerColor === 'black' ? '黑' : '白'}</span>
+                      <span>执{featuredGame.playerColor === 'black' ? '黑' : '白'}</span>
                       <span className="text-stone-300">|</span>
                       <span>黑贴 7.5 目</span>
-                      <span className="text-stone-300">|</span>
-                      <span>
-                        {featuredGame.resultZh ? featuredGame.resultZh : '中国规则 · 实时存档'}
-                      </span>
+                      {featuredGame.resultZh && (
+                        <>
+                          <span className="text-stone-300">|</span>
+                          <span>{featuredGame.resultZh}</span>
+                        </>
+                      )}
                     </div>
 
                     <div className="mt-4 flex flex-col items-start gap-2.5">
@@ -177,7 +178,7 @@ export function HomeView(props: HomeViewProps) {
                             className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#d47a27] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#be6a1d]"
                           >
                             <Play className="h-3.5 w-3.5" />
-                            <span>继续这盘对弈</span>
+                            <span>继续对弈</span>
                             <ArrowRight className="h-3.5 w-3.5" />
                           </button>
                           <button
@@ -197,7 +198,7 @@ export function HomeView(props: HomeViewProps) {
                             className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#d47a27] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#be6a1d]"
                           >
                             <BookOpen className="h-3.5 w-3.5" />
-                            <span>进入复盘分析</span>
+                            <span>复盘分析</span>
                             <ArrowRight className="h-3.5 w-3.5" />
                           </button>
                           <button
@@ -206,7 +207,7 @@ export function HomeView(props: HomeViewProps) {
                             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
                           >
                             <Play className="h-3.5 w-3.5 text-stone-500" />
-                            <span>打开对弈棋盘</span>
+                            <span>打开棋盘</span>
                           </button>
                         </>
                       )}
@@ -215,43 +216,31 @@ export function HomeView(props: HomeViewProps) {
                 </div>
               </>
             ) : (
-              <>
-                <div>
-                  <span className="inline-flex items-center gap-1 rounded-md bg-[#f8efe2] px-2.5 py-0.5 text-[11px] font-semibold text-[#b8651b]">
-                    <Sparkles className="h-3 w-3" /> 19 路标准棋盘 · 准备就绪
-                  </span>
-                </div>
+              <div className="flex flex-col items-start gap-5 sm:flex-row sm:items-center">
+                <MiniBoardThumbnail size={156} />
 
-                <div className="mt-3.5 flex flex-col items-start gap-5 sm:flex-row sm:items-center">
-                  <MiniBoardThumbnail size={156} />
-
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-lg font-bold tracking-tight text-stone-900">
-                      开启你的第一盘星弈陪练
-                    </h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
-                      右侧选择匹配的级段位即可免弹窗开局。对局中支持一键形势判断，赛后在棋盘上像视频一样逐帧回放正解推演与实战得失。
-                    </p>
-                    <div className="mt-4">
-                      <button
-                        type="button"
-                        onClick={handleQuickStart}
-                        className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#d47a27] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#be6a1d]"
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        <span>立即执黑开局 ({formatStandardRank(draftKyu)})</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-lg font-bold tracking-tight text-stone-900">暂无对局记录</h3>
+                  <p className="mt-1 text-xs text-stone-500">在右侧选择棋力与先后手即可开始</p>
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      onClick={handleQuickStart}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#d47a27] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#be6a1d]"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>开始对弈 ({formatStandardRank(draftKyu)})</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
-              </>
+              </div>
             )}
           </div>
 
           {/* 右半区：新开一局人机对弈配置 */}
           <div className="border-t border-stone-100 pt-5 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-8">
-            <h3 className="text-sm font-bold text-stone-900">新开一局人机对弈</h3>
+            <h3 className="text-sm font-bold text-stone-900">新开一局</h3>
 
             {/* 五档快捷棋力胶囊 */}
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -296,10 +285,10 @@ export function HomeView(props: HomeViewProps) {
                 aria-label="选择分先或让子"
                 className="h-9 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs font-medium text-stone-800 focus:border-stone-400 focus:outline-none"
               >
-                <option value={0}>分先对局（黑贴 7.5 目）</option>
+                <option value={0}>分先（黑贴 7.5 目）</option>
                 {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
                   <option key={h} value={h}>
-                    让 {h} 子局（黑贴 0.5 目）
+                    让 {h} 子（黑贴 0.5 目）
                   </option>
                 ))}
               </select>
@@ -368,29 +357,27 @@ export function HomeView(props: HomeViewProps) {
               </button>
             </div>
 
-            {/* 双行深墨色主行动按钮 */}
             <button
               type="button"
               onClick={handleQuickStart}
-              className="mt-4 flex w-full flex-col items-center justify-center rounded-xl bg-[#1c1b1a] px-4 py-2.5 text-white shadow-xs transition hover:bg-stone-800"
+              className="mt-4 flex h-10 w-full items-center justify-center rounded-xl bg-[#1c1b1a] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-stone-800"
             >
-              <span className="text-sm font-semibold">开启全新对弈</span>
-              <span className="mt-0.5 text-[10px] text-stone-400">一局一复盘，步步见棋理</span>
+              开启新对弈
             </button>
           </div>
         </div>
       </section>
 
-      {/* 二、中排双栏：AI 错题实战特训 + 棋谱数字化工具箱 */}
+      {/* 二、中排双栏：错题训练 + 棋谱工具 */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        {/* 左栏：AI 错题实战特训 */}
+        {/* 左栏：错题训练 */}
         <div className="flex flex-col space-y-2.5">
-          <h2 className="text-sm font-bold text-stone-800">AI 错题实战特训</h2>
+          <h2 className="text-sm font-bold text-stone-800">错题训练</h2>
 
           <div className="flex flex-1 flex-col justify-between rounded-2xl border border-[#ebe7df] bg-white p-5 shadow-[0_1px_3px_rgba(28,25,23,0.03)]">
             <div>
               <span className="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-600 tabular-nums">
-                实战错题本 · {unsolvedMistakes.length} 道待攻克 · {masteredCount} 已掌握
+                {unsolvedMistakes.length} 待练 · {masteredCount} 已掌握
               </span>
 
               <div className="mt-3.5 flex items-start gap-4">
@@ -404,14 +391,12 @@ export function HomeView(props: HomeViewProps) {
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate text-sm font-bold text-stone-900">
                     {nextDrill
-                      ? `待重练：${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手`
-                      : '实战失误自动生成专属错题'}
+                      ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手`
+                      : '暂无待练错题'}
                   </h3>
 
                   <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-stone-500">
-                    {nextDrill
-                      ? nextDrill.noteZh
-                      : '在对弈或整盘复盘中亏损 ≥ 2 目的失误手会自动收录至此，点击即可回到落子前局面重新寻找正解。'}
+                    {nextDrill ? nextDrill.noteZh : '对局与复盘中的关键失误会自动收录至此。'}
                   </p>
 
                   {activeDrillTags.length > 0 && (
@@ -435,7 +420,7 @@ export function HomeView(props: HomeViewProps) {
                         className="inline-flex h-8.5 items-center gap-1.5 rounded-xl bg-[#159972] px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#118260]"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
-                        <span>立即闯关此题</span>
+                        <span>练这一题</span>
                       </button>
                     ) : (
                       <button
@@ -443,7 +428,7 @@ export function HomeView(props: HomeViewProps) {
                         onClick={props.onOpenDrillsBook}
                         className="inline-flex h-8.5 items-center gap-1.5 rounded-xl bg-[#159972] px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#118260]"
                       >
-                        <span>进入错题训练</span>
+                        <span>查看错题本</span>
                       </button>
                     )}
 
@@ -452,7 +437,7 @@ export function HomeView(props: HomeViewProps) {
                       onClick={props.onOpenDrillsBook}
                       className="inline-flex items-center gap-1 text-xs font-medium text-stone-500 transition hover:text-stone-900"
                     >
-                      <span>查看全部错题 ({props.mistakes.length})</span>
+                      <span>全部 ({props.mistakes.length})</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -462,9 +447,9 @@ export function HomeView(props: HomeViewProps) {
           </div>
         </div>
 
-        {/* 右栏：棋谱数字化工具箱 */}
+        {/* 右栏：棋谱导入 */}
         <div className="flex flex-col space-y-2.5">
-          <h2 className="text-sm font-bold text-stone-800">棋谱数字化工具箱</h2>
+          <h2 className="text-sm font-bold text-stone-800">棋谱导入</h2>
 
           <div className="grid flex-1 grid-cols-2 gap-3.5 rounded-2xl border border-[#ebe7df] bg-white p-4 shadow-[0_1px_3px_rgba(28,25,23,0.03)]">
             <button
@@ -474,9 +459,7 @@ export function HomeView(props: HomeViewProps) {
             >
               <ScanLine className="h-6 w-6 text-stone-600 transition group-hover:text-stone-900" />
               <div className="mt-2.5 text-sm font-bold text-stone-900">拍照识谱</div>
-              <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
-                智能识别实体棋盘与纸质棋书
-              </p>
+              <p className="mt-1 text-[11px] text-stone-500">识别实体棋盘或棋书</p>
             </button>
 
             <button
@@ -486,9 +469,7 @@ export function HomeView(props: HomeViewProps) {
             >
               <FileUp className="h-6 w-6 text-stone-600 transition group-hover:text-stone-900" />
               <div className="mt-2.5 text-sm font-bold text-stone-900">导入 SGF</div>
-              <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
-                支持 .sgf 棋谱文件复盘分析
-              </p>
+              <p className="mt-1 text-[11px] text-stone-500">加载本地 .sgf 棋谱</p>
             </button>
           </div>
         </div>
@@ -503,14 +484,14 @@ export function HomeView(props: HomeViewProps) {
             onClick={props.onOpenGamesLibrary}
             className="inline-flex items-center gap-1 text-xs font-medium text-stone-500 transition hover:text-stone-900"
           >
-            <span>查看全部 {props.recentGames.length} 局历史棋谱</span>
+            <span>全部 ({props.recentGames.length})</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
         {props.recentGames.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[#ded8cd] bg-white/70 px-5 py-8 text-center text-xs text-stone-400">
-            还没有历史对局记录，在上方「对弈中心」开启新对局或导入 SGF 棋谱后会自动保存在这里
+            暂无对局记录
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">

@@ -121,13 +121,8 @@ export function StatsAnalysisView({
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-5 py-6 sm:px-8">
       {/* 顶部页头 */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-stone-900">棋力成长分析</h1>
-          <p className="mt-1 text-xs text-stone-500">
-            基于实战对局战绩与本地 KataGo 四路精算收录的棋理薄弱项，生成针对性训练建议
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-xl font-bold tracking-tight text-stone-900">棋力分析</h1>
 
         <button
           type="button"
