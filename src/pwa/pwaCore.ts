@@ -1,14 +1,6 @@
 /**
- * PWA 纯逻辑与类型定义（供 usePwa 与单元测试复用）
+ * PWA 运行时探测与安装能力类型定义
  */
-export const SHELL_CACHE_PREFIX = 'go-coach-shell-';
-
-export type SwRouteAction =
-  | 'bypass'
-  | 'navigate'
-  | 'cache-first'
-  | 'stale-while-revalidate';
-
 export interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
   readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
@@ -40,40 +32,4 @@ export function supportsWebInstallApi(navCtor?: typeof Navigator): boolean {
   const targetCtor = navCtor ?? (typeof Navigator !== 'undefined' ? Navigator : undefined);
   if (!targetCtor?.prototype) return false;
   return typeof (targetCtor.prototype as NavigatorWithPwa).install === 'function';
-}
-
-export function classifySwRequest(
-  method: string,
-  reqUrl: URL,
-  origin: string,
-  mode: RequestMode,
-): SwRouteAction {
-  if (method !== 'GET') return 'bypass';
-  if (reqUrl.origin !== origin) return 'bypass';
-
-  const { pathname } = reqUrl;
-  if (
-    pathname.startsWith('/api/') ||
-    pathname.startsWith('/r2-models/') ||
-    pathname === '/sw.js'
-  ) {
-    return 'bypass';
-  }
-  if (mode === 'navigate') return 'navigate';
-  if (
-    pathname.startsWith('/assets/') ||
-    pathname.startsWith('/tfjs/') ||
-    pathname.startsWith('/icons/')
-  ) {
-    return 'cache-first';
-  }
-  return 'stale-while-revalidate';
-}
-
-export function shouldDeleteCacheKey(
-  key: string,
-  activeCacheName: string,
-  prefix = SHELL_CACHE_PREFIX,
-): boolean {
-  return key.startsWith(prefix) && key !== activeCacheName;
 }

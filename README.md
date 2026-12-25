@@ -54,3 +54,7 @@ pnpm wrangler r2 object put go-coach-models/kata1-b18c384nbt.f16.bin.gz --file=.
 
 pnpm deploy
 ```
+
+## PWA 图标重新生成
+
+`public/icons/*.png` 已随仓库提交，常规 `pnpm install` 与 `pnpm build` 无需额外系统依赖。若修改了 `public/favicon.svg` 并需要重跑 `pnpm run generate:pwa-icons`，请先安装 `rsvg-convert`（`brew install librsvg` 或 `sudo apt install librsvg2-bin`）。

@@ -2677,8 +2677,10 @@ export default function App() {
   return (
     <div
       className={[
-        'flex min-h-dvh flex-col bg-[#f6f4f0] text-stone-900 lg:flex-row',
-        isWorkbenchView ? 'lg:h-dvh lg:max-h-dvh lg:overflow-hidden' : '',
+        'flex min-h-[var(--app-safe-height)] flex-col bg-[#f6f4f0] text-stone-900 lg:flex-row',
+        isWorkbenchView
+          ? 'lg:h-[var(--app-safe-height)] lg:max-h-[var(--app-safe-height)] lg:overflow-hidden'
+          : '',
       ].join(' ')}
     >
       {/* 全局左侧持久化导航栏 + 移动端顶部抽屉 */}
@@ -3478,7 +3480,7 @@ export default function App() {
       {pwa.updateAvailable && !pwa.updateDismissed && (
         <div
           role="status"
-          className="fixed right-4 bottom-4 z-50 flex items-center gap-2.5 rounded-2xl border border-[#e3dbd0] bg-white/95 px-3.5 py-2.5 text-xs text-stone-800 shadow-lg backdrop-blur"
+          className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2.5 rounded-2xl border border-[#e3dbd0] bg-white/95 px-3.5 py-2.5 text-xs text-stone-800 shadow-lg backdrop-blur"
         >
           <span className="font-medium">发现星弈新版本</span>
           <button
@@ -3501,7 +3503,7 @@ export default function App() {
       )}
 
       {toastMsg && (
-        <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-stone-900/92 px-4 py-2 text-xs font-medium text-white shadow-xl backdrop-blur">
+        <div className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 -translate-x-1/2 rounded-full bg-stone-900/92 px-4 py-2 text-xs font-medium text-white shadow-xl backdrop-blur">
           {toastMsg}
         </div>
       )}

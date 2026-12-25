@@ -103,12 +103,26 @@ function buildFullBleedSvg(scale) {
 `;
 }
 
+function ensureRsvgConvert() {
+  try {
+    execFileSync('rsvg-convert', ['--version'], { stdio: 'ignore' });
+  } catch {
+    console.error(
+      '未检测到 rsvg-convert。重新生成 PWA PNG 图标需先安装 librsvg：\n' +
+        '  macOS: brew install librsvg\n' +
+        '  Debian/Ubuntu: sudo apt install librsvg2-bin',
+    );
+    process.exit(1);
+  }
+}
+
 function renderSvgToPng(svgPath, outPath, size) {
   execFileSync('rsvg-convert', ['-w', String(size), '-h', String(size), '-o', outPath, svgPath], {
     stdio: 'inherit',
   });
 }
 
+ensureRsvgConvert();
 fs.mkdirSync(iconsDir, { recursive: true });
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'go-coach-pwa-icons-'));
 

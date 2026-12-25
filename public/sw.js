@@ -25,6 +25,23 @@ function ensureIsolationHeaders(response) {
   });
 }
 
+async function openShellCache() {
+  try {
+    return await caches.open(CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
+
+async function safeCachePut(cache, key, response) {
+  if (!cache) return;
+  try {
+    await cache.put(key, response);
+  } catch {
+    // 存储配额满等写入异常时静默降级，确保网络响应照常返回
+  }
+}
+
 function classifyRequest(request) {
   if (request.method !== 'GET') return 'bypass';
   const url = new URL(request.url);
@@ -55,12 +72,11 @@ self.addEventListener('install', (event) => {
       const cache = await caches.open(CACHE_NAME);
       for (const url of PRECACHE_URLS) {
         const res = await fetch(new Request(url, { cache: 'reload' }));
-        if (res.ok && res.status === 200) {
-          const normalized = ensureIsolationHeaders(res);
-          await cache.put(url, normalized);
-        } else if (url === '/' || url === '/index.html') {
+        if (!res.ok || res.status !== 200) {
           throw new Error(`Failed to precache ${url}: HTTP ${res.status}`);
         }
+        const normalized = ensureIsolationHeaders(res);
+        await cache.put(url, normalized);
       }
     })(),
   );
@@ -94,19 +110,21 @@ self.addEventListener('fetch', (event) => {
   if (action === 'navigate') {
     event.respondWith(
       (async () => {
-        const cache = await caches.open(CACHE_NAME);
+        const cache = await openShellCache();
         try {
           const networkRes = await fetch(event.request);
           if (networkRes.ok && networkRes.status === 200) {
             const normalized = ensureIsolationHeaders(networkRes);
-            await cache.put('/index.html', normalized.clone());
+            await safeCachePut(cache, '/index.html', normalized.clone());
             return normalized;
           }
           return ensureIsolationHeaders(networkRes);
         } catch {
-          const cached =
-            (await cache.match('/index.html')) || (await cache.match('/'));
-          if (cached) return ensureIsolationHeaders(cached);
+          if (cache) {
+            const cached =
+              (await cache.match('/index.html')) || (await cache.match('/'));
+            if (cached) return ensureIsolationHeaders(cached);
+          }
           throw new Error('Offline and no cached app shell available');
         }
       })(),
@@ -117,14 +135,16 @@ self.addEventListener('fetch', (event) => {
   if (action === 'cache-first') {
     event.respondWith(
       (async () => {
-        const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(event.request);
-        if (cached) return ensureIsolationHeaders(cached);
+        const cache = await openShellCache();
+        if (cache) {
+          const cached = await cache.match(event.request);
+          if (cached) return ensureIsolationHeaders(cached);
+        }
 
         const networkRes = await fetch(event.request);
         if (networkRes.ok && networkRes.status === 200) {
           const normalized = ensureIsolationHeaders(networkRes);
-          await cache.put(event.request, normalized.clone());
+          await safeCachePut(cache, event.request, normalized.clone());
           return normalized;
         }
         return ensureIsolationHeaders(networkRes);
@@ -136,13 +156,13 @@ self.addEventListener('fetch', (event) => {
   // stale-while-revalidate：其余同源静态资源（如 /manifest.json、/favicon.svg）
   event.respondWith(
     (async () => {
-      const cache = await caches.open(CACHE_NAME);
-      const cached = await cache.match(event.request);
+      const cache = await openShellCache();
+      const cached = cache ? await cache.match(event.request) : undefined;
       const networkPromise = fetch(event.request)
         .then(async (networkRes) => {
           if (networkRes.ok && networkRes.status === 200) {
             const normalized = ensureIsolationHeaders(networkRes);
-            await cache.put(event.request, normalized.clone());
+            await safeCachePut(cache, event.request, normalized.clone());
             return normalized;
           }
           return ensureIsolationHeaders(networkRes);

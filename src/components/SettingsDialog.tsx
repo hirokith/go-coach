@@ -60,9 +60,9 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-5 py-3.5">
           <h3 className="text-base font-semibold text-stone-900">交互与引擎设置</h3>
           <button
             type="button"
@@ -74,7 +74,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           </button>
         </div>
 
-        <div className="space-y-4 p-5 text-sm">
+        <div className="space-y-4 overflow-y-auto p-5 text-sm">
           {/* 交互辅助开关 */}
           <div className="space-y-2.5">
             <label className="flex cursor-pointer items-center justify-between">

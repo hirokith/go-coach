@@ -387,7 +387,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   return (
     <>
       {/* 桌面端固定左侧边栏 */}
-      <aside className="hidden w-[228px] shrink-0 border-r border-[#eae5dc] bg-[#fcfbf9] lg:block lg:h-dvh lg:sticky lg:top-0">
+      <aside className="hidden w-[228px] shrink-0 border-r border-[#eae5dc] bg-[#fcfbf9] lg:block lg:h-[var(--app-safe-height)] lg:sticky lg:top-0">
         {sidebarContent}
       </aside>
 

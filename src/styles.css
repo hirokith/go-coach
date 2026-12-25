@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+:root {
+  --app-safe-height: 100dvh;
+}
+
 html,
 body,
 #root {
@@ -8,6 +12,10 @@ body,
 }
 
 @media (display-mode: standalone) {
+  :root {
+    --app-safe-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
   body {
     padding-top: env(safe-area-inset-top);
     padding-right: env(safe-area-inset-right);

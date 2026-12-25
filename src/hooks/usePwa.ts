@@ -83,10 +83,29 @@ export function usePwa(): PwaState {
     }
 
     let disposed = false;
+    let hadController = Boolean(navigator.serviceWorker.controller);
     let lastCheckedAt = Date.now();
     let registrationRef: ServiceWorkerRegistration | null = null;
     let activeInstallingWorker: ServiceWorker | null = null;
     let onInstallingStateChange: (() => void) | null = null;
+
+    const triggerReload = () => {
+      if (reloadingRef.current) return;
+      reloadingRef.current = true;
+      window.location.reload();
+    };
+
+    const handleControllerChange = () => {
+      // 首次安装时由无 controller 变为有 controller，不打断用户当前会话
+      if (!hadController) {
+        hadController = true;
+        return;
+      }
+      waitingWorkerRef.current = null;
+      triggerReload();
+    };
+
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
     const notifyWaiting = (worker: ServiceWorker | null) => {
       if (!worker || disposed) return;
@@ -102,6 +121,10 @@ export function usePwa(): PwaState {
         activeInstallingWorker.removeEventListener('statechange', onInstallingStateChange);
       }
       activeInstallingWorker = installingWorker;
+      if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+        notifyWaiting(installingWorker);
+        return;
+      }
       onInstallingStateChange = () => {
         if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
           notifyWaiting(installingWorker);
@@ -127,10 +150,12 @@ export function usePwa(): PwaState {
       .then((registration) => {
         if (disposed) return;
         registrationRef = registration;
+        registration.addEventListener('updatefound', handleUpdateFound);
         if (registration.waiting) {
           notifyWaiting(registration.waiting);
+        } else if (registration.installing) {
+          handleUpdateFound();
         }
-        registration.addEventListener('updatefound', handleUpdateFound);
       })
       .catch((err: unknown) => {
         console.warn('[pwa] Service Worker 注册失败:', err);
@@ -138,6 +163,7 @@ export function usePwa(): PwaState {
 
     return () => {
       disposed = true;
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (registrationRef) {
         registrationRef.removeEventListener('updatefound', handleUpdateFound);
@@ -189,17 +215,14 @@ export function usePwa(): PwaState {
 
   const applyUpdate = useCallback(() => {
     const waiting = waitingWorkerRef.current;
-    if (!waiting || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-
-    const handleControllerChange = () => {
-      if (reloadingRef.current) return;
+    if (waiting && waiting.state !== 'activated' && waiting.state !== 'redundant') {
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+      return;
+    }
+    if (!reloadingRef.current) {
       reloadingRef.current = true;
-      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
       window.location.reload();
-    };
-
-    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
-    waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
   }, []);
 
   const dismissUpdate = useCallback(() => {
