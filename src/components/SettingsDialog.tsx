@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { DownloadCloud, Trash2, Upload, X } from 'lucide-react';
+import { Download, DownloadCloud, RefreshCw, Trash2, Upload, Wifi, WifiOff, X } from 'lucide-react';
 
 export interface SettingsDialogProps {
   open: boolean;
@@ -9,11 +9,18 @@ export interface SettingsDialogProps {
   engineSummary: string;
   hasHumanNet?: boolean;
   loadingHumanNet?: boolean;
+  isStandalone?: boolean;
+  isOffline?: boolean;
+  canInstallPwa?: boolean;
+  installingPwa?: boolean;
+  updateAvailable?: boolean;
   onClose: () => void;
   onChangePasscode: (val: string) => void;
   onToggleConfirmTap: (val: boolean) => void;
   onToggleShowLiberties: (val: boolean) => void;
   onEnableHumanNet?: () => void;
+  onInstallPwa?: () => void;
+  onApplyPwaUpdate?: () => void;
   onUploadModelFile: (slot: 'main' | 'human', file: File) => void;
   onClearModelCache: () => void;
 }
@@ -26,11 +33,18 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   engineSummary,
   hasHumanNet = false,
   loadingHumanNet = false,
+  isStandalone = false,
+  isOffline = false,
+  canInstallPwa = false,
+  installingPwa = false,
+  updateAvailable = false,
   onClose,
   onChangePasscode,
   onToggleConfirmTap,
   onToggleShowLiberties,
   onEnableHumanNet,
+  onInstallPwa,
+  onApplyPwaUpdate,
   onUploadModelFile,
   onClearModelCache,
 }) => {
@@ -161,6 +175,61 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 }}
               />
             </div>
+          </div>
+
+          {/* 应用与离线状态 */}
+          <div className="space-y-2.5 border-t border-stone-100 pt-3.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-stone-500">应用与离线状态</span>
+              <span className="inline-flex items-center gap-1.5 text-stone-700">
+                <span>{isStandalone ? '独立应用 (PWA)' : '浏览器标签页'}</span>
+                <span className="text-stone-300">/</span>
+                <span
+                  className={[
+                    'inline-flex items-center gap-1 font-medium',
+                    isOffline ? 'text-amber-700' : 'text-emerald-700',
+                  ].join(' ')}
+                >
+                  {isOffline ? (
+                    <>
+                      <WifiOff className="h-3 w-3" /> 离线
+                    </>
+                  ) : (
+                    <>
+                      <Wifi className="h-3 w-3" /> 在线
+                    </>
+                  )}
+                </span>
+              </span>
+            </div>
+
+            {((canInstallPwa && onInstallPwa) || (updateAvailable && onApplyPwaUpdate)) && (
+              <div className="flex flex-wrap gap-2">
+                {canInstallPwa && onInstallPwa && (
+                  <button
+                    type="button"
+                    aria-disabled={installingPwa}
+                    onClick={() => {
+                      if (!installingPwa) onInstallPwa();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#e6dccb] bg-[#f8f3ea] px-3 py-1.5 text-xs font-medium text-[#9a5519] transition hover:bg-[#f2e9da] aria-disabled:opacity-60"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{installingPwa ? '正在安装…' : '安装应用'}</span>
+                  </button>
+                )}
+                {updateAvailable && onApplyPwaUpdate && (
+                  <button
+                    type="button"
+                    onClick={onApplyPwaUpdate}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-stone-800"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>立即更新</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

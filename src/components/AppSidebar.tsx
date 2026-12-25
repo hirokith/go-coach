@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   BookOpen,
   Camera,
+  Download,
   Home,
   Menu,
   Plus,
@@ -33,6 +34,10 @@ export interface AppSidebarProps {
     headline: string;
     subline: string;
   };
+  isOffline?: boolean;
+  canInstallPwa?: boolean;
+  installingPwa?: boolean;
+  onInstallPwa?: () => void;
   mobileOpen: boolean;
   onToggleMobileOpen: (open: boolean) => void;
   onNavigateHome: () => void;
@@ -88,6 +93,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   gamesCount,
   unsolvedMistakeCount,
   engineState,
+  isOffline = false,
+  canInstallPwa = false,
+  installingPwa = false,
+  onInstallPwa,
   mobileOpen,
   onToggleMobileOpen,
   onNavigateHome,
@@ -343,9 +352,25 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             </span>
           </div>
           <div className="mt-0.5 truncate pl-4 text-[11px] text-stone-400">
-            {engineState.subline}
+            {isOffline && engineState.status === 'ready'
+              ? '离线模式 · 本地引擎可用'
+              : engineState.subline}
           </div>
         </div>
+
+        {canInstallPwa && onInstallPwa && (
+          <button
+            type="button"
+            aria-disabled={installingPwa}
+            onClick={closeMobileAnd(() => {
+              if (!installingPwa) onInstallPwa();
+            })}
+            className="flex w-full items-center gap-2.5 rounded-xl border border-[#e6dccb] bg-[#f8f3ea] px-3 py-2 text-[13px] font-medium text-[#9a5519] transition hover:bg-[#f2e9da] aria-disabled:opacity-60"
+          >
+            <Download className="h-4 w-4 shrink-0" />
+            <span>{installingPwa ? '正在安装…' : '安装到桌面'}</span>
+          </button>
+        )}
 
         <button
           type="button"

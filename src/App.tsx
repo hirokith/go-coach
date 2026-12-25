@@ -12,11 +12,13 @@ import {
   Link2,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Scale,
   SkipForward,
   Sparkles,
   Swords,
+  X,
 } from 'lucide-react';
 import type { ChatMessageRecord } from '../shared/protocol';
 import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet, PlayerColor } from '../shared/types';
@@ -81,6 +83,7 @@ import {
   type WinratePoint19,
 } from './engine/mcts19';
 import { useCoachSession } from './hooks/useCoachSession';
+import { usePwa } from './hooks/usePwa';
 import { useSpeechSynthesis } from './hooks/useSpeechSynthesis';
 
 const INITIAL_ROUTE = resolveInitialGameRoute();
@@ -333,11 +336,23 @@ export default function App() {
   keyMomentsRef.current = keyMoments;
 
   const speech = useSpeechSynthesis(false);
+  const pwa = usePwa();
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3200);
   }, []);
+
+  const handleInstallPwa = useCallback(async () => {
+    const outcome = await pwa.installApp();
+    if (outcome === 'installed') {
+      showToast('星弈已安装或将在独立窗口中打开');
+    } else if (outcome === 'canceled') {
+      showToast('已取消安装，之后可随时在左侧栏或设置中再次安装');
+    } else if (outcome === 'error') {
+      showToast('暂无法启动安装，请尝试通过浏览器菜单添加到主屏幕');
+    }
+  }, [pwa, showToast]);
 
   const launchPresentationSlides = useCallback(
     (slides: PresentationSlide[], initialIdx = 0) => {
@@ -2675,6 +2690,10 @@ export default function App() {
         gamesCount={recentGames.length}
         unsolvedMistakeCount={unsolvedMistakeCount}
         engineState={sidebarEngineState}
+        isOffline={pwa.isOffline}
+        canInstallPwa={pwa.canInstall}
+        installingPwa={pwa.installing}
+        onInstallPwa={() => void handleInstallPwa()}
         mobileOpen={mobileNavOpen}
         onToggleMobileOpen={setMobileNavOpen}
         onNavigateHome={() => openStandalonePage('home')}
@@ -3456,6 +3475,31 @@ export default function App() {
         )}
       </div>
 
+      {pwa.updateAvailable && !pwa.updateDismissed && (
+        <div
+          role="status"
+          className="fixed right-4 bottom-4 z-50 flex items-center gap-2.5 rounded-2xl border border-[#e3dbd0] bg-white/95 px-3.5 py-2.5 text-xs text-stone-800 shadow-lg backdrop-blur"
+        >
+          <span className="font-medium">发现星弈新版本</span>
+          <button
+            type="button"
+            onClick={pwa.applyUpdate}
+            className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1 font-medium text-white transition hover:bg-stone-800"
+          >
+            <RefreshCw className="h-3 w-3" />
+            <span>立即更新</span>
+          </button>
+          <button
+            type="button"
+            onClick={pwa.dismissUpdate}
+            aria-label="稍后更新"
+            className="rounded-md p-1 text-stone-400 transition hover:bg-stone-100 hover:text-stone-700"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {toastMsg && (
         <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-stone-900/92 px-4 py-2 text-xs font-medium text-white shadow-xl backdrop-blur">
           {toastMsg}
@@ -3483,12 +3527,19 @@ export default function App() {
         confirmTap={confirmTap}
         showLiberties={showLiberties}
         hasHumanNet={Boolean(engineReady?.humanModelName)}
+        isStandalone={pwa.isStandalone}
+        isOffline={pwa.isOffline}
+        canInstallPwa={pwa.canInstall}
+        installingPwa={pwa.installing}
+        updateAvailable={pwa.updateAvailable}
         engineSummary={
           engineReady
             ? `${engineReady.backend.toUpperCase()} · ${engineReady.humanModelName ? 'b18 + humanv0 双网' : 'b18 级位校准单网'}`
             : '加载中 / 未就绪'
         }
         onClose={() => setSettingsOpen(false)}
+        onInstallPwa={() => void handleInstallPwa()}
+        onApplyPwaUpdate={pwa.applyUpdate}
         onChangePasscode={(val) => {
           setPasscode(val);
           try {
