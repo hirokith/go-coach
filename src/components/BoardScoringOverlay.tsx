@@ -2,6 +2,7 @@ import React from 'react';
 import { Calculator, Check, Sparkles, X } from 'lucide-react';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
+import { Button, IconButton } from './ui/TouchControls';
 
 export interface ScoringBreakdown {
   black: number;
@@ -32,8 +33,8 @@ export interface BoardScoringOverlayProps {
 }
 
 /**
- * 固定停靠在 19×19 棋盘正下方的形势判断、点目确认与终局胜负结算卡片
- * （替代常规底部控制栏，零遮挡盘面领地方块与死子点选）
+ * 嵌入右侧工作舱动态态势卡槽的形势判断、点目确认与终局胜负结算卡片
+ * （弹出时左侧棋盘零遮挡、零缩放抖动，所有操作与关闭按钮均达标 >=36px 触控热区）
  */
 export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   mode,
@@ -65,13 +66,13 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 
   return (
     <div
-      className="w-full max-w-[760px] shrink-0 rounded-2xl bg-[#1c1b1a] px-4 py-3 text-stone-100 shadow-sm ring-1 ring-stone-800/80"
+      className="w-full shrink-0 rounded-xl bg-[#1c1b1a] px-3.5 py-2.5 text-stone-100 shadow-sm ring-1 ring-stone-800/80"
       role="region"
       aria-label={dialogLabel}
     >
       <div className="flex items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-1.5">
-          <span className="font-semibold text-stone-300">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-semibold text-stone-300">
             {mode === 'judgment'
               ? `形势判断${judgment ? ` · 第 ${judgment.moveNum} 手` : ''}`
               : mode === 'confirming'
@@ -82,7 +83,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           {mode === 'judgment' && judgment && (
             <span
               className={[
-                'rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums',
+                'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums',
                 judgment.leader === 0
                   ? 'bg-stone-500/30 text-stone-200'
                   : judgment.leader === BLACK
@@ -101,7 +102,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           {mode === 'finished' && (
             <span
               className={[
-                'rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold',
                 isDraw
                   ? 'bg-stone-500/30 text-stone-200'
                   : isPlayerWin
@@ -114,19 +115,20 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
+        <IconButton
+          tone="dark"
+          size="md"
           onClick={onClose}
-          className="grid h-6 w-6 place-items-center rounded-full text-stone-400 transition hover:bg-white/12 hover:text-white"
+          className="-mt-0.5 -mr-1 rounded-full"
           title="关闭卡片"
           aria-label="关闭"
         >
-          <X className="h-3.5 w-3.5" />
-        </button>
+          <X className="h-4 w-4" />
+        </IconButton>
       </div>
 
       {mode === 'judgment' && judgment ? (
-        <div className="mt-1.5">
+        <div className="mt-1">
           <p className="text-sm font-semibold text-white">{headlineZh}</p>
 
           {/* 黑白子空占比对照条 */}
@@ -148,26 +150,22 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             </span>
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-stone-400">
+          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-stone-400">
             <span className="truncate">
               {sublineZh ??
                 `贴 ${judgment.komi} 目${judgment.bonus > 0 ? `（让子贴还 ${judgment.bonus}）` : ''} · 方块越大代表领地越稳固`}
             </span>
             {canEnterCounting && onEnterCounting && (
-              <button
-                type="button"
-                onClick={onEnterCounting}
-                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-lg bg-white/14 px-2 text-[11px] font-medium text-stone-100 transition hover:bg-white/24"
-              >
-                <Calculator className="h-3 w-3 text-emerald-400" />
+              <Button variant="dark" size="sm" onClick={onEnterCounting} className="px-2.5 text-[11px]">
+                <Calculator className="h-3.5 w-3.5 text-emerald-400" />
                 <span>点目结算</span>
-              </button>
+              </Button>
             )}
           </div>
         </div>
       ) : (
         <>
-          <div className="mt-1.5">
+          <div className="mt-1">
             <p className="text-sm font-semibold text-white">{headlineZh}</p>
             {score && (
               <p className="mt-1 font-mono text-xs text-stone-300 tabular-nums">
@@ -181,40 +179,24 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 
           {mode === 'confirming' ? (
             <div className="mt-3 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onCancelConfirm}
-                className="h-7 rounded-lg bg-white/12 px-3 text-xs font-medium text-stone-200 transition hover:bg-white/20"
-              >
+              <Button variant="dark" size="sm" onClick={onCancelConfirm}>
                 继续下棋
-              </button>
-              <button
-                type="button"
-                onClick={onConfirmScore}
-                className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-500 px-3 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-400"
-              >
+              </Button>
+              <Button variant="emerald" size="sm" onClick={onConfirmScore}>
                 <Check className="h-3.5 w-3.5" />
                 <span>确认终局结算</span>
-              </button>
+              </Button>
             </div>
           ) : (
             <div className="mt-3 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-7 rounded-lg bg-white/10 px-2.5 text-xs font-medium text-stone-300 transition hover:bg-white/18 hover:text-white"
-              >
+              <Button variant="dark" size="sm" onClick={onClose}>
                 查看盘面
-              </button>
+              </Button>
               {onRequestGameSummary && (
-                <button
-                  type="button"
-                  onClick={onRequestGameSummary}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-amber-500 px-3 text-xs font-semibold text-stone-950 shadow-xs transition hover:bg-amber-400"
-                >
+                <Button variant="amber" size="sm" onClick={onRequestGameSummary}>
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>整盘复盘</span>
-                </button>
+                </Button>
               )}
             </div>
           )}

@@ -45,6 +45,7 @@ export interface WorkerEnv extends LlmEnvVars {
   ASSETS: Fetcher;
   GAME_COACH_DO: DurableObjectNamespace<GameCoachDO>;
   MODEL_BUCKET?: R2Bucket;
+  BROWSER?: BrowserRun;
   FAMILY_PASSCODE?: string;
 }
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type { KeyMomentItem, MoveFactSheet, PlayerColor, PlayerProfileState } from '../../shared/types';
-import { formatStandardRank } from '../../shared/types';
+import { clampKyu, formatStandardRank } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../components/DrillPanel';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
@@ -12,6 +12,7 @@ import {
   createGameId,
   deleteLocalGame,
   loadLocalGameSnapshot,
+  loadRecentGames,
   pushAppRoute,
   type RecentGameEntry,
   saveLocalGameSnapshot,
@@ -226,7 +227,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         showToast(err instanceof Error ? err.message : 'AI 思考出错');
       }
     } finally {
-      if (aiInFlightNodeIdRef.current === targetNodeId) {
+      if (aiEpochRef.current === myEpoch && aiInFlightNodeIdRef.current === targetNodeId) {
         aiInFlightNodeIdRef.current = null;
         setAiThinking(false);
       }
@@ -340,11 +341,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (engine && engineReady) {
         const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 180);
         try {
-          const { promise } = engine.analyzePosition(
-            tree.recipe(tree.current),
-            48,
-            currentKyuRef.current,
-          );
+          const { promise } = engine.analyzePosition(tree.recipe(tree.current), 24);
           const an = await promise;
           dead = estimateDeadStones19(tree.board, an.blackOwnership);
         } catch {
@@ -456,8 +453,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     }
     const { promise } = engine.analyzePosition(
       treeRef.current.recipe(treeRef.current.current),
-      64,
-      currentKyuRef.current,
+      32,
     );
     const an = await promise;
     const top = an.moves[0];
@@ -528,6 +524,9 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       try {
         abortAiInFlight();
         const loaded = GameTree19.fromSGF(sgfText);
+        if (!loaded.info.EV && !loaded.info.GN && loaded.info.PB && loaded.info.PW) {
+          loaded.info.GN = `${loaded.info.PB} vs ${loaded.info.PW}`;
+        }
         let endNode = loaded.root;
         while (endNode.children[0]) endNode = endNode.children[0];
         loaded.goTo(endNode);
@@ -682,6 +681,56 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     ],
   );
 
+  const handleChangeCurrentKyu = useCallback(
+    (rawKyu: number) => {
+      const nextKyu = clampKyu(rawKyu);
+      if (nextKyu === currentKyuRef.current) return;
+
+      const wasAiThinking = aiInFlightNodeIdRef.current !== null;
+      if (wasAiThinking) {
+        abortAiInFlight();
+      }
+
+      currentKyuRef.current = nextKyu;
+      setProfile((prev) => ({ ...prev, currentKyu: nextKyu }));
+
+      const prevEntry = loadRecentGames().find((g) => g.gameId === gameId);
+      if (prevEntry) {
+        const nextTitle =
+          !prevEntry.studyMode && /^人机对弈\s*[（(].+[)）]$/.test(prevEntry.title)
+            ? `人机对弈 (${formatStandardRank(nextKyu)})`
+            : prevEntry.title;
+        setRecentGames(
+          upsertRecentGame({
+            ...prevEntry,
+            kyu: nextKyu,
+            title: nextTitle,
+            updatedAt: Date.now(),
+          }),
+        );
+      }
+
+      syncGame({ sgf: treeRef.current.toSGF(), playerColor, currentKyu: nextKyu });
+      if (wasAiThinking) {
+        bumpTree();
+      }
+      showToast(`AI 陪练已调为 ${formatStandardRank(nextKyu)}`);
+    },
+    [
+      abortAiInFlight,
+      aiInFlightNodeIdRef,
+      bumpTree,
+      currentKyuRef,
+      gameId,
+      playerColor,
+      setProfile,
+      setRecentGames,
+      showToast,
+      syncGame,
+      treeRef,
+    ],
+  );
+
   return {
     handlePlayPoint,
     handlePass,
@@ -690,6 +739,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     handleJumpMoveNumber,
     handleHint,
     handleStartNewGame,
+    handleChangeCurrentKyu,
     handleImportSgfText,
     handleExportCurrentSgf,
     handleExportSavedGameSgf,

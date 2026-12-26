@@ -62,6 +62,16 @@ export class GameNode19 {
 
 const SGF_RECORD_INFO = ['BR', 'WR', 'EV', 'GN', 'DT', 'PC', 'RO', 'GC', 'SO', 'US', 'AN', 'CP'] as const;
 
+/**
+ * 归一化贴目：野狐等国内平台会把贴目写成百倍整数（如 `KM[375]`），
+ * 中国规则下单位还是“子”（3.75 子 = 7.5 目）。正常贴目不可能达到 100，据此识别。
+ */
+export function normalizeSgfKomi(raw: number, rule?: string): number {
+  if (Math.abs(raw) < 100) return raw;
+  const perHundred = raw / 100;
+  return rule && /chinese|^cn$/i.test(rule.trim()) ? perHundred * 2 : perHundred;
+}
+
 export interface PositionRecipe19 {
   setup: Array<[number, StoneNumColor]>;
   whiteFirst: boolean;
@@ -424,7 +434,7 @@ export class GameTree19 {
     for (const v of rootProps.AW ?? []) addSetup(v, WHITE);
 
     const kmVal = Number.parseFloat((rootProps.KM?.[0] ?? '7.5').replace(',', '.'));
-    const komi = Number.isFinite(kmVal) ? kmVal : 7.5;
+    const komi = Number.isFinite(kmVal) ? normalizeSgfKomi(kmVal, rootProps.RU?.[0]) : 7.5;
     const haVal = rootProps.HA?.[0] ? Number.parseInt(rootProps.HA[0], 10) : 0;
     const handicap = Number.isInteger(haVal) && haVal >= 2 && haVal <= 9 ? haVal : 0;
 

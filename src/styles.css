@@ -18,6 +18,19 @@ body,
   margin: 0;
 }
 
+@layer base {
+  button,
+  [role="button"],
+  summary,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
 .pwa-safe-top-bar,
 .pwa-top-edge-guard {
   display: none;
@@ -53,6 +66,12 @@ body,
 
   html.workbench-locked .pwa-safe-top-bar {
     background-color: #fcfbf9;
+  }
+
+  @media (min-width: 1024px) {
+    html.workbench-locked .pwa-safe-top-bar {
+      background-color: #f6f4f0;
+    }
   }
 
   .pwa-top-edge-guard {

@@ -5,11 +5,12 @@
  * - 真实柔和榧木纹理与立体黑白云子光影；
  * - 棋盘逐帧走势推演（`presentation`）：
  *   逐帧真实模拟盘面（被提棋子实时消失并标出提子残影、打吃红环预警、跨区脱先虚线轨迹箭头、当前手脉冲光环及分叉对比虚影）；
- *   播放与结算控件统一固定停靠于棋盘正下方，保证 100% 零遮挡；
+ *   播放与结算控件收拢至右侧工作舱动态态势卡槽，保证 100% 零遮挡、零缩放抖动；
  * - 评语坐标悬浮聚光灯（`spotlightCoord`：悬停或点击右侧评语中的任意坐标如 `F4`，棋盘立即亮起十字导引线与金色聚光信标）；
  * - iPad 触屏二段防误触准星确认与手指画圈套索（Lasso）标注提问。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, X } from 'lucide-react';
 import type { BoardDemoInstruction } from '../../shared/types';
 import {
   BLACK,
@@ -30,6 +31,7 @@ import {
 } from '../core/board19';
 import type { PresentationBranch } from '../core/presentation19';
 import { type GridFloatPoint, resolveStrokeToPoints19 } from '../core/selection19';
+import { TouchTarget } from './ui/TouchControls';
 
 const CELL = 52;
 const MARGIN = 44;
@@ -108,9 +110,21 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 }) => {
   const [hoverPt, setHoverPt] = useState<number | null>(null);
   const [pendingPt, setPendingPt] = useState<number | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const [liveStroke, setLiveStroke] = useState<StrokeSample[]>([]);
   const activePointerIdRef = useRef<number | null>(null);
   const strokeRef = useRef<StrokeSample[]>([]);
+  const scrubRef = useRef<{
+    pointerId: number;
+    startPt: number | null;
+    initialPendingPt: number | null;
+    movedToOtherPt: boolean;
+  } | null>(null);
+  const lastScrubSnapshotRef = useRef<{
+    initialPendingPt: number | null;
+    movedToOtherPt: boolean;
+    at: number;
+  } | null>(null);
 
   const activePresentation = useMemo(() => {
     if (!presentation || presentation.branch.frames.length === 0) return null;
@@ -143,7 +157,37 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
   useEffect(() => {
     setPendingPt(null);
+    setIsScrubbing(false);
+    scrubRef.current = null;
+    lastScrubSnapshotRef.current = null;
   }, [board, interactive, annotateMode, isPreviewLocked]);
+
+  useEffect(() => {
+    if (annotateMode || isPreviewLocked || !interactive || pendingPt === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPendingPt(null);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const ptToPlay = pendingPt;
+        setPendingPt(null);
+        onPlayPoint(ptToPlay);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [annotateMode, isPreviewLocked, interactive, pendingPt, onPlayPoint]);
 
   const woodGrainPaths = useMemo(() => {
     let seed = 19;
@@ -259,43 +303,101 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     };
   };
 
-  const eventToBoardPoint = (e: React.MouseEvent<SVGSVGElement>): number | null => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / rect.width) * VIEW_SIZE;
-    const svgY = ((e.clientY - rect.top) / rect.height) * VIEW_SIZE;
+  const clientToBoardPoint = (
+    clientX: number,
+    clientY: number,
+    svgEl: SVGSVGElement,
+    maxDist = 0.56,
+  ): number | null => {
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const svgX = ((clientX - rect.left) / rect.width) * VIEW_SIZE;
+    const svgY = ((clientY - rect.top) / rect.height) * VIEW_SIZE;
     const gx = Math.round((svgX - MARGIN) / CELL);
     const gy = Math.round((svgY - MARGIN) / CELL);
     if (gx < 0 || gx >= N || gy < 0 || gy >= N) return null;
-    if (Math.hypot((svgX - MARGIN) / CELL - gx, (svgY - MARGIN) / CELL - gy) > 0.56) return null;
+    if (Math.hypot((svgX - MARGIN) / CELL - gx, (svgY - MARGIN) / CELL - gy) > maxDist) return null;
     return pt(gx, gy);
   };
 
+  const eventToBoardPoint = (e: React.MouseEvent<SVGSVGElement>): number | null => {
+    return clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.56);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!annotateMode) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    e.preventDefault();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore synthetic pointer events
+    if (annotateMode) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic pointer events
+      }
+      activePointerIdRef.current = e.pointerId;
+      const first = pointerToSample(e);
+      strokeRef.current = [first];
+      setLiveStroke([first]);
+      setPendingPt(null);
+      return;
     }
-    activePointerIdRef.current = e.pointerId;
-    const first = pointerToSample(e);
-    strokeRef.current = [first];
-    setLiveStroke([first]);
-    setPendingPt(null);
+
+    if (!confirmTap || !interactive || isPreviewLocked) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const p = clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.62);
+    scrubRef.current = {
+      pointerId: e.pointerId,
+      startPt: p,
+      initialPendingPt: pendingPt,
+      movedToOtherPt: false,
+    };
+    if (p !== null && board.color[p] === EMPTY && board.isLegal(p) && p !== pendingPt) {
+      setPendingPt(p);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!annotateMode) return;
-    if (activePointerIdRef.current !== e.pointerId) return;
-    e.preventDefault();
-    const cur = pointerToSample(e);
-    const prev = strokeRef.current[strokeRef.current.length - 1];
-    if (prev && Math.hypot(cur.svgX - prev.svgX, cur.svgY - prev.svgY) < 4.5) return;
-    const next = [...strokeRef.current, cur];
-    strokeRef.current = next;
-    setLiveStroke(next);
+    if (annotateMode) {
+      if (activePointerIdRef.current !== e.pointerId) return;
+      e.preventDefault();
+      const cur = pointerToSample(e);
+      const prev = strokeRef.current[strokeRef.current.length - 1];
+      if (prev && Math.hypot(cur.svgX - prev.svgX, cur.svgY - prev.svgY) < 4.5) return;
+      const next = [...strokeRef.current, cur];
+      strokeRef.current = next;
+      setLiveStroke(next);
+      return;
+    }
+
+    const scrub = scrubRef.current;
+    if (!scrub || scrub.pointerId !== e.pointerId) return;
+    const p = clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.72);
+    if (p !== null && board.color[p] === EMPTY && board.isLegal(p)) {
+      if (p !== scrub.startPt) {
+        scrub.movedToOtherPt = true;
+        setIsScrubbing(true);
+      }
+      setPendingPt(p);
+    }
+  };
+
+  const handlePointerFinish = (e: React.PointerEvent<SVGSVGElement>, cancelled: boolean) => {
+    if (annotateMode) {
+      finishAnnotateStroke(e, cancelled);
+      return;
+    }
+    const scrub = scrubRef.current;
+    if (!scrub || scrub.pointerId !== e.pointerId) return;
+    if (!cancelled) {
+      lastScrubSnapshotRef.current = {
+        initialPendingPt: scrub.initialPendingPt,
+        movedToOtherPt: scrub.movedToOtherPt,
+        at: performance.now(),
+      };
+    } else {
+      lastScrubSnapshotRef.current = null;
+    }
+    scrubRef.current = null;
+    setIsScrubbing(false);
   };
 
   const finishAnnotateStroke = (e: React.PointerEvent<SVGSVGElement>, cancelled: boolean) => {
@@ -375,7 +477,12 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       return;
     }
     if (confirmTap) {
-      if (pendingPt === p) {
+      const snap = lastScrubSnapshotRef.current;
+      lastScrubSnapshotRef.current = null;
+      const useSnap = snap !== null && performance.now() - snap.at < 500;
+      const prevPending = useSnap ? snap.initialPendingPt : pendingPt;
+      const movedToOtherPt = useSnap ? snap.movedToOtherPt : false;
+      if (!movedToOtherPt && prevPending === p) {
         setPendingPt(null);
         onPlayPoint(p);
       } else {
@@ -395,13 +502,13 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   return (
     <div className="relative flex min-h-0 w-full flex-1 items-center justify-center select-none lg:[container-type:size]">
       {/* 棋盘叠加式视频 / PPT 幻灯播放器与点目结算浮层 */}
-      <div className="relative flex aspect-square w-full max-w-[min(82dvh,740px)] items-center justify-center lg:h-[min(100cqw,100cqh,760px)] lg:w-[min(100cqw,100cqh,760px)] lg:max-w-none">
+      <div className="relative flex aspect-square w-full max-w-[min(82dvh,740px)] items-center justify-center lg:h-[min(100cqw,100cqh,960px)] lg:w-[min(100cqw,100cqh,960px)] lg:max-w-none">
         {/* 旧式无播放器静态历史回放提示浮条 */}
         {!annotateMode && !activePresentation && isLegacyHistoricalPreview && onExitDemoPreview && (
           <button
             type="button"
             onClick={onExitDemoPreview}
-            className="absolute top-3 left-1/2 z-10 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur transition hover:bg-stone-800"
+            className="absolute top-3 left-1/2 z-10 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur transition hover:bg-stone-800"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
             <span className="truncate">正在回放第 {renderBoard.moveCount} 手后的变化演示</span>
@@ -413,7 +520,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
         {/* 圈选模式顶部轻浮条（iPad 单手友好） */}
         {annotateMode && (
-          <div className="absolute top-3 left-1/2 z-20 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/88 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur">
+          <div className="absolute top-3 left-1/2 z-20 flex min-h-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/88 px-3.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur">
             <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />
             <span className="truncate">画圈框住区域，或轻点标出选点</span>
             {selectedPoints.length > 0 && onChangeSelectedPoints && (
@@ -423,8 +530,9 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   ev.stopPropagation();
                   onChangeSelectedPoints([]);
                 }}
-                className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold hover:bg-white/25"
+                className="relative inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-white/15 px-3 text-[11px] font-semibold hover:bg-white/25"
               >
+                <TouchTarget axis="vertical" />
                 清空
               </button>
             )}
@@ -435,8 +543,9 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   ev.stopPropagation();
                   onExitAnnotateMode();
                 }}
-                className="shrink-0 whitespace-nowrap rounded-full bg-sky-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-400"
+                className="relative inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-sky-500 px-3 text-[11px] font-semibold text-white hover:bg-sky-400"
               >
+                <TouchTarget axis="vertical" />
                 完成
               </button>
             )}
@@ -457,8 +566,8 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
           onMouseLeave={() => setHoverPt(null)}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={(e) => finishAnnotateStroke(e, false)}
-          onPointerCancel={(e) => finishAnnotateStroke(e, true)}
+          onPointerUp={(e) => handlePointerFinish(e, false)}
+          onPointerCancel={(e) => handlePointerFinish(e, true)}
           onClick={handleBoardClick}
           role="application"
           aria-label="19路围棋棋盘"
@@ -1433,11 +1542,70 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             )}
         </svg>
 
-        {!annotateMode && !isPreviewLocked && pendingPt !== null && (
-          <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-stone-900/85 px-3.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur">
-            再次轻点同一位置确认落子
-          </div>
-        )}
+        {!annotateMode &&
+          !isPreviewLocked &&
+          interactive &&
+          pendingPt !== null &&
+          !isScrubbing &&
+          board.color[pendingPt] === EMPTY &&
+          board.isLegal(pendingPt) && (() => {
+            const gx = ptX(pendingPt);
+            const gy = ptY(pendingPt);
+            const coord = ptToCoord(pendingPt);
+            const xPct = (posX(gx) / VIEW_SIZE) * 100;
+            const yPct = (posY(gy) / VIEW_SIZE) * 100;
+            const placeBelow = gy <= 2;
+            const posStyle: React.CSSProperties = {
+              left: `clamp(84px, ${xPct.toFixed(2)}%, calc(100% - 84px))`,
+              ...(placeBelow
+                ? { top: `calc(${yPct.toFixed(2)}% + 5.6%)` }
+                : { bottom: `calc(${(100 - yPct).toFixed(2)}% + 5.6%)` }),
+            };
+            return (
+              <div
+                style={posStyle}
+                role="group"
+                aria-label={`确认落子 ${coord}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onPointerUp={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto absolute z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-full bg-stone-900/92 text-xs text-white shadow-[0_8px_24px_rgba(0,0,0,0.28)] ring-1 ring-white/15 backdrop-blur-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = pendingPt;
+                    setPendingPt(null);
+                    onPlayPoint(target);
+                  }}
+                  className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap pr-3 pl-3.5 font-semibold transition hover:bg-white/10 active:bg-white/15"
+                >
+                  <span
+                    className={[
+                      'h-2.5 w-2.5 shrink-0 rounded-full',
+                      board.toPlay === BLACK
+                        ? 'bg-stone-950 ring-1 ring-white/60'
+                        : 'bg-white ring-1 ring-stone-300',
+                    ].join(' ')}
+                    aria-hidden="true"
+                  />
+                  <span className="font-mono tabular-nums">{coord}</span>
+                  <span>落子</span>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" strokeWidth={2.5} />
+                </button>
+                <span className="h-5 w-px bg-white/15" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => setPendingPt(null)}
+                  aria-label="取消选点"
+                  title="取消选点"
+                  className="grid h-10 w-10 place-items-center text-stone-300 transition hover:bg-white/10 hover:text-white active:bg-white/15"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            );
+          })()}
       </div>
     </div>
   );

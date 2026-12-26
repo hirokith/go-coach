@@ -30,6 +30,7 @@ export interface OpenBoardRouteOptions {
   view: 'play' | 'review';
   targetGameId: string;
   moveNum?: number | null;
+  keepCurrentNode?: boolean;
   drillItem?: MistakeDrillItem | null;
   inspectDemo?: BoardDemoInstruction | null;
   pushUrl?: boolean;
@@ -62,7 +63,6 @@ export interface UseWorkbenchNavigationOptions {
   presentationState: PresentationPlaybackState | null;
   activePresentationFrameCount: number;
   setPresentationState: Dispatch<SetStateAction<PresentationPlaybackState | null>>;
-  togglePresentationPlay: () => void;
   selectPresentationStep: (step: number) => void;
   scoringState: ActiveScoringState | null;
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
@@ -112,7 +112,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     presentationState,
     activePresentationFrameCount,
     setPresentationState,
-    togglePresentationPlay,
     selectPresentationStep,
     scoringState,
     setScoringState,
@@ -144,6 +143,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
         view,
         targetGameId,
         moveNum,
+        keepCurrentNode = false,
         drillItem = null,
         inspectDemo = null,
         pushUrl = true,
@@ -195,6 +195,8 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
           goToMainLineMove(treeRef.current, Math.max(0, drillItem.moveNum - 1));
         } else if (moveNum !== undefined) {
           goToMainLineMove(treeRef.current, moveNum);
+        } else if (view === 'play' && !keepCurrentNode) {
+          goToMainLineMove(treeRef.current, null);
         }
       }
 
@@ -218,7 +220,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
               slideIdx: 0,
               branchKey: slide.defaultBranchKey,
               step: 1,
-              playing: slide.branches[0]!.frames.length > 1,
             });
           } else {
             setBoardDemo(inspectDemo);
@@ -226,17 +227,26 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
         } else {
           setBoardDemo(null);
         }
-        setActiveFact(factsMapRef.current.get(treeRef.current.current.id)?.fact ?? null);
+        const curNd = treeRef.current.current;
+        const nextFact =
+          factsMapRef.current.get(curNd.id)?.fact ??
+          (view === 'play' && curNd.parent
+            ? factsMapRef.current.get(curNd.parent.id)?.fact
+            : undefined) ??
+          null;
+        setActiveFact(nextFact);
       }
 
       setActiveView(view);
 
       if (pushUrl) {
+        const curDepth = treeRef.current.current.depth;
+        const totalMoves = Math.max(0, treeRef.current.mainLine(treeRef.current.root).length - 1);
         const urlMove = drillItem
           ? drillItem.moveNum
           : view === 'review'
-            ? (moveNum ?? (treeRef.current.current.depth > 0 ? treeRef.current.current.depth : null))
-            : (moveNum ?? null);
+            ? (moveNum ?? (curDepth > 0 ? curDepth : null))
+            : (moveNum ?? (curDepth > 0 && curDepth < totalMoves ? curDepth : null));
         pushAppRoute({
           view,
           gameId: targetGameId,
@@ -463,19 +473,14 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
           setPresentationState(null);
           return;
         }
-        if (e.key === ' ') {
+        if (e.key === ' ' || e.key === 'ArrowRight') {
           e.preventDefault();
-          togglePresentationPlay();
+          selectPresentationStep(Math.min(activePresentationFrameCount, presentationState.step + 1));
           return;
         }
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
           selectPresentationStep(Math.max(1, presentationState.step - 1));
-          return;
-        }
-        if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          selectPresentationStep(Math.min(activePresentationFrameCount, presentationState.step + 1));
           return;
         }
       }
@@ -536,7 +541,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     setSelectedPoints,
     setScoringState,
     settingsOpen,
-    togglePresentationPlay,
     treeRef,
   ]);
 

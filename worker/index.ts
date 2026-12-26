@@ -7,9 +7,11 @@
  * 2. `/api/session/:gameId/*`：家庭访问口令（FAMILY_PASSCODE）鉴权后路由至对应 `GameCoachDO`；
  * 3. 静态 PWA 资源转发并注入 `COOP/COEP` 隔离头，确保 WASM 多线程加速可用。
  */
+import { resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
+import { handleYikeSgfRequest } from './yikeHandler';
 
-export { GameCoachDO };
+export { GameCoachDO, resolveUpstreamModelStoreKey };
 
 const UPSTREAM_MODEL_MIRRORS: Record<string, string> = {
   'kata1-b18c384nbt.f16.bin.gz':
@@ -81,7 +83,7 @@ export default {
       }
 
       if (env.MODEL_BUCKET) {
-        const altKey = key.endsWith('.f16.bin.gz') ? key.replace(/\.f16\.bin\.gz$/, '.bin.gz') : null;
+        const altKey = key.endsWith('.f16.bin.gz') ? resolveUpstreamModelStoreKey(key) : null;
         const obj = (await env.MODEL_BUCKET.get(key)) ?? (altKey ? await env.MODEL_BUCKET.get(altKey) : null);
         if (obj) {
           const headers = buildModelStreamHeaders(obj.size);
@@ -108,13 +110,15 @@ export default {
         const rawLen = !hasContentEncoding ? Number(upstreamRes.headers.get('content-length') ?? 0) : 0;
         const headers = buildModelStreamHeaders(rawLen);
 
-        // 若绑定了 MODEL_BUCKET（本地开发对应 .wrangler/state/v3/r2/go-coach-models），流式分流写入 R2 落盘
+        // 若绑定了 MODEL_BUCKET（本地开发对应 .wrangler/state/v3/r2/go-coach-models），流式分流写入 R2 落盘；
+        // 上游镜像为官方 FP32 .bin.gz，落盘时统一使用 .bin.gz 键名，避免污染 .f16.bin.gz 键名
         if (env.MODEL_BUCKET && rawLen > 0 && typeof FixedLengthStream !== 'undefined') {
           const bucket = env.MODEL_BUCKET;
+          const storeKey = resolveUpstreamModelStoreKey(key);
           const [clientStream, storeStream] = upstreamRes.body.tee();
           const fixed = new FixedLengthStream(rawLen);
           const pipePromise = storeStream.pipeTo(fixed.writable);
-          const putPromise = bucket.put(key, fixed.readable, {
+          const putPromise = bucket.put(storeKey, fixed.readable, {
             httpMetadata: { contentType: 'application/octet-stream' },
           });
           ctx.waitUntil(Promise.all([pipePromise, putPromise]).catch(() => {}));
@@ -130,7 +134,17 @@ export default {
       });
     }
 
-    // 2. Durable Object 会话路由 (/api/session/:gameId/ws | /api/session/:gameId/state)
+    // 2. 弈客公开棋谱分享链接提取 (/api/yike-sgf)
+    if (url.pathname === '/api/yike-sgf') {
+      return handleYikeSgfRequest(request, url, {
+        browser: env.BROWSER,
+        bucket: env.MODEL_BUCKET,
+        isAuthorized: checkFamilyPasscode(request, url, env),
+        waitUntil: (p) => ctx.waitUntil(p),
+      });
+    }
+
+    // 3. Durable Object 会话路由 (/api/session/:gameId/ws | /api/session/:gameId/state)
     const sessionMatch = /^\/api\/session\/([a-zA-Z0-9_-]+)\/(ws|state)$/.exec(url.pathname);
     if (sessionMatch) {
       if (!checkFamilyPasscode(request, url, env)) {

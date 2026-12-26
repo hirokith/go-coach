@@ -24,6 +24,7 @@ import {
 } from '../../shared/types';
 import type { AppRouteView } from '../core/gameRouter';
 import { BrandLogoIcon } from './BrandLogoIcon';
+import { Button, IconButton } from './ui/TouchControls';
 
 export interface AppSidebarProps {
   activeView: AppRouteView;
@@ -166,33 +167,33 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <button
             type="button"
             onClick={closeMobileAnd(onNavigateHome)}
-            title="返回星弈首页"
+            title="返回弈灵首页"
             className="flex items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition hover:opacity-85"
           >
             <BrandLogoIcon className="h-7 w-7 shrink-0 drop-shadow-2xs" />
-            <span className="text-[17px] font-bold tracking-tight text-stone-900">星弈</span>
+            <span className="text-[17px] font-bold tracking-tight text-stone-900">弈灵</span>
           </button>
 
           {onToggleCollapsed && (
-            <button
-              type="button"
+            <IconButton
+              size="md"
               onClick={onToggleCollapsed}
               title="收起侧边栏"
               aria-label="收起侧边栏"
-              className="hidden h-7 w-7 place-items-center rounded-lg text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 lg:grid"
+              className="hidden lg:grid"
             >
               <PanelLeftClose className="h-4 w-4" />
-            </button>
+            </IconButton>
           )}
 
-          <button
-            type="button"
+          <IconButton
+            size="md"
             onClick={() => onToggleMobileOpen(false)}
-            className="grid h-7 w-7 place-items-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 lg:hidden"
+            className="lg:hidden"
             aria-label="收起导航菜单"
           >
             <X className="h-4 w-4" />
-          </button>
+          </IconButton>
         </div>
 
         {/* 棋手级段位成长档案卡 */}
@@ -395,7 +396,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             onClick={closeMobileAnd(() => {
               if (!installingPwa) onInstallPwa();
             })}
-            className="flex w-full items-center gap-2.5 rounded-xl border border-[#e6dccb] bg-[#f8f3ea] px-3 py-2 text-[13px] font-medium text-[#9a5519] transition hover:bg-[#f2e9da] aria-disabled:opacity-60"
+            className="flex min-h-9 w-full items-center gap-2.5 rounded-xl border border-[#e6dccb] bg-[#f8f3ea] px-3 py-2 text-[13px] font-medium text-[#9a5519] transition hover:bg-[#f2e9da] aria-disabled:opacity-60"
           >
             <Download className="h-4 w-4 shrink-0" />
             <span>{installingPwa ? '正在安装…' : '安装到桌面'}</span>
@@ -405,7 +406,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         <button
           type="button"
           onClick={closeMobileAnd(onOpenSettings)}
-          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
+          className="flex min-h-9 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
         >
           <Settings className="h-4 w-4 text-stone-500" />
           <span>设置</span>
@@ -420,23 +421,23 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         <button
           type="button"
           onClick={onNavigateHome}
-          title="返回星弈首页"
-          aria-label="返回星弈首页"
+          title="返回弈灵首页"
+          aria-label="返回弈灵首页"
           className="grid h-9 w-9 place-items-center rounded-xl transition hover:opacity-85"
         >
           <BrandLogoIcon className="h-7 w-7 shrink-0 drop-shadow-2xs" />
         </button>
 
         {onToggleCollapsed && (
-          <button
-            type="button"
+          <IconButton
+            size="md"
             onClick={onToggleCollapsed}
             title="展开侧边栏"
             aria-label="展开侧边栏"
-            className="grid h-8 w-8 place-items-center rounded-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
+            className="rounded-xl"
           >
             <PanelLeftOpen className="h-4 w-4" />
-          </button>
+          </IconButton>
         )}
 
         <button
@@ -627,21 +628,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       <header className="w-full shrink-0 border-b border-[#eae5dc] bg-[#fcfbf9] pt-[var(--app-safe-top)] pr-[var(--app-safe-right)] pl-[var(--app-safe-left)] lg:hidden">
         <div className="flex h-13 w-full items-center justify-between px-4">
           <div className="flex items-center gap-2.5">
-            <button
-              type="button"
+            <IconButton
+              tone="outlined"
+              size="md"
               onClick={() => onToggleMobileOpen(true)}
-              className="grid h-8 w-8 place-items-center rounded-xl border border-[#e6e0d6] bg-white text-stone-700"
               aria-label="打开导航菜单"
+              className="rounded-xl border-[#e6e0d6]"
             >
               <Menu className="h-4 w-4" />
-            </button>
+            </IconButton>
             <button
               type="button"
               onClick={onNavigateHome}
-              className="flex items-center gap-2 text-left"
+              className="flex min-h-9 items-center gap-2 text-left"
             >
               <BrandLogoIcon className="h-6 w-6 shrink-0" />
-              <span className="text-base font-bold tracking-tight text-stone-900">星弈</span>
+              <span className="text-base font-bold tracking-tight text-stone-900">弈灵</span>
             </button>
             <span className="rounded-full bg-[#f3ede2] px-2.5 py-0.5 text-[11px] font-semibold text-[#c86d1f]">
               {rankText}
@@ -649,13 +651,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenNewGameDialog}
-              className="inline-flex h-8 items-center gap-1 rounded-xl bg-[#1c1b1a] px-3 text-xs font-semibold text-white"
-            >
+            <Button variant="primary" size="sm" onClick={onOpenNewGameDialog} className="rounded-xl px-3">
               <Plus className="h-3.5 w-3.5" /> 新对局
-            </button>
+            </Button>
           </div>
         </div>
       </header>

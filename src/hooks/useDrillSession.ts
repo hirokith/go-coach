@@ -249,10 +249,79 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     treeRef,
   ]);
 
+  const handleReturnFromDrill = useCallback(() => {
+    const returnTo = drillState?.returnTo;
+    if (!returnTo) return;
+    const tree = treeRef.current;
+    const targetGame = drillState.mistakeGameId;
+    setDrillState(null);
+    setHintCoord(null);
+    setPresentationState(null);
+    setBoardDemo(null);
+    setSpotlightCoord(null);
+    setSelectedPoints([]);
+    setAnnotateMode(false);
+    const restored = tree.findNodeById(returnTo.nodeId);
+    if (restored) {
+      tree.goTo(restored);
+    } else {
+      goToMainLineMove(tree, null);
+    }
+    const curNode = tree.current;
+    const totalMoves = Math.max(0, tree.mainLine(tree.root).length - 1);
+    setActiveView(returnTo.view);
+    if (returnTo.view === 'review') {
+      pushAppRoute({
+        view: 'review',
+        gameId: targetGame,
+        moveNum: curNode.depth > 0 ? curNode.depth : null,
+      });
+    } else {
+      const isInspectingEarlierMove = curNode.depth > 0 && curNode.depth < totalMoves;
+      pushAppRoute({
+        view: 'play',
+        gameId: targetGame,
+        moveNum: isInspectingEarlierMove ? curNode.depth : null,
+      });
+    }
+    const restoredFact =
+      factsMapRef.current.get(curNode.id)?.fact ??
+      (returnTo.view === 'play' && curNode.parent
+        ? factsMapRef.current.get(curNode.parent.id)?.fact
+        : undefined) ??
+      null;
+    setActiveFact(restoredFact);
+    bumpTree();
+  }, [
+    bumpTree,
+    drillState,
+    factsMapRef,
+    setActiveFact,
+    setActiveView,
+    setAnnotateMode,
+    setBoardDemo,
+    setHintCoord,
+    setPresentationState,
+    setSelectedPoints,
+    setSpotlightCoord,
+    treeRef,
+  ]);
+
   const enterDrillAtNode = useCallback(
     (nextState: DrillSessionState, parentNodeId: string) => {
       abortAiInFlight();
       const tree = treeRef.current;
+      const returnTo =
+        nextState.returnTo ??
+        (drillState
+          ? drillState.returnTo
+          : activeView === 'play' || activeView === 'review'
+            ? {
+                view: activeView,
+                nodeId: tree.current.id,
+                moveNum: tree.current.depth,
+              }
+            : undefined);
       const parentNd = tree.findNodeById(parentNodeId);
       if (parentNd) tree.goTo(parentNd);
       setPresentationState(null);
@@ -261,7 +330,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       setSpotlightCoord(null);
       setSelectedPoints([]);
       setAnnotateMode(false);
-      setDrillState(nextState);
+      setDrillState(returnTo ? { ...nextState, returnTo } : nextState);
       if (activeView !== 'review') {
         setActiveView('review');
       }
@@ -277,6 +346,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       abortAiInFlight,
       activeView,
       bumpTree,
+      drillState,
       setActiveView,
       setAnnotateMode,
       setBoardDemo,
@@ -421,6 +491,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     handleDrillRetry,
     handleDrillPlaySolution,
     handleDrillViewOriginalReview,
+    handleReturnFromDrill,
     handleStartDrill,
     handlePracticeKeyMoment,
     handlePracticeActivePresentationSlide,

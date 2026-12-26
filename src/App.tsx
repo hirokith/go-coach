@@ -12,7 +12,9 @@ import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
 import { PhotoImportModal } from './components/PhotoImportModal';
 import { SettingsDialog } from './components/SettingsDialog';
+import { SgfImportModal } from './components/SgfImportModal';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
+import { Button, IconButton } from './components/ui/TouchControls';
 import { BLACK, type StoneNumColor, WHITE } from './core/board19';
 import {
   type AppRouteView,
@@ -118,11 +120,11 @@ export default function App() {
   const [spotlightCoord, setSpotlightCoord] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [sgfImportOpen, setSgfImportOpen] = useState(false);
   const [newGameOpen, setNewGameOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const treeRef = useRef<GameTree19>(initialHydration.tree);
-  const sgfFileInputRef = useRef<HTMLInputElement>(null);
   const engineRef = useRef<KataGoClient19 | null>(null);
   if (!engineRef.current && typeof Worker !== 'undefined') {
     engineRef.current = new KataGoClient19();
@@ -176,6 +178,7 @@ export default function App() {
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
   >(async () => ({ error: '本地 KataGo b18 引擎尚未加载完成' }));
   const clearPresentationRef = useRef<() => void>(() => {});
+  const drillStateRef = useRef<DrillSessionState | null>(initialDrillState);
   const setDrillStateRef = useRef<(next: DrillSessionState | null) => void>(() => {});
   const setScoringStateRef = useRef<(next: ActiveScoringState | null) => void>(() => {});
   const setJudgmentOpenRef = useRef<(open: boolean) => void>(() => {});
@@ -241,7 +244,7 @@ export default function App() {
 
   const handleInstallPwa = useCallback(async () => {
     const outcome = await pwa.installApp();
-    if (outcome === 'installed') showToast('星弈已安装或将在独立窗口中打开');
+    if (outcome === 'installed') showToast('弈灵已安装或将在独立窗口中打开');
     else if (outcome === 'canceled') showToast('已取消安装，之后可随时在左侧栏或设置中再次安装');
     else if (outcome === 'error') showToast('暂无法启动安装，请尝试通过浏览器菜单添加到主屏幕');
   }, [pwa, showToast]);
@@ -389,7 +392,10 @@ export default function App() {
     onBeforeLaunch: handleBeforeLaunchSlides,
   });
   clearPresentationRef.current = () => presentation.setPresentationState(null);
-  onBoardDemoRef.current = presentation.openDemoAsPresentation;
+  onBoardDemoRef.current = (demo) => {
+    if (drillStateRef.current) return;
+    presentation.openDemoAsPresentation(demo);
+  };
 
   const clearDrill = useCallback(() => setDrillStateRef.current(null), []);
   const coachActions = useCoachActions({
@@ -404,6 +410,7 @@ export default function App() {
     selectedPoints,
     factsMapRef,
     keyMomentsRef,
+    drillStateRef,
     currentKyuRef,
     studyModeRef,
     playerColorRef,
@@ -420,7 +427,7 @@ export default function App() {
     onClearDrill: clearDrill,
     setScoringState: scoring.setScoringState,
     showToast,
-    buildSlidesFromKeyMoments: presentation.buildSlidesFromKeyMoments,
+    bumpTree,
     launchPresentationSlides: presentation.launchPresentationSlides,
     openDemoAsPresentation: presentation.openDemoAsPresentation,
   });
@@ -454,6 +461,7 @@ export default function App() {
     launchPresentationSlides: presentation.launchPresentationSlides,
   });
   setDrillStateRef.current = drill.setDrillState;
+  drillStateRef.current = drill.drillState;
 
   const gameActions = useGamePlayActions({
     treeRef,
@@ -530,7 +538,6 @@ export default function App() {
     presentationState: presentation.presentationState,
     activePresentationFrameCount: presentation.activePresentationBranch?.frames.length ?? 0,
     setPresentationState: presentation.setPresentationState,
-    togglePresentationPlay: presentation.togglePlay,
     selectPresentationStep: presentation.selectStep,
     scoringState: scoring.scoringState,
     setScoringState: scoring.setScoringState,
@@ -616,19 +623,6 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <input
-        ref={sgfFileInputRef}
-        type="file"
-        accept=".sgf"
-        className="hidden"
-        onChange={async (e) => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          gameActions.handleImportSgfText(await f.text(), true);
-          e.target.value = '';
-        }}
-      />
-
       <div
         className={[
           'flex min-w-0 flex-1 flex-col pr-[var(--app-safe-right)]',
@@ -647,7 +641,7 @@ export default function App() {
             onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
             onPracticeMistake={nav.openDrillMistake}
             onOpenPhotoImport={() => setPhotoModalOpen(true)}
-            onImportSgfClick={() => sgfFileInputRef.current?.click()}
+            onImportSgfClick={() => setSgfImportOpen(true)}
             onOpenGamesLibrary={() => nav.openStandalonePage('games')}
             onOpenDrillsBook={() => nav.openStandalonePage('drills')}
           />
@@ -661,7 +655,7 @@ export default function App() {
             onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
             onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
             onStartNewGame={() => setNewGameOpen(true)}
-            onImportSgfClick={() => sgfFileInputRef.current?.click()}
+            onImportSgfClick={() => setSgfImportOpen(true)}
             onOpenPhotoImport={() => setPhotoModalOpen(true)}
             onExportGameSgf={gameActions.handleExportSavedGameSgf}
             onCopyGameLink={async (path, label) => {
@@ -721,6 +715,8 @@ export default function App() {
             activeView={activeView}
             gameId={gameId}
             gameTitle={getCurrentGameTitle(studyMode, session.profile.currentKyu)}
+            currentKyu={session.profile.currentKyu}
+            onChangeKyu={gameActions.handleChangeCurrentKyu}
             studyMode={studyMode}
             playerColor={playerColor}
             playerNumColor={playerNumColor}
@@ -757,7 +753,6 @@ export default function App() {
             onSelectSlide={presentation.selectSlide}
             onSelectBranch={presentation.selectBranch}
             onSelectStep={presentation.selectStep}
-            onTogglePlay={presentation.togglePlay}
             onToggleBranch={presentation.toggleBranch}
             onClosePresentation={() => presentation.setPresentationState(null)}
             scoringState={scoring.scoringState}
@@ -804,10 +799,14 @@ export default function App() {
             onDrillRetry={drill.handleDrillRetry}
             onDrillPlaySolution={drill.handleDrillPlaySolution}
             onDrillViewOriginalReview={drill.handleDrillViewOriginalReview}
+            onReturnFromDrill={drill.handleReturnFromDrill}
             onStartDrill={drill.handleStartDrill}
             onPracticeKeyMoment={drill.handlePracticeKeyMoment}
             onPracticeActivePresentationSlide={drill.handlePracticeActivePresentationSlide}
             onSwitchPlay={() => nav.openBoardRoute({ view: 'play', targetGameId: gameId })}
+            onContinuePlay={() =>
+              nav.openBoardRoute({ view: 'play', targetGameId: gameId, keepCurrentNode: true })
+            }
             onSwitchReview={() =>
               nav.openBoardRoute({
                 view: 'review',
@@ -931,25 +930,16 @@ export default function App() {
       {pwa.updateAvailable && !pwa.updateDismissed && (
         <div
           role="status"
-          className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2.5 rounded-2xl border border-[#e3dbd0] bg-white/95 px-3.5 py-2.5 text-xs text-stone-800 shadow-lg backdrop-blur"
+          className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2 rounded-2xl border border-[#e3dbd0] bg-white/95 py-1.5 pr-1.5 pl-3.5 text-xs text-stone-800 shadow-lg backdrop-blur"
         >
-          <span className="font-medium">发现星弈新版本</span>
-          <button
-            type="button"
-            onClick={pwa.applyUpdate}
-            className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1 font-medium text-white transition hover:bg-stone-800"
-          >
+          <span className="font-medium">发现弈灵新版本</span>
+          <Button variant="primary" size="xs" onClick={pwa.applyUpdate}>
             <RefreshCw className="h-3 w-3" />
             <span>立即更新</span>
-          </button>
-          <button
-            type="button"
-            onClick={pwa.dismissUpdate}
-            aria-label="稍后更新"
-            className="rounded-md p-1 text-stone-400 transition hover:bg-stone-100 hover:text-stone-700"
-          >
+          </Button>
+          <IconButton size="sm" onClick={pwa.dismissUpdate} aria-label="稍后更新">
             <X className="h-3.5 w-3.5" />
-          </button>
+          </IconButton>
         </div>
       )}
 
@@ -965,6 +955,13 @@ export default function App() {
         onImportSgf={(sgf, importMode) =>
           gameActions.handleImportSgfText(sgf, importMode === 'numbered')
         }
+      />
+
+      <SgfImportModal
+        open={sgfImportOpen}
+        passcode={passcode}
+        onClose={() => setSgfImportOpen(false)}
+        onImportSgf={(sgf) => gameActions.handleImportSgfText(sgf, true)}
       />
 
       <NewGameDialog

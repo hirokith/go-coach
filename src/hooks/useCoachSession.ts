@@ -63,6 +63,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   const activeGameIdRef = useRef<string>(opts.gameId);
   activeGameIdRef.current = opts.gameId;
   const reconnectTimerRef = useRef<number | null>(null);
+  const lastAskModeRef = useRef<CoachTriggerMode | null>(null);
   const callbacksRef = useRef(opts);
   callbacksRef.current = opts;
 
@@ -91,6 +92,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     setConnected(false);
     setRunningToolLabel(null);
     setMessages([]);
+    lastAskModeRef.current = null;
 
     const connect = () => {
       if (disposed) return;
@@ -184,7 +186,9 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
             }
             return next;
           });
-          if (data.demo) callbacksRef.current.onBoardDemo?.(data.demo);
+          if (data.demo && lastAskModeRef.current !== 'game_summary') {
+            callbacksRef.current.onBoardDemo?.(data.demo);
+          }
           return;
         }
 
@@ -217,7 +221,9 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
 
     const handleClientTool = async (callId: string, tool: ClientToolCallPayload) => {
       if (tool.name === 'demonstrate_on_board') {
-        callbacksRef.current.onBoardDemo?.(tool.args);
+        if (lastAskModeRef.current !== 'game_summary') {
+          callbacksRef.current.onBoardDemo?.(tool.args);
+        }
         return;
       }
       if (tool.name === 'analyze_variation') {
@@ -282,6 +288,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       displayQuestion?: string;
       boardSelection?: BoardSelectionContext;
     }): boolean => {
+      lastAskModeRef.current = args.mode;
       const requestId = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       return sendRaw({
         type: 'ask_coach',

@@ -22,7 +22,7 @@ export class KataGoClient19 {
   private pending = new Map<
     string,
     {
-      resolve: (val: any) => void;
+      resolve: (val: unknown) => void;
       reject: (err: Error) => void;
       onScanProgress?: (completed: number, total: number) => void;
     }
@@ -80,12 +80,18 @@ export class KataGoClient19 {
 
   private sendRequest<T>(
     payload: DistributiveOmit<Exclude<EngineWorkerRequest, { type: 'cancel' }>, 'id'>,
-    onScanProgress?: (completed: number, total: number) => void,
+    callbacks?: {
+      onScanProgress?: (completed: number, total: number) => void;
+    },
   ): { id: string; promise: Promise<T> } {
     const w = this.ensureWorker();
     const id = `req_${++this.reqCounter}`;
     const promise = new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, onScanProgress });
+      this.pending.set(id, {
+        resolve: (val) => resolve(val as T),
+        reject,
+        onScanProgress: callbacks?.onScanProgress,
+      });
       w.postMessage({ ...payload, id } as EngineWorkerRequest);
     });
     return { id, promise };
@@ -144,7 +150,7 @@ export class KataGoClient19 {
         recipe,
         targetColor,
       },
-      onScanProgress,
+      { onScanProgress },
     );
   }
 

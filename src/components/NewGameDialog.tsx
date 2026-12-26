@@ -8,6 +8,7 @@ import {
   STRONGEST_KYU,
   WEAKEST_KYU,
 } from '../../shared/types';
+import { IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface NewGameDialogProps {
   open: boolean;
@@ -89,14 +90,9 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
             <Swords className="h-4 w-4 text-stone-800" />
             <h3 className="text-base font-semibold text-stone-900">开启新对局</h3>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-            aria-label="关闭弹窗"
-          >
+          <IconButton size="md" onClick={onClose} aria-label="关闭弹窗">
             <X className="h-5 w-5" />
-          </button>
+          </IconButton>
         </div>
 
         <div className="space-y-4 p-5 text-sm">
@@ -157,12 +153,13 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
                     type="button"
                     onClick={() => setDraftKyu(p.kyu)}
                     className={[
-                      'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition',
+                      'relative inline-flex min-h-8 items-center rounded-full px-3 text-[11px] font-medium transition',
                       active
                         ? 'bg-[#1c1b1a] text-white'
                         : 'bg-stone-100 text-stone-600 hover:bg-stone-200',
                     ].join(' ')}
                   >
+                    <TouchTarget axis="vertical" />
                     {formatStandardRank(p.kyu)}·{p.tag}
                   </button>
                 );

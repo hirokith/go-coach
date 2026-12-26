@@ -430,8 +430,8 @@ export function HomeView(props: HomeViewProps) {
               className="group flex flex-col items-center justify-center rounded-xl border border-[#ece7de] bg-[#f7f5f0] px-3 py-6 text-center transition hover:border-[#dcd4c6] hover:bg-[#f1eee6]"
             >
               <FileUp className="h-6 w-6 text-stone-600 transition group-hover:text-stone-900" />
-              <div className="mt-2.5 text-sm font-bold text-stone-900">导入 SGF</div>
-              <p className="mt-1 text-[11px] text-stone-500">加载本地 .sgf 棋谱</p>
+              <div className="mt-2.5 text-sm font-bold text-stone-900">导入棋谱</div>
+              <p className="mt-1 text-[11px] text-stone-500">野狐 / 弈客链接或 SGF</p>
             </button>
           </div>
         </div>

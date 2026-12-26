@@ -1,50 +1,55 @@
 import React from 'react';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Pause,
-  Play,
-  RotateCcw,
-  StepBack,
-  StepForward,
-  X,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, StepBack } from 'lucide-react';
 import type { KeyMomentItem } from '../../shared/types';
 import type {
   PresentationBranch,
   PresentationBranchKey,
   PresentationSlide,
 } from '../core/presentation19';
+import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface BoardPresentationOverlayProps {
   slides: PresentationSlide[];
   activeSlideIdx: number;
   activeBranch: PresentationBranch;
   currentStep: number;
-  playing: boolean;
+  /** 顶部返回文案，如「返回棋谱」「返回对局」 */
+  backLabel: string;
   onSelectSlide: (idx: number) => void;
   onSelectBranch: (key: PresentationBranchKey) => void;
   onSelectStep: (step: number) => void;
-  onTogglePlay: () => void;
   onPracticeMoment?: (moment: KeyMomentItem) => void;
   onPracticeCurrentSlide?: () => void;
   onClose: () => void;
 }
 
+const BRANCH_ACTIVE_CLASS: Record<PresentationBranch['tone'], string> = {
+  good: 'bg-emerald-500 text-white shadow-2xs',
+  bad: 'bg-rose-500 text-white shadow-2xs',
+  info: 'bg-sky-500 text-white shadow-2xs',
+};
+
+const BRANCH_PAST_BAR_CLASS: Record<PresentationBranch['tone'], string> = {
+  good: 'bg-emerald-500',
+  bad: 'bg-rose-500',
+  info: 'bg-sky-500',
+};
+
 /**
- * 固定停靠在 19×19 棋盘正下方的推演播放器卡片：
- * 替代常规底部控制栏，零遮挡盘面棋子，逐帧播放时单行稳高无抖动。
+ * 「讲这一手」专注模式卡片：
+ * - 打开时右侧棋谱进度条与功能按钮整体收起，由顶部「返回」一键恢复；
+ * - 关键手切换只保留右上角 ‹ ›，推演只靠手动逐步（无自动播放）；
+ * - 主按钮随进度渐进切换：下一步 → 看实战 → 自己试一下。
  */
 export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> = ({
   slides,
   activeSlideIdx,
   activeBranch,
   currentStep,
-  playing,
+  backLabel,
   onSelectSlide,
   onSelectBranch,
   onSelectStep,
-  onTogglePlay,
   onPracticeMoment,
   onPracticeCurrentSlide,
   onClose,
@@ -56,160 +61,130 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
   const totalSteps = activeBranch.frames.length;
   const clampedStep = Math.max(1, Math.min(totalSteps, currentStep));
   const activeFrame = activeBranch.frames[clampedStep - 1]!;
-  const atEnd = !playing && clampedStep >= totalSteps;
+  const atEnd = clampedStep >= totalSteps;
 
   const hasActualBranch = activeSlide.branches.some((b) => b.key === 'actual');
-  const hasNextSlide = slides.length > 1 && activeSlideIdx < slides.length - 1;
-  const canPractice = Boolean(
-    (activeSlide.moment && onPracticeMoment) || onPracticeCurrentSlide,
-  );
+  const practice =
+    activeSlide.moment && onPracticeMoment
+      ? () => onPracticeMoment(activeSlide.moment!)
+      : onPracticeCurrentSlide;
 
-  const pastBarColor =
-    activeBranch.tone === 'good'
-      ? 'bg-emerald-400'
-      : activeBranch.tone === 'bad'
-        ? 'bg-rose-400'
-        : 'bg-sky-400';
+  let primary: { label: string; onClick: () => void };
+  if (!atEnd) {
+    primary = { label: '下一步', onClick: () => onSelectStep(clampedStep + 1) };
+  } else if (activeBranch.key === 'best' && hasActualBranch) {
+    primary = { label: '看实战 →', onClick: () => onSelectBranch('actual') };
+  } else if (practice) {
+    primary = { label: '自己试一下', onClick: practice };
+  } else {
+    primary = { label: '重看', onClick: () => onSelectStep(1) };
+  }
 
   return (
     <div
-      className="w-full max-w-[760px] shrink-0 rounded-2xl bg-[#1c1b1a] px-3.5 py-2.5 text-stone-100 shadow-sm ring-1 ring-stone-800/80"
+      className="w-full shrink-0 rounded-xl border border-[#ebe5dc] bg-white px-2.5 py-2 text-stone-900"
       role="region"
       aria-label="棋盘走势推演播放器"
     >
-      {/* 第一行：幻灯页码标题 + 正解/实战分段切换 + 重练/关闭 */}
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <div className="flex min-w-0 items-center gap-1">
-          {slides.length > 1 && (
-            <button
-              type="button"
+      {/* 顶部：返回 + 关键手切换 */}
+      <div className="flex items-center justify-between gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+          className="-ml-1 gap-0.5 px-1.5 font-semibold text-stone-600"
+          title={`${backLabel} (Esc)`}
+        >
+          <ChevronLeft className="h-4 w-4" />
+          <span>{backLabel}</span>
+        </Button>
+
+        {slides.length > 1 && (
+          <div className="flex items-center gap-1">
+            <IconButton
+              tone="outlined"
+              size="md"
               disabled={activeSlideIdx <= 0}
               onClick={() => onSelectSlide(activeSlideIdx - 1)}
-              className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-stone-300 transition hover:bg-white/12 hover:text-white disabled:opacity-30"
-              title="上一幕关键手"
+              title="上一处关键手"
+              aria-label="上一处关键手"
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-          )}
-
-          <span className="truncate font-semibold text-white">
-            {slides.length > 1 ? `${activeSlideIdx + 1}/${slides.length} · ` : ''}
-            {activeSlide.titleZh}
-          </span>
-
-          {activeSlide.lossLabelZh && (
-            <span className="shrink-0 rounded bg-rose-500/25 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
-              {activeSlide.lossLabelZh}
-            </span>
-          )}
-
-          {slides.length > 1 && (
-            <button
-              type="button"
+              <ChevronLeft className="h-4 w-4" />
+            </IconButton>
+            <IconButton
+              tone="outlined"
+              size="md"
               disabled={activeSlideIdx >= slides.length - 1}
               onClick={() => onSelectSlide(activeSlideIdx + 1)}
-              className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-stone-300 transition hover:bg-white/12 hover:text-white disabled:opacity-30"
-              title="下一幕关键手"
+              title="下一处关键手"
+              aria-label="下一处关键手"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {activeSlide.branches.length > 1 && (
-            <div className="inline-flex rounded-lg bg-white/12 p-0.5 text-[11px]">
-              {activeSlide.branches.map((br) => {
-                const selected = br.key === activeBranch.key;
-                const activeBg =
-                  br.tone === 'good'
-                    ? 'bg-emerald-500 text-white shadow-2xs'
-                    : br.tone === 'bad'
-                      ? 'bg-rose-500 text-white shadow-2xs'
-                      : 'bg-sky-500 text-white shadow-2xs';
-                return (
-                  <button
-                    key={br.key}
-                    type="button"
-                    onClick={() => onSelectBranch(br.key)}
-                    className={[
-                      'rounded-md px-2 py-0.5 font-medium transition',
-                      selected ? activeBg : 'text-stone-300 hover:text-white',
-                    ].join(' ')}
-                  >
-                    {br.labelZh}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {canPractice && (
-            <button
-              type="button"
-              onClick={() => {
-                if (activeSlide.moment && onPracticeMoment) {
-                  onPracticeMoment(activeSlide.moment);
-                } else if (onPracticeCurrentSlide) {
-                  onPracticeCurrentSlide();
-                }
-              }}
-              className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-emerald-300 transition hover:bg-white/10 hover:text-emerald-200"
-              title="遮住答案在棋盘上亲自试下一遍"
-            >
-              重练
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-6 w-6 place-items-center rounded-full text-stone-400 transition hover:bg-white/12 hover:text-white"
-            title="关闭推演播放器 (Esc)"
-            aria-label="关闭推演播放器"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+              <ChevronRight className="h-4 w-4" />
+            </IconButton>
+          </div>
+        )}
       </div>
 
-      {/* 第二行：当前帧同步棋理字幕（单行截断保证高度稳定不引发棋盘缩放抖动） */}
+      {/* 标题 */}
+      <div className="mt-1 flex items-baseline gap-2 px-0.5">
+        <h3 className="truncate text-sm font-bold">{activeSlide.titleZh}</h3>
+        {activeSlide.lossLabelZh && (
+          <span className="shrink-0 font-mono text-xs font-semibold text-rose-600">
+            {activeSlide.lossLabelZh}
+          </span>
+        )}
+      </div>
+
+      {/* 正解 / 实战 */}
+      {activeSlide.branches.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="推演分支切换"
+          className="mt-1.5 inline-flex min-h-8 items-center rounded-lg bg-[#efeae0] p-0.5 text-[11px] any-pointer-coarse:min-h-9"
+        >
+          {activeSlide.branches.map((br) => {
+            const selected = br.key === activeBranch.key;
+            return (
+              <button
+                key={br.key}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => onSelectBranch(br.key)}
+                className={[
+                  'relative inline-flex min-h-7 items-center rounded-md px-3 font-medium transition any-pointer-coarse:min-h-8',
+                  selected ? BRANCH_ACTIVE_CLASS[br.tone] : 'text-stone-600 hover:text-stone-900',
+                ].join(' ')}
+              >
+                <TouchTarget axis="vertical" />
+                {br.labelZh}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 棋理字幕 */}
       <p
-        className="mt-1.5 truncate text-xs leading-snug font-medium text-stone-100"
+        className="mt-1.5 line-clamp-3 px-0.5 text-[13px] leading-snug text-stone-800"
         title={activeFrame.captionZh}
       >
         {activeFrame.captionZh}
       </p>
 
-      {/* 第三行：播放/暂停 + 逐帧步进 + 分段故事进度轨 */}
-      <div className="mt-2 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={onTogglePlay}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white text-stone-950 shadow-xs transition hover:bg-stone-200"
-          title={playing ? '暂停播放 (Space)' : atEnd ? '重新播放 (Space)' : '继续播放 (Space)'}
-          aria-label={playing ? '暂停' : atEnd ? '重播' : '播放'}
-        >
-          {playing ? (
-            <Pause className="h-3.5 w-3.5 fill-current" />
-          ) : atEnd ? (
-            <RotateCcw className="h-3.5 w-3.5" />
-          ) : (
-            <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-          )}
-        </button>
-
-        <button
-          type="button"
+      {/* 逐步控制：上一步 · 进度格 · 主按钮 */}
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <IconButton
+          tone="light"
+          size="md"
           disabled={clampedStep <= 1}
           onClick={() => onSelectStep(clampedStep - 1)}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-stone-300 transition hover:bg-white/12 hover:text-white disabled:opacity-30"
           title="上一步 (←)"
+          aria-label="上一步"
         >
-          <StepBack className="h-3.5 w-3.5" />
-        </button>
+          <StepBack className="h-4 w-4" />
+        </IconButton>
 
-        {/* 分段式交互进度条 */}
         <div className="flex flex-1 items-center gap-1" role="tablist" aria-label="推演步骤进度">
           {activeBranch.frames.map((frame) => {
             const isPast = frame.step < clampedStep;
@@ -222,16 +197,16 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
                 aria-selected={isCurrent}
                 onClick={() => onSelectStep(frame.step)}
                 title={`第 ${frame.step} 步：${frame.color === 1 ? '黑' : '白'} ${frame.coord}`}
-                className="group flex h-5 flex-1 items-center"
+                className="group flex h-9 flex-1 items-center"
               >
                 <span
                   className={[
-                    'h-1.5 w-full rounded-full transition-all',
+                    'h-1.5 w-full rounded-full transition-colors',
                     isCurrent
-                      ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.75)]'
+                      ? 'bg-stone-900'
                       : isPast
-                        ? pastBarColor
-                        : 'bg-white/22 group-hover:bg-white/40',
+                        ? BRANCH_PAST_BAR_CLASS[activeBranch.tone]
+                        : 'bg-stone-200 group-hover:bg-stone-300',
                   ].join(' ')}
                 />
               </button>
@@ -239,37 +214,9 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
           })}
         </div>
 
-        <button
-          type="button"
-          disabled={clampedStep >= totalSteps}
-          onClick={() => onSelectStep(clampedStep + 1)}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-stone-300 transition hover:bg-white/12 hover:text-white disabled:opacity-30"
-          title="下一步 (→)"
-        >
-          <StepForward className="h-3.5 w-3.5" />
-        </button>
-
-        <span className="shrink-0 font-mono text-[11px] text-stone-300 tabular-nums">
-          {clampedStep}/{totalSteps}
-        </span>
-
-        {atEnd && activeBranch.key === 'best' && hasActualBranch ? (
-          <button
-            type="button"
-            onClick={() => onSelectBranch('actual')}
-            className="shrink-0 rounded-md bg-rose-500/28 px-2 py-1 text-[11px] font-medium text-rose-200 ring-1 ring-rose-400/40 transition hover:bg-rose-500/45"
-          >
-            看实战 →
-          </button>
-        ) : atEnd && hasNextSlide ? (
-          <button
-            type="button"
-            onClick={() => onSelectSlide(activeSlideIdx + 1)}
-            className="shrink-0 rounded-md bg-white/15 px-2 py-1 text-[11px] font-medium text-white transition hover:bg-white/25"
-          >
-            下一幕 ›
-          </button>
-        ) : null}
+        <Button variant="primary" size="sm" onClick={primary.onClick} className="px-3">
+          {primary.label}
+        </Button>
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types';
 import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
+import type { DrillSessionState } from '../components/DrillPanel';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
 import { buildMoveFactSheet19, selectKeyMoments19 } from '../core/explain19';
 import { type MistakeDrillItem, recordMistakeFromFact } from '../core/mistakeBook';
@@ -18,7 +19,11 @@ import {
 } from '../core/presentation19';
 import { buildBoardSelectionContext19 } from '../core/selection19';
 import type { GameTree19 } from '../core/sgf';
-import type { ActiveScoringState, FactCacheEntry } from '../core/workbenchHelpers';
+import {
+  type ActiveScoringState,
+  type FactCacheEntry,
+  goToMainLineMove,
+} from '../core/workbenchHelpers';
 import type { EngineReadyStatus, KataGoClient19 } from '../engine/client';
 import type { WinratePoint19 } from '../engine/mcts19';
 import type { useCoachSession } from './useCoachSession';
@@ -42,6 +47,7 @@ export interface UseCoachActionsOptions {
   selectedPoints: readonly number[];
   factsMapRef: MutableRefObject<Map<string, FactCacheEntry>>;
   keyMomentsRef: MutableRefObject<KeyMomentItem[]>;
+  drillStateRef: MutableRefObject<DrillSessionState | null>;
   currentKyuRef: MutableRefObject<number>;
   studyModeRef: MutableRefObject<boolean>;
   playerColorRef: MutableRefObject<PlayerColor>;
@@ -58,7 +64,7 @@ export interface UseCoachActionsOptions {
   onClearDrill: () => void;
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
   showToast: (msg: string) => void;
-  buildSlidesFromKeyMoments: (moments: KeyMomentItem[]) => PresentationSlide[];
+  bumpTree: () => void;
   launchPresentationSlides: (
     slides: PresentationSlide[],
     initialIdx?: number,
@@ -80,6 +86,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     selectedPoints,
     factsMapRef,
     keyMomentsRef,
+    drillStateRef,
     currentKyuRef,
     studyModeRef,
     playerColorRef,
@@ -96,7 +103,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     onClearDrill,
     setScoringState,
     showToast,
-    buildSlidesFromKeyMoments,
+    bumpTree,
     launchPresentationSlides,
     openDemoAsPresentation,
   } = opts;
@@ -122,7 +129,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       try {
         const kyu = currentKyuRef.current;
         const beforeRecipe = tree.recipe(node.parent);
-        const visits = useFast ? 1 : (evalOpts.visits ?? 56);
+        const visits = useFast ? 1 : (evalOpts.visits ?? 32);
         const { promise } = engine.analyzeFourWay(
           beforeRecipe,
           node.move,
@@ -213,7 +220,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       }
 
       if (appliedMoves.length === 0) {
-        const { promise } = engine.analyzePosition(baseRecipe, 100);
+        const { promise } = engine.analyzePosition(baseRecipe, 40);
         const an = await promise;
         return {
           blackWinratePct: +(an.blackWinrate * 100).toFixed(1),
@@ -227,7 +234,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
       const kyu = currentKyuRef.current;
       const firstMove = appliedMoves[0]![0];
-      const { promise } = engine.analyzeFourWay(baseRecipe, firstMove, 90, kyu);
+      const { promise } = engine.analyzeFourWay(baseRecipe, firstMove, 36, kyu);
       const reads = await promise;
       const bAfterFirst = startNode.board.clone();
       bAfterFirst.play(firstMove);
@@ -244,7 +251,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         ...baseRecipe,
         moves: [...baseRecipe.moves, ...appliedMoves],
       };
-      const { promise: endPromise } = engine.analyzePosition(fullVarRecipe, 90);
+      const { promise: endPromise } = engine.analyzePosition(fullVarRecipe, 36);
       const endAn = await endPromise;
 
       return {
@@ -285,12 +292,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           createdAt: Date.now(),
         },
       ]);
-      if (local.demo && payload.mode !== 'game_summary') {
+      if (local.demo && payload.mode !== 'game_summary' && !drillStateRef.current) {
         openDemoAsPresentation(local.demo, payload.moveNum);
       }
       setReviewTask(null);
     },
-    [gameId, openDemoAsPresentation, setMessages, setReviewTask],
+    [drillStateRef, gameId, openDemoAsPresentation, setMessages, setReviewTask],
   );
 
   const handleAskMoveWhy = useCallback(async () => {
@@ -319,10 +326,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
     try {
       const fact =
-        (await evaluateMoveNode(node.id, { requireDeep: true, visits: 56 })) ??
+        (await evaluateMoveNode(node.id, { requireDeep: true, visits: 32 })) ??
         activeFact ??
         undefined;
-      if (fact && node.parent) {
+      if (fact && node.parent && !drillStateRef.current) {
         const slide = buildSlideFromFactSheet19({
           id: node.id,
           baseBoard: node.parent.board,
@@ -369,6 +376,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     activeFact,
     appendOfflineLocalReply,
     askCoach,
+    drillStateRef,
     evaluateMoveNode,
     launchPresentationSlides,
     onClearDrill,
@@ -456,7 +464,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           percent: Math.round(48 + ((i + 0.5) / Math.max(1, suspectNodes.length)) * 34),
           startedAt,
         });
-        await evaluateMoveNode(nd.id, { silentActiveFact: true, requireDeep: true, visits: 56 });
+        await evaluateMoveNode(nd.id, { silentActiveFact: true, requireDeep: true, visits: 32 });
       }
 
       const playerNodes = line.filter((n) => studyMode || n.color === playerNumColor);
@@ -471,13 +479,13 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setKeyMoments(moments);
       keyMomentsRef.current = moments;
 
-      const deckSlides = buildSlidesFromKeyMoments(moments);
-      if (deckSlides.length > 0) {
-        const turningIdx = Math.max(
-          0,
-          moments.findIndex((m) => m.isTurningPoint),
-        );
-        launchPresentationSlides(deckSlides, turningIdx);
+      // 整盘复盘完成不自动强弹推演黑卡，仅将棋盘安静定位到胜负手，保留右侧阅读空间
+      if (moments.length > 0 && studyMode) {
+        const turning = moments.find((m) => m.isTurningPoint) ?? moments[0];
+        if (turning) {
+          goToMainLineMove(tree, turning.moveNum);
+          bumpTree();
+        }
       }
 
       setReviewTask({
@@ -519,7 +527,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   }, [
     appendOfflineLocalReply,
     askCoach,
-    buildSlidesFromKeyMoments,
+    bumpTree,
     currentKyuRef,
     engineError,
     engineReady,
@@ -527,7 +535,6 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     evaluateMoveNode,
     factsMapRef,
     keyMomentsRef,
-    launchPresentationSlides,
     playerNumColor,
     setKeyMoments,
     setReviewTask,
@@ -561,7 +568,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
             cur.board.isLegal(selSnapshot[0]!)
           ) {
             const candPt = selSnapshot[0]!;
-            const { promise } = engine.analyzeFourWay(curRecipe, candPt, 72, kyu);
+            const { promise } = engine.analyzeFourWay(curRecipe, candPt, 32, kyu);
             const reads = await promise;
             const afterBoard = cur.board.clone();
             afterBoard.play(candPt);
@@ -578,7 +585,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
               candidateFact,
             });
           } else {
-            const { promise } = engine.analyzePosition(curRecipe, 64, kyu);
+            const { promise } = engine.analyzePosition(curRecipe, 32);
             const posAnalysis = await promise;
             enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
               analysis: posAnalysis,

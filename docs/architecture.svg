@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 708" width="1120" height="708" data-generator="fireworks-tech-graph" data-schema-version="1" data-text-metrics="heuristic-v1" data-style-id="6" data-visual-theme="Claude Official" data-diagram-type="architecture" data-motion-scene="" data-semantic-profile="generic" data-semantic-valid="true" data-quality-profile="showcase" data-max-bends-per-edge="2" data-max-total-bends="8" data-max-route-stretch="1.35" data-max-bridged-crossings="0" data-min-node-gap="40.0" data-min-container-gutter="20.0" data-min-label-clearance="4.0" data-min-segment-length="16.0">
+  <defs>
+    <marker id="arrowA" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#d97757"/>
+    </marker>
+    <marker id="arrowB" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#7b8b5c"/>
+    </marker>
+    <marker id="arrowC" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#8c6f5a"/>
+    </marker>
+    <marker id="arrowE" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#b45309"/>
+    </marker>
+    <marker id="arrowF" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#9a6fb0"/>
+    </marker>
+    <marker id="arrowG" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#7c5c96"/>
+    </marker>
+    <marker id="arrowH" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#8f8a80"/>
+    </marker>
+    <style>
+    text { font-family: 'Helvetica Neue', Helvetica, Arial, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Microsoft JhengHei', 'SimHei', sans-serif; }
+    .title { font-size: 24px; font-weight: 700; fill: #141413; }
+    .subtitle { font-size: 13px; font-weight: 500; fill: #8f8a80; }
+    .section { font-size: 13px; font-weight: 700; fill: #8b7355; letter-spacing: 1.4px; }
+    .section-sub { font-size: 12px; font-weight: 500; fill: #75695d; }
+    .node-title { font-weight: 700; fill: #141413; }
+    .node-sub { font-weight: 500; fill: #6b6257; }
+    .node-type { font-size: 11px; font-weight: 700; fill: #75695d; letter-spacing: 0.08em; }
+    .arrow-label { font-size: 12px; font-weight: 600; fill: #6b6257; }
+    .legend { font-size: 12px; font-weight: 500; fill: #6b6257; }
+    .footnote { font-size: 12px; font-weight: 500; fill: #75695d; }
+    .metric-label { font-size: 8.5px; font-weight: 700; fill: #75695d; text-transform: uppercase; }
+    .metric-value { font-size: 9.5px; font-weight: 700; fill: #141413; }
+    </style>
+  </defs>
+  <rect data-graph-role="background" width="1120.0" height="708.0" fill="#f8f6f3"/>
+  <text x="48.0" y="48" text-anchor="start" class="title">弈灵 (Sai) · 本地确定性算力与边缘有状态教练架构</text>
+  <text x="48.0" y="72" text-anchor="start" class="subtitle">算力归本地 WebGPU 杜绝死活幻觉 · 状态归 Cloudflare DO 锁屏续传 · 讲解归双云大模型</text>
+  <line x1="48" y1="100" x2="1072.0" y2="100" stroke="#ded8cf" stroke-width="1"/>
+  <g id="client-layer" data-graph-role="container" data-container-id="client-layer" data-semantic-role="boundary" data-graph-bounds="40,116,1080,240">
+  <rect data-graph-role="container" x="40.0" y="116.0" width="1040.0" height="124.0" rx="16.0" fill="none" stroke="#ded8cf" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="58.0" y="140.0" class="section">客户端 · PWA</text>
+    <rect id="client-layer-header" data-graph-role="reserved" data-reserved-kind="container-header" x="48" y="122" width="111.64" height="30" fill="none" stroke="none"/>
+  </g>
+  <g id="edge-layer" data-graph-role="container" data-container-id="edge-layer" data-semantic-role="boundary" data-graph-bounds="40,304,1080,428">
+  <rect data-graph-role="container" x="40.0" y="304.0" width="1040.0" height="124.0" rx="16.0" fill="none" stroke="#ded8cf" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="58.0" y="328.0" class="section">边缘云 · CF</text>
+    <rect id="edge-layer-header" data-graph-role="reserved" data-reserved-kind="container-header" x="48" y="310" width="100.98" height="30" fill="none" stroke="none"/>
+  </g>
+  <g id="llm-layer" data-graph-role="container" data-container-id="llm-layer" data-semantic-role="boundary" data-graph-bounds="40,496,1080,616">
+  <rect data-graph-role="container" x="40.0" y="496.0" width="1040.0" height="120.0" rx="16.0" fill="none" stroke="#ded8cf" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="58.0" y="520.0" class="section">讲解层 · AI</text>
+    <rect id="llm-layer-header" data-graph-role="reserved" data-reserved-kind="container-header" x="48" y="502" width="97.6" height="30" fill="none" stroke="none"/>
+  </g>
+  <path id="sfg-to-board" data-graph-role="edge" data-edge-id="sfg-to-board" data-source="kifu-input" data-target="workbench" data-edge-kind="flow" data-topic-id="" data-flow="write" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 344,189 L 432,189" fill="none" stroke="#7b8b5c" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowB)"/>
+  <path id="board-to-katago" data-graph-role="edge" data-edge-id="board-to-katago" data-source="workbench" data-target="katago" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 688,189 L 776,189" fill="none" stroke="#d97757" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
+  <path id="yike-to-input" data-graph-role="edge" data-edge-id="yike-to-input" data-source="yike-api" data-target="kifu-input" data-edge-kind="flow" data-topic-id="" data-flow="async" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 216,348 L 216,218" fill="none" stroke="#9a6fb0" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowF)" stroke-dasharray="6,4"/>
+  <path id="board-to-do" data-graph-role="edge" data-edge-id="board-to-do" data-source="workbench" data-target="coach-do" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 560,218 L 560,348" fill="none" stroke="#d97757" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
+  <path id="r2-to-katago" data-graph-role="edge" data-edge-id="r2-to-katago" data-source="r2-bucket" data-target="katago" data-edge-kind="flow" data-topic-id="" data-flow="read" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 904,348 L 904,218" fill="none" stroke="#8c6f5a" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowC)" stroke-dasharray="6,4"/>
+  <path id="do-to-fallback" data-graph-role="edge" data-edge-id="do-to-fallback" data-source="coach-do" data-target="local-fallback" data-edge-kind="flow" data-topic-id="" data-flow="feedback" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="2" data-route-stretch="1.0" data-bridges="" d="M 542,408 L 542,432 L 216,432 L 216,538" fill="none" stroke="#7c5c96" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowG)" stroke-dasharray="6,4"/>
+  <path id="do-to-gemini" data-graph-role="edge" data-edge-id="do-to-gemini" data-source="coach-do" data-target="gemini" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 560,408 L 560,538" fill="none" stroke="#d97757" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
+  <path id="do-to-openai" data-graph-role="edge" data-edge-id="do-to-openai" data-source="coach-do" data-target="openai" data-edge-kind="flow" data-topic-id="" data-flow="async" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="2" data-route-stretch="1.0" data-bridges="" d="M 578,408 L 578,432 L 904,432 L 904,538" fill="none" stroke="#9a6fb0" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowF)" stroke-dasharray="6,4"/>
+  <g id="node-kifu-input" data-graph-role="node" data-node-id="kifu-input" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="88,160,344,218">
+  <rect x="88.0" y="160.0" width="256.0" height="58.0" rx="10.0" fill="#e9f1fb" stroke="#8c6f5a" stroke-width="1.8"/>
+  <text data-text-role="title" data-full-text="多源导谱与拍照识谱" data-text-max-width="232.0" x="216.0" y="189.0" text-anchor="middle" class="node-title" font-size="18">多源导谱与拍照识谱</text>
+  <text data-text-role="subtitle" data-full-text="野狐直连 · 四角透视切分 361 格" data-text-max-width="232.0" x="216.0" y="211.0" text-anchor="middle" class="node-sub" font-size="12">野狐直连 · 四角透视切分 361 格</text>
+  </g>
+  <g id="node-workbench" data-graph-role="node" data-node-id="workbench" data-semantic-role="double_rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="432,160,688,218">
+  <rect x="432.0" y="160.0" width="256.0" height="58.0" rx="10.0" fill="#f7ecda" stroke="#d97757" stroke-width="2.0"/>
+  <rect x="438.0" y="166.0" width="244.0" height="46.0" rx="7.0" fill="none" stroke="#d97757" stroke-width="1.2" opacity="0.65"/>
+  <text data-text-role="title" data-full-text="19 路工作台与触控棋盘" data-text-max-width="224.0" x="560.0" y="189.0" text-anchor="middle" class="node-title" font-size="18">19 路工作台与触控棋盘</text>
+  <text data-text-role="subtitle" data-full-text="落子浮标 · 套索圈选 · 步进推演" data-text-max-width="224.0" x="560.0" y="211.0" text-anchor="middle" class="node-sub" font-size="12">落子浮标 · 套索圈选 · 步进推演</text>
+  </g>
+  <g id="node-katago" data-graph-role="node" data-node-id="katago" data-semantic-role="double_rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="776,160,1032,218">
+  <rect x="776.0" y="160.0" width="256.0" height="58.0" rx="10.0" fill="#c8e4db" stroke="#8c6f5a" stroke-width="2.0"/>
+  <rect x="782.0" y="166.0" width="244.0" height="46.0" rx="7.0" fill="none" stroke="#8c6f5a" stroke-width="1.2" opacity="0.65"/>
+  <text data-text-role="title" data-full-text="KataGo b18 + humanv0" data-text-max-width="224.0" x="904.0" y="189.0" text-anchor="middle" class="node-title" font-size="18">KataGo b18 + humanv0</text>
+  <text data-text-role="subtitle" data-full-text="WebGPU 动态分桶 · OPFS 缓存" data-text-max-width="224.0" x="904.0" y="211.0" text-anchor="middle" class="node-sub" font-size="12">WebGPU 动态分桶 · OPFS 缓存</text>
+  </g>
+  <g id="node-yike-api" data-graph-role="node" data-node-id="yike-api" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="88,348,344,408">
+  <rect x="88.0" y="348.0" width="256.0" height="60.0" rx="10.0" fill="#efe8de" stroke="#a29a8f" stroke-width="1.8"/>
+  <text data-text-role="title" data-full-text="弈客提取 (/api/yike-sgf)" data-text-max-width="232.0" x="216.0" y="378.0" text-anchor="middle" class="node-title" font-size="17.13">弈客提取 (/api/yike-sgf)</text>
+  <text data-text-role="subtitle" data-full-text="Browser Run 沙箱 · R2 缓存" data-text-max-width="232.0" x="216.0" y="400.0" text-anchor="middle" class="node-sub" font-size="12">Browser Run 沙箱 · R2 缓存</text>
+  </g>
+  <g id="node-coach-do" data-graph-role="node" data-node-id="coach-do" data-semantic-role="double_rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="432,348,688,408">
+  <rect x="432.0" y="348.0" width="256.0" height="60.0" rx="10.0" fill="#c8e4db" stroke="#8c6f5a" stroke-width="2.0"/>
+  <rect x="438.0" y="354.0" width="244.0" height="48.0" rx="7.0" fill="none" stroke="#8c6f5a" stroke-width="1.2" opacity="0.65"/>
+  <text data-text-role="title" data-full-text="GameCoachDO 有状态会话" data-text-max-width="224.0" x="560.0" y="378.0" text-anchor="middle" class="node-title" font-size="17.66">GameCoachDO 有状态会话</text>
+  <text data-text-role="subtitle" data-full-text="SQLite 持久化 · WS 锁屏续传" data-text-max-width="224.0" x="560.0" y="400.0" text-anchor="middle" class="node-sub" font-size="12">SQLite 持久化 · WS 锁屏续传</text>
+  </g>
+  <g id="node-r2-bucket" data-graph-role="node" data-node-id="r2-bucket" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="776,348,1032,408">
+  <rect x="776.0" y="348.0" width="256.0" height="60.0" rx="10.0" fill="#e5e8df" stroke="#7b8b5c" stroke-width="1.8"/>
+  <text data-text-role="title" data-full-text="R2 模型与棋谱存储桶" data-text-max-width="232.0" x="904.0" y="378.0" text-anchor="middle" class="node-title" font-size="18">R2 模型与棋谱存储桶</text>
+  <text data-text-role="subtitle" data-full-text="@F16@ 半精度权重 · /r2-models" data-text-max-width="232.0" x="904.0" y="400.0" text-anchor="middle" class="node-sub" font-size="12">@F16@ 半精度权重 · /r2-models</text>
+  </g>
+  <g id="node-local-fallback" data-graph-role="node" data-node-id="local-fallback" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="88,538,344,596">
+  <rect x="88.0" y="538.0" width="256.0" height="58.0" rx="10.0" fill="#efe8de" stroke="#d0c3b3" stroke-width="1.8"/>
+  <text data-text-role="title" data-full-text="本地确定性棋理降级" data-text-max-width="232.0" x="216.0" y="567.0" text-anchor="middle" class="node-title" font-size="18">本地确定性棋理降级</text>
+  <text data-text-role="subtitle" data-full-text="离线可用 · 零死活与目数幻觉" data-text-max-width="232.0" x="216.0" y="589.0" text-anchor="middle" class="node-sub" font-size="12">离线可用 · 零死活与目数幻觉</text>
+  </g>
+  <g id="node-gemini" data-graph-role="node" data-node-id="gemini" data-semantic-role="double_rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="432,538,688,596">
+  <rect x="432.0" y="538.0" width="256.0" height="58.0" rx="10.0" fill="#f7ecda" stroke="#d97757" stroke-width="2.0"/>
+  <rect x="438.0" y="544.0" width="244.0" height="46.0" rx="7.0" fill="none" stroke="#d97757" stroke-width="1.2" opacity="0.65"/>
+  <text data-text-role="title" data-full-text="Google Gemini 流式讲解" data-text-max-width="224.0" x="560.0" y="567.0" text-anchor="middle" class="node-title" font-size="18">Google Gemini 流式讲解</text>
+  <text data-text-role="subtitle" data-full-text="默认通道 · 本地摆图工具验算" data-text-max-width="224.0" x="560.0" y="589.0" text-anchor="middle" class="node-sub" font-size="12">默认通道 · 本地摆图工具验算</text>
+  </g>
+  <g id="node-openai" data-graph-role="node" data-node-id="openai" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="776,538,1032,596">
+  <rect x="776.0" y="538.0" width="256.0" height="58.0" rx="10.0" fill="#f7ecda" stroke="#d0b893" stroke-width="1.8"/>
+  <text data-text-role="title" data-full-text="OpenAI 备选讲解通道" data-text-max-width="232.0" x="904.0" y="567.0" text-anchor="middle" class="node-title" font-size="18">OpenAI 备选讲解通道</text>
+  <text data-text-role="subtitle" data-full-text="环境变量切换 · 前端零感知" data-text-max-width="232.0" x="904.0" y="589.0" text-anchor="middle" class="node-sub" font-size="12">环境变量切换 · 前端零感知</text>
+  </g>
+  <g id="sfg-to-board-label" data-graph-role="label" data-owner="sfg-to-board" data-graph-bounds="356.4,158,419.6,178">
+  <rect x="356.4" y="158.0" width="63.199999999999996" height="20" rx="6" fill="#f8f6f3" opacity="0.96"/>
+  <text x="388.0" y="172.0" text-anchor="middle" class="arrow-label">导入 SGF</text>
+  </g>
+  <g id="board-to-katago-label" data-graph-role="label" data-owner="board-to-katago" data-graph-bounds="701,158,763,178">
+  <rect x="701.0" y="158.0" width="62.0" height="20" rx="6" fill="#f8f6f3" opacity="0.96"/>
+  <text x="732.0" y="172.0" text-anchor="middle" class="arrow-label">四路验算</text>
+  </g>
+  <g id="yike-to-input-label" data-graph-role="label" data-owner="yike-to-input" data-graph-bounds="139,269,213,289">
+  <rect x="139.0" y="269.0" width="74.0" height="20" rx="6" fill="#f8f6f3" opacity="0.96"/>
+  <text x="176.0" y="283.0" text-anchor="middle" class="arrow-label">提取公开谱</text>
+  </g>
+  <g id="board-to-do-label" data-graph-role="label" data-owner="board-to-do" data-graph-bounds="462.6,269,557,289">
+  <rect x="462.6" y="269.0" width="94.4" height="20" rx="6" fill="#f8f6f3" opacity="0.96"/>
+  <text x="509.8" y="283.0" text-anchor="middle" class="arrow-label">棋理事实 / WS</text>
+  </g>
+  <g id="r2-to-katago-label" data-graph-role="label" data-owner="r2-to-katago" data-graph-bounds="818.12,269,901,289">
+  <rect x="818.12" y="269.0" width="82.88" height="20" rx="6" fill="#f8f6f3" opacity="0.96"/>
+  <text x="859.56" y="283.0" text-anchor="middle" class="arrow-label">拉取 @F16@</text>
+  </g>
+  <g id="do-to-fallback-label" data-graph-role="label" data-owner="do-to-fallback" data-graph-bounds="348,401,410,421">
+  <rect x="348.0" y="401.0" width="62.0" height="20" rx="6" fill="#f8f6f3" opacity="0.96"/>
+  <text x="379.0" y="415.0" text-anchor="middle" class="arrow-label">离线降级</text>
+  </g>
+  <g id="do-to-gemini-label" data-graph-role="label" data-owner="do-to-gemini" data-graph-bounds="495,459,557,479">
+  <rect x="495.0" y="459.0" width="62.0" height="20" rx="6" fill="#f8f6f3" opacity="0.96"/>
+  <text x="526.0" y="473.0" text-anchor="middle" class="arrow-label">流式讲评</text>
+  </g>
+  <g id="do-to-openai-label" data-graph-role="label" data-owner="do-to-openai" data-graph-bounds="710,401,772,421">
+  <rect x="710.0" y="401.0" width="62.0" height="20" rx="6" fill="#f8f6f3" opacity="0.96"/>
+  <text x="741.0" y="415.0" text-anchor="middle" class="arrow-label">可选通道</text>
+  </g>
+  <g id="legend" data-graph-role="legend">
+    <rect id="legend-zone" data-graph-role="reserved" data-reserved-kind="legend" x="38" y="626" width="605.2" height="46" rx="10" fill="none" stroke="none"/>
+    <line data-graph-role="decoration" x1="48.0" y1="640.0" x2="78.0" y2="640.0" stroke="#d97757" stroke-width="2.0" marker-end="url(#arrowA)"/>
+    <text data-graph-role="decoration" x="88.0" y="644.0" class="legend">核心推理与会话流</text>
+    <line data-graph-role="decoration" x1="212.0" y1="640.0" x2="242.0" y2="640.0" stroke="#7b8b5c" stroke-width="2.0" marker-end="url(#arrowB)"/>
+    <text data-graph-role="decoration" x="252.0" y="644.0" class="legend">棋谱数据流</text>
+    <line data-graph-role="decoration" x1="340.0" y1="640.0" x2="370.0" y2="640.0" stroke="#8c6f5a" stroke-width="2.0" marker-end="url(#arrowC)"/>
+    <text data-graph-role="decoration" x="380.0" y="644.0" class="legend">权重分发</text>
+    <line data-graph-role="decoration" x1="456.0" y1="640.0" x2="486.0" y2="640.0" stroke="#9a6fb0" stroke-width="2.0" marker-end="url(#arrowF)"/>
+    <text data-graph-role="decoration" x="496.0" y="644.0" class="legend">按需 / 可选 / 离线降级</text>
+  </g>
+  <g id="footer" data-graph-role="reserved" data-graph-bounds="48,678,524,694">
+  <text x="48.0" y="690.0" class="footnote">弈灵 (Sai) · 本地 KataGo b18 WebGPU + Cloudflare Durable Objects 有状态教练架构</text>
+  </g>
+</svg>
