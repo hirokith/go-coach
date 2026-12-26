@@ -62,7 +62,6 @@ export interface UseWorkbenchNavigationOptions {
   presentationState: PresentationPlaybackState | null;
   activePresentationFrameCount: number;
   setPresentationState: Dispatch<SetStateAction<PresentationPlaybackState | null>>;
-  togglePresentationPlay: () => void;
   selectPresentationStep: (step: number) => void;
   scoringState: ActiveScoringState | null;
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
@@ -112,7 +111,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     presentationState,
     activePresentationFrameCount,
     setPresentationState,
-    togglePresentationPlay,
     selectPresentationStep,
     scoringState,
     setScoringState,
@@ -218,7 +216,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
               slideIdx: 0,
               branchKey: slide.defaultBranchKey,
               step: 1,
-              playing: false,
             });
           } else {
             setBoardDemo(inspectDemo);
@@ -463,19 +460,14 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
           setPresentationState(null);
           return;
         }
-        if (e.key === ' ') {
+        if (e.key === ' ' || e.key === 'ArrowRight') {
           e.preventDefault();
-          togglePresentationPlay();
+          selectPresentationStep(Math.min(activePresentationFrameCount, presentationState.step + 1));
           return;
         }
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
           selectPresentationStep(Math.max(1, presentationState.step - 1));
-          return;
-        }
-        if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          selectPresentationStep(Math.min(activePresentationFrameCount, presentationState.step + 1));
           return;
         }
       }
@@ -536,7 +528,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     setSelectedPoints,
     setScoringState,
     settingsOpen,
-    togglePresentationPlay,
     treeRef,
   ]);
 

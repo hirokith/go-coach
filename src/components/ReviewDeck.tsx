@@ -138,7 +138,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
         <div ref={chartWrapRef}>
           <div className="mb-1 flex items-center justify-between text-[11px] text-stone-500">
             <span>{playerColor === 'black' ? '黑方' : '白方'}胜率走势</span>
-            {inspectedPoint && (
+            {inspectedPoint && (!presentationOpen || hoverMove !== null) && (
               <span className="font-mono tabular-nums">
                 第 {inspectedPoint.moveNum} 手 · {inspectedPoint.wr.toFixed(0)}% (
                 {inspectedPoint.lead >= 0 ? `+${inspectedPoint.lead}` : inspectedPoint.lead}目)
@@ -276,41 +276,31 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
         </div>
       )}
 
-      {keyMoments.length > 0 && (
+      {keyMoments.length > 0 && !presentationOpen && (
         <div className={`${chartData ? 'mt-2' : ''} flex items-center justify-between gap-2 text-xs`}>
           <div className="flex min-w-0 items-center gap-2.5 overflow-x-auto">
-            {keyMoments.map((km, idx) => {
-              const selected = presentationOpen && activeSlideMoveNum === km.moveNum;
-              return (
-                <button
-                  key={km.nodeId}
-                  type="button"
-                  onClick={() => onOpenMomentSlide(idx)}
-                  className={[
-                    'relative inline-flex min-h-8 shrink-0 items-center border-b-2 transition',
-                    selected
-                      ? 'border-stone-900 font-semibold text-stone-900'
-                      : 'border-transparent text-stone-500 hover:text-stone-800',
-                  ].join(' ')}
-                >
-                  <TouchTarget axis="vertical" />
-                  第{km.moveNum}手{km.isTurningPoint ? '·胜负处' : ''}
-                </button>
-              );
-            })}
+            {keyMoments.map((km, idx) => (
+              <button
+                key={km.nodeId}
+                type="button"
+                onClick={() => onOpenMomentSlide(idx)}
+                className="relative inline-flex min-h-8 shrink-0 items-center border-b-2 border-transparent text-stone-500 transition hover:text-stone-800"
+              >
+                <TouchTarget axis="vertical" />
+                第{km.moveNum}手{km.isTurningPoint ? '·胜负处' : ''}
+              </button>
+            ))}
           </div>
 
-          {!presentationOpen && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => onOpenMomentSlide(defaultMomentIdx)}
-              className="px-2.5 text-[11px]"
-            >
-              <Play className="h-2.5 w-2.5 fill-current" />
-              <span>棋盘幻灯</span>
-            </Button>
-          )}
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => onOpenMomentSlide(defaultMomentIdx)}
+            className="px-2.5 text-[11px]"
+          >
+            <Play className="h-2.5 w-2.5 fill-current" />
+            <span>棋盘幻灯</span>
+          </Button>
         </div>
       )}
     </div>

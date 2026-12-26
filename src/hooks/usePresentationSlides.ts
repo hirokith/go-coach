@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
@@ -26,7 +26,6 @@ export interface PresentationPlaybackState {
   slideIdx: number;
   branchKey: PresentationBranchKey;
   step: number;
-  playing: boolean;
 }
 
 export interface UsePresentationSlidesOptions {
@@ -85,7 +84,6 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         slideIdx: safeIdx,
         branchKey: defaultBr.key,
         step: 1,
-        playing: false,
       });
       if (!keepDrill && studyModeRef.current && slide.moveNum > 0) {
         goToMainLineMove(treeRef.current, slide.moveNum);
@@ -129,30 +127,6 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
 
   const activeSlideMoveNum =
     presentationState?.slides[presentationState.slideIdx]?.moveNum ?? null;
-
-  useEffect(() => {
-    if (!presentationState?.playing || !activePresentationBranch) return;
-    const total = activePresentationBranch.frames.length;
-    if (presentationState.step >= total) {
-      setPresentationState((prev) => (prev ? { ...prev, playing: false } : null));
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setPresentationState((prev) => {
-        if (!prev || !prev.playing) return prev;
-        const slide = prev.slides[prev.slideIdx];
-        const branch = slide?.branches.find((b) => b.key === prev.branchKey) ?? slide?.branches[0];
-        if (!branch) return prev;
-        const nextStep = prev.step + 1;
-        return {
-          ...prev,
-          step: Math.min(branch.frames.length, nextStep),
-          playing: nextStep < branch.frames.length,
-        };
-      });
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [activePresentationBranch, presentationState?.playing, presentationState?.step]);
 
   const buildInstantSlideForMove = useCallback(
     (
@@ -476,7 +450,6 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
           slideIdx: safeIdx,
           branchKey: defaultBr.key,
           step: 1,
-          playing: false,
         };
       });
     },
@@ -493,26 +466,12 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         ...prev,
         branchKey: key,
         step: 1,
-        playing: false,
       };
     });
   }, []);
 
   const selectStep = useCallback((step: number) => {
-    setPresentationState((prev) => (prev ? { ...prev, step, playing: false } : null));
-  }, []);
-
-  const togglePlay = useCallback(() => {
-    setPresentationState((prev) => {
-      if (!prev) return null;
-      const slide = prev.slides[prev.slideIdx];
-      const br = slide?.branches.find((b) => b.key === prev.branchKey) ?? slide?.branches[0];
-      const total = br?.frames.length ?? 0;
-      if (!prev.playing && prev.step >= total) {
-        return { ...prev, step: 1, playing: true };
-      }
-      return { ...prev, playing: !prev.playing };
-    });
+    setPresentationState((prev) => (prev ? { ...prev, step } : null));
   }, []);
 
   const toggleBranch = useCallback(() => {
@@ -525,7 +484,6 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         ...prev,
         branchKey: other.key,
         step: 1,
-        playing: false,
       };
     });
   }, []);
@@ -545,7 +503,6 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
     selectSlide,
     selectBranch,
     selectStep,
-    togglePlay,
     toggleBranch,
   };
 }

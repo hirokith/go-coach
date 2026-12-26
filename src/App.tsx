@@ -629,7 +629,6 @@ export default function App() {
     presentationState: presentation.presentationState,
     activePresentationFrameCount: presentation.activePresentationBranch?.frames.length ?? 0,
     setPresentationState: presentation.setPresentationState,
-    togglePresentationPlay: presentation.togglePlay,
     selectPresentationStep: presentation.selectStep,
     scoringState: scoring.scoringState,
     setScoringState: scoring.setScoringState,
@@ -845,7 +844,6 @@ export default function App() {
             onSelectSlide={presentation.selectSlide}
             onSelectBranch={presentation.selectBranch}
             onSelectStep={presentation.selectStep}
-            onTogglePlay={presentation.togglePlay}
             onToggleBranch={presentation.toggleBranch}
             onClosePresentation={() => presentation.setPresentationState(null)}
             scoringState={scoring.scoringState}

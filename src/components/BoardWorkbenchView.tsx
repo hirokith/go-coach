@@ -61,7 +61,6 @@ export interface BoardWorkbenchViewProps {
   onSelectSlide: (idx: number) => void;
   onSelectBranch: (key: PresentationBranchKey) => void;
   onSelectStep: (step: number) => void;
-  onTogglePlay: () => void;
   onToggleBranch: () => void;
   onClosePresentation: () => void;
   // 形势判断与结算
@@ -182,7 +181,6 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
   onSelectSlide,
   onSelectBranch,
   onSelectStep,
-  onTogglePlay,
   onToggleBranch,
   onClosePresentation,
   scoringState,
@@ -269,18 +267,19 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
         (lastMessage.status === 'streaming' || lastMessage.status === 'waiting_client_tool')),
   );
 
+  const presentationFocus = Boolean(!annotateMode && presentationState && activePresentationBranch);
+
   const dynamicStatusSlot =
-    !annotateMode && presentationState && activePresentationBranch ? (
+    presentationFocus && presentationState && activePresentationBranch ? (
       <BoardPresentationOverlay
         slides={presentationState.slides}
         activeSlideIdx={presentationState.slideIdx}
         activeBranch={activePresentationBranch}
         currentStep={presentationState.step}
-        playing={presentationState.playing}
+        backLabel={drillState ? '返回题目' : studyMode ? '返回棋谱' : '返回对局'}
         onSelectSlide={onSelectSlide}
         onSelectBranch={onSelectBranch}
         onSelectStep={onSelectStep}
-        onTogglePlay={onTogglePlay}
         onPracticeMoment={drillState ? undefined : onPracticeKeyMoment}
         onPracticeCurrentSlide={drillState ? undefined : onPracticeActivePresentationSlide}
         onClose={onClosePresentation}
@@ -411,8 +410,8 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
           onOpenNewGame={onOpenNewGame}
         />
 
-        {/* 第 2 层：状态驱动操作控制条 */}
-        {!drillState && (
+        {/* 第 2 层：状态驱动操作控制条（「讲这一手」专注模式下收起） */}
+        {!drillState && !presentationFocus && (
           <BoardControlBar
             gameId={gameId}
             studyMode={studyMode}
