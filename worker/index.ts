@@ -7,6 +7,7 @@
  * 2. `/api/session/:gameId/*`：家庭访问口令（FAMILY_PASSCODE）鉴权后路由至对应 `GameCoachDO`；
  * 3. 静态 PWA 资源转发并注入 `COOP/COEP` 隔离头，确保 WASM 多线程加速可用。
  */
+import { handleBenchmarkApiRequest } from './benchHandler';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 
 export { GameCoachDO };
@@ -130,7 +131,15 @@ export default {
       });
     }
 
-    // 2. Durable Object 会话路由 (/api/session/:gameId/ws | /api/session/:gameId/state)
+    // 2. 引擎真机性能基准上报与查询 (/api/bench)
+    if (url.pathname === '/api/bench') {
+      return handleBenchmarkApiRequest(request, url, {
+        bucket: env.MODEL_BUCKET,
+        isAuthorized: checkFamilyPasscode(request, url, env),
+      });
+    }
+
+    // 3. Durable Object 会话路由 (/api/session/:gameId/ws | /api/session/:gameId/state)
     const sessionMatch = /^\/api\/session\/([a-zA-Z0-9_-]+)\/(ws|state)$/.exec(url.pathname);
     if (sessionMatch) {
       if (!checkFamilyPasscode(request, url, env)) {

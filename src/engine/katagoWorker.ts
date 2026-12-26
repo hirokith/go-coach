@@ -11,11 +11,13 @@ import * as tf from '@tensorflow/tfjs';
 import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
 import '@tensorflow/tfjs-backend-webgpu';
 
+import type { ModelInitTiming, WorkerBenchmarkPayload } from '../../shared/benchmark';
 import { kyuToHumanSlProfile } from '../../shared/types';
 import { AREA, BLACK, EMPTY, PASS, POINTS, type StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import { getRankBotParams } from '../core/rankLadder';
 import type { PositionRecipe19 } from '../core/sgf';
+import { runWorkerEngineBenchmark } from './benchmark19';
 import { parseKataGoModel } from './katagoParser';
 import { KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
 import {
@@ -83,6 +85,10 @@ export type EngineWorkerRequest =
       targetColor: StoneNumColor | 'both';
     }
   | {
+      type: 'benchmark';
+      id: string;
+    }
+  | {
       type: 'cancel';
       targetId?: string;
     };
@@ -128,6 +134,17 @@ export type EngineWorkerResponse =
       curve: WinratePoint19[];
     }
   | {
+      type: 'benchmark_progress';
+      id: string;
+      stage: string;
+      detail?: string;
+    }
+  | {
+      type: 'benchmark_done';
+      id: string;
+      result: WorkerBenchmarkPayload;
+    }
+  | {
       type: 'error';
       id?: string;
       message: string;
@@ -138,6 +155,8 @@ let mainNet: KataGoTfNet19 | null = null;
 let humanNet: KataGoTfNet19 | null = null;
 let mainEval: BatchedNetEvaluator19 | null = null;
 let humanEval: BatchedNetEvaluator19 | null = null;
+let mainInitTiming: ModelInitTiming | null = null;
+let humanInitTiming: ModelInitTiming | null = null;
 let initInFlight: Promise<void> | null = null;
 let taskQueue: Promise<void> = Promise.resolve();
 const cancelledIds = new Set<string>();
@@ -253,15 +272,39 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
     activeBackend = backend;
 
     if (!mainNet) {
+      const initT0 = performance.now();
+      let fromCache = false;
+      const loadT0 = performance.now();
       const mainBytes = await loadOrDownloadModelBytes(
         MAIN_B18_CACHE_KEY,
         msg.mainUrls ?? DEFAULT_MAIN_MODEL_URLS,
-        (progress) => post({ type: 'progress', progress }),
+        (progress) => {
+          if (typeof progress.fromCache === 'boolean') fromCache = progress.fromCache;
+          post({ type: 'progress', progress });
+        },
       );
+      const loadBytesMs = Math.round((performance.now() - loadT0) * 100) / 100;
       post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'compiling_gpu' } });
+      const parseT0 = performance.now();
       const parsedMain = parseKataGoModel(mainBytes);
+      const parseModelMs = Math.round((performance.now() - parseT0) * 100) / 100;
+      const buildT0 = performance.now();
       mainNet = new KataGoTfNet19(parsedMain);
+      const buildTensorsMs = Math.round((performance.now() - buildT0) * 100) / 100;
+      const warmT0 = performance.now();
       mainEval = await warmUpNet(mainNet, gpu);
+      const warmUpMs = Math.round((performance.now() - warmT0) * 100) / 100;
+      mainInitTiming = {
+        modelKey: MAIN_B18_CACHE_KEY,
+        modelName: mainNet.modelName,
+        fromCache,
+        unpackedBytes: mainBytes.byteLength,
+        loadBytesMs,
+        parseModelMs,
+        buildTensorsMs,
+        warmUpMs,
+        totalInitMs: Math.round((performance.now() - initT0) * 100) / 100,
+      };
       post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
     }
 
@@ -270,19 +313,44 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
       (await hasCachedModel(HUMAN_B18_CACHE_KEY));
     if (wantDual && !humanNet) {
       try {
+        const initT0 = performance.now();
+        let fromCache = false;
+        const loadT0 = performance.now();
         const humanBytes = await loadOrDownloadModelBytes(
           HUMAN_B18_CACHE_KEY,
           msg.humanUrls ?? DEFAULT_HUMAN_MODEL_URLS,
-          (progress) => post({ type: 'progress', progress }),
+          (progress) => {
+            if (typeof progress.fromCache === 'boolean') fromCache = progress.fromCache;
+            post({ type: 'progress', progress });
+          },
         );
+        const loadBytesMs = Math.round((performance.now() - loadT0) * 100) / 100;
         post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'compiling_gpu' } });
+        const parseT0 = performance.now();
         const parsedHuman = parseKataGoModel(humanBytes);
+        const parseModelMs = Math.round((performance.now() - parseT0) * 100) / 100;
+        const buildT0 = performance.now();
         humanNet = new KataGoTfNet19(parsedHuman);
+        const buildTensorsMs = Math.round((performance.now() - buildT0) * 100) / 100;
+        const warmT0 = performance.now();
         humanEval = await warmUpNet(humanNet, gpu);
+        const warmUpMs = Math.round((performance.now() - warmT0) * 100) / 100;
+        humanInitTiming = {
+          modelKey: HUMAN_B18_CACHE_KEY,
+          modelName: humanNet.modelName,
+          fromCache,
+          unpackedBytes: humanBytes.byteLength,
+          loadBytesMs,
+          parseModelMs,
+          buildTensorsMs,
+          warmUpMs,
+          totalInitMs: Math.round((performance.now() - initT0) * 100) / 100,
+        };
         post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready' } });
       } catch {
         humanNet = null;
         humanEval = null;
+        humanInitTiming = null;
       }
     }
   })();
@@ -332,17 +400,52 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
   if (msg.type === 'upload_model') {
     const { gpu } = activeBackend ? { gpu: activeBackend === 'webgpu' || activeBackend === 'webgl' } : await selectBestTfBackend();
     const key = msg.slot === 'main' ? MAIN_B18_CACHE_KEY : HUMAN_B18_CACHE_KEY;
+    const initT0 = performance.now();
+    const loadT0 = performance.now();
     const unpacked = await saveCustomModelToCache(key, msg.bytes);
+    const loadBytesMs = Math.round((performance.now() - loadT0) * 100) / 100;
+    const parseT0 = performance.now();
     const parsed = parseKataGoModel(unpacked);
+    const parseModelMs = Math.round((performance.now() - parseT0) * 100) / 100;
 
     if (msg.slot === 'main') {
       mainNet?.dispose();
+      const buildT0 = performance.now();
       mainNet = new KataGoTfNet19(parsed);
+      const buildTensorsMs = Math.round((performance.now() - buildT0) * 100) / 100;
+      const warmT0 = performance.now();
       mainEval = await warmUpNet(mainNet, gpu);
+      const warmUpMs = Math.round((performance.now() - warmT0) * 100) / 100;
+      mainInitTiming = {
+        modelKey: key,
+        modelName: mainNet.modelName,
+        fromCache: false,
+        unpackedBytes: unpacked.byteLength,
+        loadBytesMs,
+        parseModelMs,
+        buildTensorsMs,
+        warmUpMs,
+        totalInitMs: Math.round((performance.now() - initT0) * 100) / 100,
+      };
     } else {
       humanNet?.dispose();
+      const buildT0 = performance.now();
       humanNet = new KataGoTfNet19(parsed);
+      const buildTensorsMs = Math.round((performance.now() - buildT0) * 100) / 100;
+      const warmT0 = performance.now();
       humanEval = await warmUpNet(humanNet, gpu);
+      const warmUpMs = Math.round((performance.now() - warmT0) * 100) / 100;
+      humanInitTiming = {
+        modelKey: key,
+        modelName: humanNet.modelName,
+        fromCache: false,
+        unpackedBytes: unpacked.byteLength,
+        loadBytesMs,
+        parseModelMs,
+        buildTensorsMs,
+        warmUpMs,
+        totalInitMs: Math.round((performance.now() - initT0) * 100) / 100,
+      };
     }
 
     post({
@@ -352,6 +455,25 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
       mainModelName: mainNet?.modelName ?? 'unloaded',
       humanModelName: humanNet?.modelName ?? null,
     });
+    return;
+  }
+
+  if (msg.type === 'benchmark') {
+    if (!mainNet) throw new Error('KataGo b18 引擎尚未初始化完成');
+    const result = await runWorkerEngineBenchmark({
+      mainNet,
+      backend: activeBackend,
+      gpuAccelerated: activeBackend === 'webgpu' || activeBackend === 'webgl',
+      humanModelName: humanNet?.modelName ?? null,
+      initTimings: {
+        main: mainInitTiming,
+        human: humanInitTiming,
+      },
+      onProgress: (stage, detail) => {
+        post({ type: 'benchmark_progress', id: msg.id, stage, detail });
+      },
+    });
+    post({ type: 'benchmark_done', id: msg.id, result });
     return;
   }
 
