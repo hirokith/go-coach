@@ -167,11 +167,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <button
             type="button"
             onClick={closeMobileAnd(onNavigateHome)}
-            title="返回星弈首页"
+            title="返回弈灵首页"
             className="flex items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition hover:opacity-85"
           >
             <BrandLogoIcon className="h-7 w-7 shrink-0 drop-shadow-2xs" />
-            <span className="text-[17px] font-bold tracking-tight text-stone-900">星弈</span>
+            <span className="text-[17px] font-bold tracking-tight text-stone-900">弈灵</span>
           </button>
 
           {onToggleCollapsed && (
@@ -421,8 +421,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         <button
           type="button"
           onClick={onNavigateHome}
-          title="返回星弈首页"
-          aria-label="返回星弈首页"
+          title="返回弈灵首页"
+          aria-label="返回弈灵首页"
           className="grid h-9 w-9 place-items-center rounded-xl transition hover:opacity-85"
         >
           <BrandLogoIcon className="h-7 w-7 shrink-0 drop-shadow-2xs" />
@@ -643,7 +643,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               className="flex min-h-9 items-center gap-2 text-left"
             >
               <BrandLogoIcon className="h-6 w-6 shrink-0" />
-              <span className="text-base font-bold tracking-tight text-stone-900">星弈</span>
+              <span className="text-base font-bold tracking-tight text-stone-900">弈灵</span>
             </button>
             <span className="rounded-full bg-[#f3ede2] px-2.5 py-0.5 text-[11px] font-semibold text-[#c86d1f]">
               {rankText}

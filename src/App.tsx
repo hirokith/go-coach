@@ -263,7 +263,7 @@ export default function App() {
 
   const handleInstallPwa = useCallback(async () => {
     const outcome = await pwa.installApp();
-    if (outcome === 'installed') showToast('星弈已安装或将在独立窗口中打开');
+    if (outcome === 'installed') showToast('弈灵已安装或将在独立窗口中打开');
     else if (outcome === 'canceled') showToast('已取消安装，之后可随时在左侧栏或设置中再次安装');
     else if (outcome === 'error') showToast('暂无法启动安装，请尝试通过浏览器菜单添加到主屏幕');
   }, [pwa, showToast]);
@@ -1031,7 +1031,7 @@ export default function App() {
           role="status"
           className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2 rounded-2xl border border-[#e3dbd0] bg-white/95 py-1.5 pr-2 pl-3.5 text-xs text-stone-800 shadow-lg backdrop-blur"
         >
-          <span className="font-medium">发现星弈新版本</span>
+          <span className="font-medium">发现弈灵新版本</span>
           <Button variant="primary" size="sm" onClick={pwa.applyUpdate} className="px-2.5">
             <RefreshCw className="h-3.5 w-3.5" />
             <span>立即更新</span>

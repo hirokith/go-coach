@@ -1,4 +1,4 @@
-# 星弈 (Go Coach) · 19路围棋智能陪练与复盘工作台
+# 弈灵 (Sai · Go Coach) · 19路围棋智能陪练与复盘工作台
 
 面向少儿学棋与进阶复盘的 **19×19 纯前端 KataGo `b18` 本地推理 + Cloudflare Durable Objects 有状态 AI 老师** 工作台。
 

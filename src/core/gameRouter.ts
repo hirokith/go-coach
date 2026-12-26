@@ -2,7 +2,7 @@
  * 前端全路由管理与本地棋谱快照索引
  *
  * 支持的完整前端路由矩阵：
- * 0. `/`：星弈首页 (`view = 'home'`)，对弈中心、AI 错题实战特训、棋谱数字化工具箱与最近棋局
+ * 0. `/`：弈灵首页 (`view = 'home'`)，对弈中心、AI 错题实战特训、棋谱数字化工具箱与最近棋局
  * 1. `/g/:gameId`（可选 `?m=手数`）：人机陪练对弈详情页 (`view = 'play'`, `studyMode = false`)
  * 2. `/review/:gameId`（可选 `?m=手数`、`&drill=1`）：打谱复盘/错手重练详情页 (`view = 'review'`, `studyMode = true`)
  * 3. `/games`：独立棋谱复盘库视图 (`view = 'games'`)
@@ -177,7 +177,7 @@ function getFallbackGameId(): string {
 
 /**
  * 首屏解析完整路由：
- * - 访问根路径 `/` 时直接进入星弈首页；
+ * - 访问根路径 `/` 时直接进入弈灵首页；
  * - 访问 `/g/:id`、`/review/:id`、`/games`、`/drills`、`/stats` 时严格按 URL 进入对应视图；
  * - 遇到未知路径时回退到首页 `/`。
  */

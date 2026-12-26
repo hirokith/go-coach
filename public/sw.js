@@ -1,4 +1,4 @@
-/* 星弈 App Shell Service Worker — 保留 COOP/COEP 隔离头且绝不触碰 KataGo 模型缓存 */
+/* 弈灵 App Shell Service Worker — 保留 COOP/COEP 隔离头且绝不触碰 KataGo 模型缓存 */
 const CACHE_PREFIX = 'go-coach-shell-';
 const CACHE_VERSION = '__SW_CACHE_VERSION__';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
