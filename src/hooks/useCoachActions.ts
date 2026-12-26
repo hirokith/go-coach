@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types';
 import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
+import type { DrillSessionState } from '../components/DrillPanel';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
 import { buildMoveFactSheet19, selectKeyMoments19 } from '../core/explain19';
 import { type MistakeDrillItem, recordMistakeFromFact } from '../core/mistakeBook';
@@ -46,6 +47,7 @@ export interface UseCoachActionsOptions {
   selectedPoints: readonly number[];
   factsMapRef: MutableRefObject<Map<string, FactCacheEntry>>;
   keyMomentsRef: MutableRefObject<KeyMomentItem[]>;
+  drillStateRef: MutableRefObject<DrillSessionState | null>;
   currentKyuRef: MutableRefObject<number>;
   studyModeRef: MutableRefObject<boolean>;
   playerColorRef: MutableRefObject<PlayerColor>;
@@ -84,6 +86,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     selectedPoints,
     factsMapRef,
     keyMomentsRef,
+    drillStateRef,
     currentKyuRef,
     studyModeRef,
     playerColorRef,
@@ -289,12 +292,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           createdAt: Date.now(),
         },
       ]);
-      if (local.demo && payload.mode !== 'game_summary') {
+      if (local.demo && payload.mode !== 'game_summary' && !drillStateRef.current) {
         openDemoAsPresentation(local.demo, payload.moveNum);
       }
       setReviewTask(null);
     },
-    [gameId, openDemoAsPresentation, setMessages, setReviewTask],
+    [drillStateRef, gameId, openDemoAsPresentation, setMessages, setReviewTask],
   );
 
   const handleAskMoveWhy = useCallback(async () => {
@@ -326,7 +329,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         (await evaluateMoveNode(node.id, { requireDeep: true, visits: 32 })) ??
         activeFact ??
         undefined;
-      if (fact && node.parent) {
+      if (fact && node.parent && !drillStateRef.current) {
         const slide = buildSlideFromFactSheet19({
           id: node.id,
           baseBoard: node.parent.board,
@@ -373,6 +376,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     activeFact,
     appendOfflineLocalReply,
     askCoach,
+    drillStateRef,
     evaluateMoveNode,
     launchPresentationSlides,
     onClearDrill,

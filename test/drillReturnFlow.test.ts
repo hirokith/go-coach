@@ -1,0 +1,515 @@
+import React, { useRef, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { BoardDemoInstruction, MoveFactSheet, PlayerColor } from '../shared/types';
+import {
+  buildDrillStateFromMistake,
+  DrillPanel,
+  type DrillSessionState,
+} from '../src/components/DrillPanel';
+import { WorkbenchHeader } from '../src/components/WorkbenchHeader';
+import { coordToPt } from '../src/core/board19';
+import type { AppRouteView, RecentGameEntry } from '../src/core/gameRouter';
+import type { MistakeDrillItem } from '../src/core/mistakeBook';
+import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
+import { GameTree19 } from '../src/core/sgf';
+import type { ActiveScoringState, FactCacheEntry } from '../src/core/workbenchHelpers';
+import { useDrillSession } from '../src/hooks/useDrillSession';
+import {
+  type PresentationPlaybackState,
+  usePresentationSlides,
+} from '../src/hooks/usePresentationSlides';
+import { useWorkbenchNavigation } from '../src/hooks/useWorkbenchNavigation';
+
+function createSampleMistake(): MistakeDrillItem {
+  return {
+    id: 'g_test:3',
+    gameId: 'g_test',
+    gameTitle: '人机对弈 (15级)',
+    moveNum: 3,
+    mover: 'black',
+    playerRankLabel: '15级',
+    grade: 'mistake',
+    gradeLabelZh: '恶手',
+    playedCoord: 'D4',
+    bestCoord: 'Q16',
+    bestPv: ['Q16', 'D16', 'Q4'],
+    playedPv: ['R14'],
+    ptLoss: 5.5,
+    tacticalTags: ['direction'],
+    noteZh: '上方更大',
+    createdAt: 1,
+    updatedAt: 1,
+    solvedCount: 0,
+  };
+}
+
+function createSampleFact(beforeNodeId: string): MoveFactSheet {
+  return {
+    moveNum: 3,
+    beforeNodeId,
+    mover: 'black',
+    playerRankLabel: '15级',
+    coachTier: 'beginner',
+    phase: 'opening',
+    playedCoord: 'D4',
+    bestCoord: 'R4',
+    grade: 'mistake',
+    gradeLabelZh: '恶手',
+    ptLoss: 5.5,
+    wrLossPct: 10,
+    blackWinrateAfter: 0.4,
+    blackScoreLeadAfter: -5.5,
+    playedPv: ['R14'],
+    bestPv: ['R4', 'D16'],
+    tacticalTags: ['direction'],
+    tacticalNotesZh: ['方向偏窄'],
+  };
+}
+
+function renderDrillHeader(opts: {
+  returnLabelZh?: string;
+  onReturnFromDrill?: () => void;
+}): string {
+  return renderToStaticMarkup(
+    React.createElement(WorkbenchHeader, {
+      activeView: 'review',
+      gameTitle: '人机对弈 (15级)',
+      drill: {
+        mistakeMoveNum: 3,
+        gameTitle: '人机对弈 (15级)',
+        hasPrev: true,
+        hasNext: true,
+        onBackToDrillsBook: () => {},
+        onPrev: () => {},
+        onNext: () => {},
+        onViewOriginalReview: () => {},
+        ...(opts.returnLabelZh ? { returnLabelZh: opts.returnLabelZh } : {}),
+        ...(opts.onReturnFromDrill ? { onReturnFromDrill: opts.onReturnFromDrill } : {}),
+      },
+      onSwitchPlay: () => {},
+      onSwitchReview: () => {},
+      onExportSgf: () => {},
+      onShareLink: () => {},
+      onOpenNewGame: () => {},
+    }),
+  );
+}
+
+function renderDrillFooter(drill: DrillSessionState, onReturnFromDrill?: () => void): string {
+  return renderToStaticMarkup(
+    React.createElement(DrillPanel, {
+      drill,
+      solvedCount: drill.status === 'solved' ? 1 : 0,
+      unsolvedTotal: 1,
+      masteredTotal: 0,
+      hasNextDrill: true,
+      onHint: () => {},
+      onReveal: () => {},
+      onRetry: () => {},
+      onPlaySolution: () => {},
+      onNextDrill: () => {},
+      onBackToDrillsBook: () => {},
+      ...(onReturnFromDrill ? { onReturnFromDrill } : {}),
+    }),
+  );
+}
+
+describe('drill return flow', () => {
+  it('WorkbenchHeader 与 DrillPanel 按错题来源区分返回入口与翻题控件', () => {
+    const playHeader = renderDrillHeader({
+      returnLabelZh: '返回对局',
+      onReturnFromDrill: () => {},
+    });
+    expect(playHeader).toContain('返回对局');
+    expect(playHeader).not.toContain('错题本');
+    expect(playHeader).not.toContain('上一题');
+    expect(playHeader).not.toContain('下一题');
+    expect(playHeader).not.toContain('原局');
+
+    const reviewHeader = renderDrillHeader({
+      returnLabelZh: '返回复盘',
+      onReturnFromDrill: () => {},
+    });
+    expect(reviewHeader).toContain('返回复盘');
+    expect(reviewHeader).not.toContain('上一题');
+    expect(reviewHeader).not.toContain('下一题');
+
+    const bookHeader = renderDrillHeader({});
+    expect(bookHeader).toContain('错题本');
+    expect(bookHeader).toContain('上一题');
+    expect(bookHeader).toContain('下一题');
+    expect(bookHeader).toContain('原局');
+
+    const baseDrill = buildDrillStateFromMistake(createSampleMistake(), 'n_2');
+    const playSolvedHtml = renderDrillFooter(
+      {
+        ...baseDrill,
+        status: 'solved',
+        solvedCoord: 'Q16',
+        returnTo: { view: 'play', nodeId: 'n_4', moveNum: 4 },
+      },
+      () => {},
+    );
+    expect(playSolvedHtml).toContain('返回继续对弈');
+    expect(playSolvedHtml).not.toContain('下一题');
+    expect(playSolvedHtml).not.toContain('返回错题本');
+
+    const reviewRevealedHtml = renderDrillFooter(
+      {
+        ...baseDrill,
+        status: 'revealed',
+        returnTo: { view: 'review', nodeId: 'n_3', moveNum: 3 },
+      },
+      () => {},
+    );
+    expect(reviewRevealedHtml).toContain('返回复盘');
+    expect(reviewRevealedHtml).not.toContain('下一题');
+
+    const bookSolvedHtml = renderDrillFooter({ ...baseDrill, status: 'solved', solvedCoord: 'Q16' });
+    expect(bookSolvedHtml).toContain('下一题');
+    expect(bookSolvedHtml).not.toContain('返回继续对弈');
+  });
+
+  it('串联对弈进错题、远端推演防清空、原位返回对局以及复盘续弈/切换对弈语义', () => {
+    const tree = new GameTree19({ komi: 7.5 });
+    tree.play(coordToPt('D4')!); // n_1 (black)
+    tree.play(coordToPt('Q16')!); // n_2 (white)
+    const move3 = tree.play(coordToPt('D16')!)!; // n_3 (black, reviewed move)
+    const move4 = tree.play(coordToPt('Q4')!)!; // n_4 (white, AI reply)
+    const move2 = move3.parent!;
+
+    const fact = createSampleFact(move2.id);
+    const localSlide = buildSlideFromFactSheet19({
+      id: move3.id,
+      baseBoard: move2.board,
+      fact,
+    });
+    expect(localSlide).not.toBeNull();
+
+    // 使用最小 Hook 驱动器按真实渲染周期执行 useDrillSession / usePresentationSlides / useWorkbenchNavigation
+    interface HarnessHandle {
+      drill: ReturnType<typeof useDrillSession>;
+      presentation: ReturnType<typeof usePresentationSlides>;
+      nav: ReturnType<typeof useWorkbenchNavigation>;
+      receiveRemoteDemo: (demo: BoardDemoInstruction) => void;
+      getView: () => AppRouteView;
+      getActiveFact: () => MoveFactSheet | null;
+      getPresentationState: () => PresentationPlaybackState | null;
+      getTreeNodeId: () => string;
+      getTreeDepth: () => number;
+    }
+
+    const factsMap = new Map<string, FactCacheEntry>([[move3.id, { fact, bestPrior: 0.2, isDeep: true }]]);
+    const keyMomentsRef = { current: [] };
+    const factsMapRef = { current: factsMap };
+    const treeRef = { current: tree };
+    const currentKyuRef = { current: 15 };
+    const studyModeRef = { current: false };
+    const evaluateMoveNodeRef = { current: null };
+    const mistakesRef = { current: [] as MistakeDrillItem[] };
+    const settledGamesRef = { current: new Set<string>() };
+    const lastSavedSgfRef = { current: new Map<string, string>() };
+    const pendingInitialSyncGameRef = { current: null as string | null };
+    const pendingRouteJumpRef = {
+      current: null as { gameId: string; moveNum: number | null; drill: boolean } | null,
+    };
+
+    const state = {
+      activeView: 'play' as AppRouteView,
+      gameId: 'g_test',
+      playerColor: 'black' as PlayerColor,
+      boardVersion: 0,
+      activeFact: fact as MoveFactSheet | null,
+      drillState: null as DrillSessionState | null,
+      presentationState: null as PresentationPlaybackState | null,
+      scoringState: null as ActiveScoringState | null,
+      judgmentOpen: false,
+      recentGames: [] as RecentGameEntry[],
+    };
+
+    let captured: HarnessHandle | null = null;
+    const makeSetter =
+      <K extends keyof typeof state>(key: K) =>
+      (next: (typeof state)[K] | ((prev: (typeof state)[K]) => (typeof state)[K])) => {
+        state[key] =
+          typeof next === 'function'
+            ? (next as (prev: (typeof state)[K]) => (typeof state)[K])(state[key])
+            : next;
+      };
+
+    // 通过轻量 render 函数验证实际 hook 源码的回调行为（配合 React Dispatcher 替身）
+    const hookSlots: unknown[] = [];
+    let slotCursor = 0;
+    const mountOrUpdate = (fn: () => void) => {
+      slotCursor = 0;
+      const origInternals = (
+        React as unknown as {
+          __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {
+            H: Record<string, unknown> | null;
+          };
+        }
+      ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      const prevDispatcher = origInternals.H;
+      origInternals.H = {
+        useState: <T,>(init: T | (() => T)) => {
+          const idx = slotCursor++;
+          if (!(idx in hookSlots)) {
+            hookSlots[idx] = typeof init === 'function' ? (init as () => T)() : init;
+          }
+          const setState = (next: T | ((prev: T) => T)) => {
+            hookSlots[idx] =
+              typeof next === 'function'
+                ? (next as (prev: T) => T)(hookSlots[idx] as T)
+                : next;
+          };
+          return [hookSlots[idx] as T, setState];
+        },
+        useCallback: <T,>(cb: T) => {
+          slotCursor++;
+          return cb;
+        },
+        useMemo: <T,>(factory: () => T) => {
+          slotCursor++;
+          return factory();
+        },
+        useRef: <T,>(init: T) => {
+          const idx = slotCursor++;
+          if (!(idx in hookSlots)) {
+            hookSlots[idx] = { current: init };
+          }
+          return hookSlots[idx] as { current: T };
+        },
+        useEffect: () => {
+          slotCursor++;
+        },
+      };
+      try {
+        fn();
+      } finally {
+        origInternals.H = prevDispatcher;
+      }
+    };
+
+    const noop = () => {};
+    const drillStateRef = { current: null as DrillSessionState | null };
+    const presentationSlotRef = { current: null as PresentationPlaybackState | null };
+
+    const renderHarness = () => {
+      mountOrUpdate(() => {
+        const [activeView, setActiveView] = useState<AppRouteView>(state.activeView);
+        const [activeFact, setActiveFact] = useState<MoveFactSheet | null>(state.activeFact);
+        const [, setBoardVersion] = useState(0);
+        const bumpTree = () => setBoardVersion((v) => v + 1);
+        studyModeRef.current = activeView === 'review';
+
+        const drillStateHolder = useRef<DrillSessionState | null>(null);
+        const setDrillStateProxy = (
+          next: DrillSessionState | null | ((prev: DrillSessionState | null) => DrillSessionState | null),
+        ) => {
+          const resolved =
+            typeof next === 'function' ? next(drillStateHolder.current) : next;
+          drillStateHolder.current = resolved;
+          drillStateRef.current = resolved;
+          state.drillState = resolved;
+        };
+
+        const presentation = usePresentationSlides({
+          treeRef,
+          keyMomentsRef,
+          factsMapRef,
+          studyModeRef,
+          evaluateMoveNodeRef,
+          engineReady: null,
+          studyMode: activeView === 'review',
+          gameId: state.gameId,
+          activeFact,
+          bumpTree,
+          setActiveView,
+          setBoardDemo: noop,
+          setSpotlightCoord: noop,
+          setAnnotateMode: noop,
+          onBeforeLaunch: (keepDrill) => {
+            if (!keepDrill) setDrillStateProxy(null);
+          },
+        });
+        presentationSlotRef.current = presentation.presentationState;
+
+        const drill = useDrillSession({
+          initialDrillState: null,
+          mistakes: [],
+          setMistakes: noop,
+          treeRef,
+          gameId: state.gameId,
+          activeView,
+          studyMode: activeView === 'review',
+          activeFact,
+          factsMapRef,
+          presentationState: presentation.presentationState,
+          currentKyuRef,
+          abortAiInFlight: noop,
+          bumpTree,
+          showToast: noop,
+          getCurrentGameTitle: () => '人机对弈 (15级)',
+          setActiveView,
+          setActiveFact,
+          setPresentationState: presentation.setPresentationState,
+          setBoardDemo: noop,
+          setHintCoord: noop,
+          setSpotlightCoord: noop,
+          setSelectedPoints: noop,
+          setAnnotateMode: noop,
+          launchPresentationSlides: presentation.launchPresentationSlides,
+        });
+        drillStateHolder.current = drill.drillState;
+        drillStateRef.current = drill.drillState;
+
+        const nav = useWorkbenchNavigation({
+          treeRef,
+          gameId: state.gameId,
+          activeView,
+          isWorkbenchView: true,
+          boardVersion: state.boardVersion,
+          playerColor: state.playerColor,
+          currentKyu: 15,
+          recentGames: state.recentGames,
+          mistakesRef,
+          factsMapRef,
+          settledGamesRef,
+          lastSavedSgfRef,
+          pendingInitialSyncGameRef,
+          pendingRouteJumpRef,
+          photoModalOpen: false,
+          newGameOpen: false,
+          settingsOpen: false,
+          drillState: drill.drillState,
+          setDrillState: drill.setDrillState,
+          presentationState: presentation.presentationState,
+          activePresentationFrameCount: 0,
+          setPresentationState: presentation.setPresentationState,
+          selectPresentationStep: presentation.selectStep,
+          scoringState: state.scoringState,
+          setScoringState: makeSetter('scoringState'),
+          judgmentOpen: state.judgmentOpen,
+          setJudgmentOpen: makeSetter('judgmentOpen'),
+          resetJudgmentForGameSwitch: noop,
+          abortAiInFlight: noop,
+          clearBoardOverlays: () => presentation.setPresentationState(null),
+          bumpTree,
+          getCurrentGameTitle: () => '人机对弈 (15级)',
+          handleStartNewGame: noop,
+          setActiveView,
+          setGameId: makeSetter('gameId'),
+          setPlayerColor: makeSetter('playerColor'),
+          setActiveFact,
+          setKeyMoments: noop,
+          setWinrateCurve: noop,
+          setBoardDemo: noop,
+          setSelectedPoints: noop,
+          setAnnotateMode: noop,
+          setMobileNavOpen: noop,
+          setReviewTask: noop,
+          setRecentGames: makeSetter('recentGames'),
+        });
+
+        captured = {
+          drill,
+          presentation,
+          nav,
+          receiveRemoteDemo: (demo) => {
+            if (drillStateRef.current) return;
+            presentation.openDemoAsPresentation(demo);
+          },
+          getView: () => activeView,
+          getActiveFact: () => activeFact,
+          getPresentationState: () => presentationSlotRef.current,
+          getTreeNodeId: () => treeRef.current.current.id,
+          getTreeDepth: () => treeRef.current.current.depth,
+        };
+      });
+    };
+
+    // 1. 初始在对弈第 4 手（AI 刚应手 n_4），打开第 3 手本地推演
+    renderHarness();
+    expect(captured!.getView()).toBe('play');
+    expect(captured!.getTreeNodeId()).toBe(move4.id);
+    expect(captured!.getTreeDepth()).toBe(4);
+
+    captured!.presentation.launchPresentationSlides([localSlide!], 0);
+    renderHarness();
+    expect(captured!.getPresentationState()).not.toBeNull();
+
+    // 2. 点击「自己试一下」进入练题，returnTo 应记录 n_4（depth 4）且盘面退至 n_2（depth 2）
+    captured!.drill.handlePracticeActivePresentationSlide();
+    renderHarness();
+    expect(captured!.drill.drillState?.returnTo).toEqual({
+      view: 'play',
+      nodeId: move4.id,
+      moveNum: 4,
+    });
+    expect(captured!.getView()).toBe('review');
+    expect(captured!.getTreeNodeId()).toBe(move2.id);
+    expect(captured!.getTreeDepth()).toBe(2);
+
+    // 3. P1 回归：练题途中远端推演到达，不得清空 drillState / returnTo
+    captured!.receiveRemoteDemo({
+      fromNodeId: move2.id,
+      moves: ['Q16', 'D16'],
+      highlights: [{ coord: 'Q16', tone: 'good', label: '推荐' }],
+    });
+    renderHarness();
+    expect(captured!.drill.drillState?.returnTo).toEqual({
+      view: 'play',
+      nodeId: move4.id,
+      moveNum: 4,
+    });
+    expect(captured!.getPresentationState()).toBeNull();
+
+    // 4. 点击「返回对局 / 返回继续对弈」，视图回到 play、棋盘恢复 n_4、activeFact 回退至 n_3 缓存
+    captured!.drill.handleReturnFromDrill();
+    renderHarness();
+    expect(captured!.drill.drillState).toBeNull();
+    expect(captured!.getView()).toBe('play');
+    expect(captured!.getTreeNodeId()).toBe(move4.id);
+    expect(captured!.getTreeDepth()).toBe(4);
+    expect(captured!.getActiveFact()).toBe(fact);
+
+    // 5. 同局复盘停在第 2 手：keepCurrentNode: true（续弈）保持第 2 手；默认切换对弈回到主线末尾第 4 手
+    captured!.nav.openBoardRoute({
+      view: 'review',
+      targetGameId: 'g_test',
+      moveNum: 2,
+      pushUrl: false,
+    });
+    renderHarness();
+    expect(captured!.getView()).toBe('review');
+    expect(captured!.getTreeDepth()).toBe(2);
+
+    captured!.nav.openBoardRoute({
+      view: 'play',
+      targetGameId: 'g_test',
+      keepCurrentNode: true,
+      pushUrl: false,
+    });
+    renderHarness();
+    expect(captured!.getView()).toBe('play');
+    expect(captured!.getTreeDepth()).toBe(2);
+
+    captured!.nav.openBoardRoute({
+      view: 'review',
+      targetGameId: 'g_test',
+      moveNum: 2,
+      pushUrl: false,
+    });
+    renderHarness();
+    captured!.nav.openBoardRoute({
+      view: 'play',
+      targetGameId: 'g_test',
+      pushUrl: false,
+    });
+    renderHarness();
+    expect(captured!.getView()).toBe('play');
+    expect(captured!.getTreeNodeId()).toBe(move4.id);
+    expect(captured!.getTreeDepth()).toBe(4);
+  });
+});

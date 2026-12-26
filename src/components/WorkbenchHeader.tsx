@@ -42,6 +42,8 @@ export interface WorkbenchHeaderProps {
     gameTitle: string;
     hasPrev: boolean;
     hasNext: boolean;
+    returnLabelZh?: string;
+    onReturnFromDrill?: () => void;
     onBackToDrillsBook: () => void;
     onPrev: () => void;
     onNext: () => void;
@@ -178,11 +180,13 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={drill.onBackToDrillsBook}
+                onClick={drill.onReturnFromDrill ?? drill.onBackToDrillsBook}
                 className="px-2.5"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-stone-500" />
-                <span>错题本</span>
+                <span>
+                  {drill.onReturnFromDrill ? (drill.returnLabelZh ?? '返回') : '错题本'}
+                </span>
               </Button>
               <h2
                 className="truncate text-xs font-bold text-stone-900"
@@ -192,38 +196,40 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
               </h2>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
-              <IconButton
-                tone="outlined"
-                size="md"
-                disabled={!drill.hasPrev}
-                onClick={drill.onPrev}
-                title="上一题"
-                aria-label="上一题"
-              >
-                <ChevronLeft className="h-4 w-4 text-stone-500" />
-              </IconButton>
-              <IconButton
-                tone="outlined"
-                size="md"
-                disabled={!drill.hasNext}
-                onClick={drill.onNext}
-                title="下一题"
-                aria-label="下一题"
-              >
-                <ChevronRight className="h-4 w-4 text-stone-500" />
-              </IconButton>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={drill.onViewOriginalReview}
-                title="查看原局复盘"
-                className="px-2.5"
-              >
-                <BookOpen className="h-3.5 w-3.5 text-stone-500" />
-                <span>原局</span>
-              </Button>
-            </div>
+            {!drill.onReturnFromDrill && (
+              <div className="flex shrink-0 items-center gap-1">
+                <IconButton
+                  tone="outlined"
+                  size="md"
+                  disabled={!drill.hasPrev}
+                  onClick={drill.onPrev}
+                  title="上一题"
+                  aria-label="上一题"
+                >
+                  <ChevronLeft className="h-4 w-4 text-stone-500" />
+                </IconButton>
+                <IconButton
+                  tone="outlined"
+                  size="md"
+                  disabled={!drill.hasNext}
+                  onClick={drill.onNext}
+                  title="下一题"
+                  aria-label="下一题"
+                >
+                  <ChevronRight className="h-4 w-4 text-stone-500" />
+                </IconButton>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={drill.onViewOriginalReview}
+                  title="查看原局复盘"
+                  className="px-2.5"
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-stone-500" />
+                  <span>原局</span>
+                </Button>
+              </div>
+            )}
           </>
         ) : (
           <>

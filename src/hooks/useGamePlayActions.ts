@@ -227,7 +227,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         showToast(err instanceof Error ? err.message : 'AI 思考出错');
       }
     } finally {
-      if (aiInFlightNodeIdRef.current === targetNodeId) {
+      if (aiEpochRef.current === myEpoch && aiInFlightNodeIdRef.current === targetNodeId) {
         aiInFlightNodeIdRef.current = null;
         setAiThinking(false);
       }

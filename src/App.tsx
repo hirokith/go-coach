@@ -199,6 +199,7 @@ export default function App() {
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
   >(async () => ({ error: '本地 KataGo b18 引擎尚未加载完成' }));
   const clearPresentationRef = useRef<() => void>(() => {});
+  const drillStateRef = useRef<DrillSessionState | null>(initialDrillState);
   const setDrillStateRef = useRef<(next: DrillSessionState | null) => void>(() => {});
   const setScoringStateRef = useRef<(next: ActiveScoringState | null) => void>(() => {});
   const setJudgmentOpenRef = useRef<(open: boolean) => void>(() => {});
@@ -488,7 +489,10 @@ export default function App() {
     onBeforeLaunch: handleBeforeLaunchSlides,
   });
   clearPresentationRef.current = () => presentation.setPresentationState(null);
-  onBoardDemoRef.current = presentation.openDemoAsPresentation;
+  onBoardDemoRef.current = (demo) => {
+    if (drillStateRef.current) return;
+    presentation.openDemoAsPresentation(demo);
+  };
 
   const clearDrill = useCallback(() => setDrillStateRef.current(null), []);
   const coachActions = useCoachActions({
@@ -503,6 +507,7 @@ export default function App() {
     selectedPoints,
     factsMapRef,
     keyMomentsRef,
+    drillStateRef,
     currentKyuRef,
     studyModeRef,
     playerColorRef,
@@ -553,6 +558,7 @@ export default function App() {
     launchPresentationSlides: presentation.launchPresentationSlides,
   });
   setDrillStateRef.current = drill.setDrillState;
+  drillStateRef.current = drill.drillState;
 
   const gameActions = useGamePlayActions({
     treeRef,
@@ -890,10 +896,14 @@ export default function App() {
             onDrillRetry={drill.handleDrillRetry}
             onDrillPlaySolution={drill.handleDrillPlaySolution}
             onDrillViewOriginalReview={drill.handleDrillViewOriginalReview}
+            onReturnFromDrill={drill.handleReturnFromDrill}
             onStartDrill={drill.handleStartDrill}
             onPracticeKeyMoment={drill.handlePracticeKeyMoment}
             onPracticeActivePresentationSlide={drill.handlePracticeActivePresentationSlide}
             onSwitchPlay={() => nav.openBoardRoute({ view: 'play', targetGameId: gameId })}
+            onContinuePlay={() =>
+              nav.openBoardRoute({ view: 'play', targetGameId: gameId, keepCurrentNode: true })
+            }
             onSwitchReview={() =>
               nav.openBoardRoute({
                 view: 'review',

@@ -15,6 +15,12 @@ import { Button } from './ui/TouchControls';
 
 export type DrillStatus = 'trying' | 'solved' | 'revealed';
 
+export interface DrillReturnTarget {
+  view: 'play' | 'review';
+  nodeId: string;
+  moveNum: number;
+}
+
 export interface DrillAttemptRecord {
   coord: string;
   feedbackZh: string;
@@ -35,6 +41,7 @@ export interface DrillSessionState {
   gradeLabelZh?: string;
   tacticalTags: string[];
   noteZh?: string;
+  returnTo?: DrillReturnTarget;
   status: DrillStatus;
   hintLevel: 0 | 1 | 2;
   attempts: DrillAttemptRecord[];
@@ -81,6 +88,7 @@ export interface DrillPanelProps {
   onPlaySolution: () => void;
   onNextDrill: () => void;
   onBackToDrillsBook: () => void;
+  onReturnFromDrill?: () => void;
 }
 
 /**
@@ -101,6 +109,7 @@ export const DrillPanel: React.FC<DrillPanelProps> = ({
   onPlaySolution,
   onNextDrill,
   onBackToDrillsBook,
+  onReturnFromDrill,
 }) => {
   const regionLabel = useMemo(() => {
     const p = coordToPt(drill.expectedCoord);
@@ -362,7 +371,12 @@ export const DrillPanel: React.FC<DrillPanelProps> = ({
               <span>重练此题</span>
             </Button>
 
-            {hasNextDrill ? (
+            {drill.returnTo && onReturnFromDrill ? (
+              <Button variant="primary" size="md" onClick={onReturnFromDrill} className="flex-1">
+                <span>{drill.returnTo.view === 'play' ? '返回继续对弈' : '返回复盘'}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            ) : hasNextDrill ? (
               <Button variant="primary" size="md" onClick={onNextDrill} className="flex-1">
                 <span>下一题</span>
                 <ArrowRight className="h-3.5 w-3.5" />

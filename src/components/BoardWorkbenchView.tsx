@@ -94,11 +94,13 @@ export interface BoardWorkbenchViewProps {
   onDrillRetry: () => void;
   onDrillPlaySolution: () => void;
   onDrillViewOriginalReview: () => void;
+  onReturnFromDrill: () => void;
   onStartDrill: () => void;
   onPracticeKeyMoment: (moment: KeyMomentItem) => void;
   onPracticeActivePresentationSlide: () => void;
   // 顶部与棋盘操作
   onSwitchPlay: () => void;
+  onContinuePlay: () => void;
   onSwitchReview: () => void;
   onExportSgf: () => void;
   onShareLink: () => void;
@@ -212,10 +214,12 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
   onDrillRetry,
   onDrillPlaySolution,
   onDrillViewOriginalReview,
+  onReturnFromDrill,
   onStartDrill,
   onPracticeKeyMoment,
   onPracticeActivePresentationSlide,
   onSwitchPlay,
+  onContinuePlay,
   onSwitchReview,
   onExportSgf,
   onShareLink,
@@ -396,6 +400,13 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
                   gameTitle: drillState.gameTitle,
                   hasPrev: Boolean(prevDrillMistake),
                   hasNext: Boolean(nextDrillMistake),
+                  ...(drillState.returnTo
+                    ? {
+                        returnLabelZh:
+                          drillState.returnTo.view === 'play' ? '返回对局' : '返回复盘',
+                        onReturnFromDrill,
+                      }
+                    : {}),
                   onBackToDrillsBook,
                   onPrev: () => prevDrillMistake && onOpenDrillMistake(prevDrillMistake),
                   onNext: () => nextDrillMistake && onOpenDrillMistake(nextDrillMistake),
@@ -442,7 +453,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
             onJumpMoveNumber={onJumpMoveNumber}
             onStepBy={onStepBy}
             onToggleJudgment={onToggleJudgment}
-            onContinuePlay={onSwitchPlay}
+            onContinuePlay={onContinuePlay}
             onToggleScoringOverlay={onToggleScoringOverlay}
             onUndo={onUndo}
             onHint={onHint}
@@ -474,6 +485,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
             onPlaySolution={onDrillPlaySolution}
             onNextDrill={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
             onBackToDrillsBook={onBackToDrillsBook}
+            {...(drillState.returnTo ? { onReturnFromDrill } : {})}
           />
         ) : (
           <CoachPanel
