@@ -341,11 +341,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (engine && engineReady) {
         const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 180);
         try {
-          const { promise } = engine.analyzePosition(
-            tree.recipe(tree.current),
-            48,
-            currentKyuRef.current,
-          );
+          const { promise } = engine.analyzePosition(tree.recipe(tree.current), 24);
           const an = await promise;
           dead = estimateDeadStones19(tree.board, an.blackOwnership);
         } catch {
@@ -457,8 +453,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     }
     const { promise } = engine.analyzePosition(
       treeRef.current.recipe(treeRef.current.current),
-      64,
-      currentKyuRef.current,
+      32,
     );
     const an = await promise;
     const top = an.moves[0];

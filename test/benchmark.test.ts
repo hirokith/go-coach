@@ -10,9 +10,15 @@ import {
   isValidBenchmarkReportV1,
   sanitizeBenchSlug,
 } from '../shared/benchmark';
+import { resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { AREA, type StoneNumColor } from '../src/core/board19';
 import { buildBenchmarkRecipe19 } from '../src/engine/benchmark19';
-import type { KataGoTfNet19, NetEvalOutput19 } from '../src/engine/katagoTfNet';
+import {
+  DEFAULT_GPU_BATCH_BUCKETS,
+  type KataGoTfNet19,
+  type NetEvalOutput19,
+  resolveEvalBatchRows,
+} from '../src/engine/katagoTfNet';
 import {
   BatchedNetEvaluator19,
   buildPositionFromRecipe19,
@@ -213,6 +219,59 @@ describe('shared/benchmark 纯函数与守卫', () => {
         batchSweep: { ...valid.batchSweep, items: [] },
       }),
     ).toBe(false);
+    expect(
+      isValidBenchmarkReportV1({
+        ...valid,
+        engine: { ...valid.engine, batchBuckets: [1, 2, 4, 8] },
+      }),
+    ).toBe(true);
+    expect(
+      isValidBenchmarkReportV1({
+        ...valid,
+        engine: { ...valid.engine, batchBuckets: null },
+      }),
+    ).toBe(true);
+    expect(
+      isValidBenchmarkReportV1({
+        ...valid,
+        engine: { ...valid.engine, batchBuckets: undefined },
+      }),
+    ).toBe(true);
+    expect(
+      isValidBenchmarkReportV1({
+        ...valid,
+        engine: {
+          ...valid.engine,
+          batchBuckets: ['1', 2] as unknown as number[],
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it('resolveEvalBatchRows 正确处理 fixedBatch、动态分桶与缓冲区上限', () => {
+    expect(resolveEvalBatchRows(0, 8, 0, DEFAULT_GPU_BATCH_BUCKETS)).toBe(0);
+    expect(resolveEvalBatchRows(1, 8, 8, DEFAULT_GPU_BATCH_BUCKETS)).toBe(8);
+    expect(resolveEvalBatchRows(1, 8, 1, null)).toBe(1);
+    expect(resolveEvalBatchRows(1, 8, 0, DEFAULT_GPU_BATCH_BUCKETS)).toBe(1);
+    expect(resolveEvalBatchRows(2, 8, 0, DEFAULT_GPU_BATCH_BUCKETS)).toBe(2);
+    expect(resolveEvalBatchRows(3, 8, 0, DEFAULT_GPU_BATCH_BUCKETS)).toBe(4);
+    expect(resolveEvalBatchRows(4, 8, 0, DEFAULT_GPU_BATCH_BUCKETS)).toBe(4);
+    expect(resolveEvalBatchRows(5, 8, 0, DEFAULT_GPU_BATCH_BUCKETS)).toBe(8);
+    expect(resolveEvalBatchRows(8, 8, 0, DEFAULT_GPU_BATCH_BUCKETS)).toBe(8);
+    expect(resolveEvalBatchRows(3, 3, 0, DEFAULT_GPU_BATCH_BUCKETS)).toBe(3);
+    expect(resolveEvalBatchRows(3, 8, 0, null)).toBe(3);
+  });
+
+  it('resolveUpstreamModelStoreKey 将 .f16.bin.gz 回源落盘映射为 .bin.gz', () => {
+    expect(resolveUpstreamModelStoreKey('kata1-b18c384nbt.f16.bin.gz')).toBe(
+      'kata1-b18c384nbt.bin.gz',
+    );
+    expect(resolveUpstreamModelStoreKey('b18c384nbt-humanv0.f16.bin.gz')).toBe(
+      'b18c384nbt-humanv0.bin.gz',
+    );
+    expect(resolveUpstreamModelStoreKey('kata1-b18c384nbt.bin.gz')).toBe(
+      'kata1-b18c384nbt.bin.gz',
+    );
   });
 });
 

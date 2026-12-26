@@ -99,6 +99,7 @@ export interface WorkerBenchmarkEngineInfo {
   mainModelName: string;
   humanModelName: string | null;
   defaultFixedBatch: number;
+  batchBuckets?: number[] | null;
   hasMetaEncoder: boolean;
 }
 
@@ -281,6 +282,9 @@ export function isValidBenchmarkReportV1(val: unknown): val is BenchmarkReportV1
     !isNonEmptyString(engine.mainModelName) ||
     (engine.humanModelName !== null && typeof engine.humanModelName !== 'string') ||
     !isFiniteNumber(engine.defaultFixedBatch) ||
+    (engine.batchBuckets !== undefined &&
+      engine.batchBuckets !== null &&
+      (!Array.isArray(engine.batchBuckets) || !engine.batchBuckets.every(isFiniteNumber))) ||
     typeof engine.hasMetaEncoder !== 'boolean'
   ) {
     return false;

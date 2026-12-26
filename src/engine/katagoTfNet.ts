@@ -88,11 +88,31 @@ export interface NetEvalOutput19 {
   blackOwnership: Float32Array; // 361 (+1 black, -1 white)
 }
 
+export const DEFAULT_GPU_BATCH_BUCKETS = [1, 2, 4, 8] as const;
+
+export function resolveEvalBatchRows(
+  count: number,
+  maxCap: number,
+  fixedBatch: number,
+  batchBuckets: readonly number[] | null,
+): number {
+  if (count <= 0) return 0;
+  if (fixedBatch > 0) {
+    return Math.max(count, Math.min(fixedBatch, maxCap));
+  }
+  if (batchBuckets && batchBuckets.length > 0) {
+    const matched = batchBuckets.find((b) => b >= count) ?? count;
+    return Math.max(count, Math.min(matched, maxCap));
+  }
+  return count;
+}
+
 export class KataGoTfNet19 {
   readonly modelName: string;
   readonly modelVersion: number;
   readonly hasMetaEncoder: boolean;
   fixedBatch = 0;
+  batchBuckets: readonly number[] | null = null;
 
   private readonly keptTensors: tf.Tensor[] = [];
   private readonly post: ParsedKataGoModel['postProcessParams'];
@@ -340,7 +360,7 @@ export class KataGoTfNet19 {
     const count = toPlays.length;
     if (count === 0) return [];
     const maxCap = Math.floor(spatialBuf.length / (AREA * SPATIAL_CHANNELS));
-    const rows = Math.max(count, Math.min(this.fixedBatch || count, maxCap));
+    const rows = resolveEvalBatchRows(count, maxCap, this.fixedBatch, this.batchBuckets);
 
     let sTensor: tf.Tensor4D | null = null;
     let gTensor: tf.Tensor2D | null = null;

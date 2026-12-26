@@ -132,11 +132,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       );
 
       try {
-        const { promise } = engine.analyzePosition(
-          tree.recipe(node),
-          16,
-          currentKyuRef.current,
-        );
+        const { promise } = engine.analyzePosition(tree.recipe(node), 16);
         const an = await promise;
         if (judgmentReqEpochRef.current !== myEpoch) return;
         const next = buildTerritoryJudgment19({
@@ -285,11 +281,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     if (engine && engineReady) {
       const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 160);
       try {
-        const { promise } = engine.analyzePosition(
-          tree.recipe(tree.current),
-          48,
-          currentKyuRef.current,
-        );
+        const { promise } = engine.analyzePosition(tree.recipe(tree.current), 24);
         const an = await promise;
         dead = estimateDeadStones19(tree.board, an.blackOwnership);
       } catch {

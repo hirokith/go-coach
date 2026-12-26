@@ -300,10 +300,12 @@ export async function runWorkerEngineBenchmark(
   const maxSweepBatch = BATCH_SWEEP_SIZES[BATCH_SWEEP_SIZES.length - 1]!;
   const iterations = gpuAccelerated ? 6 : 2;
   const savedFixedBatch = mainNet.fixedBatch;
+  const savedBatchBuckets = mainNet.batchBuckets;
   const batchItems: BatchBenchItem[] = [];
 
   try {
     const inputs = prepareBatchInputs(recipe, maxSweepBatch, mainNet.hasMetaEncoder);
+    mainNet.batchBuckets = null;
     for (const batchSize of BATCH_SWEEP_SIZES) {
       onProgress?.('batch_sweep', `正在测量 batch=${batchSize}（预热 + ${iterations} 次采样）...`);
       mainNet.fixedBatch = batchSize;
@@ -331,6 +333,7 @@ export async function runWorkerEngineBenchmark(
     }
   } finally {
     mainNet.fixedBatch = savedFixedBatch;
+    mainNet.batchBuckets = savedBatchBuckets;
   }
 
   const b1 = batchItems.find((item) => item.batchSize === 1);
@@ -386,6 +389,7 @@ export async function runWorkerEngineBenchmark(
       mainModelName: mainNet.modelName,
       humanModelName,
       defaultFixedBatch: savedFixedBatch,
+      batchBuckets: savedBatchBuckets ? [...savedBatchBuckets] : null,
       hasMetaEncoder: mainNet.hasMetaEncoder,
     },
     webgpu,

@@ -126,7 +126,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       try {
         const kyu = currentKyuRef.current;
         const beforeRecipe = tree.recipe(node.parent);
-        const visits = useFast ? 1 : (evalOpts.visits ?? 56);
+        const visits = useFast ? 1 : (evalOpts.visits ?? 32);
         const { promise } = engine.analyzeFourWay(
           beforeRecipe,
           node.move,
@@ -217,7 +217,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       }
 
       if (appliedMoves.length === 0) {
-        const { promise } = engine.analyzePosition(baseRecipe, 100);
+        const { promise } = engine.analyzePosition(baseRecipe, 40);
         const an = await promise;
         return {
           blackWinratePct: +(an.blackWinrate * 100).toFixed(1),
@@ -231,7 +231,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
       const kyu = currentKyuRef.current;
       const firstMove = appliedMoves[0]![0];
-      const { promise } = engine.analyzeFourWay(baseRecipe, firstMove, 90, kyu);
+      const { promise } = engine.analyzeFourWay(baseRecipe, firstMove, 36, kyu);
       const reads = await promise;
       const bAfterFirst = startNode.board.clone();
       bAfterFirst.play(firstMove);
@@ -248,7 +248,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         ...baseRecipe,
         moves: [...baseRecipe.moves, ...appliedMoves],
       };
-      const { promise: endPromise } = engine.analyzePosition(fullVarRecipe, 90);
+      const { promise: endPromise } = engine.analyzePosition(fullVarRecipe, 36);
       const endAn = await endPromise;
 
       return {
@@ -323,7 +323,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
     try {
       const fact =
-        (await evaluateMoveNode(node.id, { requireDeep: true, visits: 56 })) ??
+        (await evaluateMoveNode(node.id, { requireDeep: true, visits: 32 })) ??
         activeFact ??
         undefined;
       if (fact && node.parent) {
@@ -460,7 +460,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           percent: Math.round(48 + ((i + 0.5) / Math.max(1, suspectNodes.length)) * 34),
           startedAt,
         });
-        await evaluateMoveNode(nd.id, { silentActiveFact: true, requireDeep: true, visits: 56 });
+        await evaluateMoveNode(nd.id, { silentActiveFact: true, requireDeep: true, visits: 32 });
       }
 
       const playerNodes = line.filter((n) => studyMode || n.color === playerNumColor);
@@ -564,7 +564,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
             cur.board.isLegal(selSnapshot[0]!)
           ) {
             const candPt = selSnapshot[0]!;
-            const { promise } = engine.analyzeFourWay(curRecipe, candPt, 72, kyu);
+            const { promise } = engine.analyzeFourWay(curRecipe, candPt, 32, kyu);
             const reads = await promise;
             const afterBoard = cur.board.clone();
             afterBoard.play(candPt);
@@ -581,7 +581,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
               candidateFact,
             });
           } else {
-            const { promise } = engine.analyzePosition(curRecipe, 64, kyu);
+            const { promise } = engine.analyzePosition(curRecipe, 32);
             const posAnalysis = await promise;
             enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
               analysis: posAnalysis,

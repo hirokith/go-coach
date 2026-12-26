@@ -19,7 +19,7 @@ import { getRankBotParams } from '../core/rankLadder';
 import type { PositionRecipe19 } from '../core/sgf';
 import { runWorkerEngineBenchmark } from './benchmark19';
 import { parseKataGoModel } from './katagoParser';
-import { KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
+import { DEFAULT_GPU_BATCH_BUCKETS, KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
 import {
   BatchedNetEvaluator19,
   buildPositionFromRecipe19,
@@ -187,10 +187,21 @@ async function selectBestTfBackend(): Promise<{ backend: string; gpu: boolean }>
   return { backend: 'cpu', gpu: false };
 }
 
-async function warmUpNet(net: KataGoTfNet19, gpu: boolean): Promise<BatchedNetEvaluator19> {
-  const batch = gpu ? 8 : 4;
-  if (gpu) net.fixedBatch = batch;
-  const ev = new BatchedNetEvaluator19(net, batch, 8000);
+async function warmUpNet(
+  net: KataGoTfNet19,
+  gpu: boolean,
+  slot: 'main' | 'human' = 'main',
+): Promise<BatchedNetEvaluator19> {
+  const isHuman = slot === 'human';
+  const batch = isHuman ? 1 : gpu ? 8 : 4;
+  if (isHuman) {
+    net.batchBuckets = null;
+    net.fixedBatch = gpu ? 1 : 0;
+  } else {
+    net.fixedBatch = 0;
+    net.batchBuckets = gpu ? DEFAULT_GPU_BATCH_BUCKETS : null;
+  }
+  const ev = new BatchedNetEvaluator19(net, batch, isHuman ? 2000 : 8000);
   const emptyBuilt = buildPositionFromRecipe19({
     setup: [],
     whiteFirst: false,
@@ -292,7 +303,7 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
       mainNet = new KataGoTfNet19(parsedMain);
       const buildTensorsMs = Math.round((performance.now() - buildT0) * 100) / 100;
       const warmT0 = performance.now();
-      mainEval = await warmUpNet(mainNet, gpu);
+      mainEval = await warmUpNet(mainNet, gpu, 'main');
       const warmUpMs = Math.round((performance.now() - warmT0) * 100) / 100;
       mainInitTiming = {
         modelKey: MAIN_B18_CACHE_KEY,
@@ -333,7 +344,7 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
         humanNet = new KataGoTfNet19(parsedHuman);
         const buildTensorsMs = Math.round((performance.now() - buildT0) * 100) / 100;
         const warmT0 = performance.now();
-        humanEval = await warmUpNet(humanNet, gpu);
+        humanEval = await warmUpNet(humanNet, gpu, 'human');
         const warmUpMs = Math.round((performance.now() - warmT0) * 100) / 100;
         humanInitTiming = {
           modelKey: HUMAN_B18_CACHE_KEY,
@@ -414,7 +425,7 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
       mainNet = new KataGoTfNet19(parsed);
       const buildTensorsMs = Math.round((performance.now() - buildT0) * 100) / 100;
       const warmT0 = performance.now();
-      mainEval = await warmUpNet(mainNet, gpu);
+      mainEval = await warmUpNet(mainNet, gpu, 'main');
       const warmUpMs = Math.round((performance.now() - warmT0) * 100) / 100;
       mainInitTiming = {
         modelKey: key,
@@ -480,7 +491,12 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
   if (msg.type === 'bot_move') {
     const params = getRankBotParams(msg.kyu);
     const built = buildPositionFromRecipe19(msg.recipe);
-    const analysis = await runSingleAnalysis(msg.recipe, params.visits, msg.id, msg.kyu);
+    const analysis = await runSingleAnalysis(
+      msg.recipe,
+      params.visits,
+      msg.id,
+      params.kyu >= -1 ? msg.kyu : undefined,
+    );
     const chosen = selectBotMoveForKyu19({
       board: built.board,
       komi: msg.recipe.komi,
@@ -515,12 +531,10 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
 
     // 实时落子极速四路并批模式：将 before / after / threat / baseline 打包进单次 GPU Batch (~40-65ms)，同时预热 after 缓存加速后续 bot_move
     if (msg.fast || msg.visits <= 2) {
-      const humanPolicy = await queryHumanPolicy(msg.beforeRecipe, msg.kyu);
       const reads = await fastAnalyzeFourWay19({
         beforeRecipe: msg.beforeRecipe,
         move: msg.move,
         evaluator: mainEval,
-        humanPolicy,
       });
       post({
         type: 'four_way_done',
@@ -552,8 +566,8 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
       resetPasses: true,
     };
 
-    const subVisits = Math.max(24, Math.round(msg.visits * 0.5));
-    const before = await runSingleAnalysis(msg.beforeRecipe, msg.visits, msg.id, msg.kyu);
+    const subVisits = Math.max(8, Math.round(msg.visits * 0.35));
+    const before = await runSingleAnalysis(msg.beforeRecipe, msg.visits, msg.id);
     const after = await runSingleAnalysis(afterRecipe, msg.visits, msg.id);
     const threat = msg.move !== PASS ? await runSingleAnalysis(threatRecipe, subVisits, msg.id) : null;
     const baseline = msg.move !== PASS ? await runSingleAnalysis(baselineRecipe, subVisits, msg.id) : null;
