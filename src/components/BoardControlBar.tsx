@@ -12,6 +12,9 @@ import {
   RotateCcw,
   Scale,
   SkipForward,
+  Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import { buildAppUrl } from '../core/gameRouter';
@@ -39,6 +42,11 @@ export interface BoardControlBarProps {
   playerNumColor: StoneNumColor;
   blackCaptures: number;
   whiteCaptures: number;
+  isCoachBusy?: boolean;
+  speechSupported?: boolean;
+  autoSpeak?: boolean;
+  onToggleAutoSpeak?: () => void;
+  onRequestGameSummary?: () => void;
   onJumpMoveNumber: (moveNum: number) => void;
   onStepBy: (delta: number) => void;
   onToggleJudgment: () => void;
@@ -73,6 +81,11 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
   playerNumColor,
   blackCaptures,
   whiteCaptures,
+  isCoachBusy = false,
+  speechSupported = false,
+  autoSpeak = false,
+  onToggleAutoSpeak,
+  onRequestGameSummary,
   onJumpMoveNumber,
   onStepBy,
   onToggleJudgment,
@@ -151,23 +164,39 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
   const isUnstartedPlay = !studyMode && !isPlayFinished && !isCountingConfirm && !hasParent && !hasSetup;
   const isEmptyReview = studyMode && totalMainLineMoves === 0 && !hasSetup && !hasChildren;
 
+  const autoSpeakBtn =
+    speechSupported && onToggleAutoSpeak ? (
+      <IconButton
+        size="md"
+        onClick={onToggleAutoSpeak}
+        className={autoSpeak ? 'bg-stone-100 text-stone-800 hover:bg-stone-200' : ''}
+        title={autoSpeak ? '自动语音朗读：已开启（点击静音）' : '自动语音朗读：已静音（点击开启）'}
+        aria-label={autoSpeak ? '关闭自动朗读' : '开启自动朗读'}
+      >
+        {autoSpeak ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+      </IconButton>
+    ) : null;
+
   return (
-    <div className="w-full shrink-0 border-b border-stone-100 bg-white px-2.5 py-2 text-xs sm:px-3">
+    <div className="w-full shrink-0 border-b border-stone-100 bg-white px-2.5 py-1.5 text-xs sm:px-3">
       {studyMode ? (
         isEmptyReview ? (
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-stone-500">空谱研究 · 点击棋盘摆子</span>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={onContinuePlay}
-              title={`切换至 ${buildAppUrl({ view: 'play', gameId })} 由 AI 继续对弈`}
-            >
-              <Play className="h-3 w-3" /> 续弈
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onContinuePlay}
+                title={`切换至 ${buildAppUrl({ view: 'play', gameId })} 由 AI 继续对弈`}
+              >
+                <Play className="h-3 w-3" /> 续弈
+              </Button>
+              {autoSpeakBtn}
+            </div>
           </div>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <div className="flex items-center gap-0.5">
               <IconButton
                 size="md"
@@ -224,43 +253,62 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
               </IconButton>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-1.5">
               <span className="truncate text-[11px] text-stone-400 tabular-nums">
-                {hasCaptures ? `提子 黑${blackCaptures}·白${whiteCaptures}` : ''}
+                {hasCaptures ? `黑${blackCaptures}·白${whiteCaptures}` : ''}
               </span>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1">
+                {onRequestGameSummary && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isCoachBusy}
+                    onClick={onRequestGameSummary}
+                    className="gap-1 px-2"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                    <span>整盘复盘</span>
+                  </Button>
+                )}
                 <Button
                   variant={judgmentOpen ? 'primary' : 'secondary'}
                   size="sm"
                   onClick={onToggleJudgment}
                   aria-pressed={judgmentOpen}
                   title="一键查看当前手黑白领地与目数形势判断"
+                  className="gap-1 px-2"
                 >
                   <Scale className="h-3.5 w-3.5" />
-                  <span>形势判断</span>
+                  <span>形势</span>
                 </Button>
                 <Button
                   variant="secondary"
                   size="sm"
                   onClick={onContinuePlay}
                   title={`切换至 ${buildAppUrl({ view: 'play', gameId })} 由 AI 继续对弈`}
+                  className="gap-1 px-2"
                 >
-                  <Play className="h-3 w-3" /> 从此处续弈
+                  <Play className="h-3 w-3" />
+                  <span>续弈</span>
                 </Button>
+                {autoSpeakBtn}
               </div>
             </div>
           </div>
         )
       ) : isPlayFinished && finishedHeadlineZh ? (
-        <div className="space-y-1.5">
-          <div className="flex min-w-0 items-center gap-2 text-xs">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-            <span className="truncate font-semibold text-stone-800">
-              已终局 · {finishedHeadlineZh}
-            </span>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+              <span className="truncate font-semibold text-stone-800">
+                已终局 · {finishedHeadlineZh}
+              </span>
+            </div>
+            {autoSpeakBtn}
           </div>
 
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-1">
             <Button
               variant="ghost"
               size="sm"
@@ -270,6 +318,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
               }}
               disabled={!hasParent}
               title="撤回终局状态并退回上一手"
+              className="gap-1 px-2"
             >
               <RotateCcw className="h-3.5 w-3.5" /> 悔棋
             </Button>
@@ -278,6 +327,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
               size="sm"
               onClick={onToggleJudgment}
               aria-pressed={judgmentOpen}
+              className="gap-1 px-2"
             >
               <Scale className="h-3.5 w-3.5" />
               <span>形势</span>
@@ -286,10 +336,23 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
               variant={scoringOverlayVisible ? 'primary' : 'subtle'}
               size="sm"
               onClick={onToggleScoringOverlay}
+              className="gap-1 px-2"
             >
               <Calculator className="h-3.5 w-3.5" />
-              <span>{scoringOverlayVisible ? '收起结算' : '结算结果'}</span>
+              <span>{scoringOverlayVisible ? '收起结算' : '结算'}</span>
             </Button>
+            {onRequestGameSummary && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={isCoachBusy}
+                onClick={onRequestGameSummary}
+                className="gap-1 px-2"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                <span>整盘复盘</span>
+              </Button>
+            )}
           </div>
         </div>
       ) : isUnstartedPlay ? (
@@ -306,14 +369,17 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
             </span>
           </span>
 
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={onHint}
-            disabled={!engineReady || aiThinking}
-          >
-            <Lightbulb className="h-3.5 w-3.5 text-amber-600" /> 支一招
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onHint}
+              disabled={!engineReady || aiThinking}
+            >
+              <Lightbulb className="h-3.5 w-3.5 text-amber-600" /> 支一招
+            </Button>
+            {autoSpeakBtn}
+          </div>
         </div>
       ) : (
         <div>
@@ -343,14 +409,17 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
               )}
             </div>
 
-            {!isCountingConfirm && hasCaptures && (
-              <span className="shrink-0 text-[11px] text-stone-400 tabular-nums">
-                提子 黑{blackCaptures}·白{whiteCaptures}
-              </span>
-            )}
+            <div className="flex shrink-0 items-center gap-1">
+              {!isCountingConfirm && hasCaptures && (
+                <span className="shrink-0 text-[11px] text-stone-400 tabular-nums">
+                  黑{blackCaptures}·白{whiteCaptures}
+                </span>
+              )}
+              {autoSpeakBtn}
+            </div>
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between gap-0.5">
+          <div className="mt-1 flex items-center justify-between gap-0.5">
             <Button
               variant="ghost"
               size="sm"

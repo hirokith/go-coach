@@ -85,7 +85,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         slideIdx: safeIdx,
         branchKey: defaultBr.key,
         step: 1,
-        playing: defaultBr.frames.length > 1,
+        playing: false,
       });
       if (!keepDrill && studyModeRef.current && slide.moveNum > 0) {
         goToMainLineMove(treeRef.current, slide.moveNum);
@@ -150,7 +150,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
           playing: nextStep < branch.frames.length,
         };
       });
-    }, 1150);
+    }, 1800);
     return () => window.clearTimeout(timer);
   }, [activePresentationBranch, presentationState?.playing, presentationState?.step]);
 
@@ -476,7 +476,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
           slideIdx: safeIdx,
           branchKey: defaultBr.key,
           step: 1,
-          playing: defaultBr.frames.length > 1,
+          playing: false,
         };
       });
     },
@@ -493,7 +493,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         ...prev,
         branchKey: key,
         step: 1,
-        playing: br.frames.length > 1,
+        playing: false,
       };
     });
   }, []);
@@ -525,7 +525,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         ...prev,
         branchKey: other.key,
         step: 1,
-        playing: other.frames.length > 1,
+        playing: false,
       };
     });
   }, []);

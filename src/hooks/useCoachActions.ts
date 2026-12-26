@@ -18,7 +18,11 @@ import {
 } from '../core/presentation19';
 import { buildBoardSelectionContext19 } from '../core/selection19';
 import type { GameTree19 } from '../core/sgf';
-import type { ActiveScoringState, FactCacheEntry } from '../core/workbenchHelpers';
+import {
+  type ActiveScoringState,
+  type FactCacheEntry,
+  goToMainLineMove,
+} from '../core/workbenchHelpers';
 import type { EngineReadyStatus, KataGoClient19 } from '../engine/client';
 import type { WinratePoint19 } from '../engine/mcts19';
 import type { useCoachSession } from './useCoachSession';
@@ -58,7 +62,7 @@ export interface UseCoachActionsOptions {
   onClearDrill: () => void;
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
   showToast: (msg: string) => void;
-  buildSlidesFromKeyMoments: (moments: KeyMomentItem[]) => PresentationSlide[];
+  bumpTree: () => void;
   launchPresentationSlides: (
     slides: PresentationSlide[],
     initialIdx?: number,
@@ -96,7 +100,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     onClearDrill,
     setScoringState,
     showToast,
-    buildSlidesFromKeyMoments,
+    bumpTree,
     launchPresentationSlides,
     openDemoAsPresentation,
   } = opts;
@@ -471,13 +475,13 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setKeyMoments(moments);
       keyMomentsRef.current = moments;
 
-      const deckSlides = buildSlidesFromKeyMoments(moments);
-      if (deckSlides.length > 0) {
-        const turningIdx = Math.max(
-          0,
-          moments.findIndex((m) => m.isTurningPoint),
-        );
-        launchPresentationSlides(deckSlides, turningIdx);
+      // 整盘复盘完成不自动强弹推演黑卡，仅将棋盘安静定位到胜负手，保留右侧阅读空间
+      if (moments.length > 0 && studyMode) {
+        const turning = moments.find((m) => m.isTurningPoint) ?? moments[0];
+        if (turning) {
+          goToMainLineMove(tree, turning.moveNum);
+          bumpTree();
+        }
       }
 
       setReviewTask({
@@ -519,7 +523,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   }, [
     appendOfflineLocalReply,
     askCoach,
-    buildSlidesFromKeyMoments,
+    bumpTree,
     currentKyuRef,
     engineError,
     engineReady,
@@ -527,7 +531,6 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     evaluateMoveNode,
     factsMapRef,
     keyMomentsRef,
-    launchPresentationSlides,
     playerNumColor,
     setKeyMoments,
     setReviewTask,

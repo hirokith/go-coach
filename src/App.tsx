@@ -519,7 +519,7 @@ export default function App() {
     onClearDrill: clearDrill,
     setScoringState: scoring.setScoringState,
     showToast,
-    buildSlidesFromKeyMoments: presentation.buildSlidesFromKeyMoments,
+    bumpTree,
     launchPresentationSlides: presentation.launchPresentationSlides,
     openDemoAsPresentation: presentation.openDemoAsPresentation,
   });

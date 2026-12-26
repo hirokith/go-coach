@@ -116,7 +116,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
 
   return (
     <div className="w-full shrink-0 rounded-t-2xl border-b border-stone-100 bg-[#fcfbf9]">
-      <div className="flex min-h-12 w-full items-center justify-between gap-2 px-3 py-1.5">
+      <div className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-1">
         {drill ? (
           <>
             <div className="flex min-w-0 items-center gap-1.5">

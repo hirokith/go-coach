@@ -218,7 +218,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
               slideIdx: 0,
               branchKey: slide.defaultBranchKey,
               step: 1,
-              playing: slide.branches[0]!.frames.length > 1,
+              playing: false,
             });
           } else {
             setBoardDemo(inspectDemo);

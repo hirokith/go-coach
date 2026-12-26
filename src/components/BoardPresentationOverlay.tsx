@@ -76,7 +76,7 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
 
   return (
     <div
-      className="w-full shrink-0 rounded-xl bg-[#1c1b1a] px-3 py-2.5 text-stone-100 shadow-sm ring-1 ring-stone-800/80"
+      className="w-full shrink-0 rounded-xl bg-[#1c1b1a] px-2.5 py-2 text-stone-100 shadow-sm ring-1 ring-stone-800/80"
       role="region"
       aria-label="棋盘走势推演播放器"
     >
@@ -136,7 +136,7 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
 
       {/* 第二行（按需）：正解/实战分段切换 + 重练（桌面 32px / 触屏 36px 对齐，不与关闭按钮抢空间） */}
       {showBranchRow && (
-        <div className="mt-1.5 flex items-center justify-between gap-2">
+        <div className="mt-1 flex items-center justify-between gap-2">
           {activeSlide.branches.length > 1 ? (
             <div
               role="tablist"
@@ -188,7 +188,7 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
               title="遮住答案在棋盘上亲自试下一遍"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>重练此手</span>
+              <span>重练</span>
             </Button>
           )}
         </div>
@@ -196,21 +196,22 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
 
       {/* 同步棋理字幕 */}
       <p
-        className="mt-1.5 line-clamp-2 text-xs leading-snug font-medium text-stone-100"
+        className="mt-1 line-clamp-2 text-xs leading-snug font-medium text-stone-100"
         title={activeFrame.captionZh}
       >
         {activeFrame.captionZh}
       </p>
 
-      {/* 底部播放控制行：全部 36px 真实触控高度 */}
-      <div className="mt-2 flex items-center gap-1.5">
+      {/* 底部播放控制行：桌面紧凑 32px，触屏 36px 真实命中热区 */}
+      <div className="mt-1 flex items-center gap-1.5">
         <button
           type="button"
           onClick={onTogglePlay}
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-stone-950 shadow-xs transition hover:bg-stone-200 active:scale-95"
+          className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white text-stone-950 shadow-xs transition hover:bg-stone-200 active:scale-95 any-pointer-coarse:h-9 any-pointer-coarse:w-9"
           title={playing ? '暂停播放 (Space)' : atEnd ? '重新播放 (Space)' : '继续播放 (Space)'}
           aria-label={playing ? '暂停' : atEnd ? '重播' : '播放'}
         >
+          <TouchTarget />
           {playing ? (
             <Pause className="h-4 w-4 fill-current" />
           ) : atEnd ? (

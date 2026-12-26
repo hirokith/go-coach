@@ -256,6 +256,15 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
   onSpotlightCoord,
   onSendQuestion,
 }) => {
+  const lastMessage = messages[messages.length - 1];
+  const isCoachBusy = Boolean(
+    (reviewTask && reviewTask.stage !== 'error') ||
+      runningToolLabel ||
+      (lastMessage &&
+        lastMessage.role === 'assistant' &&
+        (lastMessage.status === 'streaming' || lastMessage.status === 'waiting_client_tool')),
+  );
+
   const dynamicStatusSlot =
     !annotateMode && presentationState && activePresentationBranch ? (
       <BoardPresentationOverlay
@@ -420,6 +429,11 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
             playerNumColor={playerNumColor}
             blackCaptures={currentBoard.captures[BLACK]}
             whiteCaptures={currentBoard.captures[WHITE]}
+            isCoachBusy={isCoachBusy}
+            speechSupported={speechSupported}
+            autoSpeak={autoSpeak}
+            onToggleAutoSpeak={onToggleAutoSpeak}
+            onRequestGameSummary={onRequestGameSummary}
             onJumpMoveNumber={onJumpMoveNumber}
             onStepBy={onStepBy}
             onToggleJudgment={onToggleJudgment}
@@ -435,7 +449,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
 
         {/* 第 3 层：按需弹出动态态势卡槽（平时高度为 0，弹出时左侧棋盘零抖动） */}
         {dynamicStatusSlot && (
-          <div className="shrink-0 border-b border-stone-100 bg-[#faf8f4] p-2.5">
+          <div className="shrink-0 border-b border-stone-100 bg-[#faf8f4] px-2.5 py-1.5">
             {dynamicStatusSlot}
           </div>
         )}
