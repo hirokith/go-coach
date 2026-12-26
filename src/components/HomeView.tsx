@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  ChevronDown,
   FileUp,
   Play,
   RotateCcw,
   ScanLine,
-  Shuffle,
 } from 'lucide-react';
 import {
   clampKyu,
@@ -19,6 +19,7 @@ import {
 } from '../../shared/types';
 import type { RecentGameEntry } from '../core/gameRouter';
 import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import { formatGameRuleSummary } from '../core/workbenchHelpers';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 
 export interface HomeViewProps {
@@ -37,14 +38,6 @@ export interface HomeViewProps {
 
 const ALL_KYUS: number[] = [];
 for (let k = WEAKEST_KYU; k >= STRONGEST_KYU; k--) ALL_KYUS.push(k);
-
-const QUICK_RANK_PRESETS: ReadonlyArray<{ kyu: number; tag: string }> = [
-  { kyu: 22, tag: '启蒙' },
-  { kyu: 15, tag: '入门' },
-  { kyu: 10, tag: '围空' },
-  { kyu: 5, tag: '进阶' },
-  { kyu: 0, tag: '1段' },
-];
 
 type ColorChoice = PlayerColor | 'random';
 
@@ -110,7 +103,7 @@ export function HomeView(props: HomeViewProps) {
   const stageText = describeChineseRankStage(props.profile.currentKyu);
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-5 py-6 sm:px-8">
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-5 sm:px-7">
       {/* 顶部状态栏 */}
       <header>
         <h1 className="text-xl font-bold tracking-tight text-stone-900 sm:text-[22px]">
@@ -119,7 +112,7 @@ export function HomeView(props: HomeViewProps) {
         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-500">
           <span>
             当前棋力：
-            <strong className="font-semibold text-[#c86d1f]">
+            <strong className="font-semibold text-[#9a5519]">
               {rankText} · {stageText}
             </strong>
           </span>
@@ -130,237 +123,198 @@ export function HomeView(props: HomeViewProps) {
         </div>
       </header>
 
-      {/* 一、对弈中心（左右一体大白卡） */}
+      {/* 一、对弈中心（lg 以上左右双栏一体白卡，宣纸 + 墨黑主按钮 + 暖榧木点缀） */}
       <section className="space-y-2.5">
         <h2 className="text-sm font-bold text-stone-800">对弈中心</h2>
 
-        <div className="grid grid-cols-1 gap-6 rounded-2xl border border-[#ebe7df] bg-white p-5 shadow-[0_1px_3px_rgba(28,25,23,0.03)] sm:p-6 xl:grid-cols-[minmax(0,1.14fr)_minmax(0,1fr)] xl:gap-8">
+        <div className="grid grid-cols-1 gap-5 rounded-2xl border border-[#ebe7df] bg-white p-5 shadow-[0_1px_3px_rgba(28,25,23,0.03)] sm:p-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] lg:items-center lg:gap-7">
           {/* 左半区：进行中/最近一局缩略续弈 */}
           <div className="flex flex-col justify-center">
             {featuredGame ? (
-              <>
-                <div>
-                  <span className="inline-flex items-center rounded-md bg-[#f8efe2] px-2.5 py-0.5 text-[11px] font-semibold text-[#b8651b]">
+              <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+                <MiniBoardThumbnail gameId={featuredGame.gameId} size={136} />
+
+                <div className="min-w-0 flex-1">
+                  <span
+                    className={[
+                      'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold',
+                      featuredGame.resultZh
+                        ? 'bg-stone-100 text-stone-600'
+                        : 'bg-[#f5eee3] text-[#9a5519]',
+                    ].join(' ')}
+                  >
                     {featuredGame.resultZh
                       ? '已完赛'
                       : featuredGame.studyMode
                         ? '打谱研究'
                         : '进行中'}
                   </span>
-                </div>
 
-                <div className="mt-3.5 flex flex-col items-start gap-5 sm:flex-row sm:items-center">
-                  <MiniBoardThumbnail gameId={featuredGame.gameId} size={156} />
+                  <h3 className="mt-2 truncate text-lg font-bold tracking-tight text-stone-900">
+                    {featuredGame.title} · 第 {featuredGame.moveCount} 手
+                  </h3>
 
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-lg font-bold tracking-tight text-stone-900">
-                      {featuredGame.title} · 第 {featuredGame.moveCount} 手
-                    </h3>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-500">
+                    <span>执{featuredGame.playerColor === 'black' ? '黑' : '白'}</span>
+                    <span className="text-stone-300">|</span>
+                    <span>{formatGameRuleSummary(featuredGame.handicap, featuredGame.komi)}</span>
+                    {featuredGame.resultZh && (
+                      <>
+                        <span className="text-stone-300">|</span>
+                        <span>{featuredGame.resultZh}</span>
+                      </>
+                    )}
+                  </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                      <span>执{featuredGame.playerColor === 'black' ? '黑' : '白'}</span>
-                      <span className="text-stone-300">|</span>
-                      <span>黑贴 7.5 目</span>
-                      {featuredGame.resultZh && (
-                        <>
-                          <span className="text-stone-300">|</span>
-                          <span>{featuredGame.resultZh}</span>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="mt-4 flex flex-col items-start gap-2.5">
-                      {!featuredGame.studyMode && !featuredGame.resultZh ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => props.onOpenPlay(featuredGame.gameId)}
-                            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#d47a27] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#be6a1d]"
-                          >
-                            <Play className="h-3.5 w-3.5" />
-                            <span>继续对弈</span>
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => props.onOpenReview(featuredGame.gameId)}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
-                          >
-                            <BookOpen className="h-3.5 w-3.5 text-stone-500" />
-                            <span>复盘分析</span>
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => props.onOpenReview(featuredGame.gameId)}
-                            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#d47a27] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#be6a1d]"
-                          >
-                            <BookOpen className="h-3.5 w-3.5" />
-                            <span>复盘分析</span>
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => props.onOpenPlay(featuredGame.gameId)}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
-                          >
-                            <Play className="h-3.5 w-3.5 text-stone-500" />
-                            <span>打开棋盘</span>
-                          </button>
-                        </>
-                      )}
-                    </div>
+                  <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                    {!featuredGame.studyMode && !featuredGame.resultZh ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenPlay(featuredGame.gameId)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1c1b1a] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-stone-800"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          <span>继续对弈</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenReview(featuredGame.gameId)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-stone-500" />
+                          <span>复盘分析</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenReview(featuredGame.gameId)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1c1b1a] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-stone-800"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" />
+                          <span>复盘分析</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => props.onOpenPlay(featuredGame.gameId)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
+                        >
+                          <Play className="h-3.5 w-3.5 text-stone-500" />
+                          <span>打开棋盘</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
-              </>
+              </div>
             ) : (
-              <div className="flex flex-col items-start gap-5 sm:flex-row sm:items-center">
-                <MiniBoardThumbnail size={156} />
+              <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+                <MiniBoardThumbnail size={136} />
 
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-lg font-bold tracking-tight text-stone-900">暂无对局记录</h3>
-                  <p className="mt-1 text-xs text-stone-500">在右侧选择棋力与先后手即可开始</p>
-                  <div className="mt-4">
-                    <button
-                      type="button"
-                      onClick={handleQuickStart}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#d47a27] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#be6a1d]"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      <span>开始对弈 ({formatStandardRank(draftKyu)})</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <h3 className="text-base font-bold tracking-tight text-stone-900">暂无对局记录</h3>
+                  <p className="mt-1 text-xs text-stone-500">
+                    在右侧选好棋力与先后手即可开局
+                  </p>
                 </div>
               </div>
             )}
           </div>
 
           {/* 右半区：新开一局人机对弈配置 */}
-          <div className="border-t border-stone-100 pt-5 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-8">
-            <h3 className="text-sm font-bold text-stone-900">新开一局</h3>
+          <div className="border-t border-stone-100 pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-7">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-stone-900">新开一局</h3>
+              <span className="text-[11px] text-stone-400">19 路 · 中国规则</span>
+            </div>
 
-            {/* 五档快捷棋力胶囊 */}
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              {QUICK_RANK_PRESETS.map((p) => {
-                const active = draftKyu === p.kyu;
+            {/* 级段位与贴目/让子双下拉 */}
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="relative">
+                <select
+                  value={draftKyu}
+                  onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
+                  aria-label="选择陪练级段位"
+                  className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
+                >
+                  {ALL_KYUS.map((k) => (
+                    <option key={k} value={k}>
+                      {formatStandardRank(k)} · {describeChineseRankStage(k)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                  aria-hidden="true"
+                />
+              </div>
+
+              <div className="relative">
+                <select
+                  value={draftHandicap}
+                  onChange={(e) => setDraftHandicap(Number(e.target.value))}
+                  aria-label="选择分先或让子"
+                  className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
+                >
+                  <option value={0}>分先（黑贴 7.5 目）</option>
+                  {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
+                    <option key={h} value={h}>
+                      让 {h} 子（黑贴 0.5 目）
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                  aria-hidden="true"
+                />
+              </div>
+            </div>
+
+            {/* 先后手统一分段控件 */}
+            <div
+              role="radiogroup"
+              aria-label="选择先后手"
+              className="mt-2.5 grid grid-cols-3 rounded-xl border border-[#e8e2d7] bg-[#f3efe7] p-1"
+            >
+              {(
+                [
+                  { value: 'black', label: draftHandicap >= 2 ? '执黑受让' : '执黑先行' },
+                  { value: 'white', label: draftHandicap >= 2 ? '执白让子' : '执白后行' },
+                  { value: 'random', label: '随机猜先' },
+                ] as const
+              ).map((item) => {
+                const selected = draftColor === item.value;
                 return (
                   <button
-                    key={p.kyu}
+                    key={item.value}
                     type="button"
-                    onClick={() => setDraftKyu(p.kyu)}
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setDraftColor(item.value)}
                     className={[
-                      'rounded-full border px-2.5 py-1 text-[11px] font-medium transition',
-                      active
-                        ? 'border-[#d47a27] bg-[#fdf4e7] font-semibold text-[#c86d1f]'
-                        : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50',
+                      'h-8 rounded-lg text-xs transition',
+                      selected
+                        ? 'bg-white font-semibold text-stone-900 shadow-2xs'
+                        : 'font-medium text-stone-600 hover:text-stone-900',
                     ].join(' ')}
                   >
-                    {formatStandardRank(p.kyu)}·{p.tag}
+                    {item.label}
                   </button>
                 );
               })}
             </div>
 
-            {/* 级段位与贴目/让子双下拉 */}
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <select
-                value={draftKyu}
-                onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
-                aria-label="选择陪练级段位"
-                className="h-9 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs font-medium text-stone-800 focus:border-stone-400 focus:outline-none"
-              >
-                {ALL_KYUS.map((k) => (
-                  <option key={k} value={k}>
-                    {formatStandardRank(k)} · {describeChineseRankStage(k)}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={draftHandicap}
-                onChange={(e) => setDraftHandicap(Number(e.target.value))}
-                aria-label="选择分先或让子"
-                className="h-9 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs font-medium text-stone-800 focus:border-stone-400 focus:outline-none"
-              >
-                <option value={0}>分先（黑贴 7.5 目）</option>
-                {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
-                  <option key={h} value={h}>
-                    让 {h} 子（黑贴 0.5 目）
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 执黑 / 执白 / 随机猜先 单选按钮组 */}
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setDraftColor('black')}
-                className={[
-                  'inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition',
-                  draftColor === 'black'
-                    ? 'border-[#1c1b1a] bg-[#1c1b1a] text-white'
-                    : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
-                ].join(' ')}
-              >
-                <span
-                  className={[
-                    'grid h-3.5 w-3.5 place-items-center rounded-full border',
-                    draftColor === 'black' ? 'border-white/60' : 'border-stone-300',
-                  ].join(' ')}
-                >
-                  {draftColor === 'black' && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                  )}
-                </span>
-                <span>{draftHandicap >= 2 ? '执黑受让' : '执黑先行'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDraftColor('white')}
-                className={[
-                  'inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition',
-                  draftColor === 'white'
-                    ? 'border-[#1c1b1a] bg-[#1c1b1a] text-white'
-                    : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
-                ].join(' ')}
-              >
-                <span
-                  className={[
-                    'grid h-3.5 w-3.5 place-items-center rounded-full border',
-                    draftColor === 'white' ? 'border-white/60' : 'border-stone-300',
-                  ].join(' ')}
-                >
-                  {draftColor === 'white' && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                  )}
-                </span>
-                <span>{draftHandicap >= 2 ? '执白让子' : '执白后行'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDraftColor('random')}
-                className={[
-                  'inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition',
-                  draftColor === 'random'
-                    ? 'border-[#1c1b1a] bg-[#1c1b1a] text-white'
-                    : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
-                ].join(' ')}
-              >
-                <Shuffle className="h-3.5 w-3.5" />
-                <span>随机猜先</span>
-              </button>
-            </div>
-
             <button
               type="button"
               onClick={handleQuickStart}
-              className="mt-4 flex h-10 w-full items-center justify-center rounded-xl bg-[#1c1b1a] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-stone-800"
+              className={[
+                'mt-3.5 flex h-9.5 w-full items-center justify-center rounded-xl px-4 text-xs font-semibold transition',
+                featuredGame
+                  ? 'border border-[#dcd5c9] bg-[#f7f4ee] text-stone-900 hover:border-stone-400 hover:bg-[#efeae0]'
+                  : 'bg-[#1c1b1a] text-white shadow-xs hover:bg-stone-800',
+              ].join(' ')}
             >
               开启新对弈
             </button>
@@ -376,7 +330,14 @@ export function HomeView(props: HomeViewProps) {
 
           <div className="flex flex-1 flex-col justify-between rounded-2xl border border-[#ebe7df] bg-white p-5 shadow-[0_1px_3px_rgba(28,25,23,0.03)]">
             <div>
-              <span className="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-600 tabular-nums">
+              <span
+                className={[
+                  'inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                  unsolvedMistakes.length > 0
+                    ? 'bg-[#f5eee3] text-[#9a5519]'
+                    : 'bg-stone-100 text-stone-500',
+                ].join(' ')}
+              >
                 {unsolvedMistakes.length} 待练 · {masteredCount} 已掌握
               </span>
 
@@ -404,7 +365,7 @@ export function HomeView(props: HomeViewProps) {
                       {activeDrillTags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded-md bg-[#fdf3e6] px-2 py-0.5 text-[11px] font-medium text-[#c26a1b]"
+                          className="rounded-md bg-[#f6f3ec] px-2 py-0.5 text-[11px] font-medium text-stone-600"
                         >
                           {tag}
                         </span>
@@ -414,32 +375,33 @@ export function HomeView(props: HomeViewProps) {
 
                   <div className="mt-3.5 flex flex-wrap items-center gap-3">
                     {nextDrill ? (
-                      <button
-                        type="button"
-                        onClick={() => props.onPracticeMistake(nextDrill)}
-                        className="inline-flex h-8.5 items-center gap-1.5 rounded-xl bg-[#159972] px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#118260]"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span>练这一题</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => props.onPracticeMistake(nextDrill)}
+                          className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-[#dcd5c9] bg-[#f7f4ee] px-3.5 py-1.5 text-xs font-semibold text-stone-900 transition hover:bg-[#efeae0]"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>练这一题</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={props.onOpenDrillsBook}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-stone-500 transition hover:text-stone-900"
+                        >
+                          <span>全部 ({props.mistakes.length})</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      </>
                     ) : (
                       <button
                         type="button"
                         onClick={props.onOpenDrillsBook}
-                        className="inline-flex h-8.5 items-center gap-1.5 rounded-xl bg-[#159972] px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#118260]"
+                        className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
                       >
                         <span>查看错题本</span>
                       </button>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={props.onOpenDrillsBook}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-stone-500 transition hover:text-stone-900"
-                    >
-                      <span>全部 ({props.mistakes.length})</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
                   </div>
                 </div>
               </div>
@@ -514,12 +476,12 @@ export function HomeView(props: HomeViewProps) {
                       {formatStandardRank(g.kyu)}
                     </div>
                     {isOngoing ? (
-                      <span className="mt-1 inline-flex rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      <span className="mt-1 inline-flex rounded-md bg-[#f5eee3] px-2 py-0.5 text-[10px] font-semibold text-[#9a5519]">
                         进行中 · 续弈
                       </span>
                     ) : (
                       <div className="mt-1 truncate text-[11px] text-stone-400">
-                        {g.resultZh ?? '中国规则贴 7.5 目'}
+                        {g.resultZh ?? formatGameRuleSummary(g.handicap, g.komi)}
                       </div>
                     )}
                   </div>

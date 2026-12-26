@@ -9,6 +9,7 @@
   },
   "scripts": {
     "copy:tfjs-wasm": "node scripts/copyTfjsWasm.mjs",
+    "generate:pwa-icons": "node scripts/generatePwaIcons.mjs",
     "build:css": "tailwindcss -i ./src/styles.css -o ./src/tailwind.generated.css --minify",
     "pack:f16": "node --experimental-strip-types scripts/packModelFp16.ts",
     "predev": "pnpm run copy:tfjs-wasm && pnpm run build:css",

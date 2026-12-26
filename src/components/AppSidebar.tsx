@@ -3,8 +3,11 @@ import {
   ArrowLeftRight,
   BookOpen,
   Camera,
+  Download,
   Home,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Settings,
   Target,
@@ -14,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   clampKyu,
+  describeChineseRankStage,
   formatStandardRank,
   type PlayerProfileState,
   STRONGEST_KYU,
@@ -24,6 +28,9 @@ import { BrandLogoIcon } from './BrandLogoIcon';
 export interface AppSidebarProps {
   activeView: AppRouteView;
   drillActive: boolean;
+  fillViewport?: boolean;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   profile: PlayerProfileState;
   levelBanner: 'up' | 'down' | null;
   gamesCount: number;
@@ -33,6 +40,10 @@ export interface AppSidebarProps {
     headline: string;
     subline: string;
   };
+  isOffline?: boolean;
+  canInstallPwa?: boolean;
+  installingPwa?: boolean;
+  onInstallPwa?: () => void;
   mobileOpen: boolean;
   onToggleMobileOpen: (open: boolean) => void;
   onNavigateHome: () => void;
@@ -48,11 +59,11 @@ export interface AppSidebarProps {
 /**
  * 温润国风少年棋手头像 SVG
  */
-function GoPlayerAvatarSvg() {
+function GoPlayerAvatarSvg({ className = 'h-10 w-10' }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 40 40"
-      className="h-10 w-10 shrink-0 rounded-full border border-[#e3ddd3] bg-[#efeae1]"
+      className={`${className} shrink-0 rounded-full border border-[#e3ddd3] bg-[#efeae1]`}
       aria-hidden="true"
     >
       <circle cx="20" cy="20" r="20" fill="#efeae1" />
@@ -80,14 +91,25 @@ function GoPlayerAvatarSvg() {
   );
 }
 
+function formatBadgeCount(count: number): string {
+  return count > 99 ? '99+' : String(count);
+}
+
 export const AppSidebar: React.FC<AppSidebarProps> = ({
   activeView,
   drillActive,
+  fillViewport = false,
+  collapsed = false,
+  onToggleCollapsed,
   profile,
   levelBanner,
   gamesCount,
   unsolvedMistakeCount,
   engineState,
+  isOffline = false,
+  canInstallPwa = false,
+  installingPwa = false,
+  onInstallPwa,
   mobileOpen,
   onToggleMobileOpen,
   onNavigateHome,
@@ -131,8 +153,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     fn();
   };
 
+  const engineSubline =
+    isOffline && engineState.status === 'ready'
+      ? '离线模式 · 本地引擎可用'
+      : engineState.subline;
+
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between px-3.5 py-4 select-none">
+    <div className="flex h-full flex-col justify-between px-3.5 pt-[calc(1rem+var(--app-safe-top))] pb-[calc(1rem+var(--app-safe-bottom))] select-none">
       <div className="space-y-4">
         {/* 左上角品牌区（点击默认返回首页 /） */}
         <div className="flex items-center justify-between px-1.5">
@@ -145,6 +172,18 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <BrandLogoIcon className="h-7 w-7 shrink-0 drop-shadow-2xs" />
             <span className="text-[17px] font-bold tracking-tight text-stone-900">星弈</span>
           </button>
+
+          {onToggleCollapsed && (
+            <button
+              type="button"
+              onClick={onToggleCollapsed}
+              title="收起侧边栏"
+              aria-label="收起侧边栏"
+              className="hidden h-7 w-7 place-items-center rounded-lg text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 lg:grid"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -169,7 +208,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <div className="truncate text-xs font-bold text-stone-900">
                 AI 陪练 · {rankText}
               </div>
-              <div className="mt-0.5 text-[11px] text-stone-500">{rankText}</div>
+              <div className="mt-0.5 text-[11px] text-stone-500">
+                {describeChineseRankStage(profile.currentKyu)}
+              </div>
             </div>
           </div>
 
@@ -343,9 +384,23 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             </span>
           </div>
           <div className="mt-0.5 truncate pl-4 text-[11px] text-stone-400">
-            {engineState.subline}
+            {engineSubline}
           </div>
         </div>
+
+        {canInstallPwa && onInstallPwa && (
+          <button
+            type="button"
+            aria-disabled={installingPwa}
+            onClick={closeMobileAnd(() => {
+              if (!installingPwa) onInstallPwa();
+            })}
+            className="flex w-full items-center gap-2.5 rounded-xl border border-[#e6dccb] bg-[#f8f3ea] px-3 py-2 text-[13px] font-medium text-[#9a5519] transition hover:bg-[#f2e9da] aria-disabled:opacity-60"
+          >
+            <Download className="h-4 w-4 shrink-0" />
+            <span>{installingPwa ? '正在安装…' : '安装到桌面'}</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -359,45 +414,249 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     </div>
   );
 
-  return (
-    <>
-      {/* 桌面端固定左侧边栏 */}
-      <aside className="hidden w-[228px] shrink-0 border-r border-[#eae5dc] bg-[#fcfbf9] lg:block lg:h-dvh lg:sticky lg:top-0">
-        {sidebarContent}
-      </aside>
+  const collapsedSidebarContent = (
+    <div className="flex h-full flex-col items-center justify-between px-2 pt-[calc(0.875rem+var(--app-safe-top))] pb-[calc(0.875rem+var(--app-safe-bottom))] select-none">
+      <div className="flex flex-col items-center gap-3">
+        <button
+          type="button"
+          onClick={onNavigateHome}
+          title="返回星弈首页"
+          aria-label="返回星弈首页"
+          className="grid h-9 w-9 place-items-center rounded-xl transition hover:opacity-85"
+        >
+          <BrandLogoIcon className="h-7 w-7 shrink-0 drop-shadow-2xs" />
+        </button>
 
-      {/* 移动端与平板竖屏紧凑顶栏 */}
-      <header className="flex h-13 w-full shrink-0 items-center justify-between border-b border-[#eae5dc] bg-[#fcfbf9] px-4 lg:hidden">
-        <div className="flex items-center gap-2.5">
+        {onToggleCollapsed && (
           <button
             type="button"
-            onClick={() => onToggleMobileOpen(true)}
-            className="grid h-8 w-8 place-items-center rounded-xl border border-[#e6e0d6] bg-white text-stone-700"
-            aria-label="打开导航菜单"
+            onClick={onToggleCollapsed}
+            title="展开侧边栏"
+            aria-label="展开侧边栏"
+            className="grid h-8 w-8 place-items-center rounded-xl text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
           >
-            <Menu className="h-4 w-4" />
+            <PanelLeftOpen className="h-4 w-4" />
           </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onNavigateStats}
+          title={`AI 陪练 · ${rankText}（点击查看棋力分析）`}
+          aria-label={`AI 陪练 ${rankText}，查看棋力分析`}
+          className="flex flex-col items-center gap-1 rounded-xl px-1 py-1.5 transition hover:bg-[#f3ede2]/70"
+        >
+          <GoPlayerAvatarSvg className="h-8 w-8" />
+          <span className="max-w-[48px] truncate text-[10px] font-semibold text-stone-600 tabular-nums">
+            {rankText}
+          </span>
+        </button>
+
+        <nav aria-label="主导航" className="flex flex-col items-center gap-1 pt-1">
           <button
             type="button"
             onClick={onNavigateHome}
-            className="flex items-center gap-2 text-left"
+            title="首页"
+            aria-label="首页"
+            className={[
+              'grid h-10 w-10 place-items-center rounded-xl transition',
+              isNavActive('home')
+                ? 'bg-[#f3ede2] text-[#c86d1f]'
+                : 'text-stone-600 hover:bg-stone-100/80 hover:text-stone-900',
+            ].join(' ')}
           >
-            <BrandLogoIcon className="h-6 w-6 shrink-0" />
-            <span className="text-base font-bold tracking-tight text-stone-900">星弈</span>
+            <Home className="h-[18px] w-[18px]" />
           </button>
-          <span className="rounded-full bg-[#f3ede2] px-2.5 py-0.5 text-[11px] font-semibold text-[#c86d1f]">
-            {rankText}
-          </span>
-        </div>
 
-        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onOpenNewGameDialog}
-            className="inline-flex h-8 items-center gap-1 rounded-xl bg-[#1c1b1a] px-3 text-xs font-semibold text-white"
+            onClick={onNavigatePlay}
+            title="人机对弈"
+            aria-label="人机对弈"
+            className={[
+              'grid h-10 w-10 place-items-center rounded-xl transition',
+              isNavActive('play')
+                ? 'bg-[#f3ede2] text-[#c86d1f]'
+                : 'text-stone-600 hover:bg-stone-100/80 hover:text-stone-900',
+            ].join(' ')}
           >
-            <Plus className="h-3.5 w-3.5" /> 新对局
+            <ArrowLeftRight className="h-[18px] w-[18px]" />
           </button>
+
+          <button
+            type="button"
+            onClick={onNavigateGames}
+            title={gamesCount > 0 ? `棋谱复盘（${gamesCount}）` : '棋谱复盘'}
+            aria-label={gamesCount > 0 ? `棋谱复盘（${gamesCount}）` : '棋谱复盘'}
+            className={[
+              'relative grid h-10 w-10 place-items-center rounded-xl transition',
+              isNavActive('games')
+                ? 'bg-[#f3ede2] text-[#c86d1f]'
+                : 'text-stone-600 hover:bg-stone-100/80 hover:text-stone-900',
+            ].join(' ')}
+          >
+            <BookOpen className="h-[18px] w-[18px]" />
+            {gamesCount > 0 && (
+              <span className="absolute top-0.5 right-0.5 grid min-w-[16px] place-items-center rounded-full bg-rose-500 px-1 text-[9px] leading-4 font-bold text-white tabular-nums">
+                {formatBadgeCount(gamesCount)}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onNavigateDrills}
+            title={unsolvedMistakeCount > 0 ? `错题训练（${unsolvedMistakeCount}）` : '错题训练'}
+            aria-label={
+              unsolvedMistakeCount > 0 ? `错题训练（${unsolvedMistakeCount}）` : '错题训练'
+            }
+            className={[
+              'relative grid h-10 w-10 place-items-center rounded-xl transition',
+              isNavActive('drills')
+                ? 'bg-[#f3ede2] text-[#c86d1f]'
+                : 'text-stone-600 hover:bg-stone-100/80 hover:text-stone-900',
+            ].join(' ')}
+          >
+            <Target className="h-[18px] w-[18px]" />
+            {unsolvedMistakeCount > 0 && (
+              <span className="absolute top-0.5 right-0.5 grid min-w-[16px] place-items-center rounded-full bg-rose-500 px-1 text-[9px] leading-4 font-bold text-white tabular-nums">
+                {formatBadgeCount(unsolvedMistakeCount)}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenPhotoImport}
+            title="拍照识谱"
+            aria-label="拍照识谱"
+            className="grid h-10 w-10 place-items-center rounded-xl text-stone-600 transition hover:bg-stone-100/80 hover:text-stone-900"
+          >
+            <Camera className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onNavigateStats}
+            title="棋力分析"
+            aria-label="棋力分析"
+            className={[
+              'grid h-10 w-10 place-items-center rounded-xl transition',
+              isNavActive('stats')
+                ? 'bg-[#f3ede2] text-[#c86d1f]'
+                : 'text-stone-600 hover:bg-stone-100/80 hover:text-stone-900',
+            ].join(' ')}
+          >
+            <TrendingUp className="h-[18px] w-[18px]" />
+          </button>
+        </nav>
+      </div>
+
+      <div className="flex flex-col items-center gap-2 pt-3">
+        {engineState.status === 'error' ? (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title={`${engineState.headline} · ${engineSubline}`}
+            aria-label={`${engineState.headline}，点击打开设置`}
+            className="grid h-9 w-9 place-items-center rounded-xl border border-rose-200 bg-rose-50/70 transition hover:bg-rose-50"
+          >
+            <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+          </button>
+        ) : (
+          <div
+            title={`${engineState.headline} · ${engineSubline}`}
+            aria-label={`${engineState.headline} · ${engineSubline}`}
+            className="grid h-9 w-9 place-items-center rounded-xl border border-[#ebe5dc] bg-[#faf8f4]"
+          >
+            <span
+              className={[
+                'h-2.5 w-2.5 rounded-full',
+                engineState.status === 'ready'
+                  ? 'bg-emerald-500'
+                  : 'animate-pulse bg-amber-500',
+              ].join(' ')}
+            />
+          </div>
+        )}
+
+        {canInstallPwa && onInstallPwa && (
+          <button
+            type="button"
+            aria-disabled={installingPwa}
+            onClick={() => {
+              if (!installingPwa) onInstallPwa();
+            }}
+            title={installingPwa ? '正在安装…' : '安装到桌面'}
+            aria-label={installingPwa ? '正在安装…' : '安装到桌面'}
+            className="grid h-10 w-10 place-items-center rounded-xl border border-[#e6dccb] bg-[#f8f3ea] text-[#9a5519] transition hover:bg-[#f2e9da] aria-disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          title="设置"
+          aria-label="设置"
+          className="grid h-10 w-10 place-items-center rounded-xl text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
+        >
+          <Settings className="h-[18px] w-[18px] text-stone-500" />
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* 桌面端与平板横屏持久化左侧边栏（支持 228px 展开 / 64px 图标窄栏） */}
+      <aside
+        className={[
+          'hidden shrink-0 border-r border-[#eae5dc] bg-[#fcfbf9] pl-[var(--app-safe-left)] transition-[width] duration-200 ease-out lg:sticky lg:top-0 lg:block lg:overflow-y-auto',
+          fillViewport ? 'lg:h-full' : 'lg:h-dvh',
+          collapsed
+            ? 'w-[calc(64px+var(--app-safe-left))]'
+            : 'w-[calc(228px+var(--app-safe-left))]',
+        ].join(' ')}
+      >
+        {collapsed ? collapsedSidebarContent : sidebarContent}
+      </aside>
+
+      {/* 移动端与平板竖屏紧凑顶栏 */}
+      <header className="w-full shrink-0 border-b border-[#eae5dc] bg-[#fcfbf9] pt-[var(--app-safe-top)] pr-[var(--app-safe-right)] pl-[var(--app-safe-left)] lg:hidden">
+        <div className="flex h-13 w-full items-center justify-between px-4">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onToggleMobileOpen(true)}
+              className="grid h-8 w-8 place-items-center rounded-xl border border-[#e6e0d6] bg-white text-stone-700"
+              aria-label="打开导航菜单"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              className="flex items-center gap-2 text-left"
+            >
+              <BrandLogoIcon className="h-6 w-6 shrink-0" />
+              <span className="text-base font-bold tracking-tight text-stone-900">星弈</span>
+            </button>
+            <span className="rounded-full bg-[#f3ede2] px-2.5 py-0.5 text-[11px] font-semibold text-[#c86d1f]">
+              {rankText}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenNewGameDialog}
+              className="inline-flex h-8 items-center gap-1 rounded-xl bg-[#1c1b1a] px-3 text-xs font-semibold text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> 新对局
+            </button>
+          </div>
         </div>
       </header>
 
@@ -409,7 +668,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="h-full w-[248px] bg-[#fcfbf9] shadow-2xl"
+            className="h-full w-[calc(248px+var(--app-safe-left))] bg-[#fcfbf9] pl-[var(--app-safe-left)] shadow-2xl"
           >
             {sidebarContent}
           </div>

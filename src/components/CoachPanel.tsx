@@ -55,8 +55,6 @@ export interface CoachPanelProps {
   activeSpotlightCoord: string | null;
   presentationOpen: boolean;
   activeSlideMoveNum: number | null;
-  drillActive: boolean;
-  drillFeedback: string | null;
   analyzingMove: boolean;
   reviewTask: ReviewTaskProgress | null;
   runningToolLabel: string | null;
@@ -179,8 +177,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   activeSpotlightCoord,
   presentationOpen,
   activeSlideMoveNum,
-  drillActive,
-  drillFeedback,
   analyzingMove,
   reviewTask,
   runningToolLabel,
@@ -423,7 +419,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               </div>
 
               <div className="flex items-center gap-2.5">
-                {latestFactHasVariation && !drillActive && (
+                {latestFactHasVariation && (
                   <button
                     type="button"
                     onClick={onOpenLatestFactPresentation}
@@ -434,7 +430,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     <span>推演</span>
                   </button>
                 )}
-                {isMistake && !drillActive && (
+                {isMistake && (
                   <button
                     type="button"
                     onClick={onStartDrill}
@@ -458,25 +454,13 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               </div>
             </div>
 
-            {drillActive ? (
-              <p className="mt-1.5 text-xs font-medium text-emerald-700">
-                {drillFeedback ?? '已退回落子前局面并隐藏答案，请在棋盘上找找看更好的选点！'}
+            {latestFact.tacticalNotesZh.length > 0 && (
+              <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                {latestFact.tacticalNotesZh.slice(0, 2).join('；')}。
               </p>
-            ) : (
-              latestFact.tacticalNotesZh.length > 0 && (
-                <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                  {latestFact.tacticalNotesZh.slice(0, 2).join('；')}。
-                </p>
-              )
             )}
           </div>
         )
-      )}
-
-      {hasVisualReviewDeck && drillActive && (
-        <div className="shrink-0 border-b border-emerald-200/80 bg-emerald-50/80 px-4 py-2 text-xs font-medium text-emerald-800">
-          {drillFeedback ?? '已退回该手落子前局面并遮住答案，直接在左侧棋盘点选你认为更好的位置！'}
-        </div>
       )}
 
       {/* 定高独立滚动对话消息流 */}
@@ -696,56 +680,50 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         )}
       </div>
 
-      {(annotateMode || selectionContext) && (
+      {selectionContext && (
         <div className="shrink-0 border-t border-sky-100 bg-sky-50/75 px-3.5 py-2.5">
-          {selectionContext ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-xs font-semibold text-sky-900">
-                  已圈选：{selectionContext.summaryZh}
-                </span>
-                <div className="flex shrink-0 items-center gap-1">
-                  {!annotateMode && (
-                    <button
-                      type="button"
-                      onClick={onToggleAnnotateMode}
-                      className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100"
-                    >
-                      调整
-                    </button>
-                  )}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs font-semibold text-sky-900">
+                已圈选：{selectionContext.summaryZh}
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                {!annotateMode && (
                   <button
                     type="button"
-                    onClick={onClearSelection}
-                    className="grid h-5 w-5 place-items-center rounded-md text-sky-700 hover:bg-sky-100"
-                    aria-label="清除圈选区域"
+                    onClick={onToggleAnnotateMode}
+                    className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    调整
                   </button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {quickChips.map((chip) => (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    onClick={() => {
-                      stickToBottomRef.current = true;
-                      onSendQuestion(chip.question, chip.label);
-                    }}
-                    className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-sky-800 shadow-2xs ring-1 ring-sky-200/90 transition hover:bg-sky-600 hover:text-white hover:ring-sky-600"
-                  >
-                    {chip.label}
-                  </button>
-                ))}
+                )}
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  className="grid h-5 w-5 place-items-center rounded-md text-sky-700 hover:bg-sky-100"
+                  aria-label="清除圈选区域"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
-          ) : (
-            <p className="text-xs font-medium text-sky-800">
-              正在圈选模式：直接在棋盘上画圈框住棋子，或轻点标出选点即可一键提问
-            </p>
-          )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {quickChips.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => {
+                    stickToBottomRef.current = true;
+                    onSendQuestion(chip.question, chip.label);
+                  }}
+                  className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-sky-800 shadow-2xs ring-1 ring-sky-200/90 transition hover:bg-sky-600 hover:text-white hover:ring-sky-600"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 

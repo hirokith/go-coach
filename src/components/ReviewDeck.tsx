@@ -52,9 +52,9 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
   const chartData = useMemo(() => {
     if (curve.length < 2) return null;
     const W = Math.max(200, chartWidth);
-    const H = 48;
+    const H = 88;
     const padX = 10;
-    const padY = 6;
+    const padY = 8;
     const total = Math.max(1, curve[curve.length - 1]!.moveNum);
 
     const toPlayerWr = (p: WinratePoint19) =>
@@ -79,10 +79,12 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
     const linePath = pts
       .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
       .join(' ');
+    const q1Y = yOf(75);
     const midY = yOf(50);
+    const q3Y = yOf(25);
     const areaPath = `${linePath} L ${pts[pts.length - 1]!.x.toFixed(1)} ${H - padY} L ${pts[0]!.x.toFixed(1)} ${H - padY} Z`;
 
-    return { W, H, padX, padY, total, pts, linePath, areaPath, midY };
+    return { W, H, padX, padY, total, pts, linePath, areaPath, q1Y, midY, q3Y };
   }, [chartWidth, curve, playerColor]);
 
   const resolveMoveFromClientX = useCallback(
@@ -146,7 +148,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
           <svg
             ref={svgRef}
             viewBox={`0 0 ${chartData.W} ${chartData.H}`}
-            className="block h-12 w-full cursor-crosshair overflow-visible rounded-lg bg-white ring-1 ring-stone-200/70 select-none"
+            className="block h-[88px] w-full cursor-crosshair overflow-visible rounded-lg bg-white ring-1 ring-stone-200/70 select-none"
             onPointerMove={(e) => {
               const m = resolveMoveFromClientX(e.clientX);
               if (m !== null) {
@@ -178,6 +180,14 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
 
             <line
               x1={chartData.padX}
+              y1={chartData.q1Y}
+              x2={chartData.W - chartData.padX}
+              y2={chartData.q1Y}
+              stroke="#f5f5f4"
+              strokeWidth="1"
+            />
+            <line
+              x1={chartData.padX}
               y1={chartData.midY}
               x2={chartData.W - chartData.padX}
               y2={chartData.midY}
@@ -185,13 +195,21 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
               strokeWidth="1"
               strokeDasharray="3 3"
             />
+            <line
+              x1={chartData.padX}
+              y1={chartData.q3Y}
+              x2={chartData.W - chartData.padX}
+              y2={chartData.q3Y}
+              stroke="#f5f5f4"
+              strokeWidth="1"
+            />
 
             <path d={chartData.areaPath} fill="url(#wrAreaFill)" />
             <path
               d={chartData.linePath}
               fill="none"
               stroke="#059669"
-              strokeWidth="1.65"
+              strokeWidth="1.85"
               strokeLinejoin="round"
               strokeLinecap="round"
             />
@@ -200,9 +218,9 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
               <g pointerEvents="none">
                 <line
                   x1={inspectedPoint.x}
-                  y1={3}
+                  y1={4}
                   x2={inspectedPoint.x}
-                  y2={chartData.H - 3}
+                  y2={chartData.H - 4}
                   stroke="#78716c"
                   strokeWidth="1.1"
                   strokeDasharray="2.5 2"
@@ -210,7 +228,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
                 <circle
                   cx={inspectedPoint.x}
                   cy={inspectedPoint.y}
-                  r="2.8"
+                  r="3.2"
                   fill="#059669"
                   stroke="#ffffff"
                   strokeWidth="1.2"
@@ -237,7 +255,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
                     <circle
                       cx={ptOnCurve.x}
                       cy={ptOnCurve.y}
-                      r="6.5"
+                      r="7.2"
                       fill="#f43f5e"
                       fillOpacity="0.22"
                     />
@@ -245,7 +263,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
                   <circle
                     cx={ptOnCurve.x}
                     cy={ptOnCurve.y}
-                    r={isSelected ? '4.2' : '3.2'}
+                    r={isSelected ? '4.8' : '3.6'}
                     fill={km.isTurningPoint ? '#e11d48' : '#f97316'}
                     stroke="#ffffff"
                     strokeWidth="1.3"

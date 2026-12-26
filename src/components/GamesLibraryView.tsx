@@ -155,7 +155,7 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                           g.studyMode
                             ? 'bg-sky-50 text-sky-700'
                             : isOngoing
-                              ? 'bg-[#f8efe2] text-[#b8651b]'
+                              ? 'bg-[#f5eee3] text-[#9a5519]'
                               : 'bg-emerald-50 text-emerald-700',
                         ].join(' ')}
                       >
@@ -200,7 +200,7 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                         <button
                           type="button"
                           onClick={() => props.onOpenPlay(g.gameId)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#d47a27] px-3 text-xs font-semibold text-white transition hover:bg-[#be6a1d]"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1c1b1a] px-3 text-xs font-semibold text-white transition hover:bg-stone-800"
                         >
                           <Play className="h-3.5 w-3.5" /> 继续对弈
                         </button>

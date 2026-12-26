@@ -226,7 +226,7 @@ export function StatsAnalysisView({
                             <button
                               type="button"
                               onClick={() => onPracticeMistake(matchedDrill)}
-                              className="text-[11px] font-semibold text-[#159972] hover:underline"
+                              className="text-[11px] font-semibold text-[#9a5519] hover:underline"
                             >
                               专项重练
                             </button>
@@ -256,7 +256,7 @@ export function StatsAnalysisView({
               <button
                 type="button"
                 onClick={() => onPracticeMistake(drillStats.unsolved[0]!)}
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#159972] px-3 text-xs font-semibold text-white transition hover:bg-[#118260]"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#1c1b1a] px-3 text-xs font-semibold text-white transition hover:bg-stone-800"
               >
                 <Flame className="h-3.5 w-3.5" /> 立即闯关
               </button>

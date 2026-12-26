@@ -145,7 +145,15 @@ export default {
     // 3. 静态前端资源 + COOP/COEP 头
     if (env.ASSETS) {
       const assetRes = await env.ASSETS.fetch(request);
-      return withIsolationHeaders(assetRes);
+      const isolated = withIsolationHeaders(assetRes);
+      if (url.pathname === '/sw.js') {
+        isolated.headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        isolated.headers.set('Service-Worker-Allowed', '/');
+      } else if (url.pathname === '/manifest.json') {
+        isolated.headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
+        isolated.headers.set('Cache-Control', 'no-cache');
+      }
+      return isolated;
     }
 
     return new Response('Go Coach Worker Ready', { status: 200 });
