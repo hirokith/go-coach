@@ -1,0 +1,636 @@
+import { useCallback } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { ChatMessageRecord } from '../../shared/protocol';
+import type {
+  BoardDemoInstruction,
+  KeyMomentItem,
+  MoveFactSheet,
+  PlayerColor,
+} from '../../shared/types';
+import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
+import type { ReviewTaskProgress } from '../components/CoachPanel';
+import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
+import { buildMoveFactSheet19, selectKeyMoments19 } from '../core/explain19';
+import { type MistakeDrillItem, recordMistakeFromFact } from '../core/mistakeBook';
+import {
+  buildSlideFromFactSheet19,
+  type PresentationSlide,
+} from '../core/presentation19';
+import { buildBoardSelectionContext19 } from '../core/selection19';
+import type { GameTree19 } from '../core/sgf';
+import type { ActiveScoringState, FactCacheEntry } from '../core/workbenchHelpers';
+import type { EngineReadyStatus, KataGoClient19 } from '../engine/client';
+import type { WinratePoint19 } from '../engine/mcts19';
+import type { useCoachSession } from './useCoachSession';
+
+export type EvaluateMoveNodeFn = (
+  nodeId: string,
+  opts?: { silentActiveFact?: boolean; visits?: number; fast?: boolean; requireDeep?: boolean },
+) => Promise<MoveFactSheet | null>;
+
+type AskCoachFn = ReturnType<typeof useCoachSession>['askCoach'];
+
+export interface UseCoachActionsOptions {
+  treeRef: MutableRefObject<GameTree19>;
+  engineRef: MutableRefObject<KataGoClient19 | null>;
+  engineReady: EngineReadyStatus | null;
+  engineError: string | null;
+  gameId: string;
+  studyMode: boolean;
+  playerNumColor: StoneNumColor;
+  activeFact: MoveFactSheet | null;
+  selectedPoints: readonly number[];
+  factsMapRef: MutableRefObject<Map<string, FactCacheEntry>>;
+  keyMomentsRef: MutableRefObject<KeyMomentItem[]>;
+  currentKyuRef: MutableRefObject<number>;
+  studyModeRef: MutableRefObject<boolean>;
+  playerColorRef: MutableRefObject<PlayerColor>;
+  getCurrentGameTitle: (isReview: boolean, kyu: number) => string;
+  askCoach: AskCoachFn;
+  setMessages: Dispatch<SetStateAction<ChatMessageRecord[]>>;
+  setActiveFact: Dispatch<SetStateAction<MoveFactSheet | null>>;
+  setKeyMoments: Dispatch<SetStateAction<KeyMomentItem[]>>;
+  setWinrateCurve: Dispatch<SetStateAction<WinratePoint19[]>>;
+  setMistakes: Dispatch<SetStateAction<MistakeDrillItem[]>>;
+  setReviewTask: Dispatch<SetStateAction<ReviewTaskProgress | null>>;
+  setAnalyzingMove: Dispatch<SetStateAction<boolean>>;
+  setAnnotateMode: Dispatch<SetStateAction<boolean>>;
+  onClearDrill: () => void;
+  setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
+  showToast: (msg: string) => void;
+  buildSlidesFromKeyMoments: (moments: KeyMomentItem[]) => PresentationSlide[];
+  launchPresentationSlides: (
+    slides: PresentationSlide[],
+    initialIdx?: number,
+    opts?: { keepDrill?: boolean },
+  ) => void;
+  openDemoAsPresentation: (demo: BoardDemoInstruction, fallbackMoveNum?: number) => void;
+}
+
+export function useCoachActions(opts: UseCoachActionsOptions) {
+  const {
+    treeRef,
+    engineRef,
+    engineReady,
+    engineError,
+    gameId,
+    studyMode,
+    playerNumColor,
+    activeFact,
+    selectedPoints,
+    factsMapRef,
+    keyMomentsRef,
+    currentKyuRef,
+    studyModeRef,
+    playerColorRef,
+    getCurrentGameTitle,
+    askCoach,
+    setMessages,
+    setActiveFact,
+    setKeyMoments,
+    setWinrateCurve,
+    setMistakes,
+    setReviewTask,
+    setAnalyzingMove,
+    setAnnotateMode,
+    onClearDrill,
+    setScoringState,
+    showToast,
+    buildSlidesFromKeyMoments,
+    launchPresentationSlides,
+    openDemoAsPresentation,
+  } = opts;
+
+  const evaluateMoveNode = useCallback<EvaluateMoveNodeFn>(
+    async (nodeId, evalOpts = {}) => {
+      const engine = engineRef.current;
+      if (!engine || !engineReady) return null;
+      const cached = factsMapRef.current.get(nodeId);
+      if (cached && (!evalOpts.requireDeep || cached.isDeep)) {
+        if (!evalOpts.silentActiveFact) {
+          setActiveFact(cached.fact);
+        }
+        return cached.fact;
+      }
+
+      const tree = treeRef.current;
+      const node = tree.findNodeById(nodeId);
+      if (!node || !node.parent) return null;
+
+      const useFast = Boolean(evalOpts.fast && !evalOpts.requireDeep);
+      const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 220);
+      try {
+        const kyu = currentKyuRef.current;
+        const beforeRecipe = tree.recipe(node.parent);
+        const visits = useFast ? 1 : (evalOpts.visits ?? 56);
+        const { promise } = engine.analyzeFourWay(
+          beforeRecipe,
+          node.move,
+          visits,
+          kyu,
+          useFast,
+        );
+        const reads = await promise;
+        const fact = buildMoveFactSheet19({
+          moveNum: node.depth,
+          beforeNodeId: node.parent.id,
+          beforeBoard: node.parent.board,
+          afterBoard: node.board,
+          move: node.move,
+          kyu,
+          reads,
+        });
+        const bestPrior = reads.before.moves[0]?.prior ?? 0.1;
+        factsMapRef.current.set(nodeId, { fact, bestPrior, isDeep: !useFast });
+        if (
+          !evalOpts.silentActiveFact &&
+          (tree.current.id === nodeId || tree.current.parent?.id === nodeId)
+        ) {
+          setActiveFact(fact);
+        }
+
+        if (
+          studyModeRef.current ||
+          node.color === (playerColorRef.current === 'black' ? BLACK : WHITE)
+        ) {
+          const updatedMistakes = recordMistakeFromFact({
+            gameId,
+            gameTitle: getCurrentGameTitle(studyModeRef.current, kyu),
+            fact,
+          });
+          if (updatedMistakes) {
+            setMistakes(updatedMistakes);
+          }
+        }
+
+        return fact;
+      } catch {
+        return null;
+      } finally {
+        window.clearTimeout(busyTimer);
+        setAnalyzingMove(false);
+      }
+    },
+    [
+      currentKyuRef,
+      engineReady,
+      engineRef,
+      factsMapRef,
+      gameId,
+      getCurrentGameTitle,
+      playerColorRef,
+      setActiveFact,
+      setAnalyzingMove,
+      setMistakes,
+      studyModeRef,
+      treeRef,
+    ],
+  );
+
+  const handleAnalyzeVariationTool = useCallback(
+    async (args: { fromNodeId: string; moves: string[]; reason?: string }) => {
+      const engine = engineRef.current;
+      if (!engine || !engineReady) {
+        return { error: '本地 KataGo b18 引擎尚未加载完成' };
+      }
+      const tree = treeRef.current;
+      const startNode = tree.findNodeById(args.fromNodeId) ?? tree.current;
+      const baseRecipe = tree.recipe(startNode);
+      const simBoard = startNode.board.clone();
+      const appliedMoves: Array<[number, StoneNumColor]> = [];
+
+      for (const coord of args.moves) {
+        const p = coordToPt(coord);
+        if (p === null) {
+          return { error: `坐标 "${coord}" 无效` };
+        }
+        const mover = simBoard.toPlay;
+        if (p !== PASS && !simBoard.isLegal(p, mover)) {
+          return { error: `坐标 ${coord} 在当前局面不合法` };
+        }
+        simBoard.play(p);
+        appliedMoves.push([p, mover]);
+      }
+
+      if (appliedMoves.length === 0) {
+        const { promise } = engine.analyzePosition(baseRecipe, 100);
+        const an = await promise;
+        return {
+          blackWinratePct: +(an.blackWinrate * 100).toFixed(1),
+          blackScoreLead: +an.blackScoreLead.toFixed(1),
+          topMoves: an.moves.slice(0, 4).map((m) => ({
+            coord: ptToCoord(m.move),
+            pv: m.pv.slice(0, 4).map(ptToCoord),
+          })),
+        };
+      }
+
+      const kyu = currentKyuRef.current;
+      const firstMove = appliedMoves[0]![0];
+      const { promise } = engine.analyzeFourWay(baseRecipe, firstMove, 90, kyu);
+      const reads = await promise;
+      const bAfterFirst = startNode.board.clone();
+      bAfterFirst.play(firstMove);
+      const firstFact = buildMoveFactSheet19({
+        moveNum: startNode.depth + 1,
+        beforeBoard: startNode.board,
+        afterBoard: bAfterFirst,
+        move: firstMove,
+        kyu,
+        reads,
+      });
+
+      const fullVarRecipe = {
+        ...baseRecipe,
+        moves: [...baseRecipe.moves, ...appliedMoves],
+      };
+      const { promise: endPromise } = engine.analyzePosition(fullVarRecipe, 90);
+      const endAn = await endPromise;
+
+      return {
+        testedMoves: args.moves,
+        firstMoveEvaluation: firstFact,
+        afterSequence: {
+          toPlay: endAn.toPlay === BLACK ? 'black' : 'white',
+          blackWinratePct: +(endAn.blackWinrate * 100).toFixed(1),
+          blackScoreLead: +endAn.blackScoreLead.toFixed(1),
+          bestFollowUpPv: endAn.moves[0]
+            ? [ptToCoord(endAn.moves[0].move), ...endAn.moves[0].pv.slice(0, 4).map(ptToCoord)]
+            : [],
+        },
+      };
+    },
+    [currentKyuRef, engineReady, engineRef, treeRef],
+  );
+
+  const appendOfflineLocalReply = useCallback(
+    (payload: Parameters<AskCoachFn>[0]) => {
+      const local = buildLocalFallbackCoachReply({
+        type: 'ask_coach',
+        requestId: `offline_${Date.now()}`,
+        ...payload,
+      });
+      const msgId = `local_${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: msgId,
+          gameId,
+          nodeId: payload.nodeId,
+          moveNum: payload.moveNum,
+          role: 'assistant',
+          content: `${local.text}\n\n（注：当前未连接 Worker 后端服务，已由本地 KataGo b18 引擎直接生成解析）`,
+          status: 'done',
+          ...(local.demo ? { demo: local.demo } : {}),
+          createdAt: Date.now(),
+        },
+      ]);
+      if (local.demo && payload.mode !== 'game_summary') {
+        openDemoAsPresentation(local.demo, payload.moveNum);
+      }
+      setReviewTask(null);
+    },
+    [gameId, openDemoAsPresentation, setMessages, setReviewTask],
+  );
+
+  const handleAskMoveWhy = useCallback(async () => {
+    const tree = treeRef.current;
+    const rawCur = tree.current;
+    const node =
+      !studyMode && rawCur.color !== playerNumColor && rawCur.parent?.parent
+        ? rawCur.parent
+        : rawCur.parent
+          ? rawCur
+          : null;
+    if (!node) {
+      showToast('请先落子后再请老师点评');
+      return;
+    }
+
+    const startedAt = Date.now();
+    onClearDrill();
+    setReviewTask({
+      kind: 'move_review',
+      stage: 'deep_checking',
+      detail: `正在四路验算第 ${node.depth} 手棋理得失...`,
+      percent: 35,
+      startedAt,
+    });
+
+    try {
+      const fact =
+        (await evaluateMoveNode(node.id, { requireDeep: true, visits: 56 })) ??
+        activeFact ??
+        undefined;
+      if (fact && node.parent) {
+        const slide = buildSlideFromFactSheet19({
+          id: node.id,
+          baseBoard: node.parent.board,
+          fact,
+        });
+        if (slide) {
+          launchPresentationSlides([slide], 0);
+        }
+      }
+
+      setReviewTask({
+        kind: 'move_review',
+        stage: 'waiting_coach',
+        detail: `已锁定第 ${node.depth} 手关键变化，围棋老师正在组织讲评...`,
+        percent: 82,
+        startedAt,
+      });
+
+      const sent = askCoach({
+        mode: 'move_review',
+        nodeId: node.id,
+        moveNum: node.depth,
+        factSheet: fact,
+      });
+      if (!sent) {
+        appendOfflineLocalReply({
+          mode: 'move_review',
+          nodeId: node.id,
+          moveNum: node.depth,
+          factSheet: fact,
+        });
+      }
+    } catch (err) {
+      setReviewTask({
+        kind: 'move_review',
+        stage: 'error',
+        detail: '单手点评分析出错',
+        percent: 100,
+        startedAt,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }, [
+    activeFact,
+    appendOfflineLocalReply,
+    askCoach,
+    evaluateMoveNode,
+    launchPresentationSlides,
+    onClearDrill,
+    playerNumColor,
+    setReviewTask,
+    showToast,
+    studyMode,
+    treeRef,
+  ]);
+
+  const handleRequestGameSummary = useCallback(async () => {
+    const tree = treeRef.current;
+    const line = tree.mainLine(tree.root).filter((n) => n.parent !== null);
+    if (line.length < 4) {
+      showToast('棋局手数太少，多下几步再生成整盘复盘吧');
+      return;
+    }
+
+    setScoringState((prev) =>
+      prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+    );
+
+    const engine = engineRef.current;
+    if (!engine || !engineReady) {
+      setReviewTask({
+        kind: 'game_summary',
+        stage: 'error',
+        detail: '本地 KataGo b18 引擎尚未准备就绪',
+        percent: 100,
+        startedAt: Date.now(),
+        error: engineError ?? '请等待顶部引擎权重加载完成后再点击整盘复盘',
+      });
+      return;
+    }
+
+    const startedAt = Date.now();
+    setReviewTask({
+      kind: 'game_summary',
+      stage: 'scanning',
+      detail: `① 正在扫描全谱胜率波动 (0 / ${line.length} 手)...`,
+      percent: 8,
+      startedAt,
+    });
+
+    try {
+      const endNode = line[line.length - 1]!;
+      const fullRecipe = tree.recipe(endNode);
+      const targetColor: StoneNumColor | 'both' = studyMode ? 'both' : playerNumColor;
+
+      const { promise: scanPromise } = engine.scanGameCrux(
+        fullRecipe,
+        targetColor,
+        (completed, total) => {
+          const ratio = total > 0 ? completed / total : 0;
+          setReviewTask({
+            kind: 'game_summary',
+            stage: 'scanning',
+            detail: `① 正在快速扫描全谱胜率曲线 (${completed} / ${total} 手)...`,
+            percent: Math.round(8 + ratio * 38),
+            startedAt,
+          });
+        },
+      );
+      const { candidates: cruxList, curve } = await scanPromise;
+      setWinrateCurve(curve);
+
+      const pickedMoveNums: number[] = [];
+      for (const c of cruxList) {
+        if (pickedMoveNums.length >= 4) break;
+        if (pickedMoveNums.every((m) => Math.abs(m - c.moveNum) >= 6)) {
+          pickedMoveNums.push(c.moveNum);
+        }
+      }
+
+      const suspectNodes = pickedMoveNums
+        .map((m) => line[m - 1])
+        .filter((nd): nd is NonNullable<typeof nd> => Boolean(nd));
+
+      for (let i = 0; i < suspectNodes.length; i++) {
+        const nd = suspectNodes[i]!;
+        setReviewTask({
+          kind: 'game_summary',
+          stage: 'deep_checking',
+          detail: `② 正在四路精算第 ${nd.depth} 手胜负处变化 (${i + 1} / ${suspectNodes.length})...`,
+          percent: Math.round(48 + ((i + 0.5) / Math.max(1, suspectNodes.length)) * 34),
+          startedAt,
+        });
+        await evaluateMoveNode(nd.id, { silentActiveFact: true, requireDeep: true, visits: 56 });
+      }
+
+      const playerNodes = line.filter((n) => studyMode || n.color === playerNumColor);
+      const candidates = playerNodes
+        .map((nd) => {
+          const hit = factsMapRef.current.get(nd.id);
+          return hit ? { nodeId: nd.id, bestMovePrior: hit.bestPrior, factSheet: hit.fact } : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const moments = selectKeyMoments19(candidates, currentKyuRef.current, { max: 3 });
+      setKeyMoments(moments);
+      keyMomentsRef.current = moments;
+
+      const deckSlides = buildSlidesFromKeyMoments(moments);
+      if (deckSlides.length > 0) {
+        const turningIdx = Math.max(
+          0,
+          moments.findIndex((m) => m.isTurningPoint),
+        );
+        launchPresentationSlides(deckSlides, turningIdx);
+      }
+
+      setReviewTask({
+        kind: 'game_summary',
+        stage: 'waiting_coach',
+        detail:
+          moments.length > 0
+            ? `③ 已锁定第 ${moments.map((m) => m.moveNum).join('、')} 手关键转折，围棋老师正在撰写复盘报告...`
+            : '③ 全谱扫描完毕（发挥稳健无大失误），围棋老师正在生成总结...',
+        percent: 88,
+        startedAt,
+      });
+
+      const sent = askCoach({
+        mode: 'game_summary',
+        nodeId: tree.current.id,
+        moveNum: tree.current.depth,
+        keyMoments: moments,
+      });
+
+      if (!sent) {
+        appendOfflineLocalReply({
+          mode: 'game_summary',
+          nodeId: tree.current.id,
+          moveNum: tree.current.depth,
+          keyMoments: moments,
+        });
+      }
+    } catch (err) {
+      setReviewTask({
+        kind: 'game_summary',
+        stage: 'error',
+        detail: '整盘复盘过程中出现异常',
+        percent: 100,
+        startedAt,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }, [
+    appendOfflineLocalReply,
+    askCoach,
+    buildSlidesFromKeyMoments,
+    currentKyuRef,
+    engineError,
+    engineReady,
+    engineRef,
+    evaluateMoveNode,
+    factsMapRef,
+    keyMomentsRef,
+    launchPresentationSlides,
+    playerNumColor,
+    setKeyMoments,
+    setReviewTask,
+    setScoringState,
+    setWinrateCurve,
+    showToast,
+    studyMode,
+    treeRef,
+  ]);
+
+  const handleSendQuestion = useCallback(
+    async (question: string, displayLabel?: string) => {
+      const tree = treeRef.current;
+      const cur = tree.current;
+      const engine = engineRef.current;
+      const selSnapshot = [...selectedPoints];
+      const kyu = currentKyuRef.current;
+
+      setAnnotateMode(false);
+
+      let enrichedSelection =
+        selSnapshot.length > 0 ? buildBoardSelectionContext19(cur.board, selSnapshot) : null;
+
+      if (selSnapshot.length > 0 && engine && engineReady) {
+        setAnalyzingMove(true);
+        try {
+          const curRecipe = tree.recipe(cur);
+          if (
+            selSnapshot.length === 1 &&
+            cur.board.color[selSnapshot[0]!] === EMPTY &&
+            cur.board.isLegal(selSnapshot[0]!)
+          ) {
+            const candPt = selSnapshot[0]!;
+            const { promise } = engine.analyzeFourWay(curRecipe, candPt, 72, kyu);
+            const reads = await promise;
+            const afterBoard = cur.board.clone();
+            afterBoard.play(candPt);
+            const candidateFact = buildMoveFactSheet19({
+              moveNum: cur.depth + 1,
+              beforeBoard: cur.board,
+              afterBoard,
+              move: candPt,
+              kyu,
+              reads,
+            });
+            enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
+              analysis: reads.before,
+              candidateFact,
+            });
+          } else {
+            const { promise } = engine.analyzePosition(curRecipe, 64, kyu);
+            const posAnalysis = await promise;
+            enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
+              analysis: posAnalysis,
+            });
+          }
+        } catch {
+          // 本地引擎繁忙时降级使用纯几何气数事实
+        } finally {
+          setAnalyzingMove(false);
+        }
+      }
+
+      const fact =
+        !enrichedSelection && cur.parent
+          ? ((await evaluateMoveNode(cur.id)) ?? undefined)
+          : factsMapRef.current.get(cur.id)?.fact;
+
+      const payload = {
+        mode: 'free_question' as const,
+        nodeId: cur.id,
+        moveNum: cur.depth,
+        ...(fact ? { factSheet: fact } : {}),
+        ...(enrichedSelection ? { boardSelection: enrichedSelection } : {}),
+        question,
+        ...(displayLabel ? { displayQuestion: displayLabel } : {}),
+      };
+
+      const sent = askCoach(payload);
+      if (!sent) {
+        appendOfflineLocalReply(payload);
+      }
+    },
+    [
+      appendOfflineLocalReply,
+      askCoach,
+      currentKyuRef,
+      engineReady,
+      engineRef,
+      evaluateMoveNode,
+      factsMapRef,
+      selectedPoints,
+      setAnalyzingMove,
+      setAnnotateMode,
+      treeRef,
+    ],
+  );
+
+  return {
+    evaluateMoveNode,
+    handleAnalyzeVariationTool,
+    handleAskMoveWhy,
+    handleRequestGameSummary,
+    handleSendQuestion,
+  };
+}

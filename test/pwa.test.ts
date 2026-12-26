@@ -542,3 +542,22 @@ describe('PWA 运行时探测 helper (src/pwa/pwaCore.ts)', () => {
     expect(supportsWebInstallApi(FakeNavWithInstall as unknown as typeof Navigator)).toBe(true);
   });
 });
+
+describe('iPadOS PWA 顶部安全区与防玻璃模糊结构校验', () => {
+  it('index.html 与 src/styles.css 包含 standalone 全屏贯通安全区变量、工作台锁屏与 top-edge-guard', () => {
+    const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src', 'styles.css'), 'utf8');
+
+    expect(html).toContain('class="pwa-safe-top-bar"');
+    expect(html).toContain('class="pwa-top-edge-guard"');
+    expect(css).toContain('--app-safe-top: env(safe-area-inset-top, 0px);');
+    expect(css).toContain('--app-safe-bottom: env(safe-area-inset-bottom, 0px);');
+    expect(css).not.toContain('100vh');
+    expect(css).toContain('html.workbench-locked');
+    expect(css).toContain('html.workbench-locked .pwa-safe-top-bar');
+    expect(css).toContain('overflow: hidden;');
+    expect(css).not.toContain('padding-bottom: env(safe-area-inset-bottom);');
+    expect(css).toContain('background-clip: text;');
+    expect(css).toContain('height: max(12px, env(safe-area-inset-top, 0px));');
+  });
+});

@@ -50,6 +50,8 @@ export interface RecentGameEntry {
   kyu: number;
   playerColor: PlayerColor;
   studyMode: boolean;
+  handicap?: number;
+  komi?: number;
   resultZh?: string;
   updatedAt: number;
 }
@@ -306,6 +308,16 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
   const merged: RecentGameEntry = {
     ...prev,
     ...entry,
+    ...(entry.handicap !== undefined
+      ? { handicap: entry.handicap }
+      : prev?.handicap !== undefined
+        ? { handicap: prev.handicap }
+        : {}),
+    ...(entry.komi !== undefined
+      ? { komi: entry.komi }
+      : prev?.komi !== undefined
+        ? { komi: prev.komi }
+        : {}),
     ...(entry.resultZh ?? prev?.resultZh ? { resultZh: entry.resultZh ?? prev?.resultZh } : {}),
   };
   const rest = existing.filter((x) => x.gameId !== entry.gameId);

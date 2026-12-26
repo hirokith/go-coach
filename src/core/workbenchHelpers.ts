@@ -1,0 +1,231 @@
+import type { MoveFactSheet, PlayerColor } from '../../shared/types';
+import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
+import type { EngineReadyStatus } from '../engine/client';
+import type { ModelLoadProgress } from '../engine/modelCache';
+import { loadLocalGameSnapshot } from './gameRouter';
+import type { MistakeDrillItem } from './mistakeBook';
+import { GameTree19 } from './sgf';
+
+export interface ActiveScoringState {
+  mode: 'confirming' | 'finished';
+  overlayVisible: boolean;
+  headlineZh: string;
+  sublineZh?: string;
+  deadStones: Set<number>;
+  score: (ScoringBreakdown & { owner: Int8Array }) | null;
+}
+
+export interface FactCacheEntry {
+  fact: MoveFactSheet;
+  bestPrior: number;
+  isDeep: boolean;
+}
+
+export interface EngineBootStatus {
+  shortLabel: string;
+  detail: string;
+  isError: boolean;
+  isDownloading: boolean;
+}
+
+export interface SidebarEngineState {
+  status: 'ready' | 'loading' | 'error';
+  headline: string;
+  subline: string;
+}
+
+export function deriveFinishedScoringFromTree(tree: GameTree19): ActiveScoringState | null {
+  const re = (tree.info.RE ?? '').trim();
+  if (!re && !tree.isOver()) return null;
+
+  if (/^[BW]\+R$/i.test(re)) {
+    const isBlack = re.toUpperCase().startsWith('B');
+    return {
+      mode: 'finished',
+      overlayVisible: false,
+      headlineZh: `${isBlack ? '黑' : '白'}中盘胜`,
+      deadStones: new Set<number>(),
+      score: null,
+    };
+  }
+
+  const sc = tree.scoreChinese(new Set<number>());
+  let headlineZh = sc.resultZh;
+  if (re === '0' || /^draw$/i.test(re)) {
+    headlineZh = '和棋';
+  } else {
+    const m = /^([BW])\+([0-9.]+)$/i.exec(re);
+    if (m) {
+      const isBlack = m[1]!.toUpperCase() === 'B';
+      headlineZh = `${isBlack ? '黑胜' : '白胜'} ${m[2]} 目（中国规则贴 ${tree.komi} 目）`;
+    }
+  }
+
+  return {
+    mode: 'finished',
+    overlayVisible: false,
+    headlineZh,
+    deadStones: new Set<number>(),
+    score: { ...sc, deadCount: 0 },
+  };
+}
+
+export function goToMainLineMove(tree: GameTree19, moveNum: number | null | undefined): void {
+  const line = tree.mainLine(tree.root);
+  if (line.length === 0) return;
+  if (typeof moveNum === 'number' && Number.isFinite(moveNum)) {
+    const idx = Math.max(0, Math.min(line.length - 1, Math.floor(moveNum)));
+    tree.goTo(line[idx]!);
+  } else {
+    tree.goTo(line[line.length - 1]!);
+  }
+}
+
+export function hydrateTreeFromLocal(
+  gameId: string,
+  moveNum: number | null,
+  drillMistake: MistakeDrillItem | null,
+): { tree: GameTree19; playerColor: PlayerColor; hydrated: boolean; sgf?: string } {
+  const snap = loadLocalGameSnapshot(gameId);
+  if (snap?.sgf) {
+    try {
+      const loaded = GameTree19.fromSGF(snap.sgf);
+      if (drillMistake) {
+        goToMainLineMove(loaded, Math.max(0, drillMistake.moveNum - 1));
+      } else {
+        goToMainLineMove(loaded, moveNum);
+      }
+      return { tree: loaded, playerColor: snap.playerColor, hydrated: true, sgf: snap.sgf };
+    } catch {
+      // ignore corrupted local snapshot
+    }
+  }
+  return { tree: new GameTree19({ komi: 7.5 }), playerColor: 'black', hydrated: false };
+}
+
+export function splitProseSectionForMove(fullText: string, moveNum: number): string {
+  const targetRe = new RegExp(`第\\s*${moveNum}\\s*手`);
+  const startMatch = targetRe.exec(fullText);
+  if (!startMatch) return fullText;
+  const tail = fullText.slice(startMatch.index);
+  const nextMoveRe = /第\s*(\d{1,3})\s*手/g;
+  let m: RegExpExecArray | null;
+  while ((m = nextMoveRe.exec(tail)) !== null) {
+    if (m.index > 0 && Number(m[1]) !== moveNum) {
+      return tail.slice(0, m.index);
+    }
+  }
+  return tail;
+}
+
+export function formatEngineBootStatus(
+  engineReady: EngineReadyStatus | null,
+  engineError: string | null,
+  engineProgress: ModelLoadProgress | null,
+): EngineBootStatus | null {
+  if (engineReady) return null;
+  if (engineError) {
+    return {
+      shortLabel: '引擎受阻 · 点此设置',
+      detail: `引擎加载受阻：${engineError}（可在“设置”中手动导入本地 b18 模型）`,
+      isError: true,
+      isDownloading: false,
+    };
+  }
+  if (!engineProgress) {
+    return {
+      shortLabel: '准备引擎…',
+      detail: '正在初始化 KataGo b18 引擎...',
+      isError: false,
+      isDownloading: false,
+    };
+  }
+  const isHuman = engineProgress.modelKey.includes('human');
+  const shortNet = isHuman ? '棋风网' : '引擎';
+  const netLabel = isHuman ? '人类棋风网络 (humanv0)' : '主分析引擎 (b18)';
+  if (engineProgress.phase === 'downloading') {
+    const mb = ((engineProgress.loadedBytes ?? 0) / 1048576).toFixed(1);
+    const pct = engineProgress.totalBytes
+      ? Math.min(
+          100,
+          Math.round(((engineProgress.loadedBytes ?? 0) / engineProgress.totalBytes) * 100),
+        )
+      : null;
+    const totalMb = engineProgress.totalBytes
+      ? ` / ${(engineProgress.totalBytes / 1048576).toFixed(1)} MB`
+      : '';
+    return {
+      shortLabel: pct !== null ? `下载${shortNet} ${pct}%` : `下载${shortNet} ${mb}MB`,
+      detail: `首次下载${netLabel}权重 (${mb}${totalMb})，完成后永久缓存在本机...`,
+      isError: false,
+      isDownloading: true,
+    };
+  }
+  if (engineProgress.phase === 'decompressing') {
+    return {
+      shortLabel: engineProgress.fromCache ? `加载${shortNet}…` : `缓存${shortNet}…`,
+      detail: engineProgress.fromCache
+        ? `已命中本机缓存，正在秒读${netLabel}...`
+        : `正在解压${netLabel}并写入本机持久化缓存...`,
+      isError: false,
+      isDownloading: false,
+    };
+  }
+  if (engineProgress.phase === 'compiling_gpu') {
+    return {
+      shortLabel: '编译 WebGPU…',
+      detail: '正在编译 WebGPU 神经网络加速管线...',
+      isError: false,
+      isDownloading: false,
+    };
+  }
+  return {
+    shortLabel: '准备引擎…',
+    detail: '正在检查本机引擎缓存...',
+    isError: false,
+    isDownloading: false,
+  };
+}
+
+export function formatSidebarEngineState(
+  engineReady: EngineReadyStatus | null,
+  engineError: string | null,
+  bootStatus: EngineBootStatus | null,
+): SidebarEngineState {
+  if (engineReady) {
+    return {
+      status: 'ready',
+      headline: `${engineReady.backend.toUpperCase()} 本地引擎已就绪`,
+      subline: `KataGo 19 路 · ${engineReady.humanModelName ? 'b18 + humanv0' : 'b18 主干网'}`,
+    };
+  }
+  if (engineError) {
+    return {
+      status: 'error',
+      headline: '本地引擎加载受阻',
+      subline: '点击打开设置导入模型',
+    };
+  }
+  return {
+    status: 'loading',
+    headline: bootStatus?.shortLabel ?? '正在准备引擎…',
+    subline: 'KataGo 19 路 · 本地加速',
+  };
+}
+
+export function downloadSgfString(sgf: string, filenameSuffix: string): void {
+  const blob = new Blob([sgf], { type: 'application/x-go-sgf;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `go-coach-${filenameSuffix}.sgf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function formatGameRuleSummary(handicap?: number, komi?: number): string {
+  if ((handicap ?? 0) >= 2) {
+    return `让 ${handicap} 子 · 黑贴 ${komi ?? 0.5} 目`;
+  }
+  return `黑贴 ${komi ?? 7.5} 目`;
+}

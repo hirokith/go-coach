@@ -768,3 +768,110 @@ export function chooseOverlayDock19(
 ): 'top' | 'bottom' {
   return chooseOverlayPlacement19(branch, currentStep).startsWith('top') ? 'top' : 'bottom';
 }
+
+export function buildDrillSolutionSlide19(opts: {
+  mistakeGameId: string;
+  mistakeMoveNum: number;
+  baseBoard: Board19;
+  expectedCoord: string;
+  playedCoord?: string;
+  bestPv: string[];
+  playedPv: string[];
+  ptLoss?: number;
+  noteZh?: string;
+}): PresentationSlide | null {
+  const {
+    mistakeGameId,
+    mistakeMoveNum,
+    baseBoard,
+    expectedCoord,
+    playedCoord,
+    bestPv,
+    playedPv,
+    ptLoss,
+    noteZh,
+  } = opts;
+
+  const bestCoords = bestPv.length > 0 ? bestPv.slice(0, 5) : [expectedCoord];
+  const playedPt = playedCoord ? coordToPt(playedCoord) : null;
+  const bestPt = coordToPt(expectedCoord);
+  const hasDivergence = Boolean(playedCoord && playedCoord !== expectedCoord);
+
+  const branches: PresentationBranch[] = [];
+  const bestFrames = simulateVariationFrames19({
+    baseBoard,
+    coords: bestCoords,
+    tone: 'good',
+    stepOverrides: {
+      1: {
+        badgeZh: '正解',
+        ...(ptLoss && ptLoss >= 1
+          ? { captionZh: `推荐选点，相比实战可挽回约 ${ptLoss.toFixed(1)} 目` }
+          : {}),
+      },
+    },
+  });
+  if (bestFrames.length > 0) {
+    branches.push({
+      key: 'best',
+      labelZh: '正解推演',
+      tone: 'good',
+      baseBoard,
+      ...(hasDivergence && playedCoord && playedPt !== null && playedPt !== PASS
+        ? {
+            compareMarker: {
+              pt: playedPt,
+              coord: playedCoord,
+              labelZh: '实战',
+              tone: 'bad',
+            },
+          }
+        : {}),
+      frames: bestFrames,
+    });
+  }
+
+  if (playedCoord) {
+    const actualFrames = simulateVariationFrames19({
+      baseBoard,
+      coords: [playedCoord, ...playedPv.slice(0, 4)],
+      tone: 'bad',
+      stepOverrides: {
+        1: {
+          badgeZh: '实战',
+          ...(noteZh ? { captionZh: noteZh } : {}),
+        },
+      },
+    });
+    if (actualFrames.length > 0) {
+      branches.push({
+        key: 'actual',
+        labelZh: '实战吃亏',
+        tone: 'bad',
+        baseBoard,
+        ...(hasDivergence && bestPt !== null && bestPt !== PASS
+          ? {
+              compareMarker: {
+                pt: bestPt,
+                coord: expectedCoord,
+                labelZh: '正解',
+                tone: 'good',
+              },
+            }
+          : {}),
+        frames: actualFrames,
+      });
+    }
+  }
+
+  if (branches.length === 0) return null;
+
+  return {
+    id: `drill_sol_${mistakeGameId}_${mistakeMoveNum}`,
+    moveNum: mistakeMoveNum,
+    titleZh: `第 ${mistakeMoveNum} 手 · 正解推演`,
+    ...(ptLoss && ptLoss >= 1 ? { lossLabelZh: `-${ptLoss.toFixed(1)}目` } : {}),
+    branches,
+    defaultBranchKey: branches[0]!.key,
+  };
+}

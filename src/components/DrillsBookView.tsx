@@ -70,14 +70,14 @@ export function DrillsBookView(props: DrillsBookViewProps) {
         <h1 className="text-xl font-bold tracking-tight text-stone-900">错题训练</h1>
 
         <div className="flex items-center gap-2.5">
-          <span className="rounded-full bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 tabular-nums">
+          <span className="rounded-full bg-[#f5eee3] px-3 py-1.5 text-xs font-semibold text-[#9a5519] tabular-nums">
             {stats.unsolved} 道待攻克 · {stats.mastered} 已掌握
           </span>
           {firstUnsolved && (
             <button
               type="button"
               onClick={() => props.onPracticeMistake(firstUnsolved)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#159972] px-3.5 text-xs font-semibold text-white transition hover:bg-[#118260]"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1c1b1a] px-3.5 text-xs font-semibold text-white transition hover:bg-stone-800"
             >
               <Flame className="h-3.5 w-3.5" /> 立即闯关下一题
             </button>
@@ -126,8 +126,8 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                   className={[
                     'rounded-md px-2.5 py-1 text-[11px] font-medium transition',
                     active
-                      ? 'bg-[#d47a27] text-white'
-                      : 'bg-[#fdf3e6] text-[#c26a1b] hover:bg-[#f9e7cf]',
+                      ? 'bg-[#1c1b1a] text-white'
+                      : 'bg-[#f5eee3] text-[#9a5519] hover:bg-[#ede2d2]',
                   ].join(' ')}
                 >
                   {formatTacticalTagZh(tag)}
@@ -219,7 +219,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                       {item.tacticalTags.slice(0, 2).map((t) => (
                         <span
                           key={t}
-                          className="rounded-md bg-[#fdf3e6] px-2 py-0.5 text-[11px] font-medium text-[#c26a1b]"
+                          className="rounded-md bg-[#f6f3ec] px-2 py-0.5 text-[11px] font-medium text-stone-600"
                         >
                           {formatTacticalTagZh(t)}
                         </span>
@@ -233,7 +233,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                     <button
                       type="button"
                       onClick={() => props.onPracticeMistake(item)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#159972] px-3 text-xs font-semibold text-white transition hover:bg-[#118260]"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1c1b1a] px-3 text-xs font-semibold text-white transition hover:bg-stone-800"
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> 立即闯关此题
                     </button>
@@ -242,7 +242,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                       onClick={() => props.onInspectSolution(item)}
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
                     >
-                      <Eye className="h-3.5 w-3.5" /> 看正解推演 ({item.bestCoord})
+                      <Eye className="h-3.5 w-3.5" /> 看正解推演
                     </button>
                   </div>
 

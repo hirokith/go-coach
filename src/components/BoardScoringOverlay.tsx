@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Calculator, Check, GripHorizontal, Plus, Sparkles, X } from 'lucide-react';
+import React from 'react';
+import { Calculator, Check, Sparkles, X } from 'lucide-react';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
 
@@ -28,13 +28,12 @@ export interface BoardScoringOverlayProps {
   onConfirmScore?: () => void;
   onCancelConfirm?: () => void;
   onRequestGameSummary?: () => void;
-  onStartNewGame?: () => void;
   onClose: () => void;
 }
 
 /**
- * 叠加在 19×19 棋盘上的形势判断、点目确认与终局胜负结算毛玻璃卡片
- * （支持自由画中画拖拽移位，不遮挡盘面领地方块与死子点选）
+ * 固定停靠在 19×19 棋盘正下方的形势判断、点目确认与终局胜负结算卡片
+ * （替代常规底部控制栏，零遮挡盘面领地方块与死子点选）
  */
 export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   mode,
@@ -49,53 +48,8 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   onConfirmScore,
   onCancelConfirm,
   onRequestGameSummary,
-  onStartNewGame,
   onClose,
 }) => {
-  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const dragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  } | null>(null);
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if ((e.target as HTMLElement).closest('button')) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore synthetic events
-    }
-    dragRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: dragOffset.x,
-      origY: dragOffset.y,
-    };
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const s = dragRef.current;
-    if (!s || s.pointerId !== e.pointerId) return;
-    e.stopPropagation();
-    setDragOffset({
-      x: s.origX + (e.clientX - s.startX),
-      y: s.origY + (e.clientY - s.startY),
-    });
-  };
-
-  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    const s = dragRef.current;
-    if (!s || s.pointerId !== e.pointerId) return;
-    e.stopPropagation();
-    dragRef.current = null;
-  };
-
   const isPlayerWin = score
     ? score.winner === playerNumColor
     : headlineZh.includes('恭喜') ||
@@ -111,23 +65,12 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 
   return (
     <div
-      onClick={(e) => e.stopPropagation()}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerEnd}
-      onPointerCancel={handlePointerEnd}
-      style={
-        dragOffset.x !== 0 || dragOffset.y !== 0
-          ? { translate: `${Math.round(dragOffset.x)}px ${Math.round(dragOffset.y)}px` }
-          : undefined
-      }
-      className="pointer-events-auto absolute top-3 left-1/2 z-20 w-[min(92%,436px)] -translate-x-1/2 cursor-grab rounded-2xl bg-stone-950/86 px-4 py-3 text-stone-100 shadow-[0_14px_36px_rgba(0,0,0,0.38)] ring-1 ring-white/15 backdrop-blur-md active:cursor-grabbing"
-      role="dialog"
+      className="w-full max-w-[760px] shrink-0 rounded-2xl bg-[#1c1b1a] px-4 py-3 text-stone-100 shadow-sm ring-1 ring-stone-800/80"
+      role="region"
       aria-label={dialogLabel}
     >
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-1.5">
-          <GripHorizontal className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
           <span className="font-semibold text-stone-300">
             {mode === 'judgment'
               ? `形势判断${judgment ? ` · 第 ${judgment.moveNum} 手` : ''}`
@@ -175,7 +118,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           type="button"
           onClick={onClose}
           className="grid h-6 w-6 place-items-center rounded-full text-stone-400 transition hover:bg-white/12 hover:text-white"
-          title="关闭浮层"
+          title="关闭卡片"
           aria-label="关闭"
         >
           <X className="h-3.5 w-3.5" />
@@ -263,16 +206,6 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
               >
                 查看盘面
               </button>
-              {onStartNewGame && (
-                <button
-                  type="button"
-                  onClick={onStartNewGame}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-white/14 px-2.5 text-xs font-medium text-white transition hover:bg-white/24"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>新对局</span>
-                </button>
-              )}
               {onRequestGameSummary && (
                 <button
                   type="button"

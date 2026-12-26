@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Shuffle, Swords, X } from 'lucide-react';
+import { ChevronDown, Shuffle, Swords, X } from 'lucide-react';
 import {
   clampKyu,
   describeChineseRankStage,
@@ -105,33 +105,45 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1">
                 <span className="text-xs font-medium text-stone-500">国内陪练级段位 (25级~6段)</span>
-                <select
-                  value={draftKyu}
-                  onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-medium text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
-                >
-                  {ALL_KYUS.map((k) => (
-                    <option key={k} value={k}>
-                      {formatStandardRank(k)} · {describeChineseRankStage(k)}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    value={draftKyu}
+                    onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
+                    className="w-full appearance-none rounded-xl border border-stone-200 bg-stone-50 py-2 pr-8 pl-3 text-sm font-medium text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
+                  >
+                    {ALL_KYUS.map((k) => (
+                      <option key={k} value={k}>
+                        {formatStandardRank(k)} · {describeChineseRankStage(k)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                    aria-hidden="true"
+                  />
+                </div>
               </label>
 
               <label className="space-y-1">
                 <span className="text-xs font-medium text-stone-500">让子设置 (19路)</span>
-                <select
-                  value={draftHandicap}
-                  onChange={(e) => setDraftHandicap(Number(e.target.value))}
-                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-medium text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
-                >
-                  <option value={0}>分先 (贴 7.5 目)</option>
-                  {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
-                    <option key={h} value={h}>
-                      让 {h} 子
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    value={draftHandicap}
+                    onChange={(e) => setDraftHandicap(Number(e.target.value))}
+                    className="w-full appearance-none rounded-xl border border-stone-200 bg-stone-50 py-2 pr-8 pl-3 text-sm font-medium text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
+                  >
+                    <option value={0}>分先 (贴 7.5 目)</option>
+                    {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
+                      <option key={h} value={h}>
+                        让 {h} 子
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                    aria-hidden="true"
+                  />
+                </div>
               </label>
             </div>
 
@@ -147,7 +159,7 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
                     className={[
                       'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition',
                       active
-                        ? 'bg-amber-600 text-white'
+                        ? 'bg-[#1c1b1a] text-white'
                         : 'bg-stone-100 text-stone-600 hover:bg-stone-200',
                     ].join(' ')}
                   >
@@ -222,7 +234,7 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+              className="rounded-xl bg-[#1c1b1a] px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-stone-800"
             >
               开始对局
             </button>

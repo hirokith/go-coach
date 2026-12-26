@@ -3,12 +3,13 @@
  *
  * 特性：
  * - 真实柔和榧木纹理与立体黑白云子光影；
- * - 棋盘叠加式“视频 / PPT 幻灯”走势推演（`presentation` + `presentationOverlay`）：
+ * - 棋盘逐帧走势推演（`presentation`）：
  *   逐帧真实模拟盘面（被提棋子实时消失并标出提子残影、打吃红环预警、跨区脱先虚线轨迹箭头、当前手脉冲光环及分叉对比虚影）；
+ *   播放与结算控件统一固定停靠于棋盘正下方，保证 100% 零遮挡；
  * - 评语坐标悬浮聚光灯（`spotlightCoord`：悬停或点击右侧评语中的任意坐标如 `F4`，棋盘立即亮起十字导引线与金色聚光信标）；
  * - iPad 触屏二段防误触准星确认与手指画圈套索（Lasso）标注提问。
  */
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardDemoInstruction } from '../../shared/types';
 import {
   BLACK,
@@ -58,7 +59,6 @@ export interface Board19SvgProps {
     branch: PresentationBranch;
     step: number;
   } | null;
-  presentationOverlay?: React.ReactNode;
   onSelectPresentationStep?: (step: number) => void;
   onTogglePresentationBranch?: () => void;
   scoringView?: {
@@ -71,9 +71,8 @@ export interface Board19SvgProps {
     deadStones: ReadonlySet<number>;
   } | null;
   onDismissTerritoryView?: () => void;
-  scoringOverlay?: React.ReactNode;
   onToggleDeadStoneChain?: (p: number) => void;
-  drillPromptMove?: boolean;
+  drillPlayedCoord?: string | null;
   annotateMode?: boolean;
   selectedPoints?: readonly number[];
   onChangeSelectedPoints?: (pts: number[]) => void;
@@ -93,15 +92,13 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   spotlightCoord,
   demo,
   presentation = null,
-  presentationOverlay,
   onSelectPresentationStep,
   onTogglePresentationBranch,
   scoringView = null,
   territoryView = null,
   onDismissTerritoryView,
-  scoringOverlay,
   onToggleDeadStoneChain,
-  drillPromptMove,
+  drillPlayedCoord = null,
   annotateMode = false,
   selectedPoints = [],
   onChangeSelectedPoints,
@@ -143,6 +140,10 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   const isPreviewLocked = Boolean(
     activePresentation || scoringView || territoryView || isLegacyHistoricalPreview,
   );
+
+  useEffect(() => {
+    setPendingPt(null);
+  }, [board, interactive, annotateMode, isPreviewLocked]);
 
   const woodGrainPaths = useMemo(() => {
     let seed = 19;
@@ -217,6 +218,12 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     const p = coordToPt(spotlightCoord);
     return p !== null && p !== PASS ? p : null;
   }, [spotlightCoord]);
+
+  const drillPlayedPoint = useMemo(() => {
+    if (!drillPlayedCoord) return null;
+    const p = coordToPt(drillPlayedCoord);
+    return p !== null && p !== PASS ? p : null;
+  }, [drillPlayedCoord]);
 
   const selectionBounds = useMemo(() => {
     if (selectedPoints.length < 2) return null;
@@ -389,19 +396,16 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     <div className="relative flex min-h-0 w-full flex-1 items-center justify-center select-none lg:[container-type:size]">
       {/* 棋盘叠加式视频 / PPT 幻灯播放器与点目结算浮层 */}
       <div className="relative flex aspect-square w-full max-w-[min(82dvh,740px)] items-center justify-center lg:h-[min(100cqw,100cqh,760px)] lg:w-[min(100cqw,100cqh,760px)] lg:max-w-none">
-        {!annotateMode && presentationOverlay}
-        {!annotateMode && !presentationOverlay && scoringOverlay}
-
         {/* 旧式无播放器静态历史回放提示浮条 */}
-        {!annotateMode && !presentationOverlay && isLegacyHistoricalPreview && onExitDemoPreview && (
+        {!annotateMode && !activePresentation && isLegacyHistoricalPreview && onExitDemoPreview && (
           <button
             type="button"
             onClick={onExitDemoPreview}
-            className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur transition hover:bg-stone-800"
+            className="absolute top-3 left-1/2 z-10 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur transition hover:bg-stone-800"
           >
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            <span>正在回放第 {renderBoard.moveCount} 手后的变化演示</span>
-            <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+            <span className="truncate">正在回放第 {renderBoard.moveCount} 手后的变化演示</span>
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold">
               回到当前局面
             </span>
           </button>
@@ -409,9 +413,9 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
         {/* 圈选模式顶部轻浮条（iPad 单手友好） */}
         {annotateMode && (
-          <div className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/88 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur">
-            <span className="h-2 w-2 rounded-full bg-sky-400" />
-            <span className="whitespace-nowrap">画圈框住区域，或轻点标出选点</span>
+          <div className="absolute top-3 left-1/2 z-20 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/88 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />
+            <span className="truncate">画圈框住区域，或轻点标出选点</span>
             {selectedPoints.length > 0 && onChangeSelectedPoints && (
               <button
                 type="button"
@@ -419,7 +423,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   ev.stopPropagation();
                   onChangeSelectedPoints([]);
                 }}
-                className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold hover:bg-white/25"
+                className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold hover:bg-white/25"
               >
                 清空
               </button>
@@ -431,7 +435,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   ev.stopPropagation();
                   onExitAnnotateMode();
                 }}
-                className="rounded-full bg-sky-500 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-400"
+                className="shrink-0 whitespace-nowrap rounded-full bg-sky-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-400"
               >
                 完成
               </button>
@@ -444,7 +448,6 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
           style={annotateMode ? { touchAction: 'none' } : undefined}
           className={[
             'h-full w-full rounded-2xl shadow-[0_12px_36px_rgba(68,45,18,0.16)] ring-1 ring-amber-950/15 transition-shadow',
-            drillPromptMove ? 'ring-2 ring-emerald-500' : '',
             annotateMode ? 'cursor-crosshair ring-2 ring-sky-500' : '',
           ].join(' ')}
           onMouseMove={(e) => {
@@ -1328,6 +1331,42 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               </g>
             );
           })()}
+
+          {/* 错题闯关：淡暖棕圆环标记实战误着位置（排除线索，不拦截落子点击） */}
+          {!activePresentation &&
+            !scoringView &&
+            !territoryView &&
+            drillPlayedPoint !== null &&
+            renderBoard.color[drillPlayedPoint] === EMPTY && (() => {
+              const cx = posX(ptX(drillPlayedPoint));
+              const cy = posY(ptY(drillPlayedPoint));
+              return (
+                <g pointerEvents="none">
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={STONE_R * 0.88}
+                    fill="#faf5eb"
+                    fillOpacity="0.88"
+                    stroke="#b45309"
+                    strokeOpacity="0.72"
+                    strokeWidth="2.4"
+                    strokeDasharray="5 4"
+                  />
+                  <text
+                    x={cx}
+                    y={cy + 0.5}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize="13"
+                    fontWeight="700"
+                    fill="#78350f"
+                  >
+                    实战
+                  </text>
+                </g>
+              );
+            })()}
 
           {/* 手指实时画圈套索墨迹层 */}
           {liveStroke.length >= 2 && (
