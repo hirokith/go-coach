@@ -6,7 +6,7 @@ import React from 'react';
  * 自动将点击命中区域扩展至至少 36×36px (2.25rem)。
  *
  * - `axis="both"`（默认）：双向居中扩展至 36×36px，适用于独立图标或窄小按钮；
- * - `axis="vertical"`：仅纵向扩展至 36px、横向保持 100%，适用于紧挨并排的分段切换或进度条，杜绝相邻横向热区重叠。
+ * - `axis="vertical"`：仅纵向扩展至 36px、横向保持 100%，适用于紧挨并排的分段切换或紧凑按钮，杜绝相邻横向热区重叠。
  */
 export const TouchTarget: React.FC<{ axis?: 'both' | 'vertical' }> = ({ axis = 'both' }) => (
   <span
@@ -31,10 +31,16 @@ export type ButtonVariant =
   | 'amber'
   | 'danger';
 
-export type ButtonSize = 'sm' | 'md';
+export type ButtonSize = 'xs' | 'sm' | 'md';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
+  /**
+   * 桌面紧凑 / 触屏舒展双密度尺寸：
+   * - `xs`：紧凑浮层/Toast 专用，视觉固定 28px，触屏通过隐形 `TouchTarget` 纵向扩至 36px
+   * - `sm`（默认）：桌面 32px，触屏自动舒展至 36px
+   * - `md`：桌面 36px，触屏自动舒展至 40px
+   */
   size?: ButtonSize;
   ref?: React.Ref<HTMLButtonElement>;
 }
@@ -59,9 +65,30 @@ const BUTTON_VARIANT_CLASS: Record<ButtonVariant, string> = {
     'border border-rose-200 bg-white font-medium text-rose-600 hover:bg-rose-50 active:bg-rose-100/70',
 };
 
-const BUTTON_SIZE_BASE: Record<ButtonSize, { minH: string; px: string; radius: string }> = {
-  sm: { minH: 'min-h-9', px: 'px-2.5', radius: 'rounded-lg' },
-  md: { minH: 'min-h-10', px: 'px-3.5', radius: 'rounded-xl' },
+const BUTTON_SIZE_BASE: Record<
+  ButtonSize,
+  { minH: string; px: string; gap: string; radius: string; touchAxis?: 'vertical' }
+> = {
+  xs: {
+    minH: 'relative min-h-7',
+    px: 'px-2.5',
+    gap: 'gap-1',
+    radius: 'rounded-lg',
+    touchAxis: 'vertical',
+  },
+  sm: {
+    minH: 'relative min-h-8 any-pointer-coarse:min-h-9',
+    px: 'px-2.5',
+    gap: 'gap-1.5',
+    radius: 'rounded-lg',
+    touchAxis: 'vertical',
+  },
+  md: {
+    minH: 'min-h-9 any-pointer-coarse:min-h-10',
+    px: 'px-3.5',
+    gap: 'gap-1.5',
+    radius: 'rounded-xl',
+  },
 };
 
 const CUSTOM_PX_RE = /(?:^|\s)p[x]?-\S+/;
@@ -70,8 +97,8 @@ const CUSTOM_RADIUS_RE = /(?:^|\s)rounded(?:-\S+)?(?=$|\s)/;
 const CUSTOM_FONT_SIZE_RE = /(?:^|\s)text-(?:xs|sm|base|lg|xl|\[\d+(?:\.\d+)?(?:px|rem)\])(?=$|\s)/;
 
 /**
- * 触屏优先通用按钮原语：
- * 全端统一采用不低于 36px (`sm`) / 40px (`md`) 的物理触控高度，不做桌面/触屏双密度切换。
+ * Catalyst 风格跨端通用按钮原语：
+ * 桌面鼠标端保持紧凑精致密度（28 / 32 / 36px），触屏设备自动舒展并确保 ≥36px 点击热区。
  */
 export const Button: React.FC<ButtonProps> = ({
   variant = 'secondary',
@@ -90,7 +117,7 @@ export const Button: React.FC<ButtonProps> = ({
       className={[
         'inline-flex shrink-0 items-center justify-center whitespace-nowrap touch-manipulation select-none transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-35',
         sizeSpec.minH,
-        CUSTOM_GAP_RE.test(className) ? '' : 'gap-1.5',
+        CUSTOM_GAP_RE.test(className) ? '' : sizeSpec.gap,
         CUSTOM_PX_RE.test(className) ? '' : sizeSpec.px,
         CUSTOM_RADIUS_RE.test(className) ? '' : sizeSpec.radius,
         CUSTOM_FONT_SIZE_RE.test(className) ? '' : 'text-xs',
@@ -101,6 +128,7 @@ export const Button: React.FC<ButtonProps> = ({
         .join(' ')}
       {...rest}
     >
+      {sizeSpec.touchAxis && <TouchTarget axis={sizeSpec.touchAxis} />}
       {children}
     </button>
   );
@@ -112,9 +140,10 @@ export type IconButtonSize = 'sm' | 'md' | 'lg';
 export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   tone?: IconButtonTone;
   /**
-   * - `md`（默认）：物理尺寸 36×36px
-   * - `lg`：物理尺寸 40×40px
+   * 桌面紧凑 / 触屏舒展双密度图标按钮（与 `Button` 的 `xs` / `sm` / `md` 高度一一对齐）：
    * - `sm`：视觉紧凑 28×28px，内置 `TouchTarget` 在触屏下自动扩至 36×36px
+   * - `md`（默认）：桌面 32×32px，触屏自动舒展至 36×36px
+   * - `lg`：桌面 36×36px，触屏自动舒展至 40×40px
    */
   size?: IconButtonSize;
   ref?: React.Ref<HTMLButtonElement>;
@@ -130,10 +159,20 @@ const ICON_TONE_CLASS: Record<IconButtonTone, string> = {
   rose: 'text-rose-600 hover:bg-rose-100 active:bg-rose-200/70',
 };
 
-const ICON_SIZE_BASE: Record<IconButtonSize, { box: string; radius: string }> = {
-  sm: { box: 'relative h-7 w-7', radius: 'rounded-lg' },
-  md: { box: 'h-9 w-9', radius: 'rounded-lg' },
-  lg: { box: 'h-10 w-10', radius: 'rounded-xl' },
+const ICON_SIZE_BASE: Record<
+  IconButtonSize,
+  { box: string; radius: string; withTouchTarget?: boolean }
+> = {
+  sm: { box: 'relative h-7 w-7', radius: 'rounded-lg', withTouchTarget: true },
+  md: {
+    box: 'relative h-8 w-8 any-pointer-coarse:h-9 any-pointer-coarse:w-9',
+    radius: 'rounded-lg',
+    withTouchTarget: true,
+  },
+  lg: {
+    box: 'h-9 w-9 any-pointer-coarse:h-10 any-pointer-coarse:w-10',
+    radius: 'rounded-xl',
+  },
 };
 
 export const IconButton: React.FC<IconButtonProps> = ({
@@ -161,7 +200,7 @@ export const IconButton: React.FC<IconButtonProps> = ({
         .join(' ')}
       {...rest}
     >
-      {size === 'sm' && <TouchTarget />}
+      {sizeSpec.withTouchTarget && <TouchTarget />}
       {children}
     </button>
   );

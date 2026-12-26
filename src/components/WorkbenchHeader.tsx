@@ -176,7 +176,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
               <div
                 role="tablist"
                 aria-label="当前棋局模式切换"
-                className="inline-flex min-h-9 shrink-0 items-center rounded-xl border border-[#e5dfd4] bg-[#f2eee6] p-0.5 text-xs"
+                className="inline-flex min-h-8 shrink-0 items-center rounded-xl border border-[#e5dfd4] bg-[#f2eee6] p-0.5 text-xs any-pointer-coarse:min-h-9"
               >
                 <button
                   type="button"
@@ -184,7 +184,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   aria-selected={activeView === 'play'}
                   onClick={onSwitchPlay}
                   className={[
-                    'relative inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 font-semibold transition',
+                    'relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 font-semibold transition any-pointer-coarse:min-h-8',
                     activeView === 'play'
                       ? 'bg-white text-[#c86d1f] shadow-2xs'
                       : 'text-stone-600 hover:text-stone-900',
@@ -199,7 +199,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   aria-selected={activeView === 'review'}
                   onClick={onSwitchReview}
                   className={[
-                    'relative inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 font-semibold transition',
+                    'relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 font-semibold transition any-pointer-coarse:min-h-8',
                     activeView === 'review'
                       ? 'bg-white text-[#c86d1f] shadow-2xs'
                       : 'text-stone-600 hover:text-stone-900',

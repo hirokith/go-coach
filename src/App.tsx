@@ -1029,15 +1029,15 @@ export default function App() {
       {pwa.updateAvailable && !pwa.updateDismissed && (
         <div
           role="status"
-          className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2 rounded-2xl border border-[#e3dbd0] bg-white/95 py-1.5 pr-2 pl-3.5 text-xs text-stone-800 shadow-lg backdrop-blur"
+          className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2 rounded-2xl border border-[#e3dbd0] bg-white/95 py-1.5 pr-1.5 pl-3.5 text-xs text-stone-800 shadow-lg backdrop-blur"
         >
           <span className="font-medium">发现弈灵新版本</span>
-          <Button variant="primary" size="sm" onClick={pwa.applyUpdate} className="px-2.5">
-            <RefreshCw className="h-3.5 w-3.5" />
+          <Button variant="primary" size="xs" onClick={pwa.applyUpdate}>
+            <RefreshCw className="h-3 w-3" />
             <span>立即更新</span>
           </Button>
-          <IconButton size="md" onClick={pwa.dismissUpdate} aria-label="稍后更新">
-            <X className="h-4 w-4" />
+          <IconButton size="sm" onClick={pwa.dismissUpdate} aria-label="稍后更新">
+            <X className="h-3.5 w-3.5" />
           </IconButton>
         </div>
       )}

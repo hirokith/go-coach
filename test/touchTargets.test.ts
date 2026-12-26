@@ -63,15 +63,16 @@ function extractButtonOpeningTags(source: string): Array<{ line: number; tag: st
 }
 
 describe('触屏优先热区契约 (Touch Targets Guardrail)', () => {
-  it('TouchControls 基础原语保持 >=36px 尺寸与 any-pointer-coarse 隐形热区', () => {
+  it('TouchControls 基础原语保持桌面紧凑密度、触屏 >=36px 舒展尺寸与 any-pointer-coarse 隐形热区', () => {
     const controlsPath = path.join(ROOT_DIR, 'src/components/ui/TouchControls.tsx');
     const content = fs.readFileSync(controlsPath, 'utf8');
 
     expect(content).toContain('any-pointer-coarse:block');
     expect(content).toContain('2.25rem'); // 36px 最小隐形热区
-    expect(content).toContain('min-h-9'); // Button sm = 36px
-    expect(content).toContain('min-h-10'); // Button md = 40px
-    expect(content).toContain('h-9 w-9'); // IconButton md = 36x36px
+    expect(content).toContain('relative min-h-7'); // Button xs 紧凑视觉 28px + 隐形 36px 热区
+    expect(content).toContain('min-h-8 any-pointer-coarse:min-h-9'); // Button sm 桌面 32px / 触屏 36px
+    expect(content).toContain('min-h-9 any-pointer-coarse:min-h-10'); // Button md 桌面 36px / 触屏 40px
+    expect(content).toContain('h-8 w-8 any-pointer-coarse:h-9 any-pointer-coarse:w-9'); // IconButton md 桌面 32 / 触屏 36
   });
 
   it('业务组件禁止在裸 <button> 上使用 h-4~h-7 / w-4~w-7 微型热区（除非内置 TouchTarget 或显式豁免）', () => {

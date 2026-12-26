@@ -134,14 +134,14 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
         </IconButton>
       </div>
 
-      {/* 第二行（按需）：正解/实战分段切换 + 重练（各 36px 高度，不与关闭按钮抢空间） */}
+      {/* 第二行（按需）：正解/实战分段切换 + 重练（桌面 32px / 触屏 36px 对齐，不与关闭按钮抢空间） */}
       {showBranchRow && (
         <div className="mt-1.5 flex items-center justify-between gap-2">
           {activeSlide.branches.length > 1 ? (
             <div
               role="tablist"
               aria-label="推演分支切换"
-              className="inline-flex min-h-9 items-center rounded-lg bg-white/12 p-0.5 text-[11px]"
+              className="inline-flex min-h-8 items-center rounded-lg bg-white/12 p-0.5 text-[11px] any-pointer-coarse:min-h-9"
             >
               {activeSlide.branches.map((br) => {
                 const selected = br.key === activeBranch.key;
@@ -159,7 +159,7 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
                     aria-selected={selected}
                     onClick={() => onSelectBranch(br.key)}
                     className={[
-                      'relative inline-flex min-h-8 items-center rounded-md px-2.5 font-medium transition',
+                      'relative inline-flex min-h-7 items-center rounded-md px-2.5 font-medium transition any-pointer-coarse:min-h-8',
                       selected ? activeBg : 'text-stone-300 hover:text-white',
                     ].join(' ')}
                   >
