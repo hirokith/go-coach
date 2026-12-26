@@ -26,6 +26,8 @@ export interface BoardWorkbenchViewProps {
   activeView: AppRouteView;
   gameId: string;
   gameTitle: string;
+  currentKyu: number;
+  onChangeKyu: (kyu: number) => void;
   studyMode: boolean;
   playerColor: PlayerColor;
   playerNumColor: StoneNumColor;
@@ -146,6 +148,8 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
   activeView,
   gameId,
   gameTitle,
+  currentKyu,
+  onChangeKyu,
   studyMode,
   playerColor,
   playerNumColor,
@@ -384,6 +388,8 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
         <WorkbenchHeader
           activeView={activeView}
           gameTitle={gameTitle}
+          currentKyu={currentKyu}
+          onChangeKyu={onChangeKyu}
           drill={
             drillState
               ? {

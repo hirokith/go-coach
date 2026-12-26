@@ -807,6 +807,8 @@ export default function App() {
             activeView={activeView}
             gameId={gameId}
             gameTitle={getCurrentGameTitle(studyMode, session.profile.currentKyu)}
+            currentKyu={session.profile.currentKyu}
+            onChangeKyu={gameActions.handleChangeCurrentKyu}
             studyMode={studyMode}
             playerColor={playerColor}
             playerNumColor={playerNumColor}

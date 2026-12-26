@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -10,12 +11,32 @@ import {
   Plus,
   Swords,
 } from 'lucide-react';
+import {
+  clampKyu,
+  describeChineseRankStage,
+  formatStandardRank,
+  STRONGEST_KYU,
+  WEAKEST_KYU,
+} from '../../shared/types';
 import type { AppRouteView } from '../core/gameRouter';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
+
+const ALL_KYUS: number[] = [];
+for (let k = WEAKEST_KYU; k >= STRONGEST_KYU; k--) ALL_KYUS.push(k);
+
+const QUICK_RANK_PRESETS: ReadonlyArray<{ kyu: number; tag: string }> = [
+  { kyu: 22, tag: '启蒙' },
+  { kyu: 15, tag: '入门' },
+  { kyu: 10, tag: '围空' },
+  { kyu: 5, tag: '进阶' },
+  { kyu: 0, tag: '初段' },
+];
 
 export interface WorkbenchHeaderProps {
   activeView: AppRouteView;
   gameTitle: string;
+  currentKyu?: number;
+  onChangeKyu?: (kyu: number) => void;
   drill: {
     mistakeMoveNum: number;
     gameTitle: string;
@@ -42,6 +63,8 @@ function compactPlayHeaderTitle(title: string, activeView: AppRouteView): string
 export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
   activeView,
   gameTitle,
+  currentKyu,
+  onChangeKyu,
   drill,
   onSwitchPlay,
   onSwitchReview,
@@ -50,10 +73,42 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
   onOpenNewGame,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [rankOpen, setRankOpen] = useState(false);
   const moreContainerRef = useRef<HTMLDivElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const focusFirstOnOpenRef = useRef(false);
+  const rankContainerRef = useRef<HTMLDivElement>(null);
+  const rankTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (activeView !== 'play') {
+      setRankOpen(false);
+    }
+  }, [activeView]);
+
+  useEffect(() => {
+    if (!rankOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (rankContainerRef.current && !rankContainerRef.current.contains(target)) {
+        setRankOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setRankOpen(false);
+        rankTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [rankOpen]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -172,7 +227,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
           </>
         ) : (
           <>
-            <div className="flex min-w-0 items-center gap-2">
+            <div ref={rankContainerRef} className="relative flex min-w-0 items-center gap-2">
               <div
                 role="tablist"
                 aria-label="当前棋局模式切换"
@@ -210,12 +265,93 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                 </button>
               </div>
 
-              <h2
-                className="truncate text-xs font-semibold text-stone-700"
-                title={gameTitle}
-              >
-                {displayTitle}
-              </h2>
+              {activeView === 'play' && typeof currentKyu === 'number' && onChangeKyu ? (
+                <>
+                  <Button
+                    ref={rankTriggerRef}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setRankOpen((v) => !v);
+                    }}
+                    aria-haspopup="dialog"
+                    aria-expanded={rankOpen}
+                    aria-label={`调节 AI 陪练棋力，当前 ${formatStandardRank(currentKyu)}`}
+                    title="点击调节当前对局 AI 陪练级段位"
+                    className={[
+                      'shrink-0 gap-1 px-2',
+                      rankOpen ? 'border-stone-300 bg-stone-100 text-stone-900' : '',
+                    ].join(' ')}
+                  >
+                    <span>{formatStandardRank(currentKyu)}</span>
+                    <ChevronDown className="h-3 w-3 text-stone-400" />
+                  </Button>
+
+                  {rankOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="调节 AI 陪练级段位"
+                      className="absolute top-full left-0 z-40 mt-1.5 w-64 rounded-xl border border-stone-200/90 bg-white p-3 text-xs shadow-lg"
+                    >
+                      <div className="mb-2 text-[11px] font-semibold text-stone-500">
+                        AI 陪练棋力（下一手即生效）
+                      </div>
+                      <div className="relative">
+                        <select
+                          aria-label="选择 AI 陪练级段位"
+                          value={currentKyu}
+                          onChange={(e) => {
+                            onChangeKyu(clampKyu(Number(e.target.value)));
+                            setRankOpen(false);
+                          }}
+                          className="min-h-9 w-full appearance-none rounded-lg border border-stone-200 bg-stone-50 py-1.5 pr-7 pl-2.5 text-xs font-semibold text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none any-pointer-coarse:min-h-10"
+                        >
+                          {ALL_KYUS.map((k) => (
+                            <option key={k} value={k}>
+                              {formatStandardRank(k)} · {describeChineseRankStage(k)}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <div className="mt-2 grid grid-cols-3 gap-1.5">
+                        {QUICK_RANK_PRESETS.map((p) => {
+                          const active = currentKyu === p.kyu;
+                          return (
+                            <button
+                              key={p.kyu}
+                              type="button"
+                              onClick={() => {
+                                onChangeKyu(p.kyu);
+                                setRankOpen(false);
+                              }}
+                              className={[
+                                'inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-[11px] font-medium transition any-pointer-coarse:min-h-9',
+                                active
+                                  ? 'bg-[#1c1b1a] text-white'
+                                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200',
+                              ].join(' ')}
+                            >
+                              {formatStandardRank(p.kyu)}·{p.tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <h2
+                  className="truncate text-xs font-semibold text-stone-700"
+                  title={gameTitle}
+                >
+                  {displayTitle}
+                </h2>
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
@@ -233,7 +369,10 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   ref={moreTriggerRef}
                   tone="outlined"
                   size="md"
-                  onClick={() => setMoreOpen((v) => !v)}
+                  onClick={() => {
+                    setRankOpen(false);
+                    setMoreOpen((v) => !v);
+                  }}
                   onKeyDown={handleTriggerKeyDown}
                   aria-haspopup="menu"
                   aria-expanded={moreOpen}

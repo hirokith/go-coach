@@ -2,7 +2,7 @@ import { useCallback, useEffect } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type { KeyMomentItem, MoveFactSheet, PlayerColor, PlayerProfileState } from '../../shared/types';
-import { formatStandardRank } from '../../shared/types';
+import { clampKyu, formatStandardRank } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../components/DrillPanel';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
@@ -12,6 +12,7 @@ import {
   createGameId,
   deleteLocalGame,
   loadLocalGameSnapshot,
+  loadRecentGames,
   pushAppRoute,
   type RecentGameEntry,
   saveLocalGameSnapshot,
@@ -685,6 +686,56 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     ],
   );
 
+  const handleChangeCurrentKyu = useCallback(
+    (rawKyu: number) => {
+      const nextKyu = clampKyu(rawKyu);
+      if (nextKyu === currentKyuRef.current) return;
+
+      const wasAiThinking = aiInFlightNodeIdRef.current !== null;
+      if (wasAiThinking) {
+        abortAiInFlight();
+      }
+
+      currentKyuRef.current = nextKyu;
+      setProfile((prev) => ({ ...prev, currentKyu: nextKyu }));
+
+      const prevEntry = loadRecentGames().find((g) => g.gameId === gameId);
+      if (prevEntry) {
+        const nextTitle =
+          !prevEntry.studyMode && /^人机对弈\s*[（(].+[)）]$/.test(prevEntry.title)
+            ? `人机对弈 (${formatStandardRank(nextKyu)})`
+            : prevEntry.title;
+        setRecentGames(
+          upsertRecentGame({
+            ...prevEntry,
+            kyu: nextKyu,
+            title: nextTitle,
+            updatedAt: Date.now(),
+          }),
+        );
+      }
+
+      syncGame({ sgf: treeRef.current.toSGF(), playerColor, currentKyu: nextKyu });
+      if (wasAiThinking) {
+        bumpTree();
+      }
+      showToast(`AI 陪练已调为 ${formatStandardRank(nextKyu)}`);
+    },
+    [
+      abortAiInFlight,
+      aiInFlightNodeIdRef,
+      bumpTree,
+      currentKyuRef,
+      gameId,
+      playerColor,
+      setProfile,
+      setRecentGames,
+      showToast,
+      syncGame,
+      treeRef,
+    ],
+  );
+
   return {
     handlePlayPoint,
     handlePass,
@@ -693,6 +744,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     handleJumpMoveNumber,
     handleHint,
     handleStartNewGame,
+    handleChangeCurrentKyu,
     handleImportSgfText,
     handleExportCurrentSgf,
     handleExportSavedGameSgf,
