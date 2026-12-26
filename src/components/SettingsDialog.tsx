@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BenchmarkReportV1 } from '../../shared/benchmark';
+import { Button, IconButton } from './ui/TouchControls';
 
 export type BenchmarkUploadStatus = 'idle' | 'uploading' | 'uploaded' | 'error';
 
@@ -111,21 +112,16 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       >
         <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-5 py-3.5">
           <h3 className="text-base font-semibold text-stone-900">交互与引擎设置</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-            aria-label="关闭设置"
-          >
+          <IconButton size="md" onClick={onClose} aria-label="关闭设置">
             <X className="h-5 w-5" />
-          </button>
+          </IconButton>
         </div>
 
         <div className="space-y-4 overflow-y-auto p-5 text-sm">
           {/* 交互辅助开关 */}
           <div className="space-y-2.5">
             <label className="flex cursor-pointer items-center justify-between">
-              <span className="text-xs font-medium text-stone-700">平板二次点按防误触准星</span>
+              <span className="text-xs font-medium text-stone-700">平板防误触落子确认（准星 + 确认浮标）</span>
               <input
                 type="checkbox"
                 checked={confirmTap}
@@ -180,27 +176,15 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             )}
 
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => mainFileRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
-              >
+              <Button variant="secondary" size="sm" onClick={() => mainFileRef.current?.click()}>
                 <Upload className="h-3.5 w-3.5" /> 导入 b18 主权重
-              </button>
-              <button
-                type="button"
-                onClick={() => humanFileRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
-              >
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => humanFileRef.current?.click()}>
                 <Upload className="h-3.5 w-3.5" /> 导入 humanv0 权重
-              </button>
-              <button
-                type="button"
-                onClick={onClearModelCache}
-                className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
-              >
+              </Button>
+              <Button variant="danger" size="sm" onClick={onClearModelCache} className="ml-auto">
                 <Trash2 className="h-3.5 w-3.5" /> 清理缓存
-              </button>
+              </Button>
               <input
                 ref={mainFileRef}
                 type="file"
@@ -362,26 +346,28 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                       <div className="flex items-center justify-between gap-2 text-[11px] text-amber-700">
                         <span className="truncate">上报失败：{benchUploadError || '未知错误'}</span>
                         {onRetryUploadBenchmark && (
-                          <button
-                            type="button"
+                          <Button
+                            variant="secondary"
+                            size="sm"
                             onClick={onRetryUploadBenchmark}
-                            className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-100"
+                            className="border-amber-300 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
                           >
                             重试上报
-                          </button>
+                          </Button>
                         )}
                       </div>
                     )}
 
                     <div className="flex items-center gap-2">
                       {onCopyBenchmarkJson && (
-                        <button
-                          type="button"
+                        <Button
+                          variant="secondary"
+                          size="sm"
                           onClick={onCopyBenchmarkJson}
-                          className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+                          className="text-[11px]"
                         >
-                          <Copy className="h-3 w-3" /> 复制 JSON
-                        </button>
+                          <Copy className="h-3.5 w-3.5" /> 复制 JSON
+                        </Button>
                       )}
                       <span className="ml-auto font-mono text-[10px] text-stone-400">
                         总耗时 {benchReport.totalBenchMs}ms
@@ -434,27 +420,24 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             {((canInstallPwa && onInstallPwa) || (updateAvailable && onApplyPwaUpdate)) && (
               <div className="flex flex-wrap gap-2">
                 {canInstallPwa && onInstallPwa && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="warm"
+                    size="sm"
                     aria-disabled={installingPwa}
                     onClick={() => {
                       if (!installingPwa) onInstallPwa();
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#e6dccb] bg-[#f8f3ea] px-3 py-1.5 text-xs font-medium text-[#9a5519] transition hover:bg-[#f2e9da] aria-disabled:opacity-60"
+                    className="border-[#e6dccb] bg-[#f8f3ea] px-3 text-[#9a5519] hover:bg-[#f2e9da] aria-disabled:opacity-60"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>{installingPwa ? '正在安装…' : '安装应用'}</span>
-                  </button>
+                  </Button>
                 )}
                 {updateAvailable && onApplyPwaUpdate && (
-                  <button
-                    type="button"
-                    onClick={onApplyPwaUpdate}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-stone-800"
-                  >
+                  <Button variant="primary" size="sm" onClick={onApplyPwaUpdate} className="px-3">
                     <RefreshCw className="h-3.5 w-3.5" />
                     <span>立即更新</span>
-                  </button>
+                  </Button>
                 )}
               </div>
             )}

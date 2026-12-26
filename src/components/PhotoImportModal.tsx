@@ -19,6 +19,7 @@ import {
   validateAndBuildNumberedKifuSgf19,
 } from '../kifu-ocr/ocrPipeline';
 import { classifyGridPatches19, type DetectedStoneKind } from '../kifu-ocr/stoneClassifier';
+import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface PhotoImportModalProps {
   open: boolean;
@@ -184,40 +185,38 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
       <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         {/* 头部 */}
-        <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3">
           <div className="flex items-center gap-3">
             <h3 className="text-base font-semibold text-stone-900">拍照导入棋谱</h3>
-            <div className="inline-flex rounded-lg bg-stone-100 p-0.5 text-xs font-medium">
+            <div className="inline-flex min-h-9 items-center rounded-xl bg-stone-100 p-0.5 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setMode('position')}
                 className={[
-                  'rounded-md px-2.5 py-1 transition',
+                  'relative inline-flex min-h-8 items-center rounded-lg px-2.5 transition',
                   mode === 'position' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500',
                 ].join(' ')}
               >
+                <TouchTarget axis="vertical" />
                 棋盘摆子局面
               </button>
               <button
                 type="button"
                 onClick={() => setMode('numbered')}
                 className={[
-                  'rounded-md px-2.5 py-1 transition',
+                  'relative inline-flex min-h-8 items-center rounded-lg px-2.5 transition',
                   mode === 'numbered' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500',
                 ].join(' ')}
               >
+                <TouchTarget axis="vertical" />
                 书本带手数棋谱
               </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-          >
+          <IconButton size="md" onClick={onClose} aria-label="关闭弹窗">
             <X className="h-5 w-5" />
-          </button>
+          </IconButton>
         </div>
 
         {/* 主体双栏 */}
@@ -342,43 +341,34 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
           {/* 右：19×19 校对棋盘 */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
+              <Button
+                variant={tool === 'black' ? 'primary' : 'subtle'}
+                size="sm"
                 onClick={() => setTool('black')}
-                className={[
-                  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium',
-                  tool === 'black' ? 'bg-stone-900 text-white' : 'bg-stone-100 text-stone-700',
-                ].join(' ')}
               >
                 <span className="h-3 w-3 rounded-full bg-black ring-1 ring-white/40" /> 补黑子
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant={tool === 'white' ? 'primary' : 'subtle'}
+                size="sm"
                 onClick={() => setTool('white')}
-                className={[
-                  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium',
-                  tool === 'white' ? 'bg-stone-900 text-white' : 'bg-stone-100 text-stone-700',
-                ].join(' ')}
               >
                 <span className="h-3 w-3 rounded-full bg-white ring-1 ring-stone-400" /> 补白子
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant={tool === 'erase' ? 'primary' : 'subtle'}
+                size="sm"
                 onClick={() => setTool('erase')}
-                className={[
-                  'inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium',
-                  tool === 'erase' ? 'bg-stone-900 text-white' : 'bg-stone-100 text-stone-700',
-                ].join(' ')}
               >
                 <Eraser className="h-3.5 w-3.5" /> 擦除
-              </button>
+              </Button>
               {mode === 'numbered' ? (
                 <div className="ml-auto flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setTool('number')}
                     className={[
-                      'rounded-lg px-2.5 py-1.5 text-xs font-medium',
+                      'inline-flex min-h-9 items-center rounded-lg px-2.5 text-xs font-medium',
                       tool === 'number' ? 'bg-sky-600 text-white' : 'bg-stone-100 text-stone-700',
                     ].join(' ')}
                   >
@@ -390,23 +380,25 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                     max={361}
                     value={nextNumberToAssign}
                     onChange={(e) => setNextNumberToAssign(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-14 rounded-lg border border-stone-200 px-2 py-1 text-xs"
+                    className="h-9 w-14 rounded-lg border border-stone-200 px-2 text-xs"
                   />
                 </div>
               ) : (
-                <div className="ml-auto inline-flex rounded-lg bg-stone-100 p-0.5 text-xs">
+                <div className="ml-auto inline-flex min-h-9 items-center rounded-xl bg-stone-100 p-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setNextPlayer('black')}
-                    className={`rounded-md px-2 py-1 ${nextPlayer === 'black' ? 'bg-white font-semibold shadow-2xs' : 'text-stone-500'}`}
+                    className={`relative inline-flex min-h-8 items-center rounded-lg px-2.5 ${nextPlayer === 'black' ? 'bg-white font-semibold shadow-2xs' : 'text-stone-500'}`}
                   >
+                    <TouchTarget axis="vertical" />
                     轮黑下
                   </button>
                   <button
                     type="button"
                     onClick={() => setNextPlayer('white')}
-                    className={`rounded-md px-2 py-1 ${nextPlayer === 'white' ? 'bg-white font-semibold shadow-2xs' : 'text-stone-500'}`}
+                    className={`relative inline-flex min-h-8 items-center rounded-lg px-2.5 ${nextPlayer === 'white' ? 'bg-white font-semibold shadow-2xs' : 'text-stone-500'}`}
                   >
+                    <TouchTarget axis="vertical" />
                     轮白下
                   </button>
                 </div>
@@ -425,6 +417,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                   <button
                     key={idx}
                     type="button"
+                    data-board-cell="true"
                     onClick={() => handleCellClick(idx)}
                     title={`${COLS_19[gx]}${N - gy}`}
                     className="relative aspect-square border border-amber-950/15 hover:bg-amber-200/40"

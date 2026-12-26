@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Calculator,
+  ChevronDown,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import { buildAppUrl } from '../core/gameRouter';
+import { Button, IconButton } from './ui/TouchControls';
 
 export interface BoardControlBarProps {
   gameId: string;
@@ -83,20 +85,46 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
   onRequestResign,
 }) => {
   const [endMenuOpen, setEndMenuOpen] = useState(false);
+  const endContainerRef = useRef<HTMLDivElement>(null);
+  const endTriggerRef = useRef<HTMLButtonElement>(null);
   const endMenuRef = useRef<HTMLDivElement>(null);
+  const focusFirstOnOpenRef = useRef(false);
 
   useEffect(() => {
     if (!endMenuOpen) return;
+    if (focusFirstOnOpenRef.current) {
+      focusFirstOnOpenRef.current = false;
+      const firstItem = endMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+      firstItem?.focus();
+    }
+
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (endMenuRef.current && !endMenuRef.current.contains(target)) {
+      if (endContainerRef.current && !endContainerRef.current.contains(target)) {
         setEndMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         setEndMenuOpen(false);
+        endTriggerRef.current?.focus();
+        return;
       }
+      if (!endMenuRef.current) return;
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = Array.from(
+        endMenuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
+      );
+      if (items.length === 0) return;
+      e.preventDefault();
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      let nextIdx = 0;
+      if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = items.length - 1;
+      else if (e.key === 'ArrowDown') nextIdx = idx < 0 ? 0 : (idx + 1) % items.length;
+      else nextIdx = idx <= 0 ? items.length - 1 : idx - 1;
+      items[nextIdx]?.focus();
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -106,153 +134,194 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
     };
   }, [endMenuOpen]);
 
+  const handleEndTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!endMenuOpen) {
+        focusFirstOnOpenRef.current = true;
+        setEndMenuOpen(true);
+      } else {
+        const firstItem = endMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+        firstItem?.focus();
+      }
+    }
+  };
+
+  const hasCaptures = blackCaptures > 0 || whiteCaptures > 0;
+  const isUnstartedPlay = !studyMode && !isPlayFinished && !isCountingConfirm && !hasParent && !hasSetup;
+  const isEmptyReview = studyMode && totalMainLineMoves === 0 && !hasSetup && !hasChildren;
+
   return (
-    <div className="flex h-11 w-full max-w-[760px] shrink-0 items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-white px-3.5 text-xs shadow-2xs">
+    <div className="w-full shrink-0 border-b border-stone-100 bg-white px-2.5 py-2 text-xs sm:px-3">
       {studyMode ? (
-        <>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onJumpMoveNumber(0)}
-              disabled={currentDepth === 0}
-              className="grid h-7 w-7 place-items-center rounded-lg text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-30"
-              title="回到开局 (第 0 手)"
-            >
-              <ChevronFirst className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onStepBy(-1)}
-              disabled={currentDepth === 0}
-              className="grid h-7 w-7 place-items-center rounded-lg text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-30"
-              title="上一手 (←)"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="flex min-w-[100px] flex-1 items-center gap-2.5">
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, totalMainLineMoves)}
-              disabled={totalMainLineMoves === 0}
-              value={Math.min(currentDepth, totalMainLineMoves)}
-              onChange={(e) => onJumpMoveNumber(Number(e.target.value))}
-              className="h-1.5 w-full cursor-pointer accent-stone-800 disabled:opacity-30"
-              aria-label="复盘手数进度条"
-            />
-            <span className="shrink-0 font-mono text-[11px] font-medium text-stone-600 tabular-nums">
-              {currentDepth} / {totalMainLineMoves}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onStepBy(1)}
-              disabled={currentDepth >= totalMainLineMoves && !hasChildren}
-              className="grid h-7 w-7 place-items-center rounded-lg text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-30"
-              title="下一手 (→)"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onJumpMoveNumber(totalMainLineMoves)}
-              disabled={currentDepth >= totalMainLineMoves}
-              className="grid h-7 w-7 place-items-center rounded-lg text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-30"
-              title="跳至终局末手"
-            >
-              <ChevronLast className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleJudgment}
-              aria-pressed={judgmentOpen}
-              className={[
-                'inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition',
-                judgmentOpen
-                  ? 'bg-stone-900 text-white'
-                  : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 hover:text-stone-900',
-              ].join(' ')}
-              title="一键查看当前手黑白领地与目数形势判断"
-            >
-              <Scale className="h-3.5 w-3.5" />
-              <span>形势判断</span>
-            </button>
-
-            <button
-              type="button"
+        isEmptyReview ? (
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-stone-500">空谱研究 · 点击棋盘摆子</span>
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={onContinuePlay}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-xs font-medium text-stone-700 transition hover:bg-stone-100 hover:text-stone-900"
               title={`切换至 ${buildAppUrl({ view: 'play', gameId })} 由 AI 继续对弈`}
             >
               <Play className="h-3 w-3" /> 续弈
-            </button>
+            </Button>
           </div>
-        </>
+        ) : (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-0.5">
+              <IconButton
+                size="md"
+                onClick={() => onJumpMoveNumber(0)}
+                disabled={currentDepth === 0}
+                title="回到开局 (第 0 手)"
+                aria-label="回到开局"
+              >
+                <ChevronFirst className="h-4 w-4" />
+              </IconButton>
+              <IconButton
+                size="md"
+                onClick={() => onStepBy(-1)}
+                disabled={currentDepth === 0}
+                title="上一手 (←)"
+                aria-label="上一手"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </IconButton>
+
+              <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(1, totalMainLineMoves)}
+                  disabled={totalMainLineMoves === 0}
+                  value={Math.min(currentDepth, totalMainLineMoves)}
+                  onChange={(e) => onJumpMoveNumber(Number(e.target.value))}
+                  className="h-2 w-full cursor-pointer accent-stone-800 disabled:opacity-30"
+                  aria-label="复盘手数进度条"
+                />
+                <span className="shrink-0 font-mono text-[11px] font-medium text-stone-600 tabular-nums">
+                  {currentDepth}/{totalMainLineMoves}
+                </span>
+              </div>
+
+              <IconButton
+                size="md"
+                onClick={() => onStepBy(1)}
+                disabled={currentDepth >= totalMainLineMoves && !hasChildren}
+                title="下一手 (→)"
+                aria-label="下一手"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </IconButton>
+              <IconButton
+                size="md"
+                onClick={() => onJumpMoveNumber(totalMainLineMoves)}
+                disabled={currentDepth >= totalMainLineMoves}
+                title="跳至终局末手"
+                aria-label="跳至终局末手"
+              >
+                <ChevronLast className="h-4 w-4" />
+              </IconButton>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-[11px] text-stone-400 tabular-nums">
+                {hasCaptures ? `提子 黑${blackCaptures}·白${whiteCaptures}` : ''}
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  variant={judgmentOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={onToggleJudgment}
+                  aria-pressed={judgmentOpen}
+                  title="一键查看当前手黑白领地与目数形势判断"
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  <span>形势判断</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={onContinuePlay}
+                  title={`切换至 ${buildAppUrl({ view: 'play', gameId })} 由 AI 继续对弈`}
+                >
+                  <Play className="h-3 w-3" /> 从此处续弈
+                </Button>
+              </div>
+            </div>
+          </div>
+        )
       ) : isPlayFinished && finishedHeadlineZh ? (
-        <>
-          <div className="flex min-w-0 items-center gap-2 truncate text-xs">
+        <div className="space-y-1.5">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
             <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
             <span className="truncate font-semibold text-stone-800">
               已终局 · {finishedHeadlineZh}
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setEndMenuOpen(false);
                 onUndo();
               }}
               disabled={!hasParent}
-              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
               title="撤回终局状态并退回上一手"
             >
               <RotateCcw className="h-3.5 w-3.5" /> 悔棋
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant={judgmentOpen ? 'primary' : 'ghost'}
+              size="sm"
               onClick={onToggleJudgment}
               aria-pressed={judgmentOpen}
-              className={[
-                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition',
-                judgmentOpen
-                  ? 'bg-stone-900 text-white'
-                  : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
-              ].join(' ')}
             >
               <Scale className="h-3.5 w-3.5" />
-              <span>形势判断</span>
-            </button>
-            <button
-              type="button"
+              <span>形势</span>
+            </Button>
+            <Button
+              variant={scoringOverlayVisible ? 'primary' : 'subtle'}
+              size="sm"
               onClick={onToggleScoringOverlay}
-              className={[
-                'inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition',
-                scoringOverlayVisible
-                  ? 'bg-stone-900 text-white'
-                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200/80 hover:text-stone-900',
-              ].join(' ')}
             >
               <Calculator className="h-3.5 w-3.5" />
               <span>{scoringOverlayVisible ? '收起结算' : '结算结果'}</span>
-            </button>
+            </Button>
           </div>
-        </>
+        </div>
+      ) : isUnstartedPlay ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-stone-800">
+            <span
+              className={[
+                'h-2.5 w-2.5 shrink-0 rounded-full',
+                toPlay === BLACK ? 'bg-stone-900' : 'bg-white ring-1 ring-stone-400',
+              ].join(' ')}
+            />
+            <span className="truncate">
+              {aiThinking ? 'AI 思考中...' : `轮到${toPlay === BLACK ? '黑棋' : '白棋'} · 落子开局`}
+            </span>
+          </span>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onHint}
+            disabled={!engineReady || aiThinking}
+          >
+            <Lightbulb className="h-3.5 w-3.5 text-amber-600" /> 支一招
+          </Button>
+        </div>
       ) : (
-        <>
-          <div className="flex min-w-0 items-center gap-2 truncate text-xs text-stone-600">
-            <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-stone-800">
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
               <span
                 className={[
-                  'h-2.5 w-2.5 rounded-full',
+                  'h-2.5 w-2.5 shrink-0 rounded-full',
                   isCountingConfirm
                     ? 'bg-emerald-500'
                     : toPlay === BLACK
@@ -260,115 +329,124 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
                       : 'bg-white ring-1 ring-stone-400',
                 ].join(' ')}
               />
-              {isCountingConfirm
-                ? '点目确认中（点击死子可切换归属）'
-                : aiThinking
-                  ? 'AI 思考中...'
-                  : `轮到${toPlay === BLACK ? '黑棋' : '白棋'} · 第 ${currentDepth} 手`}
-            </span>
-            {!isCountingConfirm && lastMoveIsPass && lastMoveColor !== playerNumColor && (
-              <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                AI 已停一手
+              <span className="truncate font-medium text-stone-800 tabular-nums">
+                {isCountingConfirm
+                  ? '点目确认中（点击死子切换归属）'
+                  : aiThinking
+                    ? 'AI 思考中...'
+                    : `轮到${toPlay === BLACK ? '黑棋' : '白棋'} · 第 ${currentDepth} 手`}
               </span>
-            )}
-            {!isCountingConfirm && (blackCaptures > 0 || whiteCaptures > 0) && (
-              <span className="hidden truncate text-stone-400 sm:inline">
+              {!isCountingConfirm && lastMoveIsPass && lastMoveColor !== playerNumColor && (
+                <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                  AI 已停一手
+                </span>
+              )}
+            </div>
+
+            {!isCountingConfirm && hasCaptures && (
+              <span className="shrink-0 text-[11px] text-stone-400 tabular-nums">
                 提子 黑{blackCaptures}·白{whiteCaptures}
               </span>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
+          <div className="mt-1.5 flex items-center justify-between gap-0.5">
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setEndMenuOpen(false);
                 onUndo();
               }}
               disabled={!hasParent && !isCountingConfirm}
-              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+              className="gap-1 px-1.5"
             >
               <RotateCcw className="h-3.5 w-3.5" /> 悔棋
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={onHint}
               disabled={!engineReady || aiThinking || isCountingConfirm}
-              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+              className="gap-1 px-1.5"
             >
               <Lightbulb className="h-3.5 w-3.5 text-amber-600" /> 支一招
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant={judgmentOpen ? 'primary' : 'ghost'}
+              size="sm"
               onClick={() => {
                 setEndMenuOpen(false);
                 onToggleJudgment();
               }}
               disabled={isCountingConfirm}
               aria-pressed={judgmentOpen}
-              className={[
-                'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition disabled:opacity-35',
-                judgmentOpen
-                  ? 'bg-stone-900 text-white'
-                  : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
-              ].join(' ')}
               title="一键查看当前黑白领地分布与目数形势判断"
+              className="gap-1 px-1.5"
             >
               <Scale className="h-3.5 w-3.5" />
-              <span>
-                形势<span className="hidden sm:inline">判断</span>
-              </span>
-            </button>
-            <button
-              type="button"
+              <span>形势</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setEndMenuOpen(false);
                 onPass();
               }}
               disabled={!canHumanPlayNow}
-              className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+              className="gap-1 px-1.5"
             >
               <SkipForward className="h-3.5 w-3.5" /> 停一手
-            </button>
+            </Button>
 
-            <div ref={endMenuRef} className="relative">
-              <button
-                type="button"
+            <div ref={endContainerRef} className="relative shrink-0">
+              <Button
+                ref={endTriggerRef}
+                variant={endMenuOpen || isCountingConfirm ? 'primary' : 'ghost'}
+                size="sm"
                 onClick={() => setEndMenuOpen((v) => !v)}
+                onKeyDown={handleEndTriggerKeyDown}
                 disabled={!hasParent && !hasSetup}
+                aria-haspopup="menu"
                 aria-expanded={endMenuOpen}
-                className={[
-                  'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition disabled:opacity-35',
-                  endMenuOpen || isCountingConfirm
-                    ? 'bg-stone-900 text-white'
-                    : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
-                ].join(' ')}
+                className="gap-0.5 px-1.5"
               >
                 <Flag className="h-3.5 w-3.5" />
                 <span>结束</span>
-              </button>
+                <ChevronDown className="h-3 w-3 opacity-70" />
+              </Button>
 
               {endMenuOpen && (
-                <div className="absolute right-0 bottom-9 z-40 w-44 overflow-hidden rounded-xl border border-stone-200/90 bg-white py-1 text-xs shadow-lg">
+                <div
+                  ref={endMenuRef}
+                  role="menu"
+                  aria-label="结束对局选项"
+                  className="absolute top-full right-0 z-40 mt-1.5 w-44 rounded-xl border border-stone-200/90 bg-white py-1 text-xs shadow-lg"
+                >
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       setEndMenuOpen(false);
+                      endTriggerRef.current?.focus();
                       onRequestManualCounting();
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50"
+                    className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50 focus:bg-stone-50 focus:outline-none"
                   >
                     <Calculator className="h-3.5 w-3.5 text-emerald-600" />
                     <span>点目结算</span>
                   </button>
-                  <div className="my-1 border-t border-stone-100" />
+                  <div className="my-1 border-t border-stone-100" aria-hidden="true" />
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       setEndMenuOpen(false);
+                      endTriggerRef.current?.focus();
                       onRequestResign();
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium text-rose-600 transition hover:bg-rose-50/70"
+                    className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left font-medium text-rose-600 transition hover:bg-rose-50/70 focus:bg-rose-50/70 focus:outline-none"
                   >
                     <Flag className="h-3.5 w-3.5 text-rose-500" />
                     <span>投子认输</span>
@@ -377,7 +455,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
               )}
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

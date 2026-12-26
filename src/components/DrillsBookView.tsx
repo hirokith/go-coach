@@ -11,6 +11,7 @@ import {
 import type { PlayerProfileState } from '../../shared/types';
 import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
+import { Button, IconButton } from './ui/TouchControls';
 
 export interface DrillsBookViewProps {
   mistakes: MistakeDrillItem[];
@@ -101,7 +102,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                 type="button"
                 onClick={() => setFilter(tab.key)}
                 className={[
-                  'rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
+                  'inline-flex min-h-9 items-center rounded-full px-3.5 text-xs font-semibold transition',
                   active
                     ? 'bg-[#1c1b1a] text-white'
                     : 'border border-[#e5dfd4] bg-white text-stone-600 hover:bg-stone-50',
@@ -124,7 +125,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                   type="button"
                   onClick={() => setSelectedTag(active ? null : tag)}
                   className={[
-                    'rounded-md px-2.5 py-1 text-[11px] font-medium transition',
+                    'inline-flex min-h-8 items-center rounded-lg px-2.5 text-[11px] font-medium transition',
                     active
                       ? 'bg-[#1c1b1a] text-white'
                       : 'bg-[#f5eee3] text-[#9a5519] hover:bg-[#ede2d2]',
@@ -230,30 +231,23 @@ export function DrillsBookView(props: DrillsBookViewProps) {
 
                 <div className="flex items-center justify-between gap-2 border-t border-stone-100 pt-3">
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => props.onPracticeMistake(item)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1c1b1a] px-3 text-xs font-semibold text-white transition hover:bg-stone-800"
-                    >
+                    <Button variant="primary" size="sm" onClick={() => props.onPracticeMistake(item)}>
                       <RotateCcw className="h-3.5 w-3.5" /> 立即闯关此题
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => props.onInspectSolution(item)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
-                    >
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => props.onInspectSolution(item)}>
                       <Eye className="h-3.5 w-3.5" /> 看正解推演
-                    </button>
+                    </Button>
                   </div>
 
-                  <button
-                    type="button"
+                  <IconButton
+                    tone="danger"
+                    size="md"
                     onClick={() => props.onDeleteMistake(item.id)}
-                    className="grid h-7 w-7 place-items-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-600"
                     title="从错题本移除"
+                    aria-label="从错题本移除"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                    <Trash2 className="h-4 w-4" />
+                  </IconButton>
                 </div>
               </div>
             );

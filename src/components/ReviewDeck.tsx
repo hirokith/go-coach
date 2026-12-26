@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Play } from 'lucide-react';
 import type { KeyMomentItem, PlayerColor } from '../../shared/types';
 import type { WinratePoint19 } from '../engine/mcts19';
+import { Button, TouchTarget } from './ui/TouchControls';
 
 export interface ReviewDeckProps {
   curve: WinratePoint19[];
@@ -286,12 +287,13 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
                   type="button"
                   onClick={() => onOpenMomentSlide(idx)}
                   className={[
-                    'shrink-0 border-b-2 pb-0.5 transition',
+                    'relative inline-flex min-h-8 shrink-0 items-center border-b-2 transition',
                     selected
                       ? 'border-stone-900 font-semibold text-stone-900'
                       : 'border-transparent text-stone-500 hover:text-stone-800',
                   ].join(' ')}
                 >
+                  <TouchTarget axis="vertical" />
                   第{km.moveNum}手{km.isTurningPoint ? '·胜负处' : ''}
                 </button>
               );
@@ -299,14 +301,15 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
           </div>
 
           {!presentationOpen && (
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="sm"
               onClick={() => onOpenMomentSlide(defaultMomentIdx)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-stone-800"
+              className="px-2.5 text-[11px]"
             >
               <Play className="h-2.5 w-2.5 fill-current" />
               <span>棋盘幻灯</span>
-            </button>
+            </Button>
           )}
         </div>
       )}

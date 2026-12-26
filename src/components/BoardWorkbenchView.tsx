@@ -256,178 +256,194 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
   onSpotlightCoord,
   onSendQuestion,
 }) => {
-  return (
-    <>
-      <WorkbenchHeader
-        activeView={activeView}
-        gameTitle={gameTitle}
-        drill={
-          drillState
-            ? {
-                mistakeMoveNum: drillState.mistakeMoveNum,
-                gameTitle: drillState.gameTitle,
-                hasPrev: Boolean(prevDrillMistake),
-                hasNext: Boolean(nextDrillMistake),
-                onBackToDrillsBook,
-                onPrev: () => prevDrillMistake && onOpenDrillMistake(prevDrillMistake),
-                onNext: () => nextDrillMistake && onOpenDrillMistake(nextDrillMistake),
-                onViewOriginalReview: onDrillViewOriginalReview,
-              }
-            : null
-        }
-        onSwitchPlay={onSwitchPlay}
-        onSwitchReview={onSwitchReview}
-        onExportSgf={onExportSgf}
-        onShareLink={onShareLink}
-        onOpenNewGame={onOpenNewGame}
+  const dynamicStatusSlot =
+    !annotateMode && presentationState && activePresentationBranch ? (
+      <BoardPresentationOverlay
+        slides={presentationState.slides}
+        activeSlideIdx={presentationState.slideIdx}
+        activeBranch={activePresentationBranch}
+        currentStep={presentationState.step}
+        playing={presentationState.playing}
+        onSelectSlide={onSelectSlide}
+        onSelectBranch={onSelectBranch}
+        onSelectStep={onSelectStep}
+        onTogglePlay={onTogglePlay}
+        onPracticeMoment={drillState ? undefined : onPracticeKeyMoment}
+        onPracticeCurrentSlide={drillState ? undefined : onPracticeActivePresentationSlide}
+        onClose={onClosePresentation}
       />
+    ) : !annotateMode && !studyMode && scoringState?.overlayVisible ? (
+      <BoardScoringOverlay
+        mode={scoringState.mode}
+        playerNumColor={playerNumColor}
+        headlineZh={scoringState.headlineZh}
+        sublineZh={scoringState.sublineZh}
+        score={scoringState.score}
+        onConfirmScore={onConfirmManualScore}
+        onCancelConfirm={onCancelConfirmScore}
+        onRequestGameSummary={onRequestGameSummary}
+        onClose={onCloseScoringOverlay}
+      />
+    ) : !annotateMode && judgmentOpen && judgmentData ? (
+      <BoardScoringOverlay
+        mode="judgment"
+        playerNumColor={playerNumColor}
+        headlineZh={judgmentData.headlineZh}
+        judgment={judgmentData}
+        judgmentLoading={judgmentLoading}
+        canEnterCounting={!studyMode && !isPlayFinished && currentDepth >= 20}
+        onEnterCounting={onEnterCountingFromJudgment}
+        onClose={onDismissJudgment}
+      />
+    ) : null;
 
-      <main className="mx-auto grid min-h-0 w-full max-w-7xl flex-1 grid-cols-1 gap-4 px-4 pt-3.5 pb-[calc(0.875rem+var(--app-safe-bottom))] sm:px-6 lg:grid-cols-[minmax(0,1.24fr)_minmax(352px,0.82fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
-        <section className="flex min-h-0 flex-col items-center justify-center gap-2.5 lg:h-full">
-          <Board19Svg
-            board={drillDisplayBoard ?? currentBoard}
-            demoBaseBoard={demoBaseBoard}
-            lastMove={
-              drillDisplayBoard
-                ? drillDisplayLastMove
-                : currentMoveIsPass
-                  ? PASS
-                  : currentMove
-            }
-            interactive={canHumanPlayNow}
-            confirmTap={confirmTap}
-            showLiberties={showLiberties}
-            hintCoord={hintCoord}
-            spotlightCoord={spotlightCoord}
-            demo={boardDemo}
-            presentation={
-              presentationState && activePresentationBranch
-                ? {
-                    branch: activePresentationBranch,
-                    step: presentationState.step,
-                  }
-                : null
-            }
-            onSelectPresentationStep={onSelectStep}
-            onTogglePresentationBranch={onToggleBranch}
-            scoringView={
-              !studyMode &&
-              !presentationState &&
-              !boardDemo &&
-              scoringState?.score &&
-              (scoringState.mode === 'confirming' || scoringState.overlayVisible)
-                ? {
-                    deadStones: scoringState.deadStones,
-                    owner: scoringState.score.owner,
-                    interactiveDeadToggle: scoringState.mode === 'confirming',
-                  }
-                : null
-            }
-            territoryView={
-              !presentationState &&
-              !boardDemo &&
-              !isCountingConfirm &&
-              !scoringState?.overlayVisible &&
-              judgmentOpen &&
-              judgmentData
-                ? {
-                    blackOwnership: judgmentData.blackOwnership,
-                    deadStones: judgmentData.deadStones,
-                  }
-                : null
-            }
-            onDismissTerritoryView={onDismissJudgment}
-            onToggleDeadStoneChain={onToggleDeadStoneChain}
-            drillPlayedCoord={
-              drillState && drillState.status === 'trying'
-                ? (drillState.playedCoord ?? null)
-                : null
-            }
-            annotateMode={annotateMode}
-            selectedPoints={selectedPoints}
-            onChangeSelectedPoints={onChangeSelectedPoints}
-            onExitAnnotateMode={onExitAnnotateMode}
-            onExitDemoPreview={onExitDemoPreview}
-            onPlayPoint={onPlayPoint}
+  return (
+    <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 gap-2.5 px-2.5 pt-2.5 pb-[calc(0.625rem+var(--app-safe-bottom))] sm:px-3.5 lg:grid-cols-[minmax(0,1fr)_344px] lg:grid-rows-[minmax(0,1fr)] lg:gap-3 lg:overflow-hidden lg:px-3 lg:pt-[calc(0.625rem+var(--app-safe-top))] lg:pb-[calc(0.625rem+var(--app-safe-bottom))] xl:grid-cols-[minmax(0,1fr)_384px] 2xl:grid-cols-[minmax(0,1fr)_416px]">
+      {/* 左侧全高纯粹棋盘舞台（无全宽顶栏与底部常驻栏） */}
+      <section className="flex min-h-0 flex-col items-center justify-center lg:h-full">
+        <Board19Svg
+          board={drillDisplayBoard ?? currentBoard}
+          demoBaseBoard={demoBaseBoard}
+          lastMove={
+            drillDisplayBoard
+              ? drillDisplayLastMove
+              : currentMoveIsPass
+                ? PASS
+                : currentMove
+          }
+          interactive={canHumanPlayNow}
+          confirmTap={confirmTap}
+          showLiberties={showLiberties}
+          hintCoord={hintCoord}
+          spotlightCoord={spotlightCoord}
+          demo={boardDemo}
+          presentation={
+            presentationState && activePresentationBranch
+              ? {
+                  branch: activePresentationBranch,
+                  step: presentationState.step,
+                }
+              : null
+          }
+          onSelectPresentationStep={onSelectStep}
+          onTogglePresentationBranch={onToggleBranch}
+          scoringView={
+            !studyMode &&
+            !presentationState &&
+            !boardDemo &&
+            scoringState?.score &&
+            (scoringState.mode === 'confirming' || scoringState.overlayVisible)
+              ? {
+                  deadStones: scoringState.deadStones,
+                  owner: scoringState.score.owner,
+                  interactiveDeadToggle: scoringState.mode === 'confirming',
+                }
+              : null
+          }
+          territoryView={
+            !presentationState &&
+            !boardDemo &&
+            !isCountingConfirm &&
+            !scoringState?.overlayVisible &&
+            judgmentOpen &&
+            judgmentData
+              ? {
+                  blackOwnership: judgmentData.blackOwnership,
+                  deadStones: judgmentData.deadStones,
+                }
+              : null
+          }
+          onDismissTerritoryView={onDismissJudgment}
+          onToggleDeadStoneChain={onToggleDeadStoneChain}
+          drillPlayedCoord={
+            drillState && drillState.status === 'trying'
+              ? (drillState.playedCoord ?? null)
+              : null
+          }
+          annotateMode={annotateMode}
+          selectedPoints={selectedPoints}
+          onChangeSelectedPoints={onChangeSelectedPoints}
+          onExitAnnotateMode={onExitAnnotateMode}
+          onExitDemoPreview={onExitDemoPreview}
+          onPlayPoint={onPlayPoint}
+        />
+      </section>
+
+      {/* 右侧一体化状态驱动工作舱（不设 overflow-hidden 以避免下拉菜单被裁切） */}
+      <aside className="flex h-[580px] max-h-[82dvh] min-h-0 flex-col rounded-2xl border border-[#ebe7df] bg-white shadow-[0_1px_3px_rgba(28,25,23,0.03)] lg:h-full lg:max-h-none">
+        {/* 第 1 层：紧凑对局顶栏 */}
+        <WorkbenchHeader
+          activeView={activeView}
+          gameTitle={gameTitle}
+          drill={
+            drillState
+              ? {
+                  mistakeMoveNum: drillState.mistakeMoveNum,
+                  gameTitle: drillState.gameTitle,
+                  hasPrev: Boolean(prevDrillMistake),
+                  hasNext: Boolean(nextDrillMistake),
+                  onBackToDrillsBook,
+                  onPrev: () => prevDrillMistake && onOpenDrillMistake(prevDrillMistake),
+                  onNext: () => nextDrillMistake && onOpenDrillMistake(nextDrillMistake),
+                  onViewOriginalReview: onDrillViewOriginalReview,
+                }
+              : null
+          }
+          onSwitchPlay={onSwitchPlay}
+          onSwitchReview={onSwitchReview}
+          onExportSgf={onExportSgf}
+          onShareLink={onShareLink}
+          onOpenNewGame={onOpenNewGame}
+        />
+
+        {/* 第 2 层：状态驱动操作控制条 */}
+        {!drillState && (
+          <BoardControlBar
+            gameId={gameId}
+            studyMode={studyMode}
+            isPlayFinished={isPlayFinished}
+            finishedHeadlineZh={scoringState?.headlineZh}
+            scoringOverlayVisible={Boolean(scoringState?.overlayVisible)}
+            isCountingConfirm={isCountingConfirm}
+            aiThinking={aiThinking}
+            engineReady={engineReady}
+            canHumanPlayNow={canHumanPlayNow}
+            judgmentOpen={judgmentOpen}
+            currentDepth={currentDepth}
+            totalMainLineMoves={totalMainLineMoves}
+            hasChildren={hasChildren}
+            hasParent={hasParent}
+            hasSetup={hasSetup}
+            toPlay={currentBoard.toPlay}
+            lastMoveIsPass={currentMoveIsPass}
+            lastMoveColor={currentMoveColor}
+            playerNumColor={playerNumColor}
+            blackCaptures={currentBoard.captures[BLACK]}
+            whiteCaptures={currentBoard.captures[WHITE]}
+            onJumpMoveNumber={onJumpMoveNumber}
+            onStepBy={onStepBy}
+            onToggleJudgment={onToggleJudgment}
+            onContinuePlay={onSwitchPlay}
+            onToggleScoringOverlay={onToggleScoringOverlay}
+            onUndo={onUndo}
+            onHint={onHint}
+            onPass={onPass}
+            onRequestManualCounting={onRequestManualCounting}
+            onRequestResign={onRequestResign}
           />
+        )}
 
-          {!annotateMode && presentationState && activePresentationBranch ? (
-            <BoardPresentationOverlay
-              slides={presentationState.slides}
-              activeSlideIdx={presentationState.slideIdx}
-              activeBranch={activePresentationBranch}
-              currentStep={presentationState.step}
-              playing={presentationState.playing}
-              onSelectSlide={onSelectSlide}
-              onSelectBranch={onSelectBranch}
-              onSelectStep={onSelectStep}
-              onTogglePlay={onTogglePlay}
-              onPracticeMoment={drillState ? undefined : onPracticeKeyMoment}
-              onPracticeCurrentSlide={drillState ? undefined : onPracticeActivePresentationSlide}
-              onClose={onClosePresentation}
-            />
-          ) : !annotateMode && !studyMode && scoringState?.overlayVisible ? (
-            <BoardScoringOverlay
-              mode={scoringState.mode}
-              playerNumColor={playerNumColor}
-              headlineZh={scoringState.headlineZh}
-              sublineZh={scoringState.sublineZh}
-              score={scoringState.score}
-              onConfirmScore={onConfirmManualScore}
-              onCancelConfirm={onCancelConfirmScore}
-              onRequestGameSummary={onRequestGameSummary}
-              onClose={onCloseScoringOverlay}
-            />
-          ) : !annotateMode && judgmentOpen && judgmentData ? (
-            <BoardScoringOverlay
-              mode="judgment"
-              playerNumColor={playerNumColor}
-              headlineZh={judgmentData.headlineZh}
-              judgment={judgmentData}
-              judgmentLoading={judgmentLoading}
-              canEnterCounting={!studyMode && !isPlayFinished && currentDepth >= 20}
-              onEnterCounting={onEnterCountingFromJudgment}
-              onClose={onDismissJudgment}
-            />
-          ) : drillState ? null : (
-            <BoardControlBar
-              gameId={gameId}
-              studyMode={studyMode}
-              isPlayFinished={isPlayFinished}
-              finishedHeadlineZh={scoringState?.headlineZh}
-              scoringOverlayVisible={Boolean(scoringState?.overlayVisible)}
-              isCountingConfirm={isCountingConfirm}
-              aiThinking={aiThinking}
-              engineReady={engineReady}
-              canHumanPlayNow={canHumanPlayNow}
-              judgmentOpen={judgmentOpen}
-              currentDepth={currentDepth}
-              totalMainLineMoves={totalMainLineMoves}
-              hasChildren={hasChildren}
-              hasParent={hasParent}
-              hasSetup={hasSetup}
-              toPlay={currentBoard.toPlay}
-              lastMoveIsPass={currentMoveIsPass}
-              lastMoveColor={currentMoveColor}
-              playerNumColor={playerNumColor}
-              blackCaptures={currentBoard.captures[BLACK]}
-              whiteCaptures={currentBoard.captures[WHITE]}
-              onJumpMoveNumber={onJumpMoveNumber}
-              onStepBy={onStepBy}
-              onToggleJudgment={onToggleJudgment}
-              onContinuePlay={onSwitchPlay}
-              onToggleScoringOverlay={onToggleScoringOverlay}
-              onUndo={onUndo}
-              onHint={onHint}
-              onPass={onPass}
-              onRequestManualCounting={onRequestManualCounting}
-              onRequestResign={onRequestResign}
-            />
-          )}
-        </section>
+        {/* 第 3 层：按需弹出动态态势卡槽（平时高度为 0，弹出时左侧棋盘零抖动） */}
+        {dynamicStatusSlot && (
+          <div className="shrink-0 border-b border-stone-100 bg-[#faf8f4] p-2.5">
+            {dynamicStatusSlot}
+          </div>
+        )}
 
+        {/* 第 4 层：老师对话区 / 错题闯关任务区 */}
         {drillState ? (
           <DrillPanel
+            embedded
             drill={drillState}
             solvedCount={drillSolvedCount}
             unsolvedTotal={unsolvedMistakeCount}
@@ -442,6 +458,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
           />
         ) : (
           <CoachPanel
+            embedded
             connected={connected}
             llmConfigured={llmConfigured}
             messages={messages}
@@ -481,7 +498,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
             onSendQuestion={onSendQuestion}
           />
         )}
-      </main>
-    </>
+      </aside>
+    </main>
   );
 };

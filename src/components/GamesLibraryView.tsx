@@ -14,6 +14,7 @@ import { formatStandardRank } from '../../shared/types';
 import { buildGamePath, buildReviewPath, type RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
+import { Button, IconButton } from './ui/TouchControls';
 
 export interface GamesLibraryViewProps {
   currentGameId: string;
@@ -105,7 +106,7 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
               type="button"
               onClick={() => setFilter(tab.key)}
               className={[
-                'rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
+                'inline-flex min-h-9 items-center rounded-full px-3.5 text-xs font-semibold transition',
                 active
                   ? 'bg-[#1c1b1a] text-white'
                   : 'border border-[#e5dfd4] bg-white text-stone-600 hover:bg-stone-50',
@@ -197,66 +198,51 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                   <div className="flex items-center gap-2">
                     {isOngoing ? (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenPlay(g.gameId)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1c1b1a] px-3 text-xs font-semibold text-white transition hover:bg-stone-800"
-                        >
+                        <Button variant="primary" size="sm" onClick={() => props.onOpenPlay(g.gameId)}>
                           <Play className="h-3.5 w-3.5" /> 继续对弈
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenReview(g.gameId)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
-                        >
+                        </Button>
+                        <Button variant="secondary" size="sm" onClick={() => props.onOpenReview(g.gameId)}>
                           <BookOpen className="h-3.5 w-3.5" /> 复盘分析
-                        </button>
+                        </Button>
                       </>
                     ) : (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenReview(g.gameId)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#1c1b1a] px-3 text-xs font-semibold text-white transition hover:bg-stone-800"
-                        >
+                        <Button variant="primary" size="sm" onClick={() => props.onOpenReview(g.gameId)}>
                           <BookOpen className="h-3.5 w-3.5" /> 复盘分析
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenPlay(g.gameId)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
-                        >
+                        </Button>
+                        <Button variant="secondary" size="sm" onClick={() => props.onOpenPlay(g.gameId)}>
                           <Play className="h-3.5 w-3.5" /> 转人机续弈
-                        </button>
+                        </Button>
                       </>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
+                  <div className="flex items-center gap-1.5">
+                    <IconButton
+                      size="md"
                       onClick={() => props.onCopyGameLink(canonicalPath, g.title)}
-                      className="grid h-7 w-7 place-items-center rounded-lg text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
                       title="复制独立链接"
+                      aria-label="复制独立链接"
                     >
-                      <Link2 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
+                      <Link2 className="h-4 w-4" />
+                    </IconButton>
+                    <IconButton
+                      size="md"
                       onClick={() => props.onExportGameSgf(g.gameId)}
-                      className="grid h-7 w-7 place-items-center rounded-lg text-stone-500 transition hover:bg-stone-100 hover:text-stone-800"
                       title="导出 SGF 棋谱"
+                      aria-label="导出 SGF 棋谱"
                     >
-                      <Download className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
+                      <Download className="h-4 w-4" />
+                    </IconButton>
+                    <IconButton
+                      tone="danger"
+                      size="md"
                       onClick={() => props.onDeleteGame(g.gameId)}
-                      className="grid h-7 w-7 place-items-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-600"
                       title="删除此局记录"
+                      aria-label="删除此局记录"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      <Trash2 className="h-4 w-4" />
+                    </IconButton>
                   </div>
                 </div>
               </div>

@@ -11,6 +11,7 @@ import type { PlayerColor } from '../../shared/types';
 import { coordToPt, PASS } from '../core/board19';
 import { REGION_ZH, regionOf19 } from '../core/explain19';
 import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import { Button } from './ui/TouchControls';
 
 export type DrillStatus = 'trying' | 'solved' | 'revealed';
 
@@ -68,6 +69,7 @@ export function buildDrillStateFromMistake(
 }
 
 export interface DrillPanelProps {
+  embedded?: boolean;
   drill: DrillSessionState;
   solvedCount: number;
   unsolvedTotal: number;
@@ -87,6 +89,7 @@ export interface DrillPanelProps {
  * - 支持两级渐进提示（区域+棋理标签 → 棋盘高亮）、实战误着排除线索、答后解析与连续刷题。
  */
 export const DrillPanel: React.FC<DrillPanelProps> = ({
+  embedded = false,
   drill,
   solvedCount,
   unsolvedTotal,
@@ -114,10 +117,23 @@ export const DrillPanel: React.FC<DrillPanelProps> = ({
   const moverZh = drill.mover === 'black' ? '黑棋' : '白棋';
   const canShowSolution = Boolean(drill.expectedCoord || drill.bestPv.length > 0);
 
+  const RootTag = embedded ? 'div' : 'aside';
+
   return (
-    <aside className="flex h-[540px] max-h-[78dvh] min-h-0 flex-col overflow-hidden rounded-2xl border border-[#ebe7df] bg-white shadow-[0_1px_3px_rgba(28,25,23,0.03)] lg:h-full lg:max-h-none">
+    <RootTag
+      className={
+        embedded
+          ? 'flex min-h-0 flex-1 flex-col'
+          : 'flex h-[540px] max-h-[78dvh] min-h-0 flex-col overflow-hidden rounded-2xl border border-[#ebe7df] bg-white shadow-[0_1px_3px_rgba(28,25,23,0.03)] lg:h-full lg:max-h-none'
+      }
+    >
       {/* 顶栏 */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-stone-100 px-4 py-3">
+      <div
+        className={[
+          'flex shrink-0 items-center justify-between gap-2 border-b border-stone-100',
+          embedded ? 'bg-[#fcfbf9]/70 px-3.5 py-2' : 'px-4 py-3',
+        ].join(' ')}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="shrink-0 text-sm font-bold text-stone-900">本题任务</h2>
           {typeof drill.ptLoss === 'number' && drill.ptLoss > 0 && (
@@ -275,14 +291,10 @@ export const DrillPanel: React.FC<DrillPanelProps> = ({
 
             {canShowSolution && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={onPlaySolution}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#dcd5c9] bg-[#f7f4ee] px-3 text-xs font-semibold text-stone-900 transition hover:bg-[#efeae0]"
-                >
+                <Button variant="warm" size="sm" onClick={onPlaySolution}>
                   <Play className="h-3 w-3 fill-current" />
                   <span>播放正解推演</span>
-                </button>
+                </Button>
               </div>
             )}
           </section>
@@ -312,7 +324,12 @@ export const DrillPanel: React.FC<DrillPanelProps> = ({
       </div>
 
       {/* 纯净底栏（无自由提问输入框） */}
-      <div className="shrink-0 border-t border-stone-100 bg-[#fcfbf9] px-4 py-3">
+      <div
+        className={[
+          'shrink-0 border-t border-stone-100 bg-[#fcfbf9] px-4 py-3',
+          embedded ? 'rounded-b-2xl' : '',
+        ].join(' ')}
+      >
         <div className="mb-2.5 flex items-center justify-between text-[11px] text-stone-400 tabular-nums">
           <span className="truncate">{drill.gameTitle}</span>
           <span className="shrink-0">
@@ -322,57 +339,42 @@ export const DrillPanel: React.FC<DrillPanelProps> = ({
 
         {drill.status === 'trying' ? (
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Button
+              variant="warm"
+              size="md"
               disabled={drill.hintLevel >= 2}
               onClick={onHint}
-              className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#dcd5c9] bg-[#f7f4ee] px-3 text-xs font-semibold text-stone-900 transition hover:bg-[#efeae0] disabled:opacity-45"
+              className="flex-1"
             >
               <Lightbulb className="h-3.5 w-3.5" />
               <span>{drill.hintLevel === 0 ? '给点提示' : drill.hintLevel === 1 ? '高亮位置' : '已提示'}</span>
-            </button>
+            </Button>
 
-            <button
-              type="button"
-              onClick={onReveal}
-              className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
-            >
+            <Button variant="secondary" size="md" onClick={onReveal} className="flex-1">
               <Eye className="h-3.5 w-3.5 text-stone-500" />
               <span>看答案</span>
-            </button>
+            </Button>
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onRetry}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
-            >
+            <Button variant="secondary" size="md" onClick={onRetry}>
               <RotateCcw className="h-3.5 w-3.5 text-stone-500" />
               <span>重练此题</span>
-            </button>
+            </Button>
 
             {hasNextDrill ? (
-              <button
-                type="button"
-                onClick={onNextDrill}
-                className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1c1b1a] px-4 text-xs font-semibold text-white transition hover:bg-stone-800"
-              >
+              <Button variant="primary" size="md" onClick={onNextDrill} className="flex-1">
                 <span>下一题</span>
                 <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
-                onClick={onBackToDrillsBook}
-                className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1c1b1a] px-4 text-xs font-semibold text-white transition hover:bg-stone-800"
-              >
+              <Button variant="primary" size="md" onClick={onBackToDrillsBook} className="flex-1">
                 <span>返回错题本</span>
-              </button>
+              </Button>
             )}
           </div>
         )}
       </div>
-    </aside>
+    </RootTag>
   );
 };

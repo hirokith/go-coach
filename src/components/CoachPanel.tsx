@@ -32,6 +32,7 @@ import { extractProseMoveNumbers19 } from '../core/presentation19';
 import { getQuickQuestionsForSelection } from '../core/selection19';
 import type { WinratePoint19 } from '../engine/mcts19';
 import { ReviewDeck } from './ReviewDeck';
+import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface ReviewTaskProgress {
   kind: 'game_summary' | 'move_review';
@@ -43,6 +44,7 @@ export interface ReviewTaskProgress {
 }
 
 export interface CoachPanelProps {
+  embedded?: boolean;
   connected: boolean;
   llmConfigured: boolean;
   messages: ChatMessageRecord[];
@@ -123,6 +125,7 @@ function renderInteractiveCoachText(
         <button
           key={i}
           type="button"
+          data-inline-token="move"
           onClick={(e) => {
             e.stopPropagation();
             opts.onOpenMovePresentation(moveNum, opts.msg);
@@ -141,6 +144,7 @@ function renderInteractiveCoachText(
         <button
           key={i}
           type="button"
+          data-inline-token="coord"
           onMouseEnter={() => opts.onSpotlightCoord(seg)}
           onMouseLeave={() => opts.onSpotlightCoord(null)}
           onClick={(e) => {
@@ -165,6 +169,7 @@ function renderInteractiveCoachText(
 }
 
 export const CoachPanel: React.FC<CoachPanelProps> = ({
+  embedded = false,
   connected,
   llmConfigured,
   messages,
@@ -318,11 +323,23 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   const showStandalonePreBubble = isTaskRunning && !hasPendingAssistantBubble;
   const showStandaloneErrorBubble = Boolean(reviewTask && reviewTask.stage === 'error');
   const hasVisualReviewDeck = winrateCurve.length > 1 || keyMoments.length > 0;
+  const RootTag = embedded ? 'div' : 'aside';
 
   return (
-    <aside className="flex h-[540px] max-h-[78dvh] min-h-0 flex-col overflow-hidden rounded-2xl border border-[#ebe7df] bg-white shadow-[0_1px_3px_rgba(28,25,23,0.03)] lg:h-full lg:max-h-none">
+    <RootTag
+      className={
+        embedded
+          ? 'flex min-h-0 flex-1 flex-col'
+          : 'flex h-[540px] max-h-[78dvh] min-h-0 flex-col overflow-hidden rounded-2xl border border-[#ebe7df] bg-white shadow-[0_1px_3px_rgba(28,25,23,0.03)] lg:h-full lg:max-h-none'
+      }
+    >
       {/* 顶栏 (shrink-0) */}
-      <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-4 py-2.5">
+      <div
+        className={[
+          'flex shrink-0 items-center justify-between border-b border-stone-100',
+          embedded ? 'bg-[#fcfbf9]/70 px-3.5 py-2' : 'px-4 py-2.5',
+        ].join(' ')}
+      >
         <div className="flex items-center gap-2">
           <span
             className={[
@@ -357,33 +374,28 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
         <div className="flex items-center gap-1.5">
           {speechSupported && (
-            <button
-              type="button"
+            <IconButton
+              size="md"
               onClick={onToggleAutoSpeak}
-              className={[
-                'grid h-7 w-7 place-items-center rounded-lg transition',
-                autoSpeak
-                  ? 'bg-stone-100 text-stone-800 hover:bg-stone-200'
-                  : 'text-stone-400 hover:bg-stone-100 hover:text-stone-600',
-              ].join(' ')}
+              className={autoSpeak ? 'bg-stone-100 text-stone-800 hover:bg-stone-200' : ''}
               title={autoSpeak ? '自动语音朗读：已开启（点击静音）' : '自动语音朗读：已静音（点击开启）'}
               aria-label={autoSpeak ? '关闭自动朗读' : '开启自动朗读'}
             >
-              {autoSpeak ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-            </button>
+              {autoSpeak ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </IconButton>
           )}
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
             disabled={isCoachBusy}
             onClick={() => {
               stickToBottomRef.current = true;
               onRequestGameSummary();
             }}
-            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-600" />
             <span>整盘复盘</span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -418,39 +430,41 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 </span>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
                 {latestFactHasVariation && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={onOpenLatestFactPresentation}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-stone-700 hover:text-stone-950 hover:underline"
+                    className="px-2 font-semibold text-stone-700"
                     title="在左侧棋盘上像视频一样逐手播放预期变化"
                   >
-                    <Play className="h-2.5 w-2.5 fill-current" />
+                    <Play className="h-3 w-3 fill-current" />
                     <span>推演</span>
-                  </button>
+                  </Button>
                 )}
                 {isMistake && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={onStartDrill}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                    className="px-2 font-semibold text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
                   >
-                    <RotateCcw className="h-3 w-3" />
+                    <RotateCcw className="h-3.5 w-3.5" />
                     <span>重练</span>
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   disabled={isCoachBusy}
                   onClick={() => {
                     stickToBottomRef.current = true;
                     onAskMoveWhy();
                   }}
-                  className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 transition hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   请老师讲这手
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -541,12 +555,13 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                             else onSpeakMessage(m);
                           }}
                           className={[
-                            'inline-flex items-center gap-0.5 rounded px-1 py-0.5 transition hover:bg-black/5 hover:text-stone-700',
+                            'relative inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-1 transition hover:bg-black/5 hover:text-stone-700',
                             isSpeaking
                               ? 'opacity-100 text-stone-800'
-                              : 'sm:opacity-0 sm:group-hover:opacity-100',
+                              : 'any-pointer-coarse:opacity-100 sm:opacity-0 sm:group-hover:opacity-100',
                           ].join(' ')}
                         >
+                          <TouchTarget />
                           {isSpeaking ? (
                             <>
                               <Square className="h-2.5 w-2.5" /> 停止
@@ -590,17 +605,18 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
                     {showPlayableFooter && (
                       <div className="mt-2 border-t border-stone-200/70 pt-2">
-                        <button
-                          type="button"
+                        <Button
+                          variant="secondary"
+                          size="sm"
                           onClick={(e) => {
                             e.stopPropagation();
                             onOpenMessagePresentation(m);
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-stone-800 shadow-2xs ring-1 ring-stone-200/90 transition hover:bg-stone-900 hover:text-white hover:ring-stone-900"
+                          className="text-stone-800 hover:border-stone-900 hover:bg-stone-900 hover:text-white"
                         >
                           <Play className="h-3 w-3 fill-current" />
                           <span>{playableLabelZh}</span>
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </div>
@@ -642,7 +658,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
                     <div className="leading-relaxed">{reviewTask.error || reviewTask.detail}</div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -650,18 +666,19 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         if (reviewTask.kind === 'game_summary') onRequestGameSummary();
                         else onAskMoveWhy();
                       }}
-                      className="rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700"
+                      className="relative inline-flex min-h-8 items-center rounded-lg bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-700"
                     >
+                      <TouchTarget axis="vertical" />
                       重试
                     </button>
-                    <button
-                      type="button"
+                    <IconButton
+                      tone="rose"
+                      size="sm"
                       onClick={onDismissReviewError}
-                      className="grid h-5 w-5 place-items-center rounded text-rose-600 hover:bg-rose-100"
                       aria-label="关闭错误提示"
                     >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                      <X className="h-4 w-4" />
+                    </IconButton>
                   </div>
                 </div>
               </div>
@@ -673,7 +690,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           <button
             type="button"
             onClick={() => scrollToBottom(true)}
-            className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1 rounded-full bg-stone-900/92 px-3 py-1 text-xs font-semibold text-white shadow-lg backdrop-blur hover:bg-stone-800"
+            className="absolute bottom-3 left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center gap-1 rounded-full bg-stone-900/92 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur hover:bg-stone-800"
           >
             <ArrowDown className="h-3.5 w-3.5" /> 查看最新讲解
           </button>
@@ -687,24 +704,25 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               <span className="truncate text-xs font-semibold text-sky-900">
                 已圈选：{selectionContext.summaryZh}
               </span>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-2">
                 {!annotateMode && (
                   <button
                     type="button"
                     onClick={onToggleAnnotateMode}
-                    className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100"
+                    className="relative inline-flex min-h-8 items-center rounded-lg bg-white px-2.5 text-[11px] font-medium text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100"
                   >
+                    <TouchTarget axis="vertical" />
                     调整
                   </button>
                 )}
-                <button
-                  type="button"
+                <IconButton
+                  tone="sky"
+                  size="sm"
                   onClick={onClearSelection}
-                  className="grid h-5 w-5 place-items-center rounded-md text-sky-700 hover:bg-sky-100"
                   aria-label="清除圈选区域"
                 >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  <X className="h-4 w-4" />
+                </IconButton>
               </div>
             </div>
 
@@ -717,7 +735,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     stickToBottomRef.current = true;
                     onSendQuestion(chip.question, chip.label);
                   }}
-                  className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-sky-800 shadow-2xs ring-1 ring-sky-200/90 transition hover:bg-sky-600 hover:text-white hover:ring-sky-600"
+                  className="inline-flex min-h-9 items-center rounded-full bg-white px-3 text-xs font-medium text-sky-800 shadow-2xs ring-1 ring-sky-200/90 transition hover:bg-sky-600 hover:text-white hover:ring-sky-600"
                 >
                   {chip.label}
                 </button>
@@ -727,13 +745,19 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         </div>
       )}
 
-      <form onSubmit={submitQuestion} className="shrink-0 border-t border-stone-100 p-3">
+      <form
+        onSubmit={submitQuestion}
+        className={[
+          'shrink-0 border-t border-stone-100 p-3',
+          embedded ? 'rounded-b-2xl bg-white' : '',
+        ].join(' ')}
+      >
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onToggleAnnotateMode}
             className={[
-              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition',
+              'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition',
               annotateMode
                 ? 'bg-sky-600 font-semibold text-white shadow-xs hover:bg-sky-700'
                 : selectionContext
@@ -755,19 +779,19 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 ? '直接点上方问题，或补充想问的话...'
                 : '点“圈选”在棋盘画圈，或直接问老师...'
             }
-            className="min-h-9 min-w-0 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none"
+            className="min-h-10 min-w-0 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none"
           />
 
           <button
             type="submit"
             disabled={!questionText.trim() && !selectionContext}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-stone-900 text-white transition hover:bg-stone-800 disabled:opacity-30"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-stone-900 text-white transition hover:bg-stone-800 disabled:opacity-30"
             aria-label="发送问题"
           >
-            <Send className="h-3.5 w-3.5" />
+            <Send className="h-4 w-4" />
           </button>
         </div>
       </form>
-    </aside>
+    </RootTag>
   );
 };
