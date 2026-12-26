@@ -87,7 +87,7 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
             onClick={props.onImportSgfClick}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#e5dfd4] bg-white px-3 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
           >
-            <FileUp className="h-3.5 w-3.5" /> 导入 SGF
+            <FileUp className="h-3.5 w-3.5" /> 导入棋谱
           </button>
         </div>
       </div>
@@ -124,7 +124,7 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
           <BookOpen className="h-8 w-8 text-stone-300" />
           <p className="mt-3 text-sm font-medium text-stone-700">当前分类下暂无棋谱记录</p>
           <p className="mt-1 text-xs text-stone-400">
-            开始一盘新对弈，或导入本地 SGF / 拍照识谱后会自动保存在这里
+            开始一盘新对弈，或导入野狐 / 弈客链接、SGF、拍照识谱后会自动保存在这里
           </p>
         </div>
       ) : (

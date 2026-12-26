@@ -13,6 +13,7 @@ import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
 import { PhotoImportModal } from './components/PhotoImportModal';
 import { type BenchmarkUploadStatus, SettingsDialog } from './components/SettingsDialog';
+import { SgfImportModal } from './components/SgfImportModal';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
 import { Button, IconButton } from './components/ui/TouchControls';
 import {
@@ -132,6 +133,7 @@ export default function App() {
   const [spotlightCoord, setSpotlightCoord] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [sgfImportOpen, setSgfImportOpen] = useState(false);
   const [newGameOpen, setNewGameOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(INITIAL_BENCH_MODE !== null);
   const [benchRunning, setBenchRunning] = useState(false);
@@ -144,7 +146,6 @@ export default function App() {
   const autoBenchTriggeredRef = useRef(false);
 
   const treeRef = useRef<GameTree19>(initialHydration.tree);
-  const sgfFileInputRef = useRef<HTMLInputElement>(null);
   const engineRef = useRef<KataGoClient19 | null>(null);
   if (!engineRef.current && typeof Worker !== 'undefined') {
     engineRef.current = new KataGoClient19();
@@ -714,19 +715,6 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <input
-        ref={sgfFileInputRef}
-        type="file"
-        accept=".sgf"
-        className="hidden"
-        onChange={async (e) => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          gameActions.handleImportSgfText(await f.text(), true);
-          e.target.value = '';
-        }}
-      />
-
       <div
         className={[
           'flex min-w-0 flex-1 flex-col pr-[var(--app-safe-right)]',
@@ -745,7 +733,7 @@ export default function App() {
             onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
             onPracticeMistake={nav.openDrillMistake}
             onOpenPhotoImport={() => setPhotoModalOpen(true)}
-            onImportSgfClick={() => sgfFileInputRef.current?.click()}
+            onImportSgfClick={() => setSgfImportOpen(true)}
             onOpenGamesLibrary={() => nav.openStandalonePage('games')}
             onOpenDrillsBook={() => nav.openStandalonePage('drills')}
           />
@@ -759,7 +747,7 @@ export default function App() {
             onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
             onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
             onStartNewGame={() => setNewGameOpen(true)}
-            onImportSgfClick={() => sgfFileInputRef.current?.click()}
+            onImportSgfClick={() => setSgfImportOpen(true)}
             onOpenPhotoImport={() => setPhotoModalOpen(true)}
             onExportGameSgf={gameActions.handleExportSavedGameSgf}
             onCopyGameLink={async (path, label) => {
@@ -1054,6 +1042,13 @@ export default function App() {
         onImportSgf={(sgf, importMode) =>
           gameActions.handleImportSgfText(sgf, importMode === 'numbered')
         }
+      />
+
+      <SgfImportModal
+        open={sgfImportOpen}
+        passcode={passcode}
+        onClose={() => setSgfImportOpen(false)}
+        onImportSgf={(sgf) => gameActions.handleImportSgfText(sgf, true)}
       />
 
       <NewGameDialog

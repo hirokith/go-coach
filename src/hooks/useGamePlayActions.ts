@@ -528,6 +528,9 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       try {
         abortAiInFlight();
         const loaded = GameTree19.fromSGF(sgfText);
+        if (!loaded.info.EV && !loaded.info.GN && loaded.info.PB && loaded.info.PW) {
+          loaded.info.GN = `${loaded.info.PB} vs ${loaded.info.PW}`;
+        }
         let endNode = loaded.root;
         while (endNode.children[0]) endNode = endNode.children[0];
         loaded.goTo(endNode);

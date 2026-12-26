@@ -43,5 +43,8 @@
       "binding": "MODEL_BUCKET",
       "bucket_name": "go-coach-models"
     }
-  ]
+  ],
+  "browser": {
+    "binding": "BROWSER"
+  }
 }

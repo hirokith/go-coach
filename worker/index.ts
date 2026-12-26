@@ -9,6 +9,7 @@
  */
 import { handleBenchmarkApiRequest } from './benchHandler';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
+import { handleYikeSgfRequest } from './yikeHandler';
 
 export { GameCoachDO };
 
@@ -136,6 +137,16 @@ export default {
       return handleBenchmarkApiRequest(request, url, {
         bucket: env.MODEL_BUCKET,
         isAuthorized: checkFamilyPasscode(request, url, env),
+      });
+    }
+
+    // 2.5 弈客公开棋谱分享链接提取 (/api/yike-sgf)
+    if (url.pathname === '/api/yike-sgf') {
+      return handleYikeSgfRequest(request, url, {
+        browser: env.BROWSER,
+        bucket: env.MODEL_BUCKET,
+        isAuthorized: checkFamilyPasscode(request, url, env),
+        waitUntil: (p) => ctx.waitUntil(p),
       });
     }
 
