@@ -8,7 +8,6 @@
  * 3. 静态 PWA 资源转发并注入 `COOP/COEP` 隔离头，确保 WASM 多线程加速可用。
  */
 import { resolveUpstreamModelStoreKey } from '../shared/modelKeys';
-import { handleBenchmarkApiRequest } from './benchHandler';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 import { handleYikeSgfRequest } from './yikeHandler';
 
@@ -135,15 +134,7 @@ export default {
       });
     }
 
-    // 2. 引擎真机性能基准上报与查询 (/api/bench)
-    if (url.pathname === '/api/bench') {
-      return handleBenchmarkApiRequest(request, url, {
-        bucket: env.MODEL_BUCKET,
-        isAuthorized: checkFamilyPasscode(request, url, env),
-      });
-    }
-
-    // 2.5 弈客公开棋谱分享链接提取 (/api/yike-sgf)
+    // 2. 弈客公开棋谱分享链接提取 (/api/yike-sgf)
     if (url.pathname === '/api/yike-sgf') {
       return handleYikeSgfRequest(request, url, {
         browser: env.BROWSER,

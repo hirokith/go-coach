@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
-import type { BenchmarkReportV1 } from '../shared/benchmark';
 import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet, PlayerColor } from '../shared/types';
 import { formatStandardRank } from '../shared/types';
 import { AppSidebar } from './components/AppSidebar';
@@ -12,15 +11,10 @@ import { GamesLibraryView } from './components/GamesLibraryView';
 import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
 import { PhotoImportModal } from './components/PhotoImportModal';
-import { type BenchmarkUploadStatus, SettingsDialog } from './components/SettingsDialog';
+import { SettingsDialog } from './components/SettingsDialog';
 import { SgfImportModal } from './components/SgfImportModal';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
 import { Button, IconButton } from './components/ui/TouchControls';
-import {
-  assembleBenchmarkReport,
-  collectDeviceEnvironmentInfo,
-  uploadBenchmarkReport,
-} from './core/benchmarkClient';
 import { BLACK, type StoneNumColor, WHITE } from './core/board19';
 import {
   type AppRouteView,
@@ -61,13 +55,6 @@ import { useSpeechSynthesis } from './hooks/useSpeechSynthesis';
 import { useWorkbenchNavigation } from './hooks/useWorkbenchNavigation';
 
 const INITIAL_ROUTE = resolveInitialGameRoute();
-const INITIAL_BENCH_MODE: 'open' | 'auto' | null = (() => {
-  if (typeof window === 'undefined') return null;
-  const raw = new URLSearchParams(window.location.search).get('bench')?.trim().toLowerCase();
-  if (raw === 'auto') return 'auto';
-  if (raw === '1' || raw === 'true') return 'open';
-  return null;
-})();
 
 export default function App() {
   const initialMistakes = useMemo(() => loadMistakeBook(), []);
@@ -135,15 +122,7 @@ export default function App() {
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [sgfImportOpen, setSgfImportOpen] = useState(false);
   const [newGameOpen, setNewGameOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(INITIAL_BENCH_MODE !== null);
-  const [benchRunning, setBenchRunning] = useState(false);
-  const [benchProgressText, setBenchProgressText] = useState<string | null>(null);
-  const [benchReport, setBenchReport] = useState<BenchmarkReportV1 | null>(null);
-  const [benchError, setBenchError] = useState<string | null>(null);
-  const [benchUploadStatus, setBenchUploadStatus] = useState<BenchmarkUploadStatus>('idle');
-  const [benchUploadKey, setBenchUploadKey] = useState<string | null>(null);
-  const [benchUploadError, setBenchUploadError] = useState<string | null>(null);
-  const autoBenchTriggeredRef = useRef(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const treeRef = useRef<GameTree19>(initialHydration.tree);
   const engineRef = useRef<KataGoClient19 | null>(null);
@@ -269,82 +248,6 @@ export default function App() {
     else if (outcome === 'canceled') showToast('已取消安装，之后可随时在左侧栏或设置中再次安装');
     else if (outcome === 'error') showToast('暂无法启动安装，请尝试通过浏览器菜单添加到主屏幕');
   }, [pwa, showToast]);
-
-  const submitBenchmarkReport = useCallback(
-    async (report: BenchmarkReportV1) => {
-      setBenchUploadStatus('uploading');
-      setBenchUploadKey(null);
-      setBenchUploadError(null);
-      const uploaded = await uploadBenchmarkReport(report, passcode);
-      if (uploaded.ok) {
-        setBenchUploadStatus('uploaded');
-        setBenchUploadKey(uploaded.response.key);
-        showToast(uploaded.response.storedInR2 ? '基准报告已自动上报至 R2' : '基准报告已上报（当前未落盘 R2）');
-      } else {
-        setBenchUploadStatus('error');
-        setBenchUploadError(uploaded.error);
-        showToast(`基准已测完，但上报失败：${uploaded.error}`);
-      }
-    },
-    [passcode, showToast],
-  );
-
-  const handleRunBenchmark = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine || !engineReady || benchRunning) return;
-    setBenchRunning(true);
-    setBenchError(null);
-    setBenchProgressText('准备启动引擎基准...');
-    setBenchUploadStatus('idle');
-    setBenchUploadKey(null);
-    setBenchUploadError(null);
-
-    const t0 = performance.now();
-    try {
-      const payload = await engine.runBenchmark((stage, detail) => {
-        setBenchProgressText(detail || stage);
-      });
-      const device = collectDeviceEnvironmentInfo({
-        isStandalone: pwa.isStandalone,
-        isOffline: pwa.isOffline,
-      });
-      const report = assembleBenchmarkReport({
-        payload,
-        device,
-        totalBenchMs: performance.now() - t0,
-      });
-      setBenchReport(report);
-      setBenchRunning(false);
-      setBenchProgressText(null);
-      await submitBenchmarkReport(report);
-    } catch (err) {
-      setBenchError(err instanceof Error ? err.message : String(err));
-      setBenchRunning(false);
-      setBenchProgressText(null);
-    }
-  }, [benchRunning, engineReady, pwa.isOffline, pwa.isStandalone, submitBenchmarkReport]);
-
-  const handleRetryUploadBenchmark = useCallback(() => {
-    if (!benchReport) return;
-    void submitBenchmarkReport(benchReport);
-  }, [benchReport, submitBenchmarkReport]);
-
-  const handleCopyBenchmarkJson = useCallback(async () => {
-    if (!benchReport) return;
-    const text = JSON.stringify(benchReport, null, 2);
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('已复制基准报告 JSON');
-    } catch {
-      showToast('剪贴板不可用，请展开「查看原始 JSON」手动复制');
-    }
-  }, [benchReport, showToast]);
-
-  useEffect(() => {
-    if (INITIAL_BENCH_MODE !== 'auto' || !engineReady || autoBenchTriggeredRef.current) return;
-    autoBenchTriggeredRef.current = true;
-    void handleRunBenchmark();
-  }, [engineReady, handleRunBenchmark]);
 
   const session = useCoachSession({
     gameId,
@@ -1075,20 +978,12 @@ export default function App() {
         passcode={passcode}
         confirmTap={confirmTap}
         showLiberties={showLiberties}
-        engineReady={Boolean(engineReady)}
         hasHumanNet={Boolean(engineReady?.humanModelName)}
         isStandalone={pwa.isStandalone}
         isOffline={pwa.isOffline}
         canInstallPwa={pwa.canInstall}
         installingPwa={pwa.installing}
         updateAvailable={pwa.updateAvailable}
-        benchRunning={benchRunning}
-        benchProgressText={benchProgressText}
-        benchReport={benchReport}
-        benchError={benchError}
-        benchUploadStatus={benchUploadStatus}
-        benchUploadKey={benchUploadKey}
-        benchUploadError={benchUploadError}
         engineSummary={
           engineReady
             ? `${engineReady.backend.toUpperCase()} · ${engineReady.humanModelName ? 'b18 + humanv0 双网' : 'b18 级位校准单网'}`
@@ -1097,9 +992,6 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onInstallPwa={() => void handleInstallPwa()}
         onApplyPwaUpdate={pwa.applyUpdate}
-        onRunBenchmark={() => void handleRunBenchmark()}
-        onRetryUploadBenchmark={handleRetryUploadBenchmark}
-        onCopyBenchmarkJson={() => void handleCopyBenchmarkJson()}
         onChangePasscode={(val) => {
           setPasscode(val);
           try {

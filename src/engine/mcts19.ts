@@ -269,47 +269,19 @@ class MctsNode {
   }
 }
 
-export interface MctsTimingAccumulator {
-  selectLeafMs: number;
-  legalAndBannedMs: number;
-  backupMs: number;
-  featureEncodeMs: number;
-  gpuEvalMs: number;
-  gpuBatches: number;
-  totalEvaluatedPositions: number;
-  batchSizes: number[];
-  cacheHits: number;
-}
-
-export function createMctsTimingAccumulator(): MctsTimingAccumulator {
-  return {
-    selectLeafMs: 0,
-    legalAndBannedMs: 0,
-    backupMs: 0,
-    featureEncodeMs: 0,
-    gpuEvalMs: 0,
-    gpuBatches: 0,
-    totalEvaluatedPositions: 0,
-    batchSizes: [],
-    cacheHits: 0,
-  };
-}
-
 export class BatchedNetEvaluator19 {
   private readonly net: KataGoTfNet19;
   readonly maxBatch: number;
-  profiler: MctsTimingAccumulator | null = null;
   private readonly spatialBuf: Float32Array;
   private readonly globalBuf: Float32Array;
   private readonly metaBuf: Float32Array;
   private readonly cache = new Map<string, NetEvalOutput19>();
   private readonly maxCacheSize: number;
 
-  constructor(net: KataGoTfNet19, maxBatch = 8, maxCacheSize = 8000, profiler?: MctsTimingAccumulator) {
+  constructor(net: KataGoTfNet19, maxBatch = 8, maxCacheSize = 8000) {
     this.net = net;
     this.maxBatch = maxBatch;
     this.maxCacheSize = maxCacheSize;
-    this.profiler = profiler ?? null;
     this.spatialBuf = new Float32Array(maxBatch * AREA * SPATIAL_CHANNELS);
     this.globalBuf = new Float32Array(maxBatch * GLOBAL_CHANNELS);
     this.metaBuf = new Float32Array(maxBatch * NUM_INPUT_META_CHANNELS_V1);
@@ -325,18 +297,13 @@ export class BatchedNetEvaluator19 {
     for (let i = 0; i < items.length; i++) {
       const k = humanProfile ? `${items[i]!.key}|${humanProfile}` : items[i]!.key;
       const hit = this.cache.get(k);
-      if (hit) {
-        out[i] = hit;
-        if (this.profiler) this.profiler.cacheHits += 1;
-      } else {
-        missIndices.push(i);
-      }
+      if (hit) out[i] = hit;
+      else missIndices.push(i);
     }
 
     for (let start = 0; start < missIndices.length; start += this.maxBatch) {
       const chunk = missIndices.slice(start, start + this.maxBatch);
       const toPlays: StoneNumColor[] = [];
-      const encodeT0 = this.profiler ? performance.now() : 0;
       chunk.forEach((origIdx, slot) => {
         const { pos } = items[origIdx]!;
         fillInputsV7_19(pos, this.spatialBuf, this.globalBuf, slot * AREA * SPATIAL_CHANNELS, slot * GLOBAL_CHANNELS);
@@ -350,21 +317,13 @@ export class BatchedNetEvaluator19 {
         }
         toPlays.push(pos.pla);
       });
-      if (this.profiler) this.profiler.featureEncodeMs += performance.now() - encodeT0;
 
-      const gpuT0 = this.profiler ? performance.now() : 0;
       const evaluated = await this.net.evaluateBatch(
         this.spatialBuf,
         this.globalBuf,
         toPlays,
         this.net.hasMetaEncoder ? this.metaBuf : undefined,
       );
-      if (this.profiler) {
-        this.profiler.gpuEvalMs += performance.now() - gpuT0;
-        this.profiler.gpuBatches += 1;
-        this.profiler.totalEvaluatedPositions += toPlays.length;
-        this.profiler.batchSizes.push(toPlays.length);
-      }
 
       chunk.forEach((origIdx, slot) => {
         const res = evaluated[slot]!;
@@ -396,18 +355,16 @@ export class MctsSearch19 {
   private rootFullPolicy: Float32Array<ArrayBufferLike> = new Float32Array(AREA + 1);
   private readonly workBoard: Board19;
   private readonly tmpBoard: Board19;
-  private readonly profiler: MctsTimingAccumulator | null;
 
   constructor(
     built: BuiltRecipeState19,
-    opts: { komi: number; evaluator: BatchedNetEvaluator19; batchSize?: number; profiler?: MctsTimingAccumulator },
+    opts: { komi: number; evaluator: BatchedNetEvaluator19; batchSize?: number },
   ) {
     this.board = built.board.clone();
     this.seenHashes = built.seenHashes;
     this.komi = opts.komi;
     this.evaluator = opts.evaluator;
     this.batchSize = opts.batchSize ?? opts.evaluator.maxBatch;
-    this.profiler = opts.profiler ?? opts.evaluator.profiler ?? null;
     this.recent = built.history
       .slice(1)
       .slice(-6)
@@ -433,7 +390,6 @@ export class MctsSearch19 {
   }
 
   private legalAndBanned(b: Board19, pathHashes: Set<number>): { legal: Uint8Array; banned: Uint8Array } {
-    const t0 = this.profiler ? performance.now() : 0;
     const legal = new Uint8Array(AREA + 1);
     const banned = new Uint8Array(AREA);
     legal[PASS_FLAT] = 1;
@@ -450,7 +406,6 @@ export class MctsSearch19 {
       }
       legal[i] = 1;
     }
-    if (this.profiler) this.profiler.legalAndBannedMs += performance.now() - t0;
     return { legal, banned };
   }
 
@@ -642,13 +597,9 @@ export class MctsSearch19 {
       const pendingLeaves: Array<{ path: MctsNode[]; leaf: MctsNode; legal: Uint8Array; pos: KataInputPosition19; key: string }> = [];
 
       for (let i = 0; i < batchLimit; i++) {
-        const selT0 = this.profiler ? performance.now() : 0;
         const sel = this.selectLeaf();
-        if (this.profiler) this.profiler.selectLeafMs += performance.now() - selT0;
         if (sel.leaf.terminal) {
-          const bkT0 = this.profiler ? performance.now() : 0;
           this.backup(sel.path, sel.leaf, sel.leaf.terminal);
-          if (this.profiler) this.profiler.backupMs += performance.now() - bkT0;
           continue;
         }
         if (!sel.req) {
@@ -669,7 +620,6 @@ export class MctsSearch19 {
         const outs = await this.evaluator.evaluatePositions(
           pendingLeaves.map((l) => ({ pos: l.pos, key: l.key })),
         );
-        const bkT0 = this.profiler ? performance.now() : 0;
         pendingLeaves.forEach((l, idx) => {
           const out = outs[idx]!;
           if (this.centerScore === null) this.centerScore = out.blackScoreLead;
@@ -685,7 +635,6 @@ export class MctsSearch19 {
             { out, legal: l.legal },
           );
         });
-        if (this.profiler) this.profiler.backupMs += performance.now() - bkT0;
       }
     }
   }

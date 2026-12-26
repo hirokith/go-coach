@@ -92,7 +92,7 @@
 
 **工程亮点**
 - **双网 `@F16@` 半精度同源分发 + 三层离线缓存**：主网 `kata1-b18c384nbt`（约 `46.6 MB`）与人类棋风网 `b18c384nbt-humanv0`（约 `47.3 MB`）按 `OPFS → Cache Storage → 8 MB 分片 IndexedDB` 持久化存储；Worker 回源官方 FP32 镜像时仅写 `.bin.gz` 键名，避免污染 `.f16.bin.gz`。
-- **真机数据驱动的 WebGPU 推理调度**：主网按 `{1, 2, 4, 8}` 动态分档 Batch，`humanv0` 固定 `batch=1`，剔除无效 `humanSL` 查询；落子触发单批次四路快读并预热评估缓存供 AI 应手复用。设置页内置性能基准剖析并支持上报 `/api/bench`。
+- **真机数据驱动的 WebGPU 推理调度**：主网按 `{1, 2, 4, 8}` 动态分档 Batch，`humanv0` 固定 `batch=1`，剔除无效 `humanSL` 查询；落子触发单批次四路快读并预热评估缓存供 AI 应手复用。
 - **锁屏断连续传与离线兜底**：基于 Cloudflare Durable Objects 与 WebSocket Hibernation 持久化会话状态，iPad 息屏期间讲解继续落库；未连接云端模型时自动切换本地棋理简评。
 - **双密度触控原语与源码守门**：基于 Catalyst 式原语与 `any-pointer-coarse` 媒体查询兼顾桌面紧凑度与平板 `>= 36px` 触控热区，由 `test/touchTargets.test.ts` 在 CI / 单测中拦截过小按钮退化。
 
@@ -121,7 +121,7 @@
    # OPENAI_MODEL_FAST=gpt-6-luna
    # OPENAI_MODEL_DEEP=gpt-6-luna
 
-   # 可选：家庭访问口令（同时保护 /api/session/*、/api/bench 与 /api/yike-sgf）
+   # 可选：家庭访问口令（同时保护 /api/session/* 与 /api/yike-sgf）
    FAMILY_PASSCODE=
    ```
 3. **启动本地服务**：
@@ -169,13 +169,13 @@ pnpm run deploy
 
 | 目录 | 职责 |
 | --- | --- |
-| `src/engine/` | KataGo 模型解析（`@BIN@`/`@F16@`）、TF.js WebGPU/WASM 推理与动态分档、PUCT MCTS、四路快读、三层缓存与真机基准 |
+| `src/engine/` | KataGo 模型解析（`@BIN@`/`@F16@`）、TF.js WebGPU/WASM 推理与动态分档、PUCT MCTS、四路快读与三层缓存 |
 | `src/core/` | 19×19 棋盘规则、SGF 编解码、野狐导入、级段位校准、棋理提取、圈选几何解析、推演幻灯片与路由 |
 | `src/components/` & `src/hooks/` | 工作台视图、19路 SVG 棋盘与浮标、推演/结算覆盖层、AI 教练面板、错题特训、双密度按钮原语与业务 Hooks |
 | `src/kifu-ocr/` | 四角透视矫正与双模式棋子/手数识别流水线 |
 | `src/pwa/` | PWA 运行态探测、安装与更新辅助 |
-| `worker/` | Cloudflare Worker 入口（`/r2-models/*`、`/api/bench`、`/api/yike-sgf`、`/api/session/:gameId/*`）与 `GameCoachDO` |
-| `shared/` | 前后端共用协议、类型、基准校验、弈客提取协议与 R2 模型键名映射 |
+| `worker/` | Cloudflare Worker 入口（`/r2-models/*`、`/api/yike-sgf`、`/api/session/:gameId/*`）与 `GameCoachDO` |
+| `shared/` | 前后端共用协议、类型、弈客提取协议与 R2 模型键名映射 |
 | `scripts/` | TF.js WASM 拷贝、`@F16@` 打包、PWA 图标生成、SW 版本注入与本地代理启动器 |
 | `test/` | Vitest 单元测试与触控热区源码守门测试 |
 

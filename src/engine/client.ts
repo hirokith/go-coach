@@ -1,7 +1,6 @@
 /**
  * 主线程 KataGo Worker 异步客户端封装
  */
-import type { WorkerBenchmarkPayload } from '../../shared/benchmark';
 import type { StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import type { PositionRecipe19 } from '../core/sgf';
@@ -26,7 +25,6 @@ export class KataGoClient19 {
       resolve: (val: unknown) => void;
       reject: (err: Error) => void;
       onScanProgress?: (completed: number, total: number) => void;
-      onBenchProgress?: (stage: string, detail?: string) => void;
     }
   >();
   private progressListeners = new Set<(p: ModelLoadProgress) => void>();
@@ -42,10 +40,6 @@ export class KataGoClient19 {
       }
       if (msg.type === 'scan_progress') {
         this.pending.get(msg.id)?.onScanProgress?.(msg.completed, msg.total);
-        return;
-      }
-      if (msg.type === 'benchmark_progress') {
-        this.pending.get(msg.id)?.onBenchProgress?.(msg.stage, msg.detail);
         return;
       }
       if (msg.type === 'error') {
@@ -73,8 +67,6 @@ export class KataGoClient19 {
         entry.resolve(msg.reads);
       } else if (msg.type === 'scan_game_crux_done') {
         entry.resolve({ candidates: msg.candidates, curve: msg.curve } satisfies ScanGameCruxResult19);
-      } else if (msg.type === 'benchmark_done') {
-        entry.resolve(msg.result);
       }
     };
     this.worker = w;
@@ -90,7 +82,6 @@ export class KataGoClient19 {
     payload: DistributiveOmit<Exclude<EngineWorkerRequest, { type: 'cancel' }>, 'id'>,
     callbacks?: {
       onScanProgress?: (completed: number, total: number) => void;
-      onBenchProgress?: (stage: string, detail?: string) => void;
     },
   ): { id: string; promise: Promise<T> } {
     const w = this.ensureWorker();
@@ -100,7 +91,6 @@ export class KataGoClient19 {
         resolve: (val) => resolve(val as T),
         reject,
         onScanProgress: callbacks?.onScanProgress,
-        onBenchProgress: callbacks?.onBenchProgress,
       });
       w.postMessage({ ...payload, id } as EngineWorkerRequest);
     });
@@ -162,15 +152,6 @@ export class KataGoClient19 {
       },
       { onScanProgress },
     );
-  }
-
-  runBenchmark(
-    onBenchProgress?: (stage: string, detail?: string) => void,
-  ): Promise<WorkerBenchmarkPayload> {
-    return this.sendRequest<WorkerBenchmarkPayload>(
-      { type: 'benchmark' },
-      { onBenchProgress },
-    ).promise;
   }
 
   cancel(targetId: string): void {

@@ -94,8 +94,8 @@
   </g>
   <g id="node-r2-bucket" data-graph-role="node" data-node-id="r2-bucket" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="776,348,1032,408">
   <rect x="776.0" y="348.0" width="256.0" height="60.0" rx="10.0" fill="#e5e8df" stroke="#7b8b5c" stroke-width="1.8"/>
-  <text data-text-role="title" data-full-text="R2 模型与基准存储桶" data-text-max-width="232.0" x="904.0" y="378.0" text-anchor="middle" class="node-title" font-size="18">R2 模型与基准存储桶</text>
-  <text data-text-role="subtitle" data-full-text="@F16@ 半精度权重 · /api/bench" data-text-max-width="232.0" x="904.0" y="400.0" text-anchor="middle" class="node-sub" font-size="12">@F16@ 半精度权重 · /api/bench</text>
+  <text data-text-role="title" data-full-text="R2 模型与棋谱存储桶" data-text-max-width="232.0" x="904.0" y="378.0" text-anchor="middle" class="node-title" font-size="18">R2 模型与棋谱存储桶</text>
+  <text data-text-role="subtitle" data-full-text="@F16@ 半精度权重 · /r2-models" data-text-max-width="232.0" x="904.0" y="400.0" text-anchor="middle" class="node-sub" font-size="12">@F16@ 半精度权重 · /r2-models</text>
   </g>
   <g id="node-local-fallback" data-graph-role="node" data-node-id="local-fallback" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="88,538,344,596">
   <rect x="88.0" y="538.0" width="256.0" height="58.0" rx="10.0" fill="#efe8de" stroke="#d0c3b3" stroke-width="1.8"/>
