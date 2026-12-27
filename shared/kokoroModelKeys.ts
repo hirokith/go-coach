@@ -57,6 +57,7 @@ export interface AllowedKokoroHfTarget {
   upstreamPath: string;
   storeKey: string;
   contentType: string;
+  allowBufferCacheWhenChunked?: boolean;
 }
 
 /**
@@ -83,6 +84,7 @@ export function resolveAllowedKokoroHfPath(r2SubKey: string): AllowedKokoroHfTar
     upstreamPath: `${KOKORO_MODEL_ID}/resolve/main/${rel}`,
     storeKey: `kokoro-v1.1-zh/${rel}`,
     contentType,
+    allowBufferCacheWhenChunked: !rel.endsWith('.onnx'),
   };
 }
 
@@ -106,5 +108,6 @@ export function resolveAllowedOrtPath(r2SubKey: string): AllowedKokoroHfTarget |
     contentType: filename.endsWith('.mjs')
       ? 'text/javascript; charset=utf-8'
       : 'application/wasm',
+    allowBufferCacheWhenChunked: true,
   };
 }

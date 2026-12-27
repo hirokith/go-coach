@@ -6,6 +6,10 @@ import {
   resolveAllowedOrtPath,
 } from '../shared/kokoroModelKeys';
 import {
+  createKokoroProgressAggregator,
+  type KokoroProgressSnapshot,
+} from '../src/tts/kokoroProgress';
+import {
   normalizeGoSpeechText,
   splitGoSpeechClauses,
 } from '../src/tts/normalizeGoSpeechText';
@@ -18,6 +22,7 @@ describe('Kokoro-82M v1.1 中文同源白名单校验', () => {
       upstreamPath: `${KOKORO_MODEL_ID}/resolve/main/config.json`,
       storeKey: 'kokoro-v1.1-zh/config.json',
       contentType: 'application/json; charset=utf-8',
+      allowBufferCacheWhenChunked: true,
     });
 
     expect(
@@ -26,6 +31,7 @@ describe('Kokoro-82M v1.1 中文同源白名单校验', () => {
       upstreamPath: `${KOKORO_MODEL_ID}/resolve/main/onnx/model_fp16.onnx`,
       storeKey: 'kokoro-v1.1-zh/onnx/model_fp16.onnx',
       contentType: 'application/octet-stream',
+      allowBufferCacheWhenChunked: false,
     });
 
     expect(
@@ -34,6 +40,7 @@ describe('Kokoro-82M v1.1 中文同源白名单校验', () => {
       upstreamPath: `${KOKORO_MODEL_ID}/resolve/main/voices/zf_001.bin`,
       storeKey: 'kokoro-v1.1-zh/voices/zf_001.bin',
       contentType: 'application/octet-stream',
+      allowBufferCacheWhenChunked: true,
     });
 
     expect(
@@ -42,6 +49,7 @@ describe('Kokoro-82M v1.1 中文同源白名单校验', () => {
       upstreamPath: `${KOKORO_MODEL_ID}/resolve/main/voices/zm_009.bin`,
       storeKey: 'kokoro-v1.1-zh/voices/zm_009.bin',
       contentType: 'application/octet-stream',
+      allowBufferCacheWhenChunked: true,
     });
   });
 
@@ -71,18 +79,21 @@ describe('Kokoro-82M v1.1 中文同源白名单校验', () => {
       upstreamPath: `npm/onnxruntime-web@${ORT_WEB_VERSION}/dist/ort-wasm-simd-threaded.asyncify.mjs`,
       storeKey: `ort-${ORT_WEB_VERSION}/ort-wasm-simd-threaded.asyncify.mjs`,
       contentType: 'text/javascript; charset=utf-8',
+      allowBufferCacheWhenChunked: true,
     });
 
     expect(resolveAllowedOrtPath('ort/ort-wasm-simd-threaded.asyncify.wasm')).toEqual({
       upstreamPath: `npm/onnxruntime-web@${ORT_WEB_VERSION}/dist/ort-wasm-simd-threaded.asyncify.wasm`,
       storeKey: `ort-${ORT_WEB_VERSION}/ort-wasm-simd-threaded.asyncify.wasm`,
       contentType: 'application/wasm',
+      allowBufferCacheWhenChunked: true,
     });
 
     expect(resolveAllowedOrtPath('ort/ort-wasm-simd-threaded.wasm')).toEqual({
       upstreamPath: `npm/onnxruntime-web@${ORT_WEB_VERSION}/dist/ort-wasm-simd-threaded.wasm`,
       storeKey: `ort-${ORT_WEB_VERSION}/ort-wasm-simd-threaded.wasm`,
       contentType: 'application/wasm',
+      allowBufferCacheWhenChunked: true,
     });
 
     expect(resolveAllowedOrtPath('ort/../secret')).toBeNull();
@@ -123,5 +134,67 @@ describe('围棋语音文本规范化与流式分句', () => {
     for (const c of clauses) {
       expect(c.length).toBeLessThanOrEqual(41);
     }
+  });
+});
+
+describe('Kokoro 首次加载进度聚合器', () => {
+  it('小 JSON 先完成时不触发假 99%，并单调上报主权重下载与编译态', () => {
+    let now = 0;
+    const emitted: KokoroProgressSnapshot[] = [];
+    const onProgress = createKokoroProgressAggregator((snap) => emitted.push(snap), () => now);
+
+    // 元数据与分词器率先完成
+    onProgress({ status: 'download', file: 'config.json', loaded: 44, total: 44 });
+    now += 200;
+    onProgress({ status: 'done', file: 'config.json', loaded: 44, total: 44 });
+    now += 200;
+    onProgress({ status: 'progress', file: 'tokenizer_config.json', loaded: 2048, total: 2048 });
+    now += 200;
+    onProgress({ status: 'done', file: 'tokenizer_config.json', loaded: 2048, total: 2048 });
+    now += 200;
+    onProgress({ status: 'progress', file: 'tokenizer.json', loaded: 700_000, total: 700_000 });
+    now += 200;
+    onProgress({ status: 'done', file: 'tokenizer.json', loaded: 700_000, total: 700_000 });
+
+    expect(emitted).toEqual([{ percent: 0, label: '准备语音引擎…' }]);
+
+    // 随后主权重 onnx/model_fp16.onnx 开始下载
+    const onnxTotal = 163_630_554;
+    now += 200;
+    onProgress({
+      status: 'progress',
+      file: 'onnx/model_fp16.onnx',
+      loaded: Math.round(onnxTotal * 0.1),
+      total: onnxTotal,
+    });
+    now += 200;
+    onProgress({
+      status: 'progress',
+      file: 'onnx/model_fp16.onnx',
+      loaded: Math.round(onnxTotal * 0.45),
+      total: onnxTotal,
+    });
+    now += 200;
+    onProgress({
+      status: 'progress',
+      file: 'onnx/model_fp16.onnx',
+      loaded: Math.round(onnxTotal * 0.9),
+      total: onnxTotal,
+    });
+    now += 50; // 即便在节流窗口内，done 也必须立即发出编译态提示
+    onProgress({
+      status: 'done',
+      file: 'onnx/model_fp16.onnx',
+      loaded: onnxTotal,
+      total: onnxTotal,
+    });
+
+    expect(emitted).toEqual([
+      { percent: 0, label: '准备语音引擎…' },
+      { percent: 10, label: '加载语音 10%' },
+      { percent: 45, label: '加载语音 45%' },
+      { percent: 90, label: '加载语音 90%' },
+      { percent: 99, label: '编译语音引擎…' },
+    ]);
   });
 });

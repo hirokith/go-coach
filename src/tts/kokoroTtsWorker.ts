@@ -8,6 +8,10 @@
 import { env as transformersEnv } from '@huggingface/transformers';
 import { KokoroTTS, env as kokoroEnv } from '@uzen/kokoro-js';
 import { KOKORO_MODEL_ID, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
+import {
+  createKokoroProgressAggregator,
+  type KokoroProgressEventInfo,
+} from './kokoroProgress';
 
 export type TtsRuntimeDevice = 'webgpu' | 'wasm';
 
@@ -54,14 +58,6 @@ export type TtsWorkerResponse =
       requestId?: number;
       message: string;
     };
-
-interface ProgressEventInfo {
-  status?: string;
-  file?: string;
-  loaded?: number;
-  total?: number;
-  progress?: number;
-}
 
 interface NavigatorWithGpu {
   gpu?: {
@@ -143,51 +139,6 @@ async function detectWebGpuAvailable(): Promise<boolean> {
   }
 }
 
-function createProgressAggregator() {
-  const files = new Map<string, { loaded: number; total: number }>();
-  let lastEmitAt = 0;
-  let lastPct = -1;
-
-  return (info: ProgressEventInfo) => {
-    const file = info.file ?? 'model';
-    if (info.status === 'progress' || info.status === 'download') {
-      const total = typeof info.total === 'number' && info.total > 0 ? info.total : 0;
-      const loaded = typeof info.loaded === 'number' ? info.loaded : 0;
-      if (total > 0) {
-        files.set(file, { loaded, total });
-      }
-    } else if (info.status === 'done' && files.has(file)) {
-      const prev = files.get(file)!;
-      files.set(file, { loaded: prev.total, total: prev.total });
-    }
-
-    let sumLoaded = 0;
-    let sumTotal = 0;
-    for (const item of files.values()) {
-      sumLoaded += item.loaded;
-      sumTotal += item.total;
-    }
-
-    const percent =
-      sumTotal > 0
-        ? Math.min(99, Math.round((sumLoaded / sumTotal) * 100))
-        : typeof info.progress === 'number'
-          ? Math.min(99, Math.round(info.progress))
-          : 0;
-
-    const now = performance.now();
-    if (percent > lastPct && (now - lastEmitAt >= 120 || percent >= 99)) {
-      lastEmitAt = now;
-      lastPct = percent;
-      post({
-        type: 'progress',
-        percent,
-        label: percent > 0 ? `加载语音 ${percent}%` : '准备语音引擎…',
-      });
-    }
-  };
-}
-
 async function ensureKokoroReady(baseOrigin: string): Promise<KokoroTTS> {
   if (ttsInstance && ttsDevice) {
     return ttsInstance;
@@ -196,7 +147,9 @@ async function ensureKokoroReady(baseOrigin: string): Promise<KokoroTTS> {
 
   initPromise = (async () => {
     const { voicePath } = configureAssetOrigins(baseOrigin);
-    const onProgress = createProgressAggregator();
+    const onProgress = createKokoroProgressAggregator((snap) => {
+      post({ type: 'progress', percent: snap.percent, label: snap.label });
+    });
     const canWebGpu = await detectWebGpuAvailable();
     const attempts: TtsRuntimeDevice[] = canWebGpu ? ['webgpu', 'wasm'] : ['wasm'];
 
@@ -212,7 +165,7 @@ async function ensureKokoroReady(baseOrigin: string): Promise<KokoroTTS> {
           dtype: 'fp16',
           device,
           voicePath,
-          progress_callback: (ev) => onProgress(ev as ProgressEventInfo),
+          progress_callback: (ev) => onProgress(ev as KokoroProgressEventInfo),
         });
         ttsInstance = model;
         ttsDevice = device;

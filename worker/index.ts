@@ -7,7 +7,11 @@
  * 2. `/api/session/:gameId/*`：家庭访问口令（FAMILY_PASSCODE）鉴权后路由至对应 `GameCoachDO`；
  * 3. 静态 PWA 资源转发并注入 `COOP/COEP` 隔离头，确保 WASM 多线程加速可用。
  */
-import { resolveAllowedKokoroHfPath, resolveAllowedOrtPath } from '../shared/kokoroModelKeys';
+import {
+  type AllowedKokoroHfTarget,
+  resolveAllowedKokoroHfPath,
+  resolveAllowedOrtPath,
+} from '../shared/kokoroModelKeys';
 import { resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 import { handleYikeSgfRequest } from './yikeHandler';
@@ -53,6 +57,52 @@ function buildModelStreamHeaders(
     headers.set('Content-Length', String(size));
   }
   return headers;
+}
+
+function streamAndCacheTarget(
+  upstreamRes: Response,
+  target: AllowedKokoroHfTarget,
+  bucket: R2Bucket | undefined,
+  ctx: ExecutionContext,
+): Response {
+  const body = upstreamRes.body!;
+  const hasContentEncoding = Boolean(upstreamRes.headers.get('content-encoding'));
+  const rawLen = !hasContentEncoding ? Number(upstreamRes.headers.get('content-length') ?? 0) : 0;
+  const headers = buildModelStreamHeaders(rawLen, target.contentType);
+
+  if (
+    bucket &&
+    rawLen > 0 &&
+    rawLen <= MAX_R2_TEE_CACHE_BYTES &&
+    typeof FixedLengthStream !== 'undefined'
+  ) {
+    const [clientStream, storeStream] = body.tee();
+    const fixed = new FixedLengthStream(rawLen);
+    const pipePromise = storeStream.pipeTo(fixed.writable);
+    const putPromise = bucket.put(target.storeKey, fixed.readable, {
+      httpMetadata: { contentType: target.contentType },
+    });
+    ctx.waitUntil(Promise.all([pipePromise, putPromise]).catch(() => {}));
+    return new Response(clientStream, { status: 200, headers });
+  }
+
+  // 上游经透明解压或 chunked 传输未附带 Content-Length 时，仅对允许缓冲的中小资产回写 R2
+  if (bucket && target.allowBufferCacheWhenChunked) {
+    const [clientStream, storeStream] = body.tee();
+    ctx.waitUntil(
+      (async () => {
+        const buf = await new Response(storeStream).arrayBuffer();
+        if (buf.byteLength > 0 && buf.byteLength <= MAX_R2_TEE_CACHE_BYTES) {
+          await bucket.put(target.storeKey, buf, {
+            httpMetadata: { contentType: target.contentType },
+          });
+        }
+      })().catch(() => {}),
+    );
+    return new Response(clientStream, { status: 200, headers });
+  }
+
+  return new Response(body, { status: 200, headers });
 }
 
 function checkFamilyPasscode(request: Request, url: URL, env: WorkerEnv): boolean {
@@ -124,28 +174,7 @@ export default {
           );
         }
 
-        const hasContentEncoding = Boolean(upstreamRes.headers.get('content-encoding'));
-        const rawLen = !hasContentEncoding ? Number(upstreamRes.headers.get('content-length') ?? 0) : 0;
-        const headers = buildModelStreamHeaders(rawLen, kokoroTarget.contentType);
-
-        if (
-          env.MODEL_BUCKET &&
-          rawLen > 0 &&
-          rawLen <= MAX_R2_TEE_CACHE_BYTES &&
-          typeof FixedLengthStream !== 'undefined'
-        ) {
-          const bucket = env.MODEL_BUCKET;
-          const [clientStream, storeStream] = upstreamRes.body.tee();
-          const fixed = new FixedLengthStream(rawLen);
-          const pipePromise = storeStream.pipeTo(fixed.writable);
-          const putPromise = bucket.put(kokoroTarget.storeKey, fixed.readable, {
-            httpMetadata: { contentType: kokoroTarget.contentType },
-          });
-          ctx.waitUntil(Promise.all([pipePromise, putPromise]).catch(() => {}));
-          return new Response(clientStream, { status: 200, headers });
-        }
-
-        return new Response(upstreamRes.body, { status: 200, headers });
+        return streamAndCacheTarget(upstreamRes, kokoroTarget, env.MODEL_BUCKET, ctx);
       }
 
       // 1b. ONNX Runtime Web WASM/MJS 白名单代理回源与 R2 自动落盘（规避 Static Assets 25 MiB 上限）
@@ -183,28 +212,7 @@ export default {
           );
         }
 
-        const hasContentEncoding = Boolean(upstreamRes.headers.get('content-encoding'));
-        const rawLen = !hasContentEncoding ? Number(upstreamRes.headers.get('content-length') ?? 0) : 0;
-        const headers = buildModelStreamHeaders(rawLen, ortTarget.contentType);
-
-        if (
-          env.MODEL_BUCKET &&
-          rawLen > 0 &&
-          rawLen <= MAX_R2_TEE_CACHE_BYTES &&
-          typeof FixedLengthStream !== 'undefined'
-        ) {
-          const bucket = env.MODEL_BUCKET;
-          const [clientStream, storeStream] = upstreamRes.body.tee();
-          const fixed = new FixedLengthStream(rawLen);
-          const pipePromise = storeStream.pipeTo(fixed.writable);
-          const putPromise = bucket.put(ortTarget.storeKey, fixed.readable, {
-            httpMetadata: { contentType: ortTarget.contentType },
-          });
-          ctx.waitUntil(Promise.all([pipePromise, putPromise]).catch(() => {}));
-          return new Response(clientStream, { status: 200, headers });
-        }
-
-        return new Response(upstreamRes.body, { status: 200, headers });
+        return streamAndCacheTarget(upstreamRes, ortTarget, env.MODEL_BUCKET, ctx);
       }
 
       if (env.MODEL_BUCKET) {
