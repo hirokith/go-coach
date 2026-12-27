@@ -31,7 +31,12 @@ import {
 } from '../core/board19';
 import type { PresentationBranch } from '../core/presentation19';
 import type { TacticalOptionBranch, TacticalOverlayModel } from '../core/tacticalOverlay19';
-import { type GridFloatPoint, resolveStrokeToPoints19 } from '../core/selection19';
+import {
+  type GridFloatPoint,
+  projectClientToUnitQuad19,
+  resolveStrokeToPoints19,
+  snapGridFloatToBoardPoint19,
+} from '../core/selection19';
 import type { SetupTool } from '../core/setup19';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import { TouchTarget } from './ui/TouchControls';
@@ -149,6 +154,10 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   const [poppedStonePt, setPoppedStonePt] = useState<number | null>(null);
   const prevBoardSnapshotRef = useRef<{ board: Board19; colors: Int8Array } | null>(null);
   const fxIdRef = useRef(0);
+  const corner00Ref = useRef<SVGCircleElement | null>(null);
+  const corner10Ref = useRef<SVGCircleElement | null>(null);
+  const corner11Ref = useRef<SVGCircleElement | null>(null);
+  const corner01Ref = useRef<SVGCircleElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const strokeRef = useRef<StrokeSample[]>([]);
   const scrubRef = useRef<{
@@ -421,7 +430,32 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     clientY: number,
     svgEl: SVGSVGElement,
   ): { svgX: number; svgY: number } | null => {
-    // 优先使用 SVG 屏幕逆变换矩阵，保证 2.5D 微倾透视下 361 交叉点与套索映射零偏移
+    // 优先使用四角锚点的真实屏幕投影求解 3×3 平面单应性逆矩阵，确保 2.5D 透视下全盘 361 点零偏移
+    const c00 = corner00Ref.current;
+    const c10 = corner10Ref.current;
+    const c11 = corner11Ref.current;
+    const c01 = corner01Ref.current;
+    if (c00 && c10 && c11 && c01) {
+      const r00 = c00.getBoundingClientRect();
+      const r10 = c10.getBoundingClientRect();
+      const r11 = c11.getBoundingClientRect();
+      const r01 = c01.getBoundingClientRect();
+      const uv = projectClientToUnitQuad19(
+        clientX,
+        clientY,
+        { x: r00.left + r00.width / 2, y: r00.top + r00.height / 2 },
+        { x: r10.left + r10.width / 2, y: r10.top + r10.height / 2 },
+        { x: r11.left + r11.width / 2, y: r11.top + r11.height / 2 },
+        { x: r01.left + r01.width / 2, y: r01.top + r01.height / 2 },
+      );
+      if (uv) {
+        return {
+          svgX: MARGIN + uv.u * (VIEW_SIZE - 2 * MARGIN),
+          svgY: MARGIN + uv.v * (VIEW_SIZE - 2 * MARGIN),
+        };
+      }
+    }
+    // 无真实布局（如测试环境退化）时回退至 SVG 逆矩阵 / bounding rect
     if (typeof svgEl.createSVGPoint === 'function' && typeof svgEl.getScreenCTM === 'function') {
       const ctm = svgEl.getScreenCTM();
       if (ctm) {
@@ -463,20 +497,19 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     clientX: number,
     clientY: number,
     svgEl: SVGSVGElement,
-    maxDist = 0.56,
+    maxDist = 0.62,
   ): number | null => {
     const coords = clientToSvgCoords(clientX, clientY, svgEl);
     if (!coords) return null;
-    const { svgX, svgY } = coords;
-    const gx = Math.round((svgX - MARGIN) / CELL);
-    const gy = Math.round((svgY - MARGIN) / CELL);
-    if (gx < 0 || gx >= N || gy < 0 || gy >= N) return null;
-    if (Math.hypot((svgX - MARGIN) / CELL - gx, (svgY - MARGIN) / CELL - gy) > maxDist) return null;
-    return pt(gx, gy);
+    return snapGridFloatToBoardPoint19(
+      (coords.svgX - MARGIN) / CELL,
+      (coords.svgY - MARGIN) / CELL,
+      maxDist,
+    );
   };
 
   const eventToBoardPoint = (e: React.MouseEvent<SVGSVGElement>): number | null => {
-    return clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.56);
+    return clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.62);
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -858,6 +891,14 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             stroke="#35220d"
             strokeWidth="2.8"
           />
+
+          {/* 四角常驻几何锚点（用于 2.5D 透视下求解平面单应性逆矩阵，零视觉干扰） */}
+          <g pointerEvents="none" aria-hidden="true">
+            <circle ref={corner00Ref} cx={MARGIN} cy={MARGIN} r="0.25" fill="transparent" />
+            <circle ref={corner10Ref} cx={VIEW_SIZE - MARGIN} cy={MARGIN} r="0.25" fill="transparent" />
+            <circle ref={corner11Ref} cx={VIEW_SIZE - MARGIN} cy={VIEW_SIZE - MARGIN} r="0.25" fill="transparent" />
+            <circle ref={corner01Ref} cx={MARGIN} cy={VIEW_SIZE - MARGIN} r="0.25" fill="transparent" />
+          </g>
 
           {/* 九星位 */}
           <g fill="#35220d">

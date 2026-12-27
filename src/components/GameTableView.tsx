@@ -406,7 +406,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     const el = stageRef.current;
     if (!el) return;
     const lockFlat = Boolean(
-      annotateMode || setupDraft || scoringState?.mode === 'confirming' || judgmentOpen,
+      boardPerspective !== 'tilt' ||
+        annotateMode ||
+        setupDraft ||
+        scoringState?.mode === 'confirming' ||
+        judgmentOpen,
     );
     if (lockFlat) {
       el.style.setProperty('--vr-rx', '0deg');
@@ -423,8 +427,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       if (e.pointerType !== 'mouse') return;
       const nx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
       const ny = e.clientY / Math.max(1, window.innerHeight) - 0.5;
-      targetRy = nx * 2.2;
-      targetRx = -ny * 1.8;
+      targetRy = nx * 0.75;
+      targetRx = -ny * 0.55;
       if (!rafId) {
         rafId = window.requestAnimationFrame(() => {
           rafId = 0;
@@ -444,7 +448,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       window.removeEventListener('pointermove', onMove);
       document.removeEventListener('mouseleave', onLeave);
     };
-  }, [annotateMode, judgmentOpen, scoringState?.mode, setupDraft]);
+  }, [annotateMode, boardPerspective, judgmentOpen, scoringState?.mode, setupDraft]);
 
   useEffect(() => {
     if (!moreMenuOpen && !endMenuOpen && !rankMenuOpen) return;
