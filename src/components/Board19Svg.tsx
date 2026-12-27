@@ -1964,7 +1964,8 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             const cx = posX(gx);
             const cy = posY(gy);
             const label = ptToCoord(spotlightPoint);
-            const pillW = 52;
+            const hasStoneHere = renderBoard.color[spotlightPoint] !== EMPTY;
+            const pillW = 54;
             const pillH = 24;
             const placeBelow = gy <= 1;
             const badgeCy = placeBelow ? cy + STONE_R + 17 : cy - STONE_R - 17;
@@ -1975,38 +1976,61 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                 <circle
                   cx={cx}
                   cy={cy}
-                  r={STONE_R + 9}
-                  fill="#f59e0b"
-                  fillOpacity="0.16"
-                  stroke="#f59e0b"
-                  strokeOpacity="0.55"
-                  strokeWidth="2.5"
-                />
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={STONE_R + 3}
+                  r={hasStoneHere ? STONE_R + 5 : STONE_R + 3}
                   fill="none"
-                  stroke="#ffffff"
-                  strokeWidth="6.5"
+                  stroke="#ffb454"
+                  strokeWidth="3.4"
+                  className="go-beacon-pulse"
                 />
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={STONE_R + 3}
-                  fill="none"
-                  stroke="#d97706"
-                  strokeWidth="4"
-                />
+                <g className="go-beacon-core">
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={STONE_R + 8}
+                    fill="#ffb454"
+                    fillOpacity={hasStoneHere ? 0.12 : 0.2}
+                  />
+                  {!hasStoneHere && (
+                    <>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R * 0.76}
+                        fill="#ffb454"
+                        fillOpacity="0.22"
+                        stroke="#ffe4a8"
+                        strokeWidth="2.6"
+                      />
+                      <circle cx={cx} cy={cy} r="5.2" fill="#ffe7ba" />
+                    </>
+                  )}
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={hasStoneHere ? STONE_R + 2.6 : STONE_R + 1.5}
+                    fill="none"
+                    stroke="#1a1208"
+                    strokeOpacity="0.55"
+                    strokeWidth="5.2"
+                  />
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={hasStoneHere ? STONE_R + 2.6 : STONE_R + 1.5}
+                    fill="none"
+                    stroke="#ffd27d"
+                    strokeWidth="3.2"
+                  />
+                </g>
                 <rect
                   x={badgeCx - pillW / 2}
                   y={badgeCy - pillH / 2}
                   width={pillW}
                   height={pillH}
                   rx={pillH / 2}
-                  fill="#b45309"
-                  stroke="#ffffff"
-                  strokeWidth="2.2"
+                  fill="#1a130c"
+                  stroke="#ffb454"
+                  strokeWidth="1.8"
                 />
                 <text
                   x={badgeCx}
@@ -2015,8 +2039,9 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   dominantBaseline="central"
                   fontSize="14.5"
                   fontWeight="800"
-                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                  fill="#ffffff"
+                  fontFamily="var(--go-font-display), serif"
+                  letterSpacing="0.04em"
+                  fill="#ffe8be"
                 >
                   {label}
                 </text>

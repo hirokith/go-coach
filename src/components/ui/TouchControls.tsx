@@ -51,11 +51,11 @@ const BUTTON_VARIANT_CLASS: Record<ButtonVariant, string> = {
   secondary: 'go-btn-secondary go-font-display font-semibold',
   warm: 'go-btn-warm go-font-display font-bold',
   subtle:
-    'border border-[var(--go-line)] bg-[var(--go-surface-2)] font-medium text-[var(--go-text-2)] hover:border-[var(--go-accent-border)] hover:bg-[var(--go-surface-3)] hover:text-[var(--go-text-1)]',
+    'go-font-display border border-[var(--go-line)] bg-[var(--go-surface-2)] font-medium text-[var(--go-text-2)] hover:border-[var(--go-accent-border)] hover:bg-[var(--go-surface-3)] hover:text-[var(--go-text-1)]',
   ghost:
-    'font-medium text-[var(--go-text-2)] hover:bg-[var(--go-surface-2)]/80 hover:text-[var(--go-accent-text)]',
+    'go-font-display font-medium text-[var(--go-text-2)] hover:bg-[var(--go-surface-2)]/80 hover:text-[var(--go-accent-text)]',
   dark:
-    'border border-white/15 bg-white/10 font-medium text-stone-100 shadow-[0_2px_0_rgba(0,0,0,0.45)] hover:bg-white/18 active:translate-y-[1px]',
+    'go-font-display border border-white/15 bg-white/10 font-medium text-stone-100 shadow-[0_2px_0_rgba(0,0,0,0.45)] hover:bg-white/18 active:translate-y-[1px]',
   emerald: 'go-btn-emerald go-font-display font-bold',
   amber: 'go-btn-primary go-font-display font-bold',
   danger: 'go-btn-danger go-font-display font-semibold',

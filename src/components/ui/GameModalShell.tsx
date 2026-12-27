@@ -240,9 +240,9 @@ export function GameTokenPicker<T extends string | number>({
               onChange(opt.value);
             }}
             className={[
-              'relative flex min-h-8 flex-col items-center justify-center rounded-lg border px-1.5 py-1 text-center transition-all duration-150',
+              'go-font-display relative flex min-h-8 flex-col items-center justify-center rounded-lg border px-1.5 py-1 text-center transition-all duration-150',
               selected
-                ? 'go-font-display border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.3),rgba(180,92,16,0.22))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.65),0_0_12px_-4px_rgba(255,168,72,0.5)]'
+                ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.3),rgba(180,92,16,0.22))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.65),0_0_12px_-4px_rgba(255,168,72,0.5)]'
                 : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.3)] hover:border-[var(--go-accent-border)] hover:text-[var(--go-text-1)] active:translate-y-[1px]',
             ].join(' ')}
           >

@@ -124,11 +124,11 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
                   onSelectOption(opt.id);
                 }}
                 className={[
-                  'relative flex min-h-10 flex-col items-center justify-center rounded-xl border px-1.5 py-1 text-center transition-all duration-150',
+                  'go-font-display relative flex min-h-10 flex-col items-center justify-center rounded-xl border px-1.5 py-1 text-center transition-all duration-150',
                   selected
                     ? opt.tone === 'bad'
-                      ? 'go-font-display border-rose-500/55 bg-[linear-gradient(180deg,rgba(225,29,72,0.28),rgba(136,19,55,0.22))] font-bold text-[var(--go-badge-rose-text)] shadow-[0_2px_0_rgba(108,12,42,0.65)]'
-                      : 'go-font-display border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.65)]'
+                      ? 'border-rose-500/55 bg-[linear-gradient(180deg,rgba(225,29,72,0.28),rgba(136,19,55,0.22))] font-bold text-[var(--go-badge-rose-text)] shadow-[0_2px_0_rgba(108,12,42,0.65)]'
+                      : 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.65)]'
                     : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)] hover:text-[var(--go-text-1)]',
                 ].join(' ')}
               >

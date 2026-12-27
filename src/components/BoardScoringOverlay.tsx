@@ -166,7 +166,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             <p className="go-font-display text-base font-bold text-[var(--go-text-1)]">
               {headlineZh}
             </p>
-            <span className="go-seal-gold shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+            <span className="go-seal-gold go-font-display shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums">
               {judgmentLoading
                 ? '更新中'
                 : judgment.fromEngine
@@ -182,7 +182,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             />
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 font-mono text-xs text-[var(--go-text-2)] tabular-nums">
+          <div className="go-font-display mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-[var(--go-text-2)] tabular-nums">
             <span>
               ● 黑 {judgment.blackEst}
               <span className="text-[var(--go-text-3)]">（空 {judgment.firmBlackTerritory}）</span>
@@ -244,13 +244,13 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="flex items-baseline justify-between rounded-xl border border-[var(--go-line)] bg-[var(--go-surface-2)]/75 px-3 py-2">
                 <span className="go-font-display text-[11px] text-[var(--go-text-3)]">● 黑方子空</span>
-                <span className="font-mono text-sm font-bold text-[var(--go-text-1)] tabular-nums">
+                <span className="go-font-display text-sm font-bold text-[var(--go-text-1)] tabular-nums">
                   {Number.isInteger(score.black) ? Math.round(animatedBlack) : animatedBlack.toFixed(1)}
                 </span>
               </div>
               <div className="flex items-baseline justify-between rounded-xl border border-[var(--go-line)] bg-[var(--go-surface-2)]/75 px-3 py-2">
                 <span className="go-font-display text-[11px] text-[var(--go-text-3)]">○ 白方子空</span>
-                <span className="font-mono text-sm font-bold text-[var(--go-text-1)] tabular-nums">
+                <span className="go-font-display text-sm font-bold text-[var(--go-text-1)] tabular-nums">
                   {Number.isInteger(score.white) ? Math.round(animatedWhite) : animatedWhite.toFixed(1)}
                 </span>
               </div>
@@ -258,7 +258,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           )}
 
           {score && (
-            <p className="mt-2 font-mono text-[11px] text-[var(--go-text-3)] tabular-nums">
+            <p className="go-font-display mt-2 text-[11px] text-[var(--go-text-3)] tabular-nums">
               贴 {score.komi} 目{score.bonus > 0 ? ` · 让子贴还 ${score.bonus}` : ''}
               {score.deadCount > 0 ? ` · 提死子 ${score.deadCount}` : ''}
             </p>

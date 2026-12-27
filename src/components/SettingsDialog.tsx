@@ -177,7 +177,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             <span className="go-font-display font-semibold text-[var(--go-text-2)]">
               本地 KataGo 引擎
             </span>
-            <span className="go-seal-gold rounded px-2 py-0.5 font-mono text-[10.5px]">
+            <span className="go-seal-gold go-font-display rounded px-2 py-0.5 text-[10.5px]">
               {engineSummary}
             </span>
           </div>

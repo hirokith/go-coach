@@ -86,6 +86,14 @@ const RANK_GROUPS: ReadonlyArray<{ label: string; kyus: readonly number[] }> = [
   { label: '段位', kyus: [-1, -2, -3, -5] },
 ];
 
+const GO_COORD_TOKEN_RE = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/i;
+const GO_COORD_SPLIT_RE = /(\b[A-HJ-T](?:1[0-9]|[1-9])\b)/gi;
+
+function extractFirstGoCoord(text: string): string | null {
+  const m = GO_COORD_TOKEN_RE.exec(text);
+  return m?.[1] ? m[1].toUpperCase() : null;
+}
+
 export interface TacticalOverlayState {
   model: TacticalOverlayModel;
   activeOptionId: string;
@@ -384,6 +392,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const [endMenuOpen, setEndMenuOpen] = useState(false);
   const [rankMenuOpen, setRankMenuOpen] = useState(false);
   const [dismissedWhisperId, setDismissedWhisperId] = useState<string | null>(null);
+  const [transientSpotlight, setTransientSpotlight] = useState<{
+    coord: string;
+    depth: number;
+  } | null>(null);
+  const [whisperHovered, setWhisperHovered] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const rankRef = useRef<HTMLDivElement>(null);
@@ -502,13 +515,18 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   }, [activeFact, aiThinking, analyzingMove, isCoachBusy, speakingId, tacticalOverlay]);
 
   // 弈灵角落精炼单句气泡（只在非抽屉打开且没有占用侧翼浮卡时展示）
-  const whisper = useMemo<{ id: string; text: string; tone: 'normal' | 'warn' } | null>(() => {
+  const whisper = useMemo<{
+    id: string;
+    text: string;
+    tone: 'normal' | 'warn';
+    coord: string | null;
+  } | null>(() => {
     if (coachDrawerOpen || setupDraft || drillState) return null;
     if (reviewTask && reviewTask.stage !== 'error') {
-      return { id: `task_${reviewTask.stage}`, text: reviewTask.detail, tone: 'normal' };
+      return { id: `task_${reviewTask.stage}`, text: reviewTask.detail, tone: 'normal', coord: null };
     }
     if (aiThinking) {
-      return { id: 'ai_think', text: '弈灵正在推敲落点…', tone: 'normal' };
+      return { id: 'ai_think', text: '弈灵正在推敲落点…', tone: 'normal', coord: null };
     }
     if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content && lastMessage.status !== 'error') {
       const firstSentence = lastMessage.content.replace(/\*\*/g, '').split(/[。\n！!]/)[0]?.trim() ?? '';
@@ -517,22 +535,70 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           id: `msg_${lastMessage.id}`,
           text: firstSentence.length > 34 ? `${firstSentence.slice(0, 34)}…` : firstSentence,
           tone: 'normal',
+          coord: extractFirstGoCoord(firstSentence) ?? extractFirstGoCoord(lastMessage.content.slice(0, 120)),
         };
       }
     }
     if (activeFact && activeFact.tacticalNotesZh[0] && !tacticalOverlay) {
       const isBad = activeFact.grade === 'mistake' || activeFact.grade === 'blunder';
       const txt = `第${activeFact.moveNum}手 ${activeFact.gradeLabelZh}：${activeFact.tacticalNotesZh[0]}`;
+      const textCoord = extractFirstGoCoord(txt);
+      const fallbackCoord =
+        activeFact.grade !== 'best' &&
+        activeFact.grade !== 'good' &&
+        activeFact.bestCoord !== 'PASS' &&
+        activeFact.bestCoord !== activeFact.playedCoord
+          ? activeFact.bestCoord
+          : null;
       return {
         id: `fact_${activeFact.moveNum}_${activeFact.playedCoord}`,
         text: txt.length > 34 ? `${txt.slice(0, 34)}…` : txt,
         tone: isBad ? 'warn' : 'normal',
+        coord: textCoord ?? fallbackCoord,
       };
     }
     return null;
   }, [activeFact, aiThinking, coachDrawerOpen, drillState, lastMessage, reviewTask, setupDraft, tacticalOverlay]);
 
   const showWhisper = Boolean(whisper && whisper.id !== dismissedWhisperId);
+
+  const activeWhisperCoordKey =
+    showWhisper && whisper?.coord && !tacticalOverlay && !setupDraft && !isCountingConfirm
+      ? `${whisper.id}:${whisper.coord}`
+      : null;
+
+  useEffect(() => {
+    if (!activeWhisperCoordKey || !whisper?.coord) {
+      setTransientSpotlight(null);
+      return;
+    }
+    setTransientSpotlight({ coord: whisper.coord, depth: currentDepth });
+    const timer = window.setTimeout(() => {
+      setTransientSpotlight(null);
+    }, 5200);
+    return () => window.clearTimeout(timer);
+    // 仅在气泡坐标标识切换时重新触发 5.2s 呼吸，避免其它无关渲染重置计时
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWhisperCoordKey]);
+
+  // 玩家继续落下一手棋或进入摆子/战术透视浮卡时，立即收起残留的临时高亮
+  useEffect(() => {
+    if (!transientSpotlight) return;
+    if (
+      currentDepth !== transientSpotlight.depth ||
+      Boolean(tacticalOverlay) ||
+      Boolean(setupDraft) ||
+      isCountingConfirm
+    ) {
+      setTransientSpotlight(null);
+    }
+  }, [currentDepth, isCountingConfirm, setupDraft, tacticalOverlay, transientSpotlight]);
+
+  const effectiveSpotlightCoord =
+    spotlightCoord ??
+    (showWhisper && whisperHovered && whisper?.coord
+      ? whisper.coord
+      : transientSpotlight?.coord ?? null);
 
   const sidePanelContent =
     !annotateMode && tacticalOverlay ? (
@@ -615,7 +681,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       className="relative flex min-h-0 w-full flex-1 flex-col gap-2 px-2.5 pt-[calc(0.5rem+var(--app-safe-top))] pb-[calc(0.5rem+var(--app-safe-bottom))] sm:px-4 lg:h-full lg:overflow-hidden"
     >
       {/* 一、顶部悬浮交锋 HUD（乌木描金漆框 + 自定义段位玉牌） */}
-      <header className="go-lacquer-frame relative z-20 flex shrink-0 items-center justify-between gap-2 rounded-2xl px-3 py-1.5 sm:px-3.5">
+      <header className="go-lacquer-frame relative z-20 flex shrink-0 items-center justify-between gap-2 rounded-2xl px-3 py-1 sm:px-3.5">
         <CornerFiligree />
 
         {/* 左区：返回大厅 + 自定义段位腰牌弹出匣 */}
@@ -695,9 +761,9 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                                   setRankMenuOpen(false);
                                 }}
                                 className={[
-                                  'relative min-h-7 rounded-lg border px-1 text-[10.5px] font-semibold transition',
+                                  'go-font-display relative min-h-7 rounded-lg border px-1 text-[10.5px] font-semibold transition',
                                   selected
-                                    ? 'go-font-display border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                                    ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
                                     : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-2)] hover:border-[var(--go-accent-border)] hover:text-[var(--go-text-1)]',
                                 ].join(' ')}
                               >
@@ -723,7 +789,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         {/* 中区：对称黑白交锋选手铭牌（碁笥棋盒 + 提子 + 宋刻局数章） */}
         {!drillState && (
           <div className="hidden items-center gap-2 md:flex">
-            <div className="min-w-[138px] shrink-0">
+            <div className="min-w-[156px] shrink-0">
               <GoBowlBadge
                 color={BLACK}
                 label={blackSeatLabel}
@@ -733,10 +799,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 passed={blackPassed}
               />
             </div>
-            <span className="go-seal-gold shrink-0 rounded px-2 py-1 text-[11px] font-bold tabular-nums">
+            <span className="go-seal-gold shrink-0 rounded px-2.5 py-1 text-xs font-bold tabular-nums">
               {setupDraft ? '摆子' : `第 ${currentDepth} 手`}
             </span>
-            <div className="min-w-[138px] shrink-0">
+            <div className="min-w-[156px] shrink-0">
               <GoBowlBadge
                 color={WHITE}
                 label={whiteSeatLabel}
@@ -791,7 +857,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 type="button"
                 onClick={onSwitchPlay}
                 className={[
-                  'relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
+                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
                   !studyMode
                     ? 'go-segmented-active'
                     : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
@@ -805,7 +871,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 type="button"
                 onClick={onSwitchReview}
                 className={[
-                  'relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
+                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
                   studyMode
                     ? 'go-segmented-active'
                     : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
@@ -871,7 +937,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             {moreMenuOpen && (
               <div
                 role="menu"
-                className="go-lacquer-frame go-modal-unfold absolute top-full right-0 z-40 mt-2 w-48 overflow-hidden rounded-2xl p-1.5 text-xs"
+                className="go-lacquer-frame go-font-display go-modal-unfold absolute top-full right-0 z-40 mt-2 w-48 overflow-hidden rounded-2xl p-1.5 text-xs"
               >
                 <button
                   type="button"
@@ -992,7 +1058,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
       {/* 手机端紧凑对峙条（md 以下展示） */}
       {!drillState && (
-        <div className="flex shrink-0 items-center justify-center gap-2 md:hidden">
+        <div className="flex shrink-0 items-center justify-center gap-1.5 md:hidden">
           <GoBowlBadge
             color={BLACK}
             label={isHumanVsHuman ? '黑方' : playerColor === 'black' ? '你' : 'AI'}
@@ -1001,7 +1067,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             thinking={blackActive && aiThinking}
             passed={blackPassed}
           />
-          <span className="font-mono text-[10px] font-bold text-[var(--go-text-3)] tabular-nums">
+          <span className="go-seal-gold shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums">
             {setupDraft ? '摆子' : `${currentDepth}手`}
           </span>
           <GoBowlBadge
@@ -1038,7 +1104,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             confirmTap={setupDraft ? false : confirmTap}
             showLiberties={showLiberties}
             hintCoord={setupDraft ? null : hintCoord}
-            spotlightCoord={spotlightCoord}
+            spotlightCoord={effectiveSpotlightCoord}
             demo={setupDraft ? null : boardDemo}
             tacticalOverlay={setupDraft || annotateMode ? null : tacticalOverlay}
             onSelectTacticalOption={onSelectTacticalOption}
@@ -1126,7 +1192,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   type="button"
                   onClick={() => onOpenMomentSlide(idx)}
                   className={[
-                    'relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums transition',
+                    'go-font-display relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums transition',
                     isActive
                       ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
                       : 'border-[var(--go-line)] bg-[var(--go-surface-glass)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
@@ -1218,7 +1284,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             </>
           ) : drillState ? (
             <>
-              <span className="max-w-[180px] truncate px-1 text-xs font-semibold text-[var(--go-text-1)] sm:max-w-xs">
+              <span className="go-font-display max-w-[180px] truncate px-1 text-xs font-semibold text-[var(--go-text-1)] sm:max-w-xs">
                 {drillState.status === 'solved'
                   ? '✓ 破题成功！'
                   : drillState.status === 'revealed'
@@ -1288,7 +1354,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="h-2 w-full cursor-pointer accent-[var(--go-accent)] disabled:opacity-30"
                   aria-label="复盘手数进度条"
                 />
-                <span className="shrink-0 font-mono text-[11px] font-semibold text-[var(--go-text-2)] tabular-nums">
+                <span className="go-font-display shrink-0 text-[11px] font-semibold text-[var(--go-text-2)] tabular-nums">
                   {currentDepth}/{totalMainLineMoves}
                 </span>
               </div>
@@ -1435,7 +1501,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   {endMenuOpen && (
                     <div
                       role="menu"
-                      className="go-lacquer-frame go-modal-unfold absolute right-0 bottom-full z-40 mb-2 w-44 overflow-hidden rounded-2xl p-1.5 text-xs"
+                      className="go-lacquer-frame go-font-display go-modal-unfold absolute right-0 bottom-full z-40 mb-2 w-44 overflow-hidden rounded-2xl p-1.5 text-xs"
                     >
                       <button
                         type="button"
@@ -1475,10 +1541,12 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         <div className="fixed right-[calc(0.875rem+env(safe-area-inset-right))] bottom-[calc(4.75rem+var(--app-safe-bottom))] z-30 flex items-end gap-2 sm:bottom-[calc(1rem+var(--app-safe-bottom))]">
           {showWhisper && whisper && (
             <div
+              onMouseEnter={() => setWhisperHovered(true)}
+              onMouseLeave={() => setWhisperHovered(false)}
               className={[
-                'go-glass-panel hidden max-w-[260px] items-center gap-2 rounded-2xl px-3 py-2 text-xs shadow-lg sm:flex',
+                'go-lacquer-frame go-font-display hidden max-w-[290px] items-center gap-2 rounded-2xl px-3.5 py-2 text-xs shadow-lg sm:flex',
                 whisper.tone === 'warn'
-                  ? 'border-rose-500/35 text-[var(--go-badge-rose-text)]'
+                  ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
                   : 'text-[var(--go-text-1)]',
               ].join(' ')}
             >
@@ -1488,7 +1556,18 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 className="relative min-h-7 min-w-0 flex-1 text-left leading-snug hover:underline"
               >
                 <TouchTarget axis="vertical" />
-                {whisper.text}
+                {whisper.text.split(GO_COORD_SPLIT_RE).map((part, i) =>
+                  GO_COORD_TOKEN_RE.test(part) ? (
+                    <span
+                      key={i}
+                      className="mx-0.5 rounded bg-[var(--go-accent-soft)] px-1 py-0.5 font-bold text-[var(--go-accent-text)]"
+                    >
+                      {part}
+                    </span>
+                  ) : (
+                    <React.Fragment key={i}>{part}</React.Fragment>
+                  ),
+                )}
               </button>
               <IconButton
                 size="sm"
@@ -1528,10 +1607,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3 py-2">
               <div className="flex items-center gap-2">
                 <SpiritOrb mood={spiritMood} size="sm" />
-                <span className="text-xs font-bold text-[var(--go-text-1)]">弈灵围棋老师</span>
+                <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">弈灵围棋老师</span>
                 <span
                   className={[
-                    'rounded-full px-2 py-0.5 text-[10px] font-medium',
+                    'go-font-display rounded-full px-2 py-0.5 text-[10px] font-medium',
                     connected
                       ? 'bg-[var(--go-badge-emerald-bg)] text-[var(--go-badge-emerald-text)]'
                       : 'bg-[var(--go-surface-3)] text-[var(--go-text-3)]',

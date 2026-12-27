@@ -189,7 +189,7 @@ export function HomeView(props: HomeViewProps) {
                 <span className="go-font-display tabular-nums">冲刺 {nextRankText}</span>
               </div>
               <span className="hidden sm:inline">·</span>
-              <span className="hidden font-mono tabular-nums sm:inline">
+              <span className="go-font-display hidden tabular-nums sm:inline">
                 {props.profile.wins}胜 {props.profile.losses}负
               </span>
             </div>
@@ -450,7 +450,7 @@ export function HomeView(props: HomeViewProps) {
                   {featuredGame.title}
                 </h2>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--go-text-2)]">
-                  <span className="font-mono tabular-nums">第 {featuredGame.moveCount} 手</span>
+                  <span className="go-font-display tabular-nums">第 {featuredGame.moveCount} 手</span>
                   <span className="text-[var(--go-line-strong)]">|</span>
                   <span>
                     {featuredGame.opponentMode === 'human'
