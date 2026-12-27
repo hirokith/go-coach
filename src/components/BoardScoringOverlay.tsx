@@ -81,8 +81,7 @@ function formatScoreValue(val: number): string {
 /** 立体云子徽章（用于点目领先态与人人手谈终局，点击死子时实时翻转黑白） */
 const WinnerStoneBadge: React.FC<{
   winnerColor: StoneNumColor | 0;
-  cornerTag: string;
-}> = ({ winnerColor, cornerTag }) => {
+}> = ({ winnerColor }) => {
   const isDraw = winnerColor === 0;
   const isBlack = winnerColor === BLACK;
 
@@ -121,9 +120,6 @@ const WinnerStoneBadge: React.FC<{
           }}
         />
       )}
-      <span className="go-seal-gold absolute -right-1 -bottom-1 rounded px-1 py-0.5 text-[10px] font-bold shadow-md">
-        {cornerTag}
-      </span>
     </div>
   );
 };
@@ -168,20 +164,12 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
       : '';
   const winnerColorZh = winnerColor === BLACK ? '黑' : '白';
 
-  const shortRuleTagZh = isDraw
-    ? '双方和棋'
-    : score
-      ? `${winnerColorZh}胜 ${marginText}`
-      : headlineZh.includes('AI 投子')
-        ? `${winnerColorZh}中盘胜 · AI 认负`
-        : `${winnerColorZh}中盘胜`;
-
   // 情绪化直觉主标题
   const heroTitleZh = (() => {
     if (isDraw) return '旗鼓相当 · 握手言和';
     if (!isHumanVsAi) {
-      if (mode === 'confirming') return `${winnerColorZh}棋当前领先 ${marginText}`;
-      return score ? `${winnerColorZh}棋获胜 · 赢 ${marginText}` : `${winnerColorZh}棋中盘获胜`;
+      if (mode === 'confirming') return `${winnerColorZh}棋领先 ${marginText}`;
+      return score ? `${winnerColorZh}棋胜 ${marginText}` : `${winnerColorZh}棋中盘胜`;
     }
     if (mode === 'confirming') {
       return isPlayerWin ? `当前你领先 ${marginText}` : `当前落后 ${marginText}`;
@@ -197,11 +185,11 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
     return `本局惜败 ${marginText}`;
   })();
 
-  // 精炼副文案：点目态单行操作指引，终局态鼓励或安慰语
+  // 精炼副文案：仅终局态展示单句鼓励或安慰语
   const moodSublineZh = (() => {
-    if (mode === 'confirming') return '轻点盘面棋块可切换死活';
+    if (mode !== 'finished') return null;
     if (isDraw) return '棋逢对手，平分秋色！每一目官子都拼到了最后。';
-    if (!isHumanVsAi) return '纹枰论道，精彩手谈 · 可点下方复盘共赏胜负手。';
+    if (!isHumanVsAi) return '纹枰论道，精彩手谈。';
     if (isPlayerWin) {
       if (marginVal !== null && marginVal >= 25) {
         return '势如破竹的大捷！全局视野与行棋气势都非常出色。';
@@ -216,6 +204,17 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
     }
     return '胜败乃兵家常事，局中不乏好手，让弈灵陪你复盘找胜负手。';
   })();
+
+  const headerMetaZh =
+    mode === 'judgment'
+      ? judgment
+        ? judgment.moveNum > 0
+          ? `第 ${judgment.moveNum} 手`
+          : '开局盘面'
+        : ''
+      : score
+        ? `${score.komi > 0 ? `黑贴 ${score.komi} 目` : '无贴目'}${score.bonus > 0 ? ` · 还子 ${score.bonus}` : ''}`
+        : '中盘终局';
 
   const ambientGlowStyle = (() => {
     if (mode === 'judgment') return undefined;
@@ -291,12 +290,8 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           >
             {mode === 'judgment' ? '形势' : mode === 'confirming' ? '点目' : '战报'}
           </span>
-          <span className="go-font-display truncate text-xs font-bold text-[var(--go-text-2)]">
-            {mode === 'judgment'
-              ? `局势推算${judgment ? ` · 第 ${judgment.moveNum} 手` : ''}`
-              : mode === 'confirming'
-                ? '点目核验'
-                : '终局战报'}
+          <span className="go-font-display truncate text-xs text-[var(--go-text-3)] tabular-nums">
+            {headerMetaZh}
           </span>
         </div>
 
@@ -373,41 +368,25 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                 </span>
               )
             ) : (
-              <WinnerStoneBadge
-                winnerColor={winnerColor}
-                cornerTag={isDraw ? '平' : mode === 'confirming' ? '优' : '胜'}
-              />
+              <WinnerStoneBadge winnerColor={winnerColor} />
             )}
 
             <div className="min-w-0 flex-1">
               <p className="go-font-display text-[17px] leading-snug font-bold tracking-wide text-[var(--go-text-1)]">
                 {heroTitleZh}
               </p>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] leading-relaxed">
-                <span
+              {moodSublineZh && (
+                <p
                   className={[
-                    'go-font-display shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums',
-                    isDraw
-                      ? 'go-seal-gold'
-                      : mode === 'confirming'
-                        ? 'go-seal-jade'
-                        : isPlayerWin || !isHumanVsAi
-                          ? 'go-seal-gold'
-                          : 'border border-sky-300/35 bg-sky-400/12 text-sky-200',
-                  ].join(' ')}
-                >
-                  {shortRuleTagZh}
-                </span>
-                <span
-                  className={
+                    'mt-1 text-[11px] leading-relaxed',
                     isHumanVsAi && isPlayerWin
                       ? 'text-[var(--go-accent-text)]'
-                      : 'text-[var(--go-text-2)]'
-                  }
+                      : 'text-[var(--go-text-2)]',
+                  ].join(' ')}
                 >
                   {moodSublineZh}
-                </span>
-              </div>
+                </p>
+              )}
             </div>
           </div>
 
@@ -471,12 +450,6 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                   </span>
                 </div>
               </div>
-
-              <p className="go-font-display text-center text-[10.5px] text-[var(--go-text-3)] tabular-nums">
-                中国规则 · 贴 {score.komi} 目
-                {score.bonus > 0 ? ` · 还子 ${score.bonus}` : ''}
-                {score.deadCount > 0 ? ` · 死子 ${score.deadCount}` : ''}
-              </p>
             </div>
           )}
 
