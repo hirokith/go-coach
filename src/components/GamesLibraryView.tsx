@@ -172,10 +172,19 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
                       <span>第 {g.moveCount} 手</span>
-                      <span className="text-stone-300">·</span>
-                      <span>{formatStandardRank(g.kyu)}</span>
-                      <span className="text-stone-300">·</span>
-                      <span>玩家执{g.playerColor === 'black' ? '黑' : '白'}</span>
+                      {g.opponentMode === 'human' ? (
+                        <>
+                          <span className="text-stone-300">·</span>
+                          <span>双人对弈</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-stone-300">·</span>
+                          <span>{formatStandardRank(g.kyu)}</span>
+                          <span className="text-stone-300">·</span>
+                          <span>玩家执{g.playerColor === 'black' ? '黑' : '白'}</span>
+                        </>
+                      )}
                       {mistakeCnt > 0 && (
                         <>
                           <span className="text-stone-300">·</span>
@@ -211,7 +220,8 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                           <BookOpen className="h-3.5 w-3.5" /> 复盘分析
                         </Button>
                         <Button variant="secondary" size="sm" onClick={() => props.onOpenPlay(g.gameId)}>
-                          <Play className="h-3.5 w-3.5" /> 转人机续弈
+                          <Play className="h-3.5 w-3.5" />{' '}
+                          {g.opponentMode === 'human' ? '打开棋盘' : '转人机续弈'}
                         </Button>
                       </>
                     )}

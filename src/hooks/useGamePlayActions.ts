@@ -1,7 +1,13 @@
 import { useCallback, useEffect } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ChatMessageRecord } from '../../shared/protocol';
-import type { KeyMomentItem, MoveFactSheet, PlayerColor, PlayerProfileState } from '../../shared/types';
+import type {
+  KeyMomentItem,
+  MoveFactSheet,
+  OpponentMode,
+  PlayerColor,
+  PlayerProfileState,
+} from '../../shared/types';
 import { clampKyu, formatStandardRank } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../components/DrillPanel';
@@ -19,9 +25,18 @@ import {
   upsertRecentGame,
 } from '../core/gameRouter';
 import { deleteMistakesByGame, type MistakeDrillItem } from '../core/mistakeBook';
+import {
+  applySetupToolAtPoint,
+  type BoardSetupDraft,
+  buildGameTreeFromSetupDraft,
+  clearSetupDraftStones,
+  createSetupDraftFromTree,
+  type SetupTool,
+} from '../core/setup19';
 import { GameTree19, ILLEGAL_REASON_ZH } from '../core/sgf';
 import {
   type ActiveScoringState,
+  buildSnapshotSignature,
   deriveFinishedScoringFromTree,
   downloadSgfString,
   type FactCacheEntry,
@@ -54,6 +69,11 @@ export interface UseGamePlayActionsOptions {
   boardVersion: number;
   playerColor: PlayerColor;
   playerNumColor: StoneNumColor;
+  opponentMode: OpponentMode;
+  opponentModeRef: MutableRefObject<OpponentMode>;
+  setOpponentMode: Dispatch<SetStateAction<OpponentMode>>;
+  setupDraft: BoardSetupDraft | null;
+  setSetupDraft: Dispatch<SetStateAction<BoardSetupDraft | null>>;
   currentKyu: number;
   currentKyuRef: MutableRefObject<number>;
   aiThinking: boolean;
@@ -81,7 +101,12 @@ export interface UseGamePlayActionsOptions {
   evaluateMoveNode: EvaluateMoveNodeFn;
   clearBoardOverlays: () => void;
   bumpTree: () => void;
-  syncGame: (payload: { sgf: string; playerColor: PlayerColor; currentKyu: number }) => void;
+  syncGame: (payload: {
+    sgf: string;
+    playerColor: PlayerColor;
+    opponentMode?: OpponentMode;
+    currentKyu: number;
+  }) => void;
   showToast: (msg: string) => void;
   setActiveView: Dispatch<SetStateAction<AppRouteView>>;
   setGameId: Dispatch<SetStateAction<string>>;
@@ -90,6 +115,7 @@ export interface UseGamePlayActionsOptions {
   setKeyMoments: Dispatch<SetStateAction<KeyMomentItem[]>>;
   setWinrateCurve: Dispatch<SetStateAction<WinratePoint19[]>>;
   setHintCoord: Dispatch<SetStateAction<string | null>>;
+  setSpotlightCoord: Dispatch<SetStateAction<string | null>>;
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>;
   setReviewTask: Dispatch<SetStateAction<ReviewTaskProgress | null>>;
   setAnalyzingMove: Dispatch<SetStateAction<boolean>>;
@@ -111,6 +137,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     boardVersion,
     playerColor,
     playerNumColor,
+    opponentMode,
+    opponentModeRef,
+    setOpponentMode,
+    setupDraft,
+    setSetupDraft,
     currentKyu,
     currentKyuRef,
     aiThinking,
@@ -143,6 +174,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     setKeyMoments,
     setWinrateCurve,
     setHintCoord,
+    setSpotlightCoord,
     setMobileNavOpen,
     setReviewTask,
     setAnalyzingMove,
@@ -155,7 +187,16 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const triggerAiReplyIfNeeded = useCallback(async () => {
     const engine = engineRef.current;
     const tree = treeRef.current;
-    if (!engine || !engineReady || activeView !== 'play' || drillState) return;
+    if (
+      !engine ||
+      !engineReady ||
+      activeView !== 'play' ||
+      opponentModeRef.current === 'human' ||
+      setupDraft !== null ||
+      drillState
+    ) {
+      return;
+    }
     if (scoringStateRef.current !== null || tree.isOver() || tree.toPlay === playerNumColor) return;
     if (aiInFlightNodeIdRef.current !== null) return;
 
@@ -174,6 +215,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         aiEpochRef.current !== myEpoch ||
         aiInFlightNodeIdRef.current !== targetNodeId ||
         activeViewRef.current !== 'play' ||
+        (opponentModeRef.current as OpponentMode) === 'human' ||
         scoringStateRef.current !== null ||
         treeRef.current !== tree ||
         tree.current.id !== targetNodeId ||
@@ -217,7 +259,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
           return;
         }
 
-        syncGame({ sgf: tree.toSGF(), playerColor, currentKyu: kyu });
+        syncGame({ sgf: tree.toSGF(), playerColor, opponentMode: 'ai', currentKyu: kyu });
         if (move === PASS) {
           showToast('AI 判断官子已收完，选择停一手（点下方“停一手”或“结束 → 点目结算”即可终局）');
         }
@@ -243,10 +285,12 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     engineReady,
     engineRef,
     finalizeGameSettlement,
+    opponentModeRef,
     playerColor,
     playerNumColor,
     scoringStateRef,
     setAiThinking,
+    setupDraft,
     showToast,
     syncGame,
     treeRef,
@@ -256,6 +300,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     if (
       engineReady &&
       activeView === 'play' &&
+      opponentMode !== 'human' &&
+      setupDraft === null &&
       !drillState &&
       !scoringState &&
       !treeRef.current.isOver() &&
@@ -268,19 +314,28 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     boardVersion,
     drillState,
     engineReady,
+    opponentMode,
     playerNumColor,
     scoringState,
+    setupDraft,
     treeRef,
     triggerAiReplyIfNeeded,
   ]);
 
   const handlePlayPoint = useCallback(
     (p: number) => {
+      if (setupDraft !== null) {
+        setSpotlightCoord(null);
+        setSetupDraft((prev) => (prev ? applySetupToolAtPoint(prev, p) : null));
+        return;
+      }
+
       if (aiThinking || aiInFlightNodeIdRef.current !== null) return;
       if (scoringStateRef.current !== null && !studyMode && !drillState) return;
       const tree = treeRef.current;
+      const isHumanVsHuman = opponentModeRef.current === 'human';
 
-      if (!studyMode && !drillState && tree.toPlay !== playerNumColor) return;
+      if (!studyMode && !isHumanVsHuman && !drillState && tree.toPlay !== playerNumColor) return;
 
       clearBoardOverlays();
 
@@ -299,8 +354,13 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (!node) return;
       bumpTree();
 
-      syncGame({ sgf: tree.toSGF(), playerColor, currentKyu: currentKyuRef.current });
-      if (node.color === playerNumColor || studyMode) {
+      syncGame({
+        sgf: tree.toSGF(),
+        playerColor,
+        opponentMode: opponentModeRef.current,
+        currentKyu: currentKyuRef.current,
+      });
+      if (node.color === playerNumColor || studyMode || isHumanVsHuman) {
         void evaluateMoveNode(node.id, { fast: true });
       }
     },
@@ -313,9 +373,13 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       drillState,
       evaluateMoveNode,
       handleDrillPlayPoint,
+      opponentModeRef,
       playerColor,
       playerNumColor,
       scoringStateRef,
+      setSetupDraft,
+      setSpotlightCoord,
+      setupDraft,
       showToast,
       studyMode,
       syncGame,
@@ -324,9 +388,13 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   const handlePass = useCallback(async () => {
+    if (setupDraft !== null) return;
     if (aiThinking || aiInFlightNodeIdRef.current !== null) return;
     if (scoringStateRef.current !== null && !studyMode && !drillState) return;
-    if (!studyMode && !drillState && treeRef.current.toPlay !== playerNumColor) return;
+    const isHumanVsHuman = opponentModeRef.current === 'human';
+    if (!studyMode && !isHumanVsHuman && !drillState && treeRef.current.toPlay !== playerNumColor) {
+      return;
+    }
 
     const tree = treeRef.current;
     const node = tree.pass();
@@ -360,11 +428,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         marginAbs: Math.abs(sc.margin),
         deadStones: dead,
         score: { ...sc, deadCount: dead.size },
+        recordRankOutcome: !isHumanVsHuman,
       });
       return;
     }
 
-    syncGame({ sgf: tree.toSGF(), playerColor, currentKyu: currentKyuRef.current });
+    syncGame({
+      sgf: tree.toSGF(),
+      playerColor,
+      opponentMode: opponentModeRef.current,
+      currentKyu: currentKyuRef.current,
+    });
   }, [
     aiInFlightNodeIdRef,
     aiThinking,
@@ -375,16 +449,19 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     engineReady,
     engineRef,
     finalizeGameSettlement,
+    opponentModeRef,
     playerColor,
     playerNumColor,
     scoringStateRef,
     setAnalyzingMove,
+    setupDraft,
     studyMode,
     syncGame,
     treeRef,
   ]);
 
   const handleUndo = useCallback(() => {
+    if (setupDraft !== null) return;
     abortAiInFlight();
     const tree = treeRef.current;
     clearBoardOverlays();
@@ -398,22 +475,34 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       setScoringState(null);
     }
     tree.undo();
-    if (!studyMode && tree.current.parent && tree.toPlay !== playerNumColor) {
+    const isHumanVsHuman = opponentModeRef.current === 'human';
+    if (!studyMode && !isHumanVsHuman && tree.current.parent && tree.toPlay !== playerNumColor) {
       tree.undo();
     }
     setActiveFact(factsMapRef.current.get(tree.current.id)?.fact ?? null);
+    syncGame({
+      sgf: tree.toSGF(),
+      playerColor,
+      opponentMode: opponentModeRef.current,
+      currentKyu: currentKyuRef.current,
+    });
     bumpTree();
   }, [
     abortAiInFlight,
     bumpTree,
     clearBoardOverlays,
+    currentKyuRef,
     factsMapRef,
+    opponentModeRef,
+    playerColor,
     playerNumColor,
     scoringState?.mode,
     setActiveFact,
     setDrillState,
     setScoringState,
+    setupDraft,
     studyMode,
+    syncGame,
     treeRef,
   ]);
 
@@ -465,8 +554,14 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   }, [currentKyuRef, engineReady, engineRef, setHintCoord, showToast, treeRef]);
 
   const handleStartNewGame = useCallback(
-    (startOpts: { kyu: number; playerColor: PlayerColor; handicap: number }) => {
+    (startOpts: {
+      opponentMode?: OpponentMode;
+      kyu: number;
+      playerColor: PlayerColor;
+      handicap: number;
+    }) => {
       abortAiInFlight();
+      const nextMode: OpponentMode = startOpts.opponentMode === 'human' ? 'human' : 'ai';
       const newId = createGameId();
       pendingInitialSyncGameRef.current = newId;
       pendingRouteJumpRef.current = null;
@@ -478,17 +573,42 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       resetJudgmentForGameSwitch();
       clearBoardOverlays();
       setDrillState(null);
+      setSetupDraft(null);
       setMobileNavOpen(false);
       setReviewTask(null);
+      setOpponentMode(nextMode);
+      opponentModeRef.current = nextMode;
       setPlayerColor(startOpts.playerColor);
-      currentKyuRef.current = startOpts.kyu;
-      setProfile((prev) => ({ ...prev, currentKyu: startOpts.kyu }));
+      if (nextMode === 'ai') {
+        currentKyuRef.current = startOpts.kyu;
+        setProfile((prev) => ({ ...prev, currentKyu: startOpts.kyu }));
+      }
       setMessages([]);
 
-      treeRef.current = new GameTree19({
+      const nextTree = new GameTree19({
         komi: startOpts.handicap >= 2 ? 0.5 : 7.5,
         handicap: startOpts.handicap,
       });
+      treeRef.current = nextTree;
+      const sgf = nextTree.toSGF();
+      const now = Date.now();
+      saveLocalGameSnapshot(newId, {
+        sgf,
+        playerColor: startOpts.playerColor,
+        opponentMode: nextMode,
+        studyMode: false,
+        cursorDepth: 0,
+        updatedAt: now,
+      });
+      lastSavedSgfRef.current.set(
+        newId,
+        buildSnapshotSignature({
+          sgf,
+          playerColor: startOpts.playerColor,
+          opponentMode: nextMode,
+          cursorDepth: 0,
+        }),
+      );
       setGameId(newId);
       setActiveView('play');
       pushAppRoute({ view: 'play', gameId: newId });
@@ -500,6 +620,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       clearBoardOverlays,
       currentKyuRef,
       factsMapRef,
+      lastSavedSgfRef,
+      opponentModeRef,
       pendingInitialSyncGameRef,
       pendingRouteJumpRef,
       resetJudgmentForGameSwitch,
@@ -510,14 +632,165 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       setKeyMoments,
       setMessages,
       setMobileNavOpen,
+      setOpponentMode,
       setPlayerColor,
       setProfile,
       setReviewTask,
       setScoringState,
+      setSetupDraft,
       setWinrateCurve,
       treeRef,
     ],
   );
+
+  const handleEnterSetupMode = useCallback(() => {
+    abortAiInFlight();
+    clearBoardOverlays();
+    setDrillState(null);
+    setScoringState((prev) =>
+      prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+    );
+    setSetupDraft(createSetupDraftFromTree(treeRef.current));
+  }, [abortAiInFlight, clearBoardOverlays, setDrillState, setScoringState, setSetupDraft, treeRef]);
+
+  const handleChangeSetupTool = useCallback(
+    (tool: SetupTool) => {
+      setSpotlightCoord(null);
+      setSetupDraft((prev) => (prev ? { ...prev, tool } : null));
+    },
+    [setSetupDraft, setSpotlightCoord],
+  );
+
+  const handleChangeSetupToPlay = useCallback(
+    (toPlay: PlayerColor) => {
+      setSetupDraft((prev) => (prev ? { ...prev, toPlay } : null));
+    },
+    [setSetupDraft],
+  );
+
+  const handleClearSetupStones = useCallback(() => {
+    setSpotlightCoord(null);
+    setSetupDraft((prev) => (prev ? clearSetupDraftStones(prev) : null));
+  }, [setSetupDraft, setSpotlightCoord]);
+
+  const handleCancelSetupMode = useCallback(() => {
+    setSpotlightCoord(null);
+    setSetupDraft(null);
+  }, [setSetupDraft, setSpotlightCoord]);
+
+  const handleCommitSetupMode = useCallback(() => {
+    if (!setupDraft) return;
+    const komi = treeRef.current.komi;
+    const built = buildGameTreeFromSetupDraft(setupDraft, komi);
+    if (!built.ok) {
+      const samplePt = built.zeroLibertyPoints[0];
+      const sampleCoord = samplePt !== undefined ? ptToCoord(samplePt) : '';
+      if (sampleCoord && sampleCoord !== 'PASS') {
+        setSpotlightCoord(sampleCoord);
+      }
+      showToast(
+        sampleCoord && sampleCoord !== 'PASS'
+          ? `盘面存在无气棋子（如 ${sampleCoord}），请先留气或擦除后再完成`
+          : '盘面存在无气棋子，请先留气或擦除后再完成',
+      );
+      return;
+    }
+
+    abortAiInFlight();
+    clearBoardOverlays();
+    setDrillState(null);
+    setScoringState(null);
+    settledGamesRef.current.delete(gameId);
+    resetJudgmentForGameSwitch();
+    factsMapRef.current.clear();
+    setActiveFact(null);
+    setKeyMoments([]);
+    setWinrateCurve([]);
+
+    const prevTree = treeRef.current;
+    if (prevTree.info.GN) built.tree.info.GN = prevTree.info.GN;
+    if (prevTree.info.EV) built.tree.info.EV = prevTree.info.EV;
+    treeRef.current = built.tree;
+    setSetupDraft(null);
+
+    const sgf = built.tree.toSGF();
+    const now = Date.now();
+    const mode = opponentModeRef.current;
+    saveLocalGameSnapshot(gameId, {
+      sgf,
+      playerColor,
+      opponentMode: mode,
+      studyMode,
+      cursorDepth: 0,
+      updatedAt: now,
+    });
+    lastSavedSgfRef.current.set(
+      gameId,
+      buildSnapshotSignature({
+        sgf,
+        playerColor,
+        opponentMode: mode,
+        cursorDepth: 0,
+      }),
+    );
+
+    const prevEntry = loadRecentGames().find((g) => g.gameId === gameId);
+    if (built.tree.setup.length > 0 || prevEntry) {
+      setRecentGames(
+        upsertRecentGame({
+          gameId,
+          title:
+            prevEntry?.title ||
+            built.tree.info.EV ||
+            built.tree.info.GN ||
+            (mode === 'human' ? '人人对弈' : `人机对弈 (${formatStandardRank(currentKyuRef.current)})`),
+          moveCount: 0,
+          kyu: prevEntry?.kyu ?? currentKyuRef.current,
+          playerColor,
+          opponentMode: mode,
+          studyMode: prevEntry?.studyMode ?? studyMode,
+          handicap: built.tree.handicap,
+          komi: built.tree.komi,
+          resultZh: undefined,
+          updatedAt: now,
+        }),
+      );
+    }
+
+    syncGame({
+      sgf,
+      playerColor,
+      opponentMode: mode,
+      currentKyu: currentKyuRef.current,
+    });
+    bumpTree();
+    showToast(`已设为初始局面，${setupDraft.toPlay === 'white' ? '白先' : '黑先'}从第 0 手开始试下`);
+  }, [
+    abortAiInFlight,
+    bumpTree,
+    clearBoardOverlays,
+    currentKyuRef,
+    factsMapRef,
+    gameId,
+    lastSavedSgfRef,
+    opponentModeRef,
+    playerColor,
+    resetJudgmentForGameSwitch,
+    setActiveFact,
+    setDrillState,
+    setKeyMoments,
+    setRecentGames,
+    setScoringState,
+    setSetupDraft,
+    setSpotlightCoord,
+    setWinrateCurve,
+    settledGamesRef,
+    setupDraft,
+    showToast,
+    studyMode,
+    syncGame,
+    treeRef,
+  ]);
 
   const handleImportSgfText = useCallback(
     (sgfText: string, asStudy = true) => {
@@ -547,15 +820,33 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         if (derivedScoring) settledGamesRef.current.add(newId);
         clearBoardOverlays();
         setDrillState(null);
+        setSetupDraft(null);
         setMobileNavOpen(false);
         setReviewTask(null);
         setMessages([]);
+        setOpponentMode('ai');
+        opponentModeRef.current = 'ai';
 
         treeRef.current = loaded;
         const sgf = loaded.toSGF();
         const now = Date.now();
-        saveLocalGameSnapshot(newId, { sgf, playerColor, studyMode: asStudy, updatedAt: now });
-        lastSavedSgfRef.current.set(newId, sgf);
+        saveLocalGameSnapshot(newId, {
+          sgf,
+          playerColor,
+          opponentMode: 'ai',
+          studyMode: asStudy,
+          cursorDepth: endNode.depth,
+          updatedAt: now,
+        });
+        lastSavedSgfRef.current.set(
+          newId,
+          buildSnapshotSignature({
+            sgf,
+            playerColor,
+            opponentMode: 'ai',
+            cursorDepth: endNode.depth,
+          }),
+        );
         setRecentGames(
           upsertRecentGame({
             gameId: newId,
@@ -566,6 +857,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
             moveCount: Math.max(0, loaded.mainLine(loaded.root).length - 1),
             kyu: currentKyu,
             playerColor,
+            opponentMode: 'ai',
             studyMode: asStudy,
             handicap: loaded.handicap,
             komi: loaded.komi,
@@ -593,6 +885,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       currentKyu,
       factsMapRef,
       lastSavedSgfRef,
+      opponentModeRef,
       pendingInitialSyncGameRef,
       pendingRouteJumpRef,
       playerColor,
@@ -604,9 +897,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       setKeyMoments,
       setMessages,
       setMobileNavOpen,
+      setOpponentMode,
       setRecentGames,
       setReviewTask,
       setScoringState,
+      setSetupDraft,
       settledGamesRef,
       showToast,
       treeRef,
@@ -614,12 +909,21 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   const handleExportCurrentSgf = useCallback(() => {
+    const isHumanVsHuman = opponentModeRef.current === 'human';
     const sgf = treeRef.current.toSGF({
-      blackName: playerColor === 'black' ? '学生' : `KataGo (${formatStandardRank(currentKyu)})`,
-      whiteName: playerColor === 'white' ? '学生' : `KataGo (${formatStandardRank(currentKyu)})`,
+      blackName: isHumanVsHuman
+        ? '黑方'
+        : playerColor === 'black'
+          ? '学生'
+          : `KataGo (${formatStandardRank(currentKyu)})`,
+      whiteName: isHumanVsHuman
+        ? '白方'
+        : playerColor === 'white'
+          ? '学生'
+          : `KataGo (${formatStandardRank(currentKyu)})`,
     });
     downloadSgfString(sgf, `${gameId}-${new Date().toISOString().slice(0, 10)}`);
-  }, [currentKyu, gameId, playerColor, treeRef]);
+  }, [currentKyu, gameId, opponentModeRef, playerColor, treeRef]);
 
   const handleExportSavedGameSgf = useCallback(
     (targetGameId: string) => {
@@ -649,16 +953,28 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
           const hydrated = hydrateTreeFromLocal(fallback.gameId, null, null);
           treeRef.current = hydrated.tree;
           setPlayerColor(hydrated.playerColor);
+          setOpponentMode(hydrated.opponentMode);
+          opponentModeRef.current = hydrated.opponentMode;
           const derivedScoring = deriveFinishedScoringFromTree(hydrated.tree);
           setScoringState(derivedScoring);
           if (derivedScoring) settledGamesRef.current.add(fallback.gameId);
           if (hydrated.hydrated && hydrated.sgf) {
-            lastSavedSgfRef.current.set(fallback.gameId, hydrated.sgf);
+            lastSavedSgfRef.current.set(
+              fallback.gameId,
+              buildSnapshotSignature({
+                sgf: hydrated.sgf,
+                playerColor: hydrated.playerColor,
+                opponentMode: hydrated.opponentMode,
+                cursorDepth: hydrated.tree.current.depth,
+              }),
+            );
           }
           setGameId(fallback.gameId);
         } else {
           const freshId = createGameId();
           treeRef.current = new GameTree19({ komi: 7.5 });
+          setOpponentMode('ai');
+          opponentModeRef.current = 'ai';
           setScoringState(null);
           setGameId(freshId);
         }
@@ -670,8 +986,10 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       bumpTree,
       gameId,
       lastSavedSgfRef,
+      opponentModeRef,
       setGameId,
       setMistakes,
+      setOpponentMode,
       setPlayerColor,
       setRecentGames,
       setScoringState,
@@ -710,7 +1028,12 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         );
       }
 
-      syncGame({ sgf: treeRef.current.toSGF(), playerColor, currentKyu: nextKyu });
+      syncGame({
+        sgf: treeRef.current.toSGF(),
+        playerColor,
+        opponentMode: opponentModeRef.current,
+        currentKyu: nextKyu,
+      });
       if (wasAiThinking) {
         bumpTree();
       }
@@ -722,6 +1045,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       bumpTree,
       currentKyuRef,
       gameId,
+      opponentModeRef,
       playerColor,
       setProfile,
       setRecentGames,
@@ -739,6 +1063,12 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     handleJumpMoveNumber,
     handleHint,
     handleStartNewGame,
+    handleEnterSetupMode,
+    handleChangeSetupTool,
+    handleChangeSetupToPlay,
+    handleClearSetupStones,
+    handleCancelSetupMode,
+    handleCommitSetupMode,
     handleChangeCurrentKyu,
     handleImportSgfText,
     handleExportCurrentSgf,

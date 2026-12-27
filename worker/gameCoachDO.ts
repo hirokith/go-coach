@@ -17,6 +17,7 @@ import type {
 import {
   type BoardDemoInstruction,
   clampKyu,
+  type OpponentMode,
   type PlayerColor,
   type PlayerProfileState,
   STRONGEST_KYU,
@@ -83,6 +84,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         title TEXT NOT NULL DEFAULT '',
         sgf TEXT NOT NULL DEFAULT '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese])',
         player_color TEXT NOT NULL DEFAULT 'black',
+        opponent_mode TEXT NOT NULL DEFAULT 'ai',
         updated_at INTEGER NOT NULL
       );
 
@@ -118,6 +120,15 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       `DELETE FROM ui_messages WHERE status = 'error' AND content LIKE '尚未在 Cloudflare Worker 环境变量中配置%'`,
     );
 
+    const gameMetaCols = this.ctx.storage.sql
+      .exec('PRAGMA table_info(game_meta)')
+      .toArray() as Array<Record<string, unknown>>;
+    if (!gameMetaCols.some((c) => String(c.name) === 'opponent_mode')) {
+      this.ctx.storage.sql.exec(
+        `ALTER TABLE game_meta ADD COLUMN opponent_mode TEXT NOT NULL DEFAULT 'ai'`,
+      );
+    }
+
     const profRows = this.ctx.storage.sql.exec('SELECT id FROM player_profile WHERE id = 1').toArray();
     if (profRows.length === 0) {
       this.ctx.storage.sql.exec(
@@ -152,15 +163,21 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     };
   }
 
-  private readGameMeta(): { gameId: string; sgf: string; playerColor: PlayerColor } {
+  private readGameMeta(): {
+    gameId: string;
+    sgf: string;
+    playerColor: PlayerColor;
+    opponentMode: OpponentMode;
+  } {
     this.ensureSchema();
     const row = this.ctx.storage.sql
-      .exec('SELECT game_id, sgf, player_color FROM game_meta WHERE id = 1')
+      .exec('SELECT game_id, sgf, player_color, opponent_mode FROM game_meta WHERE id = 1')
       .toArray()[0] as Record<string, unknown> | undefined;
     return {
       gameId: String(row?.game_id ?? 'default'),
       sgf: String(row?.sgf ?? '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese])'),
       playerColor: row?.player_color === 'white' ? 'white' : 'black',
+      opponentMode: row?.opponent_mode === 'human' ? 'human' : 'ai',
     };
   }
 
@@ -245,6 +262,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         gameId: meta.gameId,
         sgf: meta.sgf,
         playerColor: meta.playerColor,
+        opponentMode: meta.opponentMode,
         profile: this.readProfile(),
         messages: this.readUiMessages(),
         llmConfigured: this.hasApiKey(),
@@ -260,6 +278,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         gameId: meta.gameId,
         sgf: meta.sgf,
         playerColor: meta.playerColor,
+        opponentMode: meta.opponentMode,
         profile: this.readProfile(),
         messages: this.readUiMessages(),
         llmConfigured: this.hasApiKey(),
@@ -281,19 +300,22 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     }
 
     if (msg.type === 'sync_game') {
+      const opponentMode: OpponentMode = msg.opponentMode === 'human' ? 'human' : 'ai';
       this.ctx.storage.sql.exec(
-        `INSERT INTO game_meta (id, game_id, title, sgf, player_color, updated_at)
-         VALUES (1, ?, ?, ?, ?, ?)
+        `INSERT INTO game_meta (id, game_id, title, sgf, player_color, opponent_mode, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            game_id = excluded.game_id,
            title = excluded.title,
            sgf = excluded.sgf,
            player_color = excluded.player_color,
+           opponent_mode = excluded.opponent_mode,
            updated_at = excluded.updated_at`,
         msg.gameId,
         msg.title ?? '',
         msg.sgf,
         msg.playerColor,
+        opponentMode,
         Date.now(),
       );
       this.ctx.storage.sql.exec(

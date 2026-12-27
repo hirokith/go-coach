@@ -270,8 +270,10 @@ export class GameTree19 {
       p === PASS ? '' : String.fromCharCode(97 + ptX(p)) + String.fromCharCode(97 + ptY(p));
     const esc = (s: string): string => s.replace(/\\/g, '\\\\').replace(/]/g, '\\]');
 
+    const mainTip =
+      opts.main !== undefined ? opts.main : (this.mainLine(this.current).at(-1) ?? this.current);
     const onMain = new Set<GameNode19>();
-    for (let n = opts.main ?? null; n; n = n.parent) onMain.add(n);
+    for (let n: GameNode19 | null = mainTip; n; n = n.parent) onMain.add(n);
     const order = (n: GameNode19): GameNode19[] =>
       n.children.length > 1 && onMain.size > 0
         ? [...n.children].sort((a, b) => Number(onMain.has(b)) - Number(onMain.has(a)))

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Calculator, Check, Sparkles, X } from 'lucide-react';
+import type { OpponentMode } from '../../shared/types';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
 import { Button, IconButton } from './ui/TouchControls';
@@ -18,6 +19,7 @@ export interface ScoringBreakdown {
 
 export interface BoardScoringOverlayProps {
   mode: 'judgment' | 'confirming' | 'finished';
+  opponentMode?: OpponentMode;
   playerNumColor: StoneNumColor;
   headlineZh: string;
   sublineZh?: string;
@@ -38,6 +40,7 @@ export interface BoardScoringOverlayProps {
  */
 export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   mode,
+  opponentMode = 'ai',
   playerNumColor,
   headlineZh,
   sublineZh,
@@ -56,6 +59,13 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
     : headlineZh.includes('恭喜') ||
       (playerNumColor === BLACK ? headlineZh.startsWith('黑') : headlineZh.startsWith('白'));
   const isDraw = score ? score.winner === 0 : headlineZh.includes('和棋');
+  const winnerLabelZh = score
+    ? score.winner === BLACK
+      ? '黑方胜'
+      : '白方胜'
+    : headlineZh.startsWith('黑')
+      ? '黑方胜'
+      : '白方胜';
 
   const blackRatioPct = judgment
     ? Math.max(8, Math.min(92, (judgment.blackEst / Math.max(1, judgment.blackEst + judgment.whiteEst)) * 100))
@@ -105,12 +115,22 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                 'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold',
                 isDraw
                   ? 'bg-stone-500/30 text-stone-200'
-                  : isPlayerWin
+                  : opponentMode === 'human'
                     ? 'bg-emerald-500/28 text-emerald-200'
-                    : 'bg-amber-500/25 text-amber-200',
+                    : isPlayerWin
+                      ? 'bg-emerald-500/28 text-emerald-200'
+                      : 'bg-amber-500/25 text-amber-200',
               ].join(' ')}
             >
-              {isDraw ? '平局' : isPlayerWin ? '本局获胜' : '本局惜败'}
+              {isDraw
+                ? opponentMode === 'human'
+                  ? '和棋'
+                  : '平局'
+                : opponentMode === 'human'
+                  ? winnerLabelZh
+                  : isPlayerWin
+                    ? '本局获胜'
+                    : '本局惜败'}
             </span>
           )}
         </div>

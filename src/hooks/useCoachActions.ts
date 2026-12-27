@@ -5,6 +5,7 @@ import type {
   BoardDemoInstruction,
   KeyMomentItem,
   MoveFactSheet,
+  OpponentMode,
   PlayerColor,
 } from '../../shared/types';
 import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
@@ -42,6 +43,8 @@ export interface UseCoachActionsOptions {
   engineError: string | null;
   gameId: string;
   studyMode: boolean;
+  opponentMode: OpponentMode;
+  opponentModeRef: MutableRefObject<OpponentMode>;
   playerNumColor: StoneNumColor;
   activeFact: MoveFactSheet | null;
   selectedPoints: readonly number[];
@@ -81,6 +84,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     engineError,
     gameId,
     studyMode,
+    opponentMode,
+    opponentModeRef,
     playerNumColor,
     activeFact,
     selectedPoints,
@@ -157,8 +162,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         }
 
         if (
-          studyModeRef.current ||
-          node.color === (playerColorRef.current === 'black' ? BLACK : WHITE)
+          opponentModeRef.current !== 'human' &&
+          (studyModeRef.current ||
+            node.color === (playerColorRef.current === 'black' ? BLACK : WHITE))
         ) {
           const updatedMistakes = recordMistakeFromFact({
             gameId,
@@ -185,6 +191,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       factsMapRef,
       gameId,
       getCurrentGameTitle,
+      opponentModeRef,
       playerColorRef,
       setActiveFact,
       setAnalyzingMove,
@@ -304,7 +311,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     const tree = treeRef.current;
     const rawCur = tree.current;
     const node =
-      !studyMode && rawCur.color !== playerNumColor && rawCur.parent?.parent
+      !studyMode &&
+      opponentMode !== 'human' &&
+      rawCur.color !== playerNumColor &&
+      rawCur.parent?.parent
         ? rawCur.parent
         : rawCur.parent
           ? rawCur
@@ -380,6 +390,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     evaluateMoveNode,
     launchPresentationSlides,
     onClearDrill,
+    opponentMode,
     playerNumColor,
     setReviewTask,
     showToast,
@@ -424,7 +435,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     try {
       const endNode = line[line.length - 1]!;
       const fullRecipe = tree.recipe(endNode);
-      const targetColor: StoneNumColor | 'both' = studyMode ? 'both' : playerNumColor;
+      const reviewBothSides = studyMode || opponentMode === 'human';
+      const targetColor: StoneNumColor | 'both' = reviewBothSides ? 'both' : playerNumColor;
 
       const { promise: scanPromise } = engine.scanGameCrux(
         fullRecipe,
@@ -467,7 +479,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         await evaluateMoveNode(nd.id, { silentActiveFact: true, requireDeep: true, visits: 32 });
       }
 
-      const playerNodes = line.filter((n) => studyMode || n.color === playerNumColor);
+      const playerNodes = line.filter((n) => reviewBothSides || n.color === playerNumColor);
       const candidates = playerNodes
         .map((nd) => {
           const hit = factsMapRef.current.get(nd.id);
@@ -535,6 +547,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     evaluateMoveNode,
     factsMapRef,
     keyMomentsRef,
+    opponentMode,
     playerNumColor,
     setKeyMoments,
     setReviewTask,

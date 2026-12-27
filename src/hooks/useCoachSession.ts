@@ -14,6 +14,7 @@ import type {
   BoardSelectionContext,
   KeyMomentItem,
   MoveFactSheet,
+  OpponentMode,
   PlayerColor,
   PlayerProfileState,
 } from '../../shared/types';
@@ -27,6 +28,7 @@ export interface UseCoachSessionOptions {
     gameId: string;
     sgf: string;
     playerColor: PlayerColor;
+    opponentMode?: OpponentMode;
     profile: PlayerProfileState;
   }) => void;
   onBoardDemo?: (demo: BoardDemoInstruction) => void;
@@ -136,6 +138,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
             gameId: boundGameId,
             sgf: data.sgf,
             playerColor: data.playerColor,
+            ...(data.opponentMode ? { opponentMode: data.opponentMode } : {}),
             profile: data.profile,
           });
           return;
@@ -265,7 +268,13 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   }, [opts.gameId, opts.passcode, sendRaw, setProfile]);
 
   const syncGame = useCallback(
-    (args: { sgf: string; playerColor: PlayerColor; currentKyu: number; title?: string }) => {
+    (args: {
+      sgf: string;
+      playerColor: PlayerColor;
+      opponentMode?: OpponentMode;
+      currentKyu: number;
+      title?: string;
+    }) => {
       sendRaw({
         type: 'sync_game',
         gameId: opts.gameId,

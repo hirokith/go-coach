@@ -1,28 +1,44 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Calculator,
+  Check,
   ChevronDown,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  Eraser,
   Flag,
+  LayoutGrid,
   Lightbulb,
   Play,
   RotateCcw,
   Scale,
   SkipForward,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
+import type { OpponentMode, PlayerColor } from '../../shared/types';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import { buildAppUrl } from '../core/gameRouter';
+import type { BoardSetupDraft, SetupTool } from '../core/setup19';
 import { Button, IconButton } from './ui/TouchControls';
 
 export interface BoardControlBarProps {
   gameId: string;
   studyMode: boolean;
+  opponentMode?: OpponentMode;
+  setupDraft?: BoardSetupDraft | null;
+  setupStoneCounts?: { black: number; white: number };
+  onEnterSetupMode?: () => void;
+  onChangeSetupTool?: (tool: SetupTool) => void;
+  onChangeSetupToPlay?: (toPlay: PlayerColor) => void;
+  onClearSetupStones?: () => void;
+  onCancelSetupMode?: () => void;
+  onCommitSetupMode?: () => void;
   isPlayFinished: boolean;
   finishedHeadlineZh?: string;
   scoringOverlayVisible: boolean;
@@ -62,6 +78,15 @@ export interface BoardControlBarProps {
 export const BoardControlBar: React.FC<BoardControlBarProps> = ({
   gameId,
   studyMode,
+  opponentMode = 'ai',
+  setupDraft = null,
+  setupStoneCounts,
+  onEnterSetupMode,
+  onChangeSetupTool,
+  onChangeSetupToPlay,
+  onClearSetupStones,
+  onCancelSetupMode,
+  onCommitSetupMode,
   isPlayFinished,
   finishedHeadlineZh,
   scoringOverlayVisible,
@@ -161,8 +186,14 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
   };
 
   const hasCaptures = blackCaptures > 0 || whiteCaptures > 0;
+  const isHumanVsHuman = opponentMode === 'human';
   const isUnstartedPlay = !studyMode && !isPlayFinished && !isCountingConfirm && !hasParent && !hasSetup;
   const isEmptyReview = studyMode && totalMainLineMoves === 0 && !hasSetup && !hasChildren;
+  const passBadgeLabel = isHumanVsHuman
+    ? lastMoveColor === BLACK
+      ? '黑方已停一手'
+      : '白方已停一手'
+    : 'AI 已停一手';
 
   const autoSpeakBtn =
     speechSupported && onToggleAutoSpeak ? (
@@ -179,7 +210,101 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
 
   return (
     <div className="w-full shrink-0 border-b border-stone-100 bg-white px-2.5 py-1.5 text-xs sm:px-3">
-      {studyMode ? (
+      {setupDraft ? (
+        <div className="space-y-1.5" role="region" aria-label="自由摆子控制栏">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div className="flex items-center gap-1">
+              <Button
+                variant={setupDraft.tool === 'black' ? 'primary' : 'subtle'}
+                size="sm"
+                onClick={() => onChangeSetupTool?.('black')}
+                aria-pressed={setupDraft.tool === 'black'}
+                className="gap-1.5 px-2.5"
+              >
+                <span className="h-2.5 w-2.5 rounded-full bg-stone-950 ring-1 ring-white/50" />
+                <span>黑子</span>
+              </Button>
+              <Button
+                variant={setupDraft.tool === 'white' ? 'primary' : 'subtle'}
+                size="sm"
+                onClick={() => onChangeSetupTool?.('white')}
+                aria-pressed={setupDraft.tool === 'white'}
+                className="gap-1.5 px-2.5"
+              >
+                <span className="h-2.5 w-2.5 rounded-full bg-white ring-1 ring-stone-400" />
+                <span>白子</span>
+              </Button>
+              <Button
+                variant={setupDraft.tool === 'erase' ? 'primary' : 'subtle'}
+                size="sm"
+                onClick={() => onChangeSetupTool?.('erase')}
+                aria-pressed={setupDraft.tool === 'erase'}
+                className="gap-1 px-2.5"
+              >
+                <Eraser className="h-3.5 w-3.5" />
+                <span>擦除</span>
+              </Button>
+            </div>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onClearSetupStones}
+              disabled={(setupStoneCounts?.black ?? 0) + (setupStoneCounts?.white ?? 0) === 0}
+              className="gap-1 px-2 text-stone-500 hover:text-rose-600"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>清空</span>
+            </Button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-stone-500">先手</span>
+              <Button
+                variant={setupDraft.toPlay === 'black' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => onChangeSetupToPlay?.('black')}
+                aria-pressed={setupDraft.toPlay === 'black'}
+                className="gap-1 px-2.5"
+              >
+                黑先
+              </Button>
+              <Button
+                variant={setupDraft.toPlay === 'white' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => onChangeSetupToPlay?.('white')}
+                aria-pressed={setupDraft.toPlay === 'white'}
+                className="gap-1 px-2.5"
+              >
+                白先
+              </Button>
+            </div>
+
+            {setupStoneCounts && (
+              <span className="shrink-0 text-[11px] text-stone-400 tabular-nums">
+                黑{setupStoneCounts.black}·白{setupStoneCounts.white}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 border-t border-stone-100 pt-1.5">
+            <span className="truncate text-[11px] text-stone-400">
+              {currentDepth > 0 ? '完成后将作为第 0 手初始局面' : '摆好后点完成即可开始试下'}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button variant="secondary" size="sm" onClick={onCancelSetupMode} className="gap-1 px-2.5">
+                <X className="h-3.5 w-3.5" />
+                <span>取消</span>
+              </Button>
+              <Button variant="emerald" size="sm" onClick={onCommitSetupMode} className="gap-1 px-3">
+                <Check className="h-3.5 w-3.5" />
+                <span>完成摆子</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : studyMode ? (
         isEmptyReview ? (
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-stone-500">空谱研究 · 点击棋盘摆子</span>
@@ -370,6 +495,18 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
           </span>
 
           <div className="flex shrink-0 items-center gap-1">
+            {isHumanVsHuman && onEnterSetupMode && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onEnterSetupMode}
+                title="进入自由摆子模式，摆死活题或指定初始棋形"
+                className="gap-1 px-2"
+              >
+                <LayoutGrid className="h-3.5 w-3.5 text-stone-600" />
+                <span>自由摆子</span>
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"
@@ -402,9 +539,9 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
                     ? 'AI 思考中...'
                     : `轮到${toPlay === BLACK ? '黑棋' : '白棋'} · 第 ${currentDepth} 手`}
               </span>
-              {!isCountingConfirm && lastMoveIsPass && lastMoveColor !== playerNumColor && (
+              {!isCountingConfirm && lastMoveIsPass && (isHumanVsHuman || lastMoveColor !== playerNumColor) && (
                 <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                  AI 已停一手
+                  {passBadgeLabel}
                 </span>
               )}
             </div>
@@ -524,6 +661,24 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
               )}
             </div>
           </div>
+
+          {isHumanVsHuman && !isCountingConfirm && onEnterSetupMode && (
+            <div className="mt-1 flex items-center justify-end border-t border-stone-100 pt-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setEndMenuOpen(false);
+                  onEnterSetupMode();
+                }}
+                title="编辑初始棋形，完成后从第 0 手重新试下"
+                className="gap-1 px-2.5"
+              >
+                <LayoutGrid className="h-3.5 w-3.5 text-stone-600" />
+                <span>自由摆子</span>
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -5,12 +5,14 @@ import type {
   BoardSelectionContext,
   KeyMomentItem,
   MoveFactSheet,
+  OpponentMode,
   PlayerColor,
 } from '../../shared/types';
 import { BLACK, type Board19, PASS, type StoneNumColor, WHITE } from '../core/board19';
 import type { AppRouteView } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
 import type { PresentationBranch, PresentationBranchKey } from '../core/presentation19';
+import type { BoardSetupDraft, SetupTool } from '../core/setup19';
 import type { ActiveScoringState } from '../core/workbenchHelpers';
 import type { TerritoryJudgment19, WinratePoint19 } from '../engine/mcts19';
 import type { PresentationPlaybackState } from '../hooks/usePresentationSlides';
@@ -29,6 +31,16 @@ export interface BoardWorkbenchViewProps {
   currentKyu: number;
   onChangeKyu: (kyu: number) => void;
   studyMode: boolean;
+  opponentMode: OpponentMode;
+  setupDraft: BoardSetupDraft | null;
+  setupPreviewBoard: Board19 | null;
+  setupStoneCounts: { black: number; white: number };
+  onEnterSetupMode: () => void;
+  onChangeSetupTool: (tool: SetupTool) => void;
+  onChangeSetupToPlay: (toPlay: PlayerColor) => void;
+  onClearSetupStones: () => void;
+  onCancelSetupMode: () => void;
+  onCommitSetupMode: () => void;
   playerColor: PlayerColor;
   playerNumColor: StoneNumColor;
   currentBoard: Board19;
@@ -152,6 +164,16 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
   currentKyu,
   onChangeKyu,
   studyMode,
+  opponentMode,
+  setupDraft,
+  setupPreviewBoard,
+  setupStoneCounts,
+  onEnterSetupMode,
+  onChangeSetupTool,
+  onChangeSetupToPlay,
+  onClearSetupStones,
+  onCancelSetupMode,
+  onCommitSetupMode,
   playerColor,
   playerNumColor,
   currentBoard,
@@ -291,6 +313,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
     ) : !annotateMode && !studyMode && scoringState?.overlayVisible ? (
       <BoardScoringOverlay
         mode={scoringState.mode}
+        opponentMode={opponentMode}
         playerNumColor={playerNumColor}
         headlineZh={scoringState.headlineZh}
         sublineZh={scoringState.sublineZh}
@@ -303,6 +326,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
     ) : !annotateMode && judgmentOpen && judgmentData ? (
       <BoardScoringOverlay
         mode="judgment"
+        opponentMode={opponentMode}
         playerNumColor={playerNumColor}
         headlineZh={judgmentData.headlineZh}
         judgment={judgmentData}
@@ -318,23 +342,25 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
       {/* 左侧全高纯粹棋盘舞台（无全宽顶栏与底部常驻栏） */}
       <section className="flex min-h-0 flex-col items-center justify-center lg:h-full">
         <Board19Svg
-          board={drillDisplayBoard ?? currentBoard}
-          demoBaseBoard={demoBaseBoard}
+          board={setupPreviewBoard ?? drillDisplayBoard ?? currentBoard}
+          demoBaseBoard={setupPreviewBoard ? null : demoBaseBoard}
           lastMove={
-            drillDisplayBoard
-              ? drillDisplayLastMove
-              : currentMoveIsPass
-                ? PASS
-                : currentMove
+            setupPreviewBoard
+              ? PASS
+              : drillDisplayBoard
+                ? drillDisplayLastMove
+                : currentMoveIsPass
+                  ? PASS
+                  : currentMove
           }
-          interactive={canHumanPlayNow}
-          confirmTap={confirmTap}
+          interactive={setupDraft ? true : canHumanPlayNow}
+          confirmTap={setupDraft ? false : confirmTap}
           showLiberties={showLiberties}
-          hintCoord={hintCoord}
+          hintCoord={setupDraft ? null : hintCoord}
           spotlightCoord={spotlightCoord}
-          demo={boardDemo}
+          demo={setupDraft ? null : boardDemo}
           presentation={
-            presentationState && activePresentationBranch
+            !setupDraft && presentationState && activePresentationBranch
               ? {
                   branch: activePresentationBranch,
                   step: presentationState.step,
@@ -344,6 +370,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
           onSelectPresentationStep={onSelectStep}
           onTogglePresentationBranch={onToggleBranch}
           scoringView={
+            !setupDraft &&
             !studyMode &&
             !presentationState &&
             !boardDemo &&
@@ -357,6 +384,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
               : null
           }
           territoryView={
+            !setupDraft &&
             !presentationState &&
             !boardDemo &&
             !isCountingConfirm &&
@@ -372,12 +400,13 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
           onDismissTerritoryView={onDismissJudgment}
           onToggleDeadStoneChain={onToggleDeadStoneChain}
           drillPlayedCoord={
-            drillState && drillState.status === 'trying'
+            !setupDraft && drillState && drillState.status === 'trying'
               ? (drillState.playedCoord ?? null)
               : null
           }
-          annotateMode={annotateMode}
-          selectedPoints={selectedPoints}
+          setupTool={setupDraft?.tool ?? null}
+          annotateMode={setupDraft ? false : annotateMode}
+          selectedPoints={setupDraft ? [] : selectedPoints}
           onChangeSelectedPoints={onChangeSelectedPoints}
           onExitAnnotateMode={onExitAnnotateMode}
           onExitDemoPreview={onExitDemoPreview}
@@ -391,6 +420,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
         <WorkbenchHeader
           activeView={activeView}
           gameTitle={gameTitle}
+          opponentMode={opponentMode}
           currentKyu={currentKyu}
           onChangeKyu={onChangeKyu}
           drill={
@@ -426,6 +456,15 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
           <BoardControlBar
             gameId={gameId}
             studyMode={studyMode}
+            opponentMode={opponentMode}
+            setupDraft={setupDraft}
+            setupStoneCounts={setupStoneCounts}
+            onEnterSetupMode={onEnterSetupMode}
+            onChangeSetupTool={onChangeSetupTool}
+            onChangeSetupToPlay={onChangeSetupToPlay}
+            onClearSetupStones={onClearSetupStones}
+            onCancelSetupMode={onCancelSetupMode}
+            onCommitSetupMode={onCommitSetupMode}
             isPlayFinished={isPlayFinished}
             finishedHeadlineZh={scoringState?.headlineZh}
             scoringOverlayVisible={Boolean(scoringState?.overlayVisible)}

@@ -15,6 +15,7 @@ import {
   clampKyu,
   describeChineseRankStage,
   formatStandardRank,
+  type OpponentMode,
   STRONGEST_KYU,
   WEAKEST_KYU,
 } from '../../shared/types';
@@ -35,6 +36,7 @@ const QUICK_RANK_PRESETS: ReadonlyArray<{ kyu: number; tag: string }> = [
 export interface WorkbenchHeaderProps {
   activeView: AppRouteView;
   gameTitle: string;
+  opponentMode?: OpponentMode;
   currentKyu?: number;
   onChangeKyu?: (kyu: number) => void;
   drill: {
@@ -65,6 +67,7 @@ function compactPlayHeaderTitle(title: string, activeView: AppRouteView): string
 export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
   activeView,
   gameTitle,
+  opponentMode = 'ai',
   currentKyu,
   onChangeKyu,
   drill,
@@ -271,7 +274,10 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                 </button>
               </div>
 
-              {activeView === 'play' && typeof currentKyu === 'number' && onChangeKyu ? (
+              {activeView === 'play' &&
+              opponentMode !== 'human' &&
+              typeof currentKyu === 'number' &&
+              onChangeKyu ? (
                 <>
                   <Button
                     ref={rankTriggerRef}
