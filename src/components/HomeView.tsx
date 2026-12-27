@@ -41,7 +41,7 @@ import {
 } from '../../shared/types';
 import { playUiTick } from '../core/gameSound';
 import type { RecentGameEntry } from '../core/gameRouter';
-import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import type { MistakeDrillItem } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
 import { formatGameRuleSummary } from '../core/workbenchHelpers';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
@@ -103,27 +103,7 @@ export function HomeView(props: HomeViewProps) {
   const masteredCount = props.mistakes.length - unsolvedMistakes.length;
   const nextDrill = unsolvedMistakes[0] ?? props.mistakes[0] ?? null;
 
-  const activeDrillTags = useMemo(() => {
-    if (nextDrill && nextDrill.tacticalTags.length > 0) {
-      return nextDrill.tacticalTags.slice(0, 3).map(formatTacticalTagZh);
-    }
-    const freq = new Map<string, number>();
-    for (const [t, c] of Object.entries(props.profile.mistakeTagCounts)) {
-      if (c > 0) freq.set(t, (freq.get(t) ?? 0) + c);
-    }
-    for (const m of props.mistakes) {
-      for (const t of m.tacticalTags) {
-        freq.set(t, (freq.get(t) ?? 0) + 1);
-      }
-    }
-    return [...freq.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([tag]) => formatTacticalTagZh(tag));
-  }, [nextDrill, props.mistakes, props.profile.mistakeTagCounts]);
-
   const rankText = formatStandardRank(props.profile.currentKyu);
-  const stageText = describeChineseRankStage(props.profile.currentKyu);
   const nextTargetKyu = clampKyu(Math.max(STRONGEST_KYU, props.profile.currentKyu - 1));
   const nextRankText =
     props.profile.currentKyu <= STRONGEST_KYU ? '满段' : formatStandardRank(nextTargetKyu);
@@ -162,11 +142,11 @@ export function HomeView(props: HomeViewProps) {
                 弈境
               </h1>
               <span className="go-seal px-1.5 py-1 text-[10px] font-bold">手谈</span>
-              <span className="go-seal-gold rounded px-2 py-0.5 text-[11px] font-bold">
-                {rankText} · {stageText}
-              </span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--go-text-3)]">
+              <span className="go-font-display font-bold text-[var(--go-accent-text)] tabular-nums">
+                {rankText}
+              </span>
               <div className="flex items-center gap-2">
                 <div className="h-1.5 w-24 overflow-hidden rounded-full border border-[var(--go-accent-border)]/40 bg-black/35 sm:w-28">
                   <div
@@ -288,21 +268,16 @@ export function HomeView(props: HomeViewProps) {
           <CornerFiligree />
 
           <div>
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="go-seal px-2 py-1.5 text-xs font-bold">排位</span>
-                <div>
-                  <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
-                    道场试炼
-                  </h2>
-                  <p className="text-[11px] text-[var(--go-text-3)]">
-                    KataGo 拟真级段位 · 棋盘闪烁支招与失误警策
-                  </p>
-                </div>
+            <div className="flex items-center gap-2.5">
+              <span className="go-seal px-2 py-1.5 text-xs font-bold">排位</span>
+              <div>
+                <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
+                  道场试炼
+                </h2>
+                <p className="text-[11px] text-[var(--go-text-3)]">
+                  KataGo 拟真级段位 · 棋盘闪烁支招与失误警策
+                </p>
               </div>
-              <span className="go-seal-gold shrink-0 whitespace-nowrap rounded px-2 py-1 text-[10px] font-bold">
-                十九路 · 中国规则
-              </span>
             </div>
 
             {/* 级段位毛笔行楷步进坛 */}
@@ -414,20 +389,7 @@ export function HomeView(props: HomeViewProps) {
               </div>
 
               <div className="min-w-0 flex-1">
-                <span
-                  className={[
-                    'px-2 py-0.5 text-[10.5px] font-bold',
-                    featuredGame.resultZh ? 'go-seal-jade' : 'go-seal-gold rounded',
-                  ].join(' ')}
-                >
-                  {featuredGame.resultZh
-                    ? '终局战谱'
-                    : featuredGame.studyMode
-                      ? '打谱研究'
-                      : '对局未歇'}
-                </span>
-
-                <h2 className="go-font-display mt-3 truncate text-xl font-bold tracking-wide text-[var(--go-text-1)]">
+                <h2 className="go-font-display truncate text-xl font-bold tracking-wide text-[var(--go-text-1)]">
                   {featuredGame.title}
                 </h2>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--go-text-2)]">
@@ -574,31 +536,21 @@ export function HomeView(props: HomeViewProps) {
           <div className="flex items-start gap-3">
             <span className="go-seal shrink-0 px-2 py-1.5 text-xs font-bold">破局</span>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-baseline gap-2.5">
                 <h3 className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
                   残局错题闯关
                 </h3>
-                <span className="go-seal-gold rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums">
-                  待破 {unsolvedMistakes.length} · 已悟 {masteredCount}
-                </span>
+                {props.mistakes.length > 0 && (
+                  <span className="go-font-display text-xs text-[var(--go-text-3)] tabular-nums">
+                    待破 {unsolvedMistakes.length} · 已悟 {masteredCount}
+                  </span>
+                )}
               </div>
               <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
                 {nextDrill
                   ? `源自「${nextDrill.gameTitle}」第 ${nextDrill.moveNum} 手（失 ${nextDrill.ptLoss} 目），找出正解并查看 1–5 静态变化。`
                   : '对局中的重大失误会自动收录为闯关残局，供你反复推敲棋感。'}
               </p>
-              {activeDrillTags.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {activeDrillTags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 px-2 py-0.5 text-[10px] font-semibold text-[var(--go-text-3)]"
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
 

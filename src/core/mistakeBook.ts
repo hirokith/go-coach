@@ -29,6 +29,7 @@ export const TACTICAL_TAG_ZH: Record<string, string> = {
   capture: '提子时机',
   rescue: '逃子方向',
   ko: '劫争判断',
+  direction: '行棋方向',
   pass: '过早停手',
 };
 
