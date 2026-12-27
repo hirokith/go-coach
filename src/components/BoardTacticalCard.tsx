@@ -10,7 +10,6 @@ import React from 'react';
 import {
   ArrowRight,
   RotateCcw,
-  Sparkles,
   Swords,
   X,
   Zap,
@@ -19,6 +18,7 @@ import { BLACK } from '../core/board19';
 import { playUiTick } from '../core/gameSound';
 import type { TacticalOverlayModel } from '../core/tacticalOverlay19';
 import { CornerFiligree } from './ui/GameModalShell';
+import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface BoardTacticalCardProps {
@@ -310,7 +310,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             onClick={onAskCoachDetail}
             className="gap-1 whitespace-nowrap"
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <YiLingSigilIcon className="h-4 w-4 shrink-0" />
             <span>弈灵细讲</span>
           </Button>
         )}

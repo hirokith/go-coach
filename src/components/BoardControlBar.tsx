@@ -15,7 +15,6 @@ import {
   RotateCcw,
   Scale,
   SkipForward,
-  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
@@ -26,6 +25,7 @@ import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
 import { buildAppUrl } from '../core/gameRouter';
 import type { BoardSetupDraft, SetupTool } from '../core/setup19';
 import { GoBowlBadge } from './GoBowlBadge';
+import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton } from './ui/TouchControls';
 
 export interface BoardControlBarProps {
@@ -405,7 +405,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
                     onClick={onRequestGameSummary}
                     className="gap-1 px-2"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
                     <span>整盘复盘</span>
                   </Button>
                 )}
@@ -488,7 +488,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
                 onClick={onRequestGameSummary}
                 className="gap-1 px-2"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
                 <span>整盘复盘</span>
               </Button>
             )}

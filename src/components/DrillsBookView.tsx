@@ -4,13 +4,13 @@ import {
   Eye,
   Flame,
   RotateCcw,
-  Sparkles,
   Target,
   Trash2,
 } from 'lucide-react';
 import type { PlayerProfileState } from '../../shared/types';
 import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
+import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton } from './ui/TouchControls';
 
 export interface DrillsBookViewProps {
@@ -135,7 +135,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
 
       {filteredMistakes.length === 0 ? (
         <div className="go-card flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-16 text-center">
-          <Sparkles className="h-8 w-8 text-[var(--go-text-3)]" />
+          <YiLingSigilIcon className="h-9 w-9 text-[var(--go-accent)]/75" />
           <p className="mt-3 text-sm font-medium text-[var(--go-text-1)]">
             {props.mistakes.length === 0 ? '还没有收录到实战错题' : '当前筛选条件下没有错题'}
           </p>

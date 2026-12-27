@@ -38,7 +38,6 @@ import {
   ScanLine,
   Scale,
   Settings,
-  Sparkles,
   Sun,
   Swords,
   Trash2,
@@ -75,6 +74,7 @@ import type { DrillSessionState } from './DrillPanel';
 import { GoBowlBadge } from './GoBowlBadge';
 import { SpiritOrb, type SpiritOrbMood } from './SpiritOrb';
 import { CornerFiligree } from './ui/GameModalShell';
+import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 import { playUiTick } from '../core/gameSound';
 
@@ -1364,7 +1364,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   {drillState.status !== 'trying' && (
                     <>
                       <Button variant="primary" size="sm" onClick={onDrillPlaySolution} className="gap-1">
-                        <Sparkles className="h-3.5 w-3.5" />
+                        <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
                         <span>正解 1–5</span>
                       </Button>
                       <Button variant="secondary" size="sm" onClick={onDrillRetry} className="gap-1">
@@ -1444,7 +1444,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     onClick={tacticalOverlay ? onCloseTacticalOverlay : onOpenCurrentReviewOverlay}
                     className="gap-1 lg:w-full"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
                     <span>{tacticalOverlay ? '收起变化' : '推荐变化'}</span>
                   </Button>
                   <Button

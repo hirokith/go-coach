@@ -14,12 +14,12 @@ import {
   Play,
   RotateCcw,
   Send,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { YiLingSigilIcon } from './ui/GoIcons';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type {
   BoardDemoInstruction,
@@ -458,7 +458,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 onRequestGameSummary();
               }}
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
               <span>整盘复盘</span>
             </Button>
           </div>

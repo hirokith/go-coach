@@ -6,11 +6,12 @@
  * - 黑曜/白玉双色领地对决能量槽。
  */
 import React, { useEffect, useState } from 'react';
-import { Calculator, Check, Sparkles, X } from 'lucide-react';
+import { Calculator, Check, X } from 'lucide-react';
 import type { OpponentMode } from '../../shared/types';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
 import { CornerFiligree } from './ui/GameModalShell';
+import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton } from './ui/TouchControls';
 
 export interface ScoringBreakdown {
@@ -282,7 +283,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
               </Button>
               {onRequestGameSummary && (
                 <Button variant="primary" size="sm" onClick={onRequestGameSummary}>
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
                   <span>整盘复盘</span>
                 </Button>
               )}
