@@ -636,7 +636,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         onClose={onCloseTacticalOverlay}
       />
     ) : !annotateMode && !studyMode && scoringState?.overlayVisible ? (
-      <div className="w-full max-w-[440px] lg:w-[320px] xl:w-[336px]">
+      <div className="w-full max-w-[440px] lg:w-full lg:max-w-none">
         <BoardScoringOverlay
           mode={scoringState.mode}
           opponentMode={opponentMode}
@@ -654,7 +654,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         />
       </div>
     ) : !annotateMode && judgmentOpen && judgmentData ? (
-      <div className="w-full max-w-[440px] lg:w-[320px] xl:w-[336px]">
+      <div className="w-full max-w-[440px] lg:w-full lg:max-w-none">
         <BoardScoringOverlay
           mode="judgment"
           opponentMode={opponentMode}
@@ -669,11 +669,22 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       </div>
     ) : null;
 
-  const sideOnLeft = Boolean(
-    tacticalOverlay && tacticalOverlay.model.preferredSide === 'left',
-  );
-
   const isUnstartedPlay = !studyMode && !isPlayFinished && !isCountingConfirm && !hasParent && !hasSetup;
+  const showSetupBtn = (isHumanVsHuman || isUnstartedPlay) && !isPlayFinished;
+
+  const renderWhisperText = (text: string) =>
+    text.split(GO_COORD_SPLIT_RE).map((part, i) =>
+      GO_COORD_TOKEN_RE.test(part) ? (
+        <span
+          key={i}
+          className="mx-0.5 rounded bg-[var(--go-accent-soft)] px-1 py-0.5 font-bold text-[var(--go-accent-text)]"
+        >
+          {part}
+        </span>
+      ) : (
+        <React.Fragment key={i}>{part}</React.Fragment>
+      ),
+    );
 
   return (
     <div
@@ -1081,12 +1092,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         </div>
       )}
 
-      {/* 二、中央全屏棋盘剧场 + 自动避让侧翼战术浮卡（100% 零遮挡） */}
-      <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-3 lg:flex-row lg:items-center lg:justify-center lg:gap-5">
-        {sidePanelContent && sideOnLeft && (
-          <div className="z-10 hidden shrink-0 lg:flex">{sidePanelContent}</div>
-        )}
-
+      {/* 二、中央固定棋盘剧场 + 右侧恒定战术指挥栏（棋盘零位移） */}
+      <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 lg:flex-row lg:items-stretch lg:justify-center lg:gap-5">
         <section className="flex min-h-0 w-full flex-1 flex-col items-center justify-center lg:h-full lg:min-w-0">
           <Board19Svg
             board={setupPreviewBoard ?? drillDisplayBoard ?? currentBoard}
@@ -1169,376 +1176,441 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           />
         </section>
 
-        {sidePanelContent && !sideOnLeft && (
-          <div className="z-10 hidden shrink-0 lg:flex">{sidePanelContent}</div>
-        )}
+        {/* 三、右侧常驻战术指挥栏（移动端顺排于棋盘下方） */}
+        <div
+          data-tactical-rail="true"
+          className="relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[336px] lg:items-stretch lg:justify-end lg:gap-2.5 xl:w-[352px]"
+        >
+          {/* 层 A：动态战术 / 形势 / 战报卡槽 */}
+          {sidePanelContent && (
+            <div className="flex w-full justify-center lg:min-h-0 lg:flex-col lg:overflow-y-auto">
+              {sidePanelContent}
+            </div>
+          )}
 
-        {/* 窄屏浮卡紧贴棋盘下方呈现 */}
-        {sidePanelContent && (
-          <div className="z-10 flex w-full justify-center lg:hidden">{sidePanelContent}</div>
-        )}
-      </main>
-
-      {/* 三、底部悬浮战术技能坞（Tactical Dock） */}
-      <footer className="relative z-20 flex shrink-0 flex-col items-center gap-1.5">
-        {/* 复盘关键失误火焰信标快捷栏 */}
-        {studyMode && !drillState && !setupDraft && keyMoments.length > 0 && (
-          <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5">
-            {keyMoments.map((km, idx) => {
-              const isActive = currentDepth === km.moveNum;
-              return (
-                <button
-                  key={`${km.nodeId}-${km.moveNum}`}
-                  type="button"
-                  onClick={() => onOpenMomentSlide(idx)}
-                  className={[
-                    'go-font-display relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums transition',
-                    isActive
-                      ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
-                      : 'border-[var(--go-line)] bg-[var(--go-surface-glass)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
-                  ].join(' ')}
-                >
-                  <TouchTarget axis="vertical" />
-                  <Flame className="h-3 w-3 text-rose-400" />
-                  <span>第{km.moveNum}手</span>
-                  {km.factSheet.ptLoss >= 1 && (
-                    <span className="text-[var(--go-badge-rose-text)]">
-                      -{km.factSheet.ptLoss}目
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* 主技能坞容器（乌木铜角托盘） */}
-        <div className="go-lacquer-frame relative flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl px-2.5 py-2 sm:gap-1.5 sm:px-3.5">
-          <CornerFiligree />
-          {setupDraft ? (
-            <>
-              <Button
-                variant={setupDraft.tool === 'black' ? 'primary' : 'subtle'}
-                size="sm"
-                onClick={() => onChangeSetupTool('black')}
-                aria-pressed={setupDraft.tool === 'black'}
-                className="gap-1.5 px-2.5"
+          {/* 层 B：桌面端弈灵坐镇条（取代右下角悬浮球避免遮挡右栏技能盘） */}
+          {!coachDrawerOpen && (
+            <div
+              onMouseEnter={() => setWhisperHovered(true)}
+              onMouseLeave={() => setWhisperHovered(false)}
+              className={[
+                'go-lacquer-frame go-font-display relative hidden items-center gap-2.5 rounded-2xl px-3 py-2 text-xs lg:flex',
+                showWhisper && whisper?.tone === 'warn'
+                  ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
+                  : 'text-[var(--go-text-1)]',
+              ].join(' ')}
+            >
+              <SpiritOrb mood={spiritMood} size="sm" />
+              <button
+                type="button"
+                onClick={() => onSetCoachDrawerOpen(true)}
+                className="relative min-h-7 min-w-0 flex-1 text-left leading-snug hover:underline"
               >
-                <span className="h-2.5 w-2.5 rounded-full bg-stone-950 ring-1 ring-white/50" />
-                <span>黑子</span>
-              </Button>
-              <Button
-                variant={setupDraft.tool === 'white' ? 'primary' : 'subtle'}
-                size="sm"
-                onClick={() => onChangeSetupTool('white')}
-                aria-pressed={setupDraft.tool === 'white'}
-                className="gap-1.5 px-2.5"
-              >
-                <span className="h-2.5 w-2.5 rounded-full bg-white ring-1 ring-stone-400" />
-                <span>白子</span>
-              </Button>
-              <Button
-                variant={setupDraft.tool === 'erase' ? 'primary' : 'subtle'}
-                size="sm"
-                onClick={() => onChangeSetupTool('erase')}
-                aria-pressed={setupDraft.tool === 'erase'}
-                className="gap-1 px-2.5"
-              >
-                <Eraser className="h-3.5 w-3.5" />
-                <span>擦除</span>
-              </Button>
-              <span className="h-5 w-px bg-[var(--go-line)]" aria-hidden="true" />
-              <Button
-                variant={setupDraft.toPlay === 'black' ? 'warm' : 'secondary'}
-                size="sm"
-                onClick={() => onChangeSetupToPlay('black')}
-              >
-                黑先
-              </Button>
-              <Button
-                variant={setupDraft.toPlay === 'white' ? 'warm' : 'secondary'}
-                size="sm"
-                onClick={() => onChangeSetupToPlay('white')}
-              >
-                白先
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={setupStoneCounts.black + setupStoneCounts.white === 0}
-                onClick={onClearSetupStones}
-                className="gap-1"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">清空</span>
-              </Button>
-              <span className="h-5 w-px bg-[var(--go-line)]" aria-hidden="true" />
-              <Button variant="secondary" size="sm" onClick={onCancelSetupMode} className="gap-1">
-                <X className="h-3.5 w-3.5" />
-                <span>取消</span>
-              </Button>
-              <Button variant="emerald" size="sm" onClick={onCommitSetupMode} className="gap-1 px-3">
-                <Check className="h-3.5 w-3.5" />
-                <span>完成摆子</span>
-              </Button>
-            </>
-          ) : drillState ? (
-            <>
-              <span className="go-font-display max-w-[180px] truncate px-1 text-xs font-semibold text-[var(--go-text-1)] sm:max-w-xs">
-                {drillState.status === 'solved'
-                  ? '✓ 破题成功！'
-                  : drillState.status === 'revealed'
-                    ? `正解 ${drillState.expectedCoord}`
-                    : drillState.feedback ?? `轮到${drillState.mover === 'black' ? '黑' : '白'}棋寻最佳一手`}
-              </span>
-              {drillState.status === 'trying' && (
-                <>
-                  <Button variant="warm" size="sm" onClick={onDrillHint} className="gap-1">
-                    <Lightbulb className="h-3.5 w-3.5" />
-                    <span>提示</span>
-                  </Button>
-                  <Button variant="secondary" size="sm" onClick={onDrillReveal} className="gap-1">
-                    <Eye className="h-3.5 w-3.5" />
-                    <span>揭晓变化</span>
-                  </Button>
-                </>
-              )}
-              {drillState.status !== 'trying' && (
-                <>
-                  <Button variant="primary" size="sm" onClick={onDrillPlaySolution} className="gap-1">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>正解 1–5</span>
-                  </Button>
-                  <Button variant="secondary" size="sm" onClick={onDrillRetry} className="gap-1">
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>重做</span>
-                  </Button>
-                  {nextDrillMistake && (
-                    <Button
-                      variant="emerald"
-                      size="sm"
-                      onClick={() => onOpenDrillMistake(nextDrillMistake)}
-                    >
-                      下一关 ({unsolvedMistakeCount})
-                    </Button>
-                  )}
-                </>
-              )}
-            </>
-          ) : studyMode ? (
-            <>
-              <IconButton
-                size="md"
-                onClick={() => onJumpMoveNumber(0)}
-                disabled={currentDepth === 0}
-                aria-label="回到开局"
-              >
-                <ChevronFirst className="h-4 w-4" />
-              </IconButton>
-              <IconButton
-                size="md"
-                onClick={() => onStepBy(-1)}
-                disabled={currentDepth === 0}
-                aria-label="上一手"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </IconButton>
-              <div className="flex w-32 items-center gap-2 px-1 sm:w-44">
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(1, totalMainLineMoves)}
-                  disabled={totalMainLineMoves === 0}
-                  value={Math.min(currentDepth, totalMainLineMoves)}
-                  onChange={(e) => onJumpMoveNumber(Number(e.target.value))}
-                  className="h-2 w-full cursor-pointer accent-[var(--go-accent)] disabled:opacity-30"
-                  aria-label="复盘手数进度条"
-                />
-                <span className="go-font-display shrink-0 text-[11px] font-semibold text-[var(--go-text-2)] tabular-nums">
-                  {currentDepth}/{totalMainLineMoves}
-                </span>
-              </div>
-              <IconButton
-                size="md"
-                onClick={() => onStepBy(1)}
-                disabled={currentDepth >= totalMainLineMoves && !hasChildren}
-                aria-label="下一手"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </IconButton>
-              <IconButton
-                size="md"
-                onClick={() => onJumpMoveNumber(totalMainLineMoves)}
-                disabled={currentDepth >= totalMainLineMoves}
-                aria-label="跳至末手"
-              >
-                <ChevronLast className="h-4 w-4" />
-              </IconButton>
-              <span className="h-5 w-px bg-[var(--go-line)]" aria-hidden="true" />
-              <Button
-                variant={tacticalOverlay ? 'primary' : 'warm'}
-                size="sm"
-                disabled={!engineReady || hintLoading}
-                onClick={tacticalOverlay ? onCloseTacticalOverlay : onOpenCurrentReviewOverlay}
-                className="gap-1"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>{tacticalOverlay ? '收起变化' : '推荐变化'}</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!engineReady || isCoachBusy || totalMainLineMoves < 4}
-                onClick={() => {
-                  onSetCoachDrawerOpen(true);
-                  onRequestGameSummary();
-                }}
-                className="gap-1"
-              >
-                <Scale className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">全谱扫描</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onContinuePlay}
-                className="gap-1"
-              >
-                <Play className="h-3 w-3" />
-                <span className="hidden sm:inline">续弈</span>
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                variant={tacticalOverlay?.model.source === 'hint' ? 'primary' : 'warm'}
-                size="sm"
-                disabled={aiThinking || !engineReady || isPlayFinished || hintLoading}
-                onClick={onHint}
-                className="gap-1 px-2 sm:gap-1.5 sm:px-3"
-              >
-                <Lightbulb className="h-3.5 w-3.5" />
-                <span>{hintLoading ? '推算中' : '支一招'}</span>
-              </Button>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!hasParent || isCountingConfirm}
-                onClick={onUndo}
-                className="gap-1 px-2 sm:px-2.5"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>悔棋</span>
-              </Button>
-
-              <Button
-                variant={judgmentOpen ? 'primary' : 'secondary'}
-                size="sm"
-                disabled={!engineReady && currentDepth < 8}
-                onClick={onToggleJudgment}
-                className="gap-1 px-2 sm:px-2.5"
-              >
-                <Scale className="h-3.5 w-3.5" />
-                <span>形势</span>
-              </Button>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={aiThinking || isPlayFinished || isCountingConfirm}
-                onClick={onPass}
-                aria-label="停一手"
-                className="gap-1 px-2 sm:px-2.5"
-              >
-                <Pause className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">停一手</span>
-              </Button>
-
-              {(isHumanVsHuman || isUnstartedPlay) && !isPlayFinished && (
-                <Button
-                  variant="secondary"
+                <TouchTarget axis="vertical" />
+                {showWhisper && whisper ? (
+                  renderWhisperText(whisper.text)
+                ) : (
+                  <span className="text-[var(--go-text-2)]">
+                    {aiThinking
+                      ? '弈灵正在推敲落点…'
+                      : studyMode
+                        ? '弈灵坐镇 · 点击拆解复盘变化'
+                        : '弈灵坐镇 · 点击展开棋理问答'}
+                  </span>
+                )}
+              </button>
+              {showWhisper && whisper && (
+                <IconButton
                   size="sm"
-                  onClick={onEnterSetupMode}
-                  aria-label="自由摆子"
-                  className="gap-1 px-2 sm:px-2.5"
+                  onClick={() => setDismissedWhisperId(whisper.id)}
+                  aria-label="收起提示气泡"
                 >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">摆子</span>
-                </Button>
+                  <X className="h-3 w-3" />
+                </IconButton>
               )}
+            </div>
+          )}
 
-              <Button
-                variant={annotateMode ? 'primary' : 'ghost'}
-                size="sm"
-                onClick={onToggleAnnotateMode}
-                className="gap-1 px-2 sm:px-2.5"
-                aria-label="圈选提问"
-                title="画圈框选棋盘区域向弈灵提问"
-              >
-                <Lasso className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">圈选</span>
-              </Button>
+          {/* 层 C：常驻战术技能盘（移动端单行紧凑，桌面端等宽满格矩阵） */}
+          {studyMode && !drillState && !setupDraft && keyMoments.length > 0 && (
+            <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5 lg:justify-start">
+              {keyMoments.map((km, idx) => {
+                const isActive = currentDepth === km.moveNum;
+                return (
+                  <button
+                    key={`${km.nodeId}-${km.moveNum}`}
+                    type="button"
+                    onClick={() => onOpenMomentSlide(idx)}
+                    className={[
+                      'go-font-display relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums transition',
+                      isActive
+                        ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                        : 'border-[var(--go-line)] bg-[var(--go-surface-glass)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
+                    ].join(' ')}
+                  >
+                    <TouchTarget axis="vertical" />
+                    <Flame className="h-3 w-3 text-rose-400" />
+                    <span>第{km.moveNum}手</span>
+                    {km.factSheet.ptLoss >= 1 && (
+                      <span className="text-[var(--go-badge-rose-text)]">
+                        -{km.factSheet.ptLoss}目
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-              {isPlayFinished ? (
-                <Button variant="emerald" size="sm" onClick={onToggleScoringOverlay} className="gap-1 px-2 sm:px-2.5">
-                  <Calculator className="h-3.5 w-3.5" />
-                  <span>结算单</span>
-                </Button>
-              ) : (
-                <div ref={endRef} className="relative">
+          <div className="go-lacquer-frame relative flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl px-2.5 py-2 sm:gap-1.5 sm:px-3 lg:w-full lg:flex-col lg:items-stretch lg:gap-1.5 lg:p-2.5">
+            <CornerFiligree />
+            {setupDraft ? (
+              <>
+                <div className="flex items-center gap-1 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
+                  <Button
+                    variant={setupDraft.tool === 'black' ? 'primary' : 'subtle'}
+                    size="sm"
+                    onClick={() => onChangeSetupTool('black')}
+                    aria-pressed={setupDraft.tool === 'black'}
+                    className="gap-1.5 px-2.5 lg:w-full"
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full bg-stone-950 ring-1 ring-white/50" />
+                    <span>黑子</span>
+                  </Button>
+                  <Button
+                    variant={setupDraft.tool === 'white' ? 'primary' : 'subtle'}
+                    size="sm"
+                    onClick={() => onChangeSetupTool('white')}
+                    aria-pressed={setupDraft.tool === 'white'}
+                    className="gap-1.5 px-2.5 lg:w-full"
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full bg-white ring-1 ring-stone-400" />
+                    <span>白子</span>
+                  </Button>
+                  <Button
+                    variant={setupDraft.tool === 'erase' ? 'primary' : 'subtle'}
+                    size="sm"
+                    onClick={() => onChangeSetupTool('erase')}
+                    aria-pressed={setupDraft.tool === 'erase'}
+                    className="gap-1 px-2.5 lg:w-full"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    <span>擦除</span>
+                  </Button>
+                </div>
+                <span className="h-5 w-px bg-[var(--go-line)] lg:hidden" aria-hidden="true" />
+                <div className="flex items-center gap-1 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
+                  <Button
+                    variant={setupDraft.toPlay === 'black' ? 'warm' : 'secondary'}
+                    size="sm"
+                    onClick={() => onChangeSetupToPlay('black')}
+                    className="lg:w-full"
+                  >
+                    黑先
+                  </Button>
+                  <Button
+                    variant={setupDraft.toPlay === 'white' ? 'warm' : 'secondary'}
+                    size="sm"
+                    onClick={() => onChangeSetupToPlay('white')}
+                    className="lg:w-full"
+                  >
+                    白先
+                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={isCountingConfirm}
-                    onClick={() => setEndMenuOpen((v) => !v)}
-                    aria-label="终局结算"
-                    className="gap-1 px-2 hover:text-[var(--go-badge-rose-text)] sm:px-2.5"
+                    disabled={setupStoneCounts.black + setupStoneCounts.white === 0}
+                    onClick={onClearSetupStones}
+                    className="gap-1 lg:w-full"
                   >
-                    <Flag className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">终局</span>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">清空</span>
                   </Button>
-                  {endMenuOpen && (
-                    <div
-                      role="menu"
-                      className="go-lacquer-frame go-font-display go-modal-unfold absolute right-0 bottom-full z-40 mb-2 w-44 overflow-hidden rounded-2xl p-1.5 text-xs"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setEndMenuOpen(false);
-                          onRequestManualCounting();
-                        }}
-                        className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
-                      >
-                        <Calculator className="h-3.5 w-3.5 text-emerald-400" />
-                        <span>点目结算</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setEndMenuOpen(false);
-                          onRequestResign();
-                        }}
-                        className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[var(--go-badge-rose-text)] hover:bg-[var(--go-badge-rose-bg)]"
-                      >
-                        <Flag className="h-3.5 w-3.5" />
-                        <span>认输结算</span>
-                      </button>
-                    </div>
+                </div>
+                <span className="h-5 w-px bg-[var(--go-line)] lg:hidden" aria-hidden="true" />
+                <div className="flex items-center gap-1 lg:grid lg:w-full lg:grid-cols-2 lg:gap-1.5">
+                  <Button variant="secondary" size="sm" onClick={onCancelSetupMode} className="gap-1 lg:w-full">
+                    <X className="h-3.5 w-3.5" />
+                    <span>取消</span>
+                  </Button>
+                  <Button variant="emerald" size="sm" onClick={onCommitSetupMode} className="gap-1 px-3 lg:w-full">
+                    <Check className="h-3.5 w-3.5" />
+                    <span>完成摆子</span>
+                  </Button>
+                </div>
+              </>
+            ) : drillState ? (
+              <>
+                <span className="go-font-display max-w-[180px] truncate px-1 text-xs font-semibold text-[var(--go-text-1)] sm:max-w-xs lg:w-full lg:max-w-none lg:py-0.5 lg:text-center">
+                  {drillState.status === 'solved'
+                    ? '✓ 破题成功！'
+                    : drillState.status === 'revealed'
+                      ? `正解 ${drillState.expectedCoord}`
+                      : drillState.feedback ?? `轮到${drillState.mover === 'black' ? '黑' : '白'}棋寻最佳一手`}
+                </span>
+                <div className="flex items-center gap-1 sm:gap-1.5 lg:flex lg:w-full lg:gap-1.5 [&>button]:lg:flex-1">
+                  {drillState.status === 'trying' && (
+                    <>
+                      <Button variant="warm" size="sm" onClick={onDrillHint} className="gap-1">
+                        <Lightbulb className="h-3.5 w-3.5" />
+                        <span>提示</span>
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={onDrillReveal} className="gap-1">
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>揭晓变化</span>
+                      </Button>
+                    </>
+                  )}
+                  {drillState.status !== 'trying' && (
+                    <>
+                      <Button variant="primary" size="sm" onClick={onDrillPlaySolution} className="gap-1">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>正解 1–5</span>
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={onDrillRetry} className="gap-1">
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>重做</span>
+                      </Button>
+                      {nextDrillMistake && (
+                        <Button
+                          variant="emerald"
+                          size="sm"
+                          onClick={() => onOpenDrillMistake(nextDrillMistake)}
+                        >
+                          下一关 ({unsolvedMistakeCount})
+                        </Button>
+                      )}
+                    </>
                   )}
                 </div>
-              )}
-            </>
-          )}
-        </div>
-      </footer>
+              </>
+            ) : studyMode ? (
+              <>
+                <div className="flex items-center gap-1 lg:w-full lg:justify-between">
+                  <IconButton
+                    size="md"
+                    onClick={() => onJumpMoveNumber(0)}
+                    disabled={currentDepth === 0}
+                    aria-label="回到开局"
+                  >
+                    <ChevronFirst className="h-4 w-4" />
+                  </IconButton>
+                  <IconButton
+                    size="md"
+                    onClick={() => onStepBy(-1)}
+                    disabled={currentDepth === 0}
+                    aria-label="上一手"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </IconButton>
+                  <div className="flex w-32 items-center gap-2 px-1 sm:w-44 lg:w-auto lg:min-w-0 lg:flex-1">
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(1, totalMainLineMoves)}
+                      disabled={totalMainLineMoves === 0}
+                      value={Math.min(currentDepth, totalMainLineMoves)}
+                      onChange={(e) => onJumpMoveNumber(Number(e.target.value))}
+                      className="h-2 w-full cursor-pointer accent-[var(--go-accent)] disabled:opacity-30"
+                      aria-label="复盘手数进度条"
+                    />
+                    <span className="go-font-display shrink-0 text-[11px] font-semibold text-[var(--go-text-2)] tabular-nums">
+                      {currentDepth}/{totalMainLineMoves}
+                    </span>
+                  </div>
+                  <IconButton
+                    size="md"
+                    onClick={() => onStepBy(1)}
+                    disabled={currentDepth >= totalMainLineMoves && !hasChildren}
+                    aria-label="下一手"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </IconButton>
+                  <IconButton
+                    size="md"
+                    onClick={() => onJumpMoveNumber(totalMainLineMoves)}
+                    disabled={currentDepth >= totalMainLineMoves}
+                    aria-label="跳至末手"
+                  >
+                    <ChevronLast className="h-4 w-4" />
+                  </IconButton>
+                </div>
+                <span className="h-5 w-px bg-[var(--go-line)] lg:hidden" aria-hidden="true" />
+                <div className="flex items-center gap-1 sm:gap-1.5 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
+                  <Button
+                    variant={tacticalOverlay ? 'primary' : 'warm'}
+                    size="sm"
+                    disabled={!engineReady || hintLoading}
+                    onClick={tacticalOverlay ? onCloseTacticalOverlay : onOpenCurrentReviewOverlay}
+                    className="gap-1 lg:w-full"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{tacticalOverlay ? '收起变化' : '推荐变化'}</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!engineReady || isCoachBusy || totalMainLineMoves < 4}
+                    onClick={() => {
+                      onSetCoachDrawerOpen(true);
+                      onRequestGameSummary();
+                    }}
+                    className="gap-1 lg:w-full"
+                  >
+                    <Scale className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">全谱扫描</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onContinuePlay}
+                    className="gap-1 lg:w-full"
+                  >
+                    <Play className="h-3 w-3" />
+                    <span className="hidden sm:inline">续弈</span>
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
+                <Button
+                  variant={tacticalOverlay?.model.source === 'hint' ? 'primary' : 'warm'}
+                  size="sm"
+                  disabled={aiThinking || !engineReady || isPlayFinished || hintLoading}
+                  onClick={onHint}
+                  className={[
+                    'gap-1 px-2 sm:gap-1.5 sm:px-3 lg:w-full',
+                    showSetupBtn ? 'lg:col-span-3' : '',
+                  ].join(' ')}
+                >
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  <span>{hintLoading ? '推算中' : '支一招'}</span>
+                </Button>
 
-      {/* 四、右下角悬浮弈灵精灵 + 单句棋理气泡 */}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!hasParent || isCountingConfirm}
+                  onClick={onUndo}
+                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>悔棋</span>
+                </Button>
+
+                <Button
+                  variant={judgmentOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  disabled={!engineReady && currentDepth < 8}
+                  onClick={onToggleJudgment}
+                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  <span>形势</span>
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={aiThinking || isPlayFinished || isCountingConfirm}
+                  onClick={onPass}
+                  aria-label="停一手"
+                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">停一手</span>
+                </Button>
+
+                {showSetupBtn && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onEnterSetupMode}
+                    aria-label="自由摆子"
+                    className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">摆子</span>
+                  </Button>
+                )}
+
+                <Button
+                  variant={annotateMode ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={onToggleAnnotateMode}
+                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                  aria-label="圈选提问"
+                  title="画圈框选棋盘区域向弈灵提问"
+                >
+                  <Lasso className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">圈选</span>
+                </Button>
+
+                {isPlayFinished ? (
+                  <Button
+                    variant="emerald"
+                    size="sm"
+                    onClick={onToggleScoringOverlay}
+                    className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                  >
+                    <Calculator className="h-3.5 w-3.5" />
+                    <span>结算单</span>
+                  </Button>
+                ) : (
+                  <div ref={endRef} className="relative lg:flex">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={isCountingConfirm}
+                      onClick={() => setEndMenuOpen((v) => !v)}
+                      aria-label="终局结算"
+                      className="gap-1 px-2 hover:text-[var(--go-badge-rose-text)] sm:px-2.5 lg:w-full"
+                    >
+                      <Flag className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">终局</span>
+                    </Button>
+                    {endMenuOpen && (
+                      <div
+                        role="menu"
+                        className="go-lacquer-frame go-font-display go-modal-unfold absolute right-0 bottom-full z-40 mb-2 w-44 overflow-hidden rounded-2xl p-1.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setEndMenuOpen(false);
+                            onRequestManualCounting();
+                          }}
+                          className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                        >
+                          <Calculator className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>点目结算</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setEndMenuOpen(false);
+                            onRequestResign();
+                          }}
+                          className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[var(--go-badge-rose-text)] hover:bg-[var(--go-badge-rose-bg)]"
+                        >
+                          <Flag className="h-3.5 w-3.5" />
+                          <span>认输结算</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </main>
+
+      {/* 四、移动端/窄屏右下角悬浮弈灵精灵 + 单句棋理气泡 */}
       {!coachDrawerOpen && (
-        <div className="fixed right-[calc(0.875rem+env(safe-area-inset-right))] bottom-[calc(4.75rem+var(--app-safe-bottom))] z-30 flex items-end gap-2 sm:bottom-[calc(1rem+var(--app-safe-bottom))]">
+        <div className="fixed right-[calc(0.875rem+env(safe-area-inset-right))] bottom-[calc(4.75rem+var(--app-safe-bottom))] z-30 flex items-end gap-2 sm:bottom-[calc(1rem+var(--app-safe-bottom))] lg:hidden">
           {showWhisper && whisper && (
             <div
               onMouseEnter={() => setWhisperHovered(true)}
@@ -1556,18 +1628,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 className="relative min-h-7 min-w-0 flex-1 text-left leading-snug hover:underline"
               >
                 <TouchTarget axis="vertical" />
-                {whisper.text.split(GO_COORD_SPLIT_RE).map((part, i) =>
-                  GO_COORD_TOKEN_RE.test(part) ? (
-                    <span
-                      key={i}
-                      className="mx-0.5 rounded bg-[var(--go-accent-soft)] px-1 py-0.5 font-bold text-[var(--go-accent-text)]"
-                    >
-                      {part}
-                    </span>
-                  ) : (
-                    <React.Fragment key={i}>{part}</React.Fragment>
-                  ),
-                )}
+                {renderWhisperText(whisper.text)}
               </button>
               <IconButton
                 size="sm"

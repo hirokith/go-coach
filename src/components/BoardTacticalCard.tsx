@@ -73,7 +73,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
     <aside
       role="region"
       aria-label={model.titleZh}
-      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-2xl p-4 text-[var(--go-text-1)] lg:w-[324px] xl:w-[340px]"
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-2xl p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none"
     >
       <CornerFiligree />
 
