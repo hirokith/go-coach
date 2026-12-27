@@ -3,7 +3,7 @@
  *
  * - 大号行楷毛笔书法题匾「弈境」+ 朱砂「手谈」小方印；
  * - 四大战牌全部采用双层描金乌木漆匣 `.go-lacquer-frame` + 四角古铜回纹 `<CornerFiligree />` + 暗刻棋格星位纹；
- * - 零原生 `<select>`：让子规制改为精致 `<GameTokenPicker>` 令牌阵，段位采用毛笔行楷步进坛；
+ * - 零原生 `<select>`：段位采用毛笔行楷步进坛，排位开局默认分先；
  * - 立体器物按键（鎏金主战键 / 碧玉键 / 乌木镶铜键）与宋刻字体体系。
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -46,7 +46,7 @@ import type { GoThemeMode } from '../core/theme';
 import { formatGameRuleSummary } from '../core/workbenchHelpers';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { SpiritOrb } from './SpiritOrb';
-import { CornerFiligree, GameTokenPicker } from './ui/GameModalShell';
+import { CornerFiligree } from './ui/GameModalShell';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface HomeViewProps {
@@ -80,18 +80,9 @@ export interface HomeViewProps {
 
 type ColorChoice = PlayerColor | 'random';
 
-const LOBBY_HANDICAPS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 0, label: '分先' },
-  { value: 2, label: '让2' },
-  { value: 4, label: '让4' },
-  { value: 6, label: '让6' },
-  { value: 9, label: '让9' },
-];
-
 export function HomeView(props: HomeViewProps) {
   const [draftKyu, setDraftKyu] = useState<number>(props.profile.currentKyu);
   const [draftColor, setDraftColor] = useState<ColorChoice>('black');
-  const [draftHandicap, setDraftHandicap] = useState<number>(0);
 
   useEffect(() => {
     setDraftKyu(props.profile.currentKyu);
@@ -153,7 +144,7 @@ export function HomeView(props: HomeViewProps) {
       opponentMode: 'ai',
       kyu: draftKyu,
       playerColor: resolvedColor,
-      handicap: draftHandicap,
+      handicap: 0,
     });
   };
 
@@ -352,62 +343,52 @@ export function HomeView(props: HomeViewProps) {
               </IconButton>
             </div>
 
-            {/* 黑白执子棋牌 + 让子令牌阵 */}
-            <div className="mt-3.5 space-y-2.5">
-              <div
-                role="radiogroup"
-                aria-label="选择执子颜色"
-                className="grid grid-cols-3 gap-2"
-              >
-                {(
-                  [
-                    { value: 'black', label: '执黑先行', stone: 'black' as const },
-                    { value: 'white', label: '执白后行', stone: 'white' as const },
-                    { value: 'random', label: '猜先', stone: null },
-                  ] as const
-                ).map((item) => {
-                  const selected = draftColor === item.value;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => {
-                        playUiTick('switch');
-                        setDraftColor(item.value);
-                      }}
-                      className={[
-                        'go-font-display relative flex min-h-9 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150',
-                        selected
-                          ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68)]'
-                          : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)]',
-                      ].join(' ')}
-                    >
-                      <TouchTarget axis="vertical" />
-                      {item.stone && (
-                        <span
-                          className={[
-                            'h-3 w-3 rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.5)]',
-                            item.stone === 'black'
-                              ? 'bg-[radial-gradient(circle_at_35%_30%,#6b7280,#18181b_55%,#050507)] ring-1 ring-white/25'
-                              : 'bg-[radial-gradient(circle_at_35%_30%,#ffffff,#f3efe6_62%,#beb6a6)] ring-1 ring-stone-400/50',
-                          ].join(' ')}
-                        />
-                      )}
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <GameTokenPicker
-                ariaLabel="选择分先或让子"
-                columnsClass="grid-cols-5"
-                value={draftHandicap}
-                onChange={setDraftHandicap}
-                options={LOBBY_HANDICAPS}
-              />
+            {/* 黑白执子棋牌 */}
+            <div
+              role="radiogroup"
+              aria-label="选择执子颜色"
+              className="mt-3.5 grid grid-cols-3 gap-2"
+            >
+              {(
+                [
+                  { value: 'black', label: '执黑先行', stone: 'black' as const },
+                  { value: 'white', label: '执白后行', stone: 'white' as const },
+                  { value: 'random', label: '猜先', stone: null },
+                ] as const
+              ).map((item) => {
+                const selected = draftColor === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => {
+                      playUiTick('switch');
+                      setDraftColor(item.value);
+                    }}
+                    className={[
+                      'go-font-display relative flex min-h-9 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150',
+                      selected
+                        ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68)]'
+                        : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)]',
+                    ].join(' ')}
+                  >
+                    <TouchTarget axis="vertical" />
+                    {item.stone && (
+                      <span
+                        className={[
+                          'h-3 w-3 rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.5)]',
+                          item.stone === 'black'
+                            ? 'bg-[radial-gradient(circle_at_35%_30%,#6b7280,#18181b_55%,#050507)] ring-1 ring-white/25'
+                            : 'bg-[radial-gradient(circle_at_35%_30%,#ffffff,#f3efe6_62%,#beb6a6)] ring-1 ring-stone-400/50',
+                        ].join(' ')}
+                      />
+                    )}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
