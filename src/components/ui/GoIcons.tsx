@@ -55,3 +55,68 @@ export const YiLingSigilIcon: React.FC<GoIconProps> = ({ className = 'h-4 w-4', 
     />
   </svg>
 );
+
+/**
+ * 棋案视角切换双态器物图标：
+ * - `tilted=true`：2.5D 近大远小透视微倾榧木棋桌（梯形棋面 + 收敛经纬线 + 立体厚木底座前立面）
+ * - `tilted=false`：端正正俯视平面棋枰（正方外框 + 井字经纬线 + 交叉点实心云子）
+ */
+export const BoardPerspectiveIcon: React.FC<GoIconProps & { tilted?: boolean }> = ({
+  tilted = false,
+  className = 'h-4 w-4',
+  ...rest
+}) =>
+  tilted ? (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className={className} {...rest}>
+      {/* 立体厚榧木底座前立面 */}
+      <path
+        d="M 2.3 12.4 V 15.1 C 2.3 15.65 2.75 16.1 3.3 16.1 H 16.7 C 17.25 16.1 17.7 15.65 17.7 15.1 V 12.4 Z"
+        fill="currentColor"
+        fillOpacity="0.34"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      {/* 2.5D 近大远小透视梯形棋面 */}
+      <path
+        d="M 4.6 4.1 H 15.4 L 17.7 12.4 H 2.3 Z"
+        fill="currentColor"
+        fillOpacity="0.1"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      {/* 透视收敛经纬棋格线 */}
+      <path
+        d="M 8.2 4.1 L 7.4 12.4 M 11.8 4.1 L 12.6 12.4 M 3.5 8.0 H 16.5"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        opacity="0.76"
+      />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className={className} {...rest}>
+      {/* 正俯视方正棋盘外框 */}
+      <rect
+        x="3"
+        y="3"
+        width="14"
+        height="14"
+        rx="2.2"
+        fill="currentColor"
+        fillOpacity="0.08"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      {/* 正交井字经纬线 */}
+      <path
+        d="M 7.7 3 V 17 M 12.3 3 V 17 M 3 7.7 H 17 M 3 12.3 H 17"
+        stroke="currentColor"
+        strokeWidth="1.05"
+        opacity="0.68"
+      />
+      {/* 左上星位交点落子 */}
+      <circle cx="7.7" cy="7.7" r="1.65" fill="currentColor" />
+    </svg>
+  );

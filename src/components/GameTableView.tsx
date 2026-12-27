@@ -11,7 +11,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
-  Box,
   Calculator,
   Check,
   ChevronDown,
@@ -74,7 +73,7 @@ import type { DrillSessionState } from './DrillPanel';
 import { GoBowlBadge } from './GoBowlBadge';
 import { SpiritOrb, type SpiritOrbMood } from './SpiritOrb';
 import { CornerFiligree } from './ui/GameModalShell';
-import { YiLingSigilIcon } from './ui/GoIcons';
+import { BoardPerspectiveIcon, YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 import { playUiTick } from '../core/gameSound';
 
@@ -898,11 +897,13 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           <IconButton
             size="md"
             onClick={onToggleBoardPerspective}
+            aria-pressed={boardPerspective === 'tilt'}
             title={boardPerspective === 'tilt' ? '当前：2.5D 微倾棋桌（切换正俯视）' : '当前：正俯视棋盘（切换 2.5D 微倾）'}
             aria-label="切换棋盘视角"
             className="hidden sm:inline-flex"
           >
-            <Box
+            <BoardPerspectiveIcon
+              tilted={boardPerspective === 'tilt'}
               className={[
                 'h-4 w-4',
                 boardPerspective === 'tilt' ? 'text-[var(--go-accent)]' : '',
@@ -983,7 +984,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   }}
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)] sm:hidden"
                 >
-                  <Box className="h-3.5 w-3.5" />
+                  <BoardPerspectiveIcon tilted={boardPerspective !== 'tilt'} className="h-3.5 w-3.5" />
                   <span>{boardPerspective === 'tilt' ? '切回正俯视' : '开启 2.5D 微倾'}</span>
                 </button>
                 <button

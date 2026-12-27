@@ -6,7 +6,6 @@
  */
 import React, { useRef } from 'react';
 import {
-  Box,
   Download,
   DownloadCloud,
   Moon,
@@ -20,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import { GameModalShell, GameSwitch, GameTokenPicker } from './ui/GameModalShell';
+import { BoardPerspectiveIcon } from './ui/GoIcons';
 import { Button } from './ui/TouchControls';
 
 export interface SettingsDialogProps {
@@ -119,7 +119,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
           <div className="space-y-1.5">
             <span className="go-font-display flex items-center gap-1.5 text-xs font-semibold text-[var(--go-text-2)]">
-              <Box className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+              <BoardPerspectiveIcon tilted={boardPerspective === 'tilt'} className="h-3.5 w-3.5 text-[var(--go-accent)]" />
               棋案视角
             </span>
             <GameTokenPicker

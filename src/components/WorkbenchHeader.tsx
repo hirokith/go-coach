@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
-  Box,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -22,6 +21,7 @@ import {
 } from '../../shared/types';
 import type { AppRouteView } from '../core/gameRouter';
 import type { BoardPerspective } from '../core/theme';
+import { BoardPerspectiveIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 const ALL_KYUS: number[] = [];
@@ -384,7 +384,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                       : ''
                   }
                 >
-                  <Box className="h-4 w-4" />
+                  <BoardPerspectiveIcon tilted={boardPerspective === 'tilt'} className="h-4 w-4" />
                 </IconButton>
               )}
 
