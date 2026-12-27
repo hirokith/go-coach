@@ -7,6 +7,7 @@
  * 2. `/api/session/:gameId/*`：家庭访问口令（FAMILY_PASSCODE）鉴权后路由至对应 `GameCoachDO`；
  * 3. 静态 PWA 资源转发并注入 `COOP/COEP` 隔离头，确保 WASM 多线程加速可用。
  */
+import { resolveAllowedFontPath } from '../shared/fontAssetKeys';
 import {
   type AllowedKokoroHfTarget,
   resolveAllowedKokoroHfPath,
@@ -132,7 +133,50 @@ export default {
       });
     }
 
-    // 1. 同源 R2 模型权重下发（支持 KataGo 与白名单 Kokoro v1.1-zh 语音模型免翻墙回源及 R2 自动落盘缓存）
+    // 1. 同源 R2 字体分片白名单代理回源与边缘永久缓存（彻底消除首屏海外外链依赖）
+    if (url.pathname.startsWith('/r2-fonts/')) {
+      const subKey = decodeURIComponent(url.pathname.slice('/r2-fonts/'.length));
+      const fontTarget = resolveAllowedFontPath(subKey);
+      if (!fontTarget) {
+        return new Response('Forbidden font path', { status: 403 });
+      }
+
+      if (env.MODEL_BUCKET) {
+        const obj = await env.MODEL_BUCKET.get(fontTarget.storeKey);
+        if (obj) {
+          return new Response(obj.body, {
+            status: 200,
+            headers: buildModelStreamHeaders(obj.size, fontTarget.contentType),
+          });
+        }
+      }
+
+      const origin =
+        fontTarget.upstreamOrigin === 'jsdelivr'
+          ? env.JSDELIVR_LOCAL_PROXY_PORT?.trim()
+            ? `http://127.0.0.1:${env.JSDELIVR_LOCAL_PROXY_PORT.trim()}`
+            : 'https://cdn.jsdelivr.net'
+          : env.GSTATIC_LOCAL_PROXY_PORT?.trim()
+            ? `http://127.0.0.1:${env.GSTATIC_LOCAL_PROXY_PORT.trim()}`
+            : 'https://fonts.gstatic.com';
+      const upstreamRes = await fetch(`${origin}/${fontTarget.upstreamPath}`, {
+        headers: {
+          'Accept-Encoding': 'identity',
+          'User-Agent': 'go-coach-worker/0.1',
+        },
+        redirect: 'follow',
+      });
+      if (!upstreamRes.ok || !upstreamRes.body) {
+        return new Response(
+          `Upstream font asset returned HTTP ${upstreamRes.status}`,
+          { status: upstreamRes.status === 404 ? 404 : 502, headers: buildModelStreamHeaders(null) },
+        );
+      }
+
+      return streamAndCacheTarget(upstreamRes, fontTarget, env.MODEL_BUCKET, ctx);
+    }
+
+    // 2. 同源 R2 模型权重下发（支持 KataGo 与白名单 Kokoro v1.1-zh 语音模型免翻墙回源及 R2 自动落盘缓存）
     if (url.pathname.startsWith('/r2-models/')) {
       const key = decodeURIComponent(url.pathname.slice('/r2-models/'.length));
       if (!key) {

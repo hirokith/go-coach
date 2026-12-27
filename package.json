@@ -9,7 +9,9 @@
   },
   "scripts": {
     "copy:tfjs-wasm": "node scripts/copyTfjsWasm.mjs",
+    "generate:fonts-css": "node scripts/generateChineseFontsCss.mjs",
     "generate:pwa-icons": "node scripts/generatePwaIcons.mjs",
+    "cf:disable-ech": "node scripts/disableCloudflareEch.mjs",
     "build:css": "tailwindcss -i ./src/styles.css -o ./src/tailwind.generated.css --minify",
     "pack:f16": "node --experimental-strip-types scripts/packModelFp16.ts",
     "predev": "pnpm run copy:tfjs-wasm && pnpm run build:css",

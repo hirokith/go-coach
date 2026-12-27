@@ -568,4 +568,16 @@ describe('iPadOS PWA 顶部安全区与防玻璃模糊结构校验', () => {
     expect(css).toContain('background-clip: text;');
     expect(css).toContain('height: max(12px, env(safe-area-inset-top, 0px));');
   });
+
+  it('index.html 与 src/fonts.css 不含任何第三方海外字体域名外链', () => {
+    const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    const fontsCss = fs.readFileSync(path.resolve(process.cwd(), 'src', 'fonts.css'), 'utf8');
+
+    for (const host of ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net']) {
+      expect(html).not.toContain(host);
+      expect(fontsCss).not.toContain(host);
+    }
+    expect(fontsCss).toContain('/r2-fonts/lxgw/');
+    expect(fontsCss).toContain('/r2-fonts/mashanzheng/');
+  });
 });

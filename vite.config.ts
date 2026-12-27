@@ -59,6 +59,12 @@ export default defineConfig({
     format: 'es',
     plugins: () => [externalizeOrtWasmAssetPlugin()],
   },
+  server: {
+    proxy: {
+      '/r2-fonts': 'http://127.0.0.1:8787',
+      '/r2-models': 'http://127.0.0.1:8787',
+    },
+  },
   preview: {
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',

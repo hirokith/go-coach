@@ -51,6 +51,7 @@ export interface WorkerEnv extends LlmEnvVars {
   FAMILY_PASSCODE?: string;
   HF_LOCAL_PROXY_PORT?: string;
   JSDELIVR_LOCAL_PROXY_PORT?: string;
+  GSTATIC_LOCAL_PROXY_PORT?: string;
 }
 
 interface PendingClientToolState {

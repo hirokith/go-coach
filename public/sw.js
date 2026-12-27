@@ -58,6 +58,7 @@ function classifyRequest(request) {
   if (request.mode === 'navigate') return 'navigate';
   if (
     pathname.startsWith('/assets/') ||
+    pathname.startsWith('/r2-fonts/') ||
     pathname.startsWith('/tfjs/') ||
     pathname.startsWith('/icons/')
   ) {
