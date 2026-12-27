@@ -133,13 +133,13 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
                 ].join(' ')}
               >
                 <TouchTarget axis="vertical" />
-                <span className="max-w-full truncate text-[11px] leading-tight">
+                <span className="max-w-full truncate text-[11.5px] leading-tight font-bold">
                   {opt.tabLabelZh}
                 </span>
                 {opt.metaBadgeZh && (
                   <span
                     className={[
-                      'mt-0.5 text-[10px] leading-none tabular-nums',
+                      'mt-0.5 text-[10.5px] leading-tight font-normal tabular-nums',
                       opt.tone === 'bad'
                         ? 'text-[var(--go-badge-rose-text)]'
                         : opt.tone === 'good'

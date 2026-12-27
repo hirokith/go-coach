@@ -52,7 +52,7 @@ modes: night (default), day
 
 ## 2.5 字体与东方器物体系（Typography & Oriental Artifacts）
 
-- **三层中国风字体栈**：`--go-font-brush`（`Ma Shan Zheng` 马善政行楷）用于山门大标题、战报匾额与印章落款；`--go-font-display`（`ZCOOL XiaoWei` 站酷小薇宋刻）用于按钮、牌匾与段位标题；正文搭配 `Noto Serif SC` 思源宋体保证长文与数字清晰度。
+- **三层中国风字体栈**：`--go-font-brush`（`Ma Shan Zheng` 马善政行楷）用于山门大标题、战报匾额与印章落款；`--go-font-display`（`LXGW WenKai` 霞鹜文楷，原生 400/700 双字重）用于按钮、牌匾与段位标题；正文搭配 `Noto Serif SC` 思源宋体保证长文与数字清晰度。
 - **印章与铭牌**：`.go-seal` 系列提供朱砂 / 翠玉方印与阴刻质感，配合 `BoardTacticalCard` 与战报匾额区分正解、误着与胜负状态。
 - **器物按键与弹窗**：`.go-btn-*` 采用 `3px` 立体底托与按压下沉反馈；`.go-lacquer-frame` 以双层描金漆框与四角古铜回纹榫卯构建弹窗外壳（由 `GameModalShell` 统一封装），并配套 `GameSwitch` 立体拨杆与 `GameTokenPicker` 棋牌令牌阵替换原生表单控件。
 

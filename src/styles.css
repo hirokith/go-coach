@@ -5,8 +5,8 @@
   --app-safe-right: 0px;
   --app-safe-bottom: 0px;
   --app-safe-left: 0px;
-  --go-font-brush: 'Ma Shan Zheng', 'Kaiti SC', 'STKaiti', 'DFKai-SB', 'KaiTi', serif;
-  --go-font-display: 'ZCOOL XiaoWei', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+  --go-font-brush: 'Ma Shan Zheng', 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'DFKai-SB', 'KaiTi', serif;
+  --go-font-display: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
 }
 
 :root,
@@ -373,7 +373,7 @@ html[data-theme="day"] .go-btn-warm {
 
 .go-font-display {
   font-family: var(--go-font-display);
-  letter-spacing: 0.05em;
+  letter-spacing: 0.03em;
 }
 
 /* 朱砂闲章 / 翠玉方印 */
