@@ -378,9 +378,9 @@ export function HomeView(props: HomeViewProps) {
                         setDraftColor(item.value);
                       }}
                       className={[
-                        'relative flex min-h-9 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150',
+                        'go-font-display relative flex min-h-9 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150',
                         selected
-                          ? 'go-font-display border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68)]'
+                          ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68)]'
                           : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)]',
                       ].join(' ')}
                     >
@@ -418,7 +418,7 @@ export function HomeView(props: HomeViewProps) {
             className="h-12 w-full justify-center gap-2 rounded-md text-base tracking-widest"
           >
             <Swords className="h-4.5 w-4.5" />
-            <span>奉子开局</span>
+            <span>开始对弈</span>
           </Button>
         </article>
 
@@ -523,7 +523,7 @@ export function HomeView(props: HomeViewProps) {
                   榧木棋案已备好
                 </h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--go-text-2)]">
-                  轻点左侧「奉子开局」入座对弈，推荐选点与 1–5 静态变化将直接在棋盘上闪烁浮现。
+                  轻点左侧「开始对弈」即可入局，推荐选点与 1–5 静态变化将直接在棋盘上闪烁浮现。
                 </p>
               </div>
             </div>

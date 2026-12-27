@@ -1,5 +1,5 @@
 /**
- * 设局开战匣（NewGameDialog）
+ * 新开一局弹窗（NewGameDialog）
  *
  * 全面器物化改造，零原生 `<select>` / `<checkbox>`：
  * - 双层描金乌木漆匣 `<GameModalShell>` + 朱砂「弈局」方印 + 宋刻标题；
@@ -107,11 +107,11 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
       open={open}
       onClose={onClose}
       badgeZh="弈局"
-      title="设局开战"
+      title="新开一局"
       icon={<Swords className="h-4.5 w-4.5" />}
       asForm
       onSubmit={handleSubmit}
-      ariaLabel="设局开战"
+      ariaLabel="新开一局"
     >
       <div className="space-y-4 overflow-y-auto px-6 py-4 text-sm">
         {/* 模式对决令牌 */}
@@ -136,7 +136,7 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
                   {describeChineseRankStage(draftKyu)}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-surface-2)]/75 px-3 py-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.35)]">
+              <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--go-accent-border)] bg-[var(--go-surface-2)]/75 px-3 py-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.35)]">
                 <IconButton
                   tone="outlined"
                   size="md"
@@ -209,9 +209,9 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
                         setDraftColor(item.value);
                       }}
                       className={[
-                        'relative flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] transition-all duration-150',
+                        'go-font-display relative flex min-h-11 flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-[11px] transition-all duration-150',
                         selected
-                          ? 'go-font-display border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68),0_0_14px_-4px_rgba(255,168,72,0.5)]'
+                          ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68),0_0_14px_-4px_rgba(255,168,72,0.5)]'
                           : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.3)] hover:border-[var(--go-accent-border)]',
                       ].join(' ')}
                     >
@@ -257,7 +257,7 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
         </div>
 
         {draftMode === 'human' && (
-          <p className="rounded-xl border border-[var(--go-line)] bg-[var(--go-surface-2)]/55 px-3 py-2 text-xs leading-relaxed text-[var(--go-text-2)]">
+          <p className="rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/55 px-3 py-2 text-xs leading-relaxed text-[var(--go-text-2)]">
             双人面对面轮流落子，也可在开局后点击底部「摆子」摆设死活题与定式推演。本局不计入排位与错题本。
           </p>
         )}
@@ -265,11 +265,11 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
         {/* 底部主战开局键 */}
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <Button variant="secondary" size="md" onClick={onClose}>
-            暂不入局
+            取消
           </Button>
           <Button type="submit" variant="primary" size="md" className="min-w-[140px] gap-2">
             <Swords className="h-4 w-4" />
-            <span>奉子开局</span>
+            <span>开始对弈</span>
           </Button>
         </div>
       </div>
