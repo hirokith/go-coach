@@ -17,7 +17,7 @@ import {
   estimateDeadStones19,
   type TerritoryJudgment19,
 } from '../engine/mcts19';
-import type { PlayerColor, PlayerProfileState } from '../../shared/types';
+import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
 
 export interface UseScoringAndJudgmentOptions {
   initialScoringState: ActiveScoringState | null;
@@ -27,6 +27,7 @@ export interface UseScoringAndJudgmentOptions {
   gameId: string;
   playerColor: PlayerColor;
   playerNumColor: StoneNumColor;
+  opponentModeRef: MutableRefObject<OpponentMode>;
   isWorkbenchView: boolean;
   boardVersion: number;
   currentKyuRef: MutableRefObject<number>;
@@ -36,7 +37,12 @@ export interface UseScoringAndJudgmentOptions {
   abortAiInFlight: () => void;
   bumpTree: () => void;
   getCurrentGameTitle: (isReview: boolean, kyu: number) => string;
-  syncGame: (payload: { sgf: string; playerColor: PlayerColor; currentKyu: number }) => void;
+  syncGame: (payload: {
+    sgf: string;
+    playerColor: PlayerColor;
+    opponentMode?: OpponentMode;
+    currentKyu: number;
+  }) => void;
   recordOutcome: (
     outcome: 'win' | 'loss' | 'draw',
     marginAbs: number,
@@ -58,6 +64,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     gameId,
     playerColor,
     playerNumColor,
+    opponentModeRef,
     isWorkbenchView,
     boardVersion,
     currentKyuRef,
@@ -205,20 +212,25 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
 
       const sgf = tree.toSGF();
       const now = Date.now();
+      const mode = opponentModeRef.current;
       saveLocalGameSnapshot(gameId, {
         sgf,
         playerColor,
+        opponentMode: mode,
         studyMode: activeViewRef.current === 'review',
+        cursorDepth: tree.current.depth,
         updatedAt: now,
       });
       onSnapshotSaved(gameId, sgf);
       syncGame({
         sgf,
         playerColor,
+        opponentMode: mode,
         currentKyu: kyu,
       });
 
-      if (args.recordRankOutcome !== false && !settledGamesRef.current.has(gameId)) {
+      const shouldRecordRank = mode !== 'human' && args.recordRankOutcome !== false;
+      if (shouldRecordRank && !settledGamesRef.current.has(gameId)) {
         settledGamesRef.current.add(gameId);
         const outcome =
           args.winner === 0 ? 'draw' : args.winner === playerNumColor ? 'win' : 'loss';
@@ -241,6 +253,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
           moveCount: Math.max(0, tree.mainLine(tree.root).length - 1),
           kyu,
           playerColor,
+          opponentMode: mode,
           studyMode: false,
           handicap: tree.handicap,
           komi: tree.komi,
@@ -259,6 +272,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       getCurrentGameTitle,
       onClearBoardOverlays,
       onSnapshotSaved,
+      opponentModeRef,
       playerColor,
       playerNumColor,
       recordOutcome,
@@ -345,6 +359,21 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
 
   const handleManualResign = useCallback(() => {
     abortAiInFlight();
+    if (opponentModeRef.current === 'human') {
+      const loser: StoneNumColor = treeRef.current.toPlay;
+      const winner: StoneNumColor = loser === BLACK ? WHITE : BLACK;
+      const resultCode = winner === BLACK ? 'B+R' : 'W+R';
+      const resultZh = `${winner === BLACK ? '黑' : '白'}中盘胜（${loser === BLACK ? '黑' : '白'}方投子认输）`;
+      finalizeGameSettlement({
+        resultCode,
+        resultZh,
+        sublineZh: '本局已投子认输，可点击“整盘复盘”查看关键胜负处',
+        winner,
+        marginAbs: 15,
+        recordRankOutcome: false,
+      });
+      return;
+    }
     const aiColor: StoneNumColor = playerNumColor === BLACK ? WHITE : BLACK;
     const resultCode = aiColor === BLACK ? 'B+R' : 'W+R';
     const resultZh = `${aiColor === BLACK ? '黑' : '白'}中盘胜（投子认输）`;
@@ -355,7 +384,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       winner: aiColor,
       marginAbs: 15,
     });
-  }, [abortAiInFlight, finalizeGameSettlement, playerNumColor]);
+  }, [abortAiInFlight, finalizeGameSettlement, opponentModeRef, playerNumColor, treeRef]);
 
   return {
     scoringState,

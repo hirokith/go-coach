@@ -3,6 +3,7 @@ import type {
   BoardSelectionContext,
   KeyMomentItem,
   MoveFactSheet,
+  OpponentMode,
   PlayerColor,
   PlayerProfileState,
 } from './types';
@@ -30,6 +31,7 @@ export type ClientToServerMessage =
       title?: string;
       sgf: string;
       playerColor: PlayerColor;
+      opponentMode?: OpponentMode;
       currentKyu: number;
     }
   | {
@@ -78,6 +80,7 @@ export type ServerToClientMessage =
       gameId: string;
       sgf: string;
       playerColor: PlayerColor;
+      opponentMode?: OpponentMode;
       profile: PlayerProfileState;
       messages: ChatMessageRecord[];
       llmConfigured: boolean;

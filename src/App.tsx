@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
-import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet, PlayerColor } from '../shared/types';
+import type {
+  BoardDemoInstruction,
+  KeyMomentItem,
+  MoveFactSheet,
+  OpponentMode,
+  PlayerColor,
+} from '../shared/types';
 import { formatStandardRank } from '../shared/types';
 import { AppSidebar } from './components/AppSidebar';
 import { BoardWorkbenchView } from './components/BoardWorkbenchView';
@@ -31,9 +37,15 @@ import {
   type MistakeDrillItem,
 } from './core/mistakeBook';
 import { buildBoardSelectionContext19 } from './core/selection19';
+import {
+  type BoardSetupDraft,
+  buildSetupPreviewBoard19,
+  countSetupDraftStones,
+} from './core/setup19';
 import { GameTree19 } from './core/sgf';
 import {
   type ActiveScoringState,
+  buildSnapshotSignature,
   deriveFinishedScoringFromTree,
   type FactCacheEntry,
   formatEngineBootStatus,
@@ -98,6 +110,8 @@ export default function App() {
     }
   });
   const [playerColor, setPlayerColor] = useState<PlayerColor>(initialHydration.playerColor);
+  const [opponentMode, setOpponentMode] = useState<OpponentMode>(initialHydration.opponentMode);
+  const [setupDraft, setSetupDraft] = useState<BoardSetupDraft | null>(null);
   const [boardVersion, setBoardVersion] = useState(0);
   const [confirmTap, setConfirmTap] = useState<boolean>(() => {
     if (typeof navigator === 'undefined') return false;
@@ -141,7 +155,17 @@ export default function App() {
   );
   const lastSavedSgfRef = useRef<Map<string, string>>(
     initialHydration.hydrated && initialHydration.sgf
-      ? new Map([[INITIAL_ROUTE.gameId, initialHydration.sgf]])
+      ? new Map([
+          [
+            INITIAL_ROUTE.gameId,
+            buildSnapshotSignature({
+              sgf: initialHydration.sgf,
+              playerColor: initialHydration.playerColor,
+              opponentMode: initialHydration.opponentMode,
+              cursorDepth: initialHydration.tree.current.depth,
+            }),
+          ],
+        ])
       : new Map(),
   );
   const pendingInitialSyncGameRef = useRef<string | null>(null);
@@ -170,6 +194,8 @@ export default function App() {
   const currentKyuRef = useRef(15);
   const playerColorRef = useRef<PlayerColor>('black');
   playerColorRef.current = playerColor;
+  const opponentModeRef = useRef<OpponentMode>(initialHydration.opponentMode);
+  opponentModeRef.current = opponentMode;
 
   // 解耦 Hook 间单向回调的 ref 桥
   const evaluateMoveNodeRef = useRef<EvaluateMoveNodeFn | null>(null);
@@ -202,13 +228,23 @@ export default function App() {
     setAnnotateMode(false);
   }, []);
   const handleSnapshotSaved = useCallback((id: string, sgf: string) => {
-    lastSavedSgfRef.current.set(id, sgf);
+    lastSavedSgfRef.current.set(
+      id,
+      buildSnapshotSignature({
+        sgf,
+        playerColor: playerColorRef.current,
+        opponentMode: opponentModeRef.current,
+        cursorDepth: treeRef.current.current.depth,
+      }),
+    );
   }, []);
   const getCurrentGameTitle = useCallback(
     (isReview: boolean, kyu: number) =>
       isReview
         ? treeRef.current.info.EV || treeRef.current.info.GN || '棋谱复盘研究'
-        : `人机对弈 (${formatStandardRank(kyu)})`,
+        : opponentModeRef.current === 'human'
+          ? treeRef.current.info.EV || treeRef.current.info.GN || '人人对弈'
+          : `人机对弈 (${formatStandardRank(kyu)})`,
     [],
   );
 
@@ -262,11 +298,17 @@ export default function App() {
         session.syncGame({
           sgf: treeRef.current.toSGF(),
           playerColor: playerColorRef.current,
+          opponentMode: opponentModeRef.current,
           currentKyu: currentKyuRef.current,
         });
       }
     },
-    onRemoteSessionHydrate: ({ gameId: hydratedId, sgf, playerColor: remoteColor }) => {
+    onRemoteSessionHydrate: ({
+      gameId: hydratedId,
+      sgf,
+      playerColor: remoteColor,
+      opponentMode: remoteOpponentMode,
+    }) => {
       if (
         treeRef.current.root.children.length === 0 &&
         treeRef.current.setup.length === 0 &&
@@ -290,18 +332,32 @@ export default function App() {
           } else {
             goToMainLineMove(loaded, pendingJump?.moveNum ?? null);
           }
+          const resolvedMode: OpponentMode =
+            remoteOpponentMode === 'human' ? 'human' : opponentModeRef.current;
           treeRef.current = loaded;
           setPlayerColor(remoteColor);
+          setOpponentMode(resolvedMode);
+          opponentModeRef.current = resolvedMode;
           const derivedScoring = deriveFinishedScoringFromTree(loaded);
           setScoringStateRef.current(derivedScoring);
           if (derivedScoring) settledGamesRef.current.add(hydratedId);
           saveLocalGameSnapshot(hydratedId, {
             sgf,
             playerColor: remoteColor,
+            opponentMode: resolvedMode,
             studyMode: activeViewRef.current === 'review',
+            cursorDepth: loaded.current.depth,
             updatedAt: Date.now(),
           });
-          lastSavedSgfRef.current.set(hydratedId, sgf);
+          lastSavedSgfRef.current.set(
+            hydratedId,
+            buildSnapshotSignature({
+              sgf,
+              playerColor: remoteColor,
+              opponentMode: resolvedMode,
+              cursorDepth: loaded.current.depth,
+            }),
+          );
           bumpTree();
         } catch {
           // ignore malformed remote SGF
@@ -343,6 +399,7 @@ export default function App() {
     gameId,
     playerColor,
     playerNumColor,
+    opponentModeRef,
     isWorkbenchView,
     boardVersion,
     currentKyuRef,
@@ -405,6 +462,8 @@ export default function App() {
     engineError,
     gameId,
     studyMode,
+    opponentMode,
+    opponentModeRef,
     playerNumColor,
     activeFact,
     selectedPoints,
@@ -474,6 +533,11 @@ export default function App() {
     boardVersion,
     playerColor,
     playerNumColor,
+    opponentMode,
+    opponentModeRef,
+    setOpponentMode,
+    setupDraft,
+    setSetupDraft,
     currentKyu: session.profile.currentKyu,
     currentKyuRef,
     aiThinking,
@@ -506,6 +570,7 @@ export default function App() {
     setKeyMoments,
     setWinrateCurve,
     setHintCoord,
+    setSpotlightCoord,
     setMobileNavOpen,
     setReviewTask,
     setAnalyzingMove,
@@ -522,6 +587,10 @@ export default function App() {
     isWorkbenchView,
     boardVersion,
     playerColor,
+    opponentMode,
+    setOpponentMode,
+    setupDraft,
+    setSetupDraft,
     currentKyu: session.profile.currentKyu,
     recentGames,
     mistakesRef,
@@ -568,13 +637,22 @@ export default function App() {
   const totalMainLineMoves = Math.max(0, treeRef.current.mainLine(treeRef.current.root).length - 1);
   const isPlayFinished = !studyMode && !drill.drillState && scoring.scoringState?.mode === 'finished';
   const isCountingConfirm = !studyMode && scoring.scoringState?.mode === 'confirming';
+  const setupPreviewBoard = useMemo(
+    () => (setupDraft ? buildSetupPreviewBoard19(setupDraft) : null),
+    [setupDraft],
+  );
+  const setupStoneCounts = useMemo(
+    () => (setupDraft ? countSetupDraftStones(setupDraft.stones) : { black: 0, white: 0 }),
+    [setupDraft],
+  );
   const canHumanPlayNow =
-    !aiThinking &&
-    !isCountingConfirm &&
-    !isPlayFinished &&
-    (drill.drillState
-      ? drill.drillState.status === 'trying'
-      : studyMode || currentBoard.toPlay === playerNumColor);
+    Boolean(setupDraft) ||
+    (!aiThinking &&
+      !isCountingConfirm &&
+      !isPlayFinished &&
+      (drill.drillState
+        ? drill.drillState.status === 'trying'
+        : studyMode || opponentMode === 'human' || currentBoard.toPlay === playerNumColor));
 
   const liveSelectionContext = useMemo(
     () => (selectedPoints.length > 0 ? buildBoardSelectionContext19(currentBoard, selectedPoints) : null),
@@ -718,6 +796,16 @@ export default function App() {
             currentKyu={session.profile.currentKyu}
             onChangeKyu={gameActions.handleChangeCurrentKyu}
             studyMode={studyMode}
+            opponentMode={opponentMode}
+            setupDraft={setupDraft}
+            setupPreviewBoard={setupPreviewBoard}
+            setupStoneCounts={setupStoneCounts}
+            onEnterSetupMode={gameActions.handleEnterSetupMode}
+            onChangeSetupTool={gameActions.handleChangeSetupTool}
+            onChangeSetupToPlay={gameActions.handleChangeSetupToPlay}
+            onClearSetupStones={gameActions.handleClearSetupStones}
+            onCancelSetupMode={gameActions.handleCancelSetupMode}
+            onCommitSetupMode={gameActions.handleCommitSetupMode}
             playerColor={playerColor}
             playerNumColor={playerNumColor}
             currentBoard={currentBoard}
@@ -859,6 +947,10 @@ export default function App() {
             speakingId={speech.speakingId}
             onDismissReviewError={() => setReviewTask(null)}
             onToggleAnnotateMode={() => {
+              if (setupDraft) {
+                showToast('请先点击“完成摆子”或“取消”后再圈选提问');
+                return;
+              }
               presentation.setPresentationState(null);
               scoring.setJudgmentOpen(false);
               setAnnotateMode((v) => !v);

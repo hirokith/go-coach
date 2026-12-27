@@ -4,7 +4,7 @@
 import React, { useRef, useState } from 'react';
 import { Camera, Check, Eraser, Image as ImageIcon, Wand2, X } from 'lucide-react';
 import type { PlayerColor } from '../../shared/types';
-import { COLS_19, N } from '../core/board19';
+import { COLS_19, N, STAR_POINTS_19 } from '../core/board19';
 import {
   defaultCornersForImage,
   extractRectifiedPatches19,
@@ -29,6 +29,29 @@ export interface PhotoImportModalProps {
 
 type ImportMode = 'position' | 'numbered';
 type EditTool = 'black' | 'white' | 'erase' | 'number';
+
+const previewTracks = `repeat(${N}, minmax(0, 1fr))`;
+
+// 棋盘线与按钮共用同一块网格。四周各留半格，让整数坐标落在按钮中心。
+const previewGrid = (
+  <svg
+    aria-hidden="true"
+    className="pointer-events-none col-span-full row-span-full h-full w-full"
+    viewBox={`-0.5 -0.5 ${N} ${N}`}
+  >
+    <g stroke="#573812" strokeWidth={0.05} strokeLinecap="square">
+      {Array.from({ length: N }, (_, i) => (
+        <g key={i}>
+          <line x1={0} y1={i} x2={N - 1} y2={i} />
+          <line x1={i} y1={0} x2={i} y2={N - 1} />
+        </g>
+      ))}
+    </g>
+    {STAR_POINTS_19.map(([x, y]) => (
+      <circle key={`${x}-${y}`} cx={x} cy={y} r={0.12} fill="#35220d" />
+    ))}
+  </svg>
+);
 
 export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
   open,
@@ -407,8 +430,9 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
 
             <div
               className="grid aspect-square w-full max-w-[420px] rounded-xl border border-amber-900/25 bg-[#dcb36c] p-1.5"
-              style={{ gridTemplateColumns: 'repeat(19, minmax(0, 1fr))' }}
+              style={{ gridTemplateColumns: previewTracks, gridTemplateRows: previewTracks }}
             >
+              {previewGrid}
               {stones.map((st, idx) => {
                 const mvNum = moveNumbers.get(idx);
                 const gx = idx % N;
@@ -420,12 +444,13 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                     data-board-cell="true"
                     onClick={() => handleCellClick(idx)}
                     title={`${COLS_19[gx]}${N - gy}`}
-                    className="relative aspect-square border border-amber-950/15 hover:bg-amber-200/40"
+                    style={{ gridColumn: gx + 1, gridRow: gy + 1 }}
+                    className="relative hover:bg-amber-200/40"
                   >
                     {st && (
                       <span
                         className={[
-                          'absolute inset-[10%] grid place-items-center rounded-full text-[9px] font-bold shadow-2xs',
+                          'absolute inset-[6%] grid place-items-center rounded-full text-[9px] font-bold shadow-2xs',
                           st === 'black'
                             ? 'bg-stone-900 text-white'
                             : 'bg-white text-stone-900 ring-1 ring-stone-400',

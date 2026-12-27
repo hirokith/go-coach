@@ -31,6 +31,7 @@ import {
 } from '../core/board19';
 import type { PresentationBranch } from '../core/presentation19';
 import { type GridFloatPoint, resolveStrokeToPoints19 } from '../core/selection19';
+import type { SetupTool } from '../core/setup19';
 import { TouchTarget } from './ui/TouchControls';
 
 const CELL = 52;
@@ -75,6 +76,7 @@ export interface Board19SvgProps {
   onDismissTerritoryView?: () => void;
   onToggleDeadStoneChain?: (p: number) => void;
   drillPlayedCoord?: string | null;
+  setupTool?: SetupTool | null;
   annotateMode?: boolean;
   selectedPoints?: readonly number[];
   onChangeSelectedPoints?: (pts: number[]) => void;
@@ -101,6 +103,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   onDismissTerritoryView,
   onToggleDeadStoneChain,
   drillPlayedCoord = null,
+  setupTool = null,
   annotateMode = false,
   selectedPoints = [],
   onChangeSelectedPoints,
@@ -151,8 +154,10 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     : isLegacyHistoricalPreview
       ? renderBoard.lastMove
       : lastMove;
+  const isSetupMode = setupTool !== null;
   const isPreviewLocked = Boolean(
-    activePresentation || scoringView || territoryView || isLegacyHistoricalPreview,
+    !isSetupMode &&
+      (activePresentation || scoringView || territoryView || isLegacyHistoricalPreview),
   );
 
   useEffect(() => {
@@ -341,7 +346,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       return;
     }
 
-    if (!confirmTap || !interactive || isPreviewLocked) return;
+    if (!confirmTap || !interactive || isPreviewLocked || isSetupMode) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const p = clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.62);
     scrubRef.current = {
@@ -472,6 +477,10 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       setPendingPt(null);
       return;
     }
+    if (isSetupMode) {
+      onPlayPoint(p);
+      return;
+    }
     if (board.color[p] !== EMPTY || !board.isLegal(p)) {
       setPendingPt(null);
       return;
@@ -516,6 +525,14 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               回到当前局面
             </span>
           </button>
+        )}
+
+        {/* 自由摆子模式顶部轻浮条 */}
+        {!annotateMode && isSetupMode && (
+          <div className="pointer-events-none absolute top-3 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/88 px-3.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
+            <span className="truncate">自由摆子中 · 点击交叉点放置或移除棋子</span>
+          </div>
         )}
 
         {/* 圈选模式顶部轻浮条（iPad 单手友好） */}
@@ -1513,9 +1530,49 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             </g>
           )}
 
-          {/* 悬停或待确认半透明预览棋子 */}
+          {/* 悬停或待确认半透明预览棋子（自由摆子模式下支持摆子预览与擦除红圈） */}
           {!annotateMode &&
             !isPreviewLocked &&
+            interactive &&
+            isSetupMode &&
+            hoverPt !== null && (() => {
+              const curStone = board.color[hoverPt];
+              const isErasePreview =
+                setupTool === 'erase' ||
+                (setupTool === 'black' && curStone === BLACK) ||
+                (setupTool === 'white' && curStone === WHITE);
+              if (isErasePreview) {
+                return curStone === BLACK || curStone === WHITE ? (
+                  <g pointerEvents="none">
+                    <circle
+                      cx={posX(ptX(hoverPt))}
+                      cy={posY(ptY(hoverPt))}
+                      r={STONE_R + 2.5}
+                      fill="#ef4444"
+                      fillOpacity="0.16"
+                      stroke="#dc2626"
+                      strokeWidth="3"
+                      strokeDasharray="6 4"
+                    />
+                  </g>
+                ) : null;
+              }
+              return (
+                <g pointerEvents="none">
+                  <circle
+                    cx={posX(ptX(hoverPt))}
+                    cy={posY(ptY(hoverPt))}
+                    r={STONE_R}
+                    fill={setupTool === 'white' ? 'url(#whiteStoneGrad)' : 'url(#blackStoneGrad)'}
+                    opacity={0.5}
+                  />
+                </g>
+              );
+            })()}
+
+          {!annotateMode &&
+            !isPreviewLocked &&
+            !isSetupMode &&
             interactive &&
             activePreviewPt !== null &&
             board.color[activePreviewPt] === EMPTY &&
@@ -1544,6 +1601,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
         {!annotateMode &&
           !isPreviewLocked &&
+          !isSetupMode &&
           interactive &&
           pendingPt !== null &&
           !isScrubbing &&

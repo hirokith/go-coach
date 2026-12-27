@@ -9,7 +9,7 @@
  * 4. `/drills`：独立错题训练视图 (`view = 'drills'`)
  * 5. `/stats`：独立棋力分析视图 (`view = 'stats'`)
  */
-import type { PlayerColor, PlayerProfileState } from '../../shared/types';
+import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
 import { clampKyu } from '../../shared/types';
 import { createInitialProfile } from './rankLadder';
 
@@ -49,6 +49,7 @@ export interface RecentGameEntry {
   moveCount: number;
   kyu: number;
   playerColor: PlayerColor;
+  opponentMode?: OpponentMode;
   studyMode: boolean;
   handicap?: number;
   komi?: number;
@@ -59,7 +60,9 @@ export interface RecentGameEntry {
 export interface LocalGameSnapshot {
   sgf: string;
   playerColor: PlayerColor;
+  opponentMode?: OpponentMode;
   studyMode: boolean;
+  cursorDepth?: number;
   updatedAt: number;
 }
 
@@ -308,6 +311,11 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
   const merged: RecentGameEntry = {
     ...prev,
     ...entry,
+    ...(entry.opponentMode !== undefined
+      ? { opponentMode: entry.opponentMode }
+      : prev?.opponentMode !== undefined
+        ? { opponentMode: prev.opponentMode }
+        : {}),
     ...(entry.handicap !== undefined
       ? { handicap: entry.handicap }
       : prev?.handicap !== undefined
@@ -353,10 +361,18 @@ export function loadLocalGameSnapshot(gameId: string): LocalGameSnapshot | null 
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LocalGameSnapshot>;
     if (!parsed || typeof parsed.sgf !== 'string') return null;
+    const cursorDepth =
+      typeof parsed.cursorDepth === 'number' &&
+      Number.isInteger(parsed.cursorDepth) &&
+      parsed.cursorDepth >= 0
+        ? parsed.cursorDepth
+        : undefined;
     return {
       sgf: parsed.sgf,
       playerColor: parsed.playerColor === 'white' ? 'white' : 'black',
+      opponentMode: parsed.opponentMode === 'human' ? 'human' : 'ai',
       studyMode: Boolean(parsed.studyMode),
+      ...(cursorDepth !== undefined ? { cursorDepth } : {}),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     };
   } catch {

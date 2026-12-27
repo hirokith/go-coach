@@ -1,10 +1,19 @@
-import type { MoveFactSheet, PlayerColor } from '../../shared/types';
+import type { MoveFactSheet, OpponentMode, PlayerColor } from '../../shared/types';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
 import type { EngineReadyStatus } from '../engine/client';
 import type { ModelLoadProgress } from '../engine/modelCache';
-import { loadLocalGameSnapshot } from './gameRouter';
+import { loadLocalGameSnapshot, loadRecentGames } from './gameRouter';
 import type { MistakeDrillItem } from './mistakeBook';
 import { GameTree19 } from './sgf';
+
+export function buildSnapshotSignature(args: {
+  sgf: string;
+  playerColor: PlayerColor;
+  opponentMode: OpponentMode;
+  cursorDepth: number;
+}): string {
+  return `${args.opponentMode}:${args.playerColor}:${args.cursorDepth}:${args.sgf}`;
+}
 
 export interface ActiveScoringState {
   mode: 'confirming' | 'finished';
@@ -85,22 +94,48 @@ export function hydrateTreeFromLocal(
   gameId: string,
   moveNum: number | null,
   drillMistake: MistakeDrillItem | null,
-): { tree: GameTree19; playerColor: PlayerColor; hydrated: boolean; sgf?: string } {
+): {
+  tree: GameTree19;
+  playerColor: PlayerColor;
+  opponentMode: OpponentMode;
+  hydrated: boolean;
+  sgf?: string;
+  cursorDepth?: number;
+} {
   const snap = loadLocalGameSnapshot(gameId);
   if (snap?.sgf) {
     try {
       const loaded = GameTree19.fromSGF(snap.sgf);
       if (drillMistake) {
         goToMainLineMove(loaded, Math.max(0, drillMistake.moveNum - 1));
-      } else {
+      } else if (moveNum !== null) {
         goToMainLineMove(loaded, moveNum);
+      } else if (!snap.studyMode && typeof snap.cursorDepth === 'number') {
+        goToMainLineMove(loaded, snap.cursorDepth);
+      } else {
+        goToMainLineMove(loaded, null);
       }
-      return { tree: loaded, playerColor: snap.playerColor, hydrated: true, sgf: snap.sgf };
+      const opponentMode: OpponentMode = snap.opponentMode === 'human' ? 'human' : 'ai';
+      return {
+        tree: loaded,
+        playerColor: snap.playerColor,
+        opponentMode,
+        hydrated: true,
+        sgf: snap.sgf,
+        cursorDepth: loaded.current.depth,
+      };
     } catch {
       // ignore corrupted local snapshot
     }
   }
-  return { tree: new GameTree19({ komi: 7.5 }), playerColor: 'black', hydrated: false };
+  const fallbackMode: OpponentMode =
+    loadRecentGames().find((g) => g.gameId === gameId)?.opponentMode === 'human' ? 'human' : 'ai';
+  return {
+    tree: new GameTree19({ komi: 7.5 }),
+    playerColor: 'black',
+    opponentMode: fallbackMode,
+    hydrated: false,
+  };
 }
 
 export function splitProseSectionForMove(fullText: string, moveNum: number): string {

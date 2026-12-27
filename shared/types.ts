@@ -1,5 +1,7 @@
 export type PlayerColor = 'black' | 'white';
 
+export type OpponentMode = 'ai' | 'human';
+
 export type MoveGrade = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
 
 export type BoardRegion19 =

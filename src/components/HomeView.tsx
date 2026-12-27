@@ -12,6 +12,7 @@ import {
   clampKyu,
   describeChineseRankStage,
   formatStandardRank,
+  type OpponentMode,
   type PlayerColor,
   type PlayerProfileState,
   STRONGEST_KYU,
@@ -21,12 +22,18 @@ import type { RecentGameEntry } from '../core/gameRouter';
 import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
 import { formatGameRuleSummary } from '../core/workbenchHelpers';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
+import { TouchTarget } from './ui/TouchControls';
 
 export interface HomeViewProps {
   profile: PlayerProfileState;
   recentGames: RecentGameEntry[];
   mistakes: MistakeDrillItem[];
-  onStartQuickGame: (opts: { kyu: number; playerColor: PlayerColor; handicap: number }) => void;
+  onStartQuickGame: (opts: {
+    opponentMode?: OpponentMode;
+    kyu: number;
+    playerColor: PlayerColor;
+    handicap: number;
+  }) => void;
   onOpenPlay: (gameId: string) => void;
   onOpenReview: (gameId: string) => void;
   onPracticeMistake: (item: MistakeDrillItem) => void;
@@ -42,6 +49,7 @@ for (let k = WEAKEST_KYU; k >= STRONGEST_KYU; k--) ALL_KYUS.push(k);
 type ColorChoice = PlayerColor | 'random';
 
 export function HomeView(props: HomeViewProps) {
+  const [draftMode, setDraftMode] = useState<OpponentMode>('ai');
   const [draftKyu, setDraftKyu] = useState<number>(props.profile.currentKyu);
   const [draftColor, setDraftColor] = useState<ColorChoice>('black');
   const [draftHandicap, setDraftHandicap] = useState<number>(0);
@@ -90,9 +98,19 @@ export function HomeView(props: HomeViewProps) {
   }, [fallbackWeaknessTags, nextDrill]);
 
   const handleQuickStart = () => {
+    if (draftMode === 'human') {
+      props.onStartQuickGame({
+        opponentMode: 'human',
+        kyu: draftKyu,
+        playerColor: 'black',
+        handicap: draftHandicap,
+      });
+      return;
+    }
     const resolvedColor: PlayerColor =
       draftColor === 'random' ? (Math.random() < 0.5 ? 'black' : 'white') : draftColor;
     props.onStartQuickGame({
+      opponentMode: 'ai',
       kyu: draftKyu,
       playerColor: resolvedColor,
       handicap: draftHandicap,
@@ -155,7 +173,11 @@ export function HomeView(props: HomeViewProps) {
                   </h3>
 
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                    <span>执{featuredGame.playerColor === 'black' ? '黑' : '白'}</span>
+                    <span>
+                      {featuredGame.opponentMode === 'human'
+                        ? '双人对弈'
+                        : `执${featuredGame.playerColor === 'black' ? '黑' : '白'}`}
+                    </span>
                     <span className="text-stone-300">|</span>
                     <span>{formatGameRuleSummary(featuredGame.handicap, featuredGame.komi)}</span>
                     {featuredGame.resultZh && (
@@ -223,88 +245,152 @@ export function HomeView(props: HomeViewProps) {
             )}
           </div>
 
-          {/* 右半区：新开一局人机对弈配置 */}
+          {/* 右半区：新开一局配置（人机 / 人人） */}
           <div className="border-t border-stone-100 pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-7">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-stone-900">新开一局</h3>
               <span className="text-[11px] text-stone-400">19 路 · 中国规则</span>
             </div>
 
-            {/* 级段位与贴目/让子双下拉 */}
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="relative">
-                <select
-                  value={draftKyu}
-                  onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
-                  aria-label="选择陪练级段位"
-                  className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
-                >
-                  {ALL_KYUS.map((k) => (
-                    <option key={k} value={k}>
-                      {formatStandardRank(k)} · {describeChineseRankStage(k)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
-                  aria-hidden="true"
-                />
-              </div>
-
-              <div className="relative">
-                <select
-                  value={draftHandicap}
-                  onChange={(e) => setDraftHandicap(Number(e.target.value))}
-                  aria-label="选择分先或让子"
-                  className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
-                >
-                  <option value={0}>分先（黑贴 7.5 目）</option>
-                  {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
-                    <option key={h} value={h}>
-                      让 {h} 子（黑贴 0.5 目）
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
-                  aria-hidden="true"
-                />
-              </div>
-            </div>
-
-            {/* 先后手统一分段控件 */}
+            {/* 对弈模式分段切换 */}
             <div
-              role="radiogroup"
-              aria-label="选择先后手"
-              className="mt-2.5 grid grid-cols-3 rounded-xl border border-[#e8e2d7] bg-[#f3efe7] p-1"
+              role="tablist"
+              aria-label="选择对弈模式"
+              className="mt-3 grid grid-cols-2 rounded-xl border border-[#e8e2d7] bg-[#f3efe7] p-1"
             >
               {(
                 [
-                  { value: 'black', label: draftHandicap >= 2 ? '执黑受让' : '执黑先行' },
-                  { value: 'white', label: draftHandicap >= 2 ? '执白让子' : '执白后行' },
-                  { value: 'random', label: '随机猜先' },
+                  { value: 'ai', label: '人机对弈' },
+                  { value: 'human', label: '人人对弈' },
                 ] as const
               ).map((item) => {
-                const selected = draftColor === item.value;
+                const selected = draftMode === item.value;
                 return (
                   <button
                     key={item.value}
                     type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => setDraftColor(item.value)}
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setDraftMode(item.value)}
                     className={[
-                      'h-8 rounded-lg text-xs transition',
+                      'relative inline-flex min-h-8 items-center justify-center rounded-lg text-xs transition',
                       selected
                         ? 'bg-white font-semibold text-stone-900 shadow-2xs'
                         : 'font-medium text-stone-600 hover:text-stone-900',
                     ].join(' ')}
                   >
+                    <TouchTarget axis="vertical" />
                     {item.label}
                   </button>
                 );
               })}
             </div>
+
+            {draftMode === 'human' ? (
+              <div className="mt-2.5 space-y-2.5">
+                <div className="relative">
+                  <select
+                    value={draftHandicap}
+                    onChange={(e) => setDraftHandicap(Number(e.target.value))}
+                    aria-label="选择分先或让子"
+                    className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
+                  >
+                    <option value={0}>分先（黑贴 7.5 目）</option>
+                    {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
+                      <option key={h} value={h}>
+                        让 {h} 子（黑贴 0.5 目）
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                    aria-hidden="true"
+                  />
+                </div>
+                <p className="rounded-xl bg-[#faf8f4] px-3 py-2 text-[11px] leading-relaxed text-stone-500">
+                  支持面对面轮流落子与「自由摆子」摆死活题试下，不计入排位与错题本。
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* 级段位与贴目/让子双下拉 */}
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="relative">
+                    <select
+                      value={draftKyu}
+                      onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
+                      aria-label="选择陪练级段位"
+                      className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
+                    >
+                      {ALL_KYUS.map((k) => (
+                        <option key={k} value={k}>
+                          {formatStandardRank(k)} · {describeChineseRankStage(k)}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                      aria-hidden="true"
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <select
+                      value={draftHandicap}
+                      onChange={(e) => setDraftHandicap(Number(e.target.value))}
+                      aria-label="选择分先或让子"
+                      className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
+                    >
+                      <option value={0}>分先（黑贴 7.5 目）</option>
+                      {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
+                        <option key={h} value={h}>
+                          让 {h} 子（黑贴 0.5 目）
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                      aria-hidden="true"
+                    />
+                  </div>
+                </div>
+
+                {/* 先后手统一分段控件 */}
+                <div
+                  role="radiogroup"
+                  aria-label="选择先后手"
+                  className="mt-2.5 grid grid-cols-3 rounded-xl border border-[#e8e2d7] bg-[#f3efe7] p-1"
+                >
+                  {(
+                    [
+                      { value: 'black', label: draftHandicap >= 2 ? '执黑受让' : '执黑先行' },
+                      { value: 'white', label: draftHandicap >= 2 ? '执白让子' : '执白后行' },
+                      { value: 'random', label: '随机猜先' },
+                    ] as const
+                  ).map((item) => {
+                    const selected = draftColor === item.value;
+                    return (
+                      <button
+                        key={item.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setDraftColor(item.value)}
+                        className={[
+                          'relative inline-flex min-h-8 items-center justify-center rounded-lg text-xs transition',
+                          selected
+                            ? 'bg-white font-semibold text-stone-900 shadow-2xs'
+                            : 'font-medium text-stone-600 hover:text-stone-900',
+                        ].join(' ')}
+                      >
+                        <TouchTarget axis="vertical" />
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
 
             <button
               type="button"
@@ -316,7 +402,7 @@ export function HomeView(props: HomeViewProps) {
                   : 'bg-[#1c1b1a] text-white shadow-xs hover:bg-stone-800',
               ].join(' ')}
             >
-              开启新对弈
+              {draftMode === 'human' ? '开始人人对弈' : '开启新对弈'}
             </button>
           </div>
         </div>
@@ -472,8 +558,10 @@ export function HomeView(props: HomeViewProps) {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-bold text-stone-900">{g.title}</div>
                     <div className="mt-1 truncate text-[11px] text-stone-500 tabular-nums">
-                      第 {g.moveCount} 手 · 玩家执{g.playerColor === 'black' ? '黑' : '白'} ·{' '}
-                      {formatStandardRank(g.kyu)}
+                      第 {g.moveCount} 手 ·{' '}
+                      {g.opponentMode === 'human'
+                        ? '双人对弈'
+                        : `玩家执${g.playerColor === 'black' ? '黑' : '白'} · ${formatStandardRank(g.kyu)}`}
                     </div>
                     {isOngoing ? (
                       <span className="mt-1 inline-flex rounded-md bg-[#f5eee3] px-2 py-0.5 text-[10px] font-semibold text-[#9a5519]">

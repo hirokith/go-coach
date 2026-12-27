@@ -1,6 +1,12 @@
 import { useCallback, useEffect } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet, PlayerColor } from '../../shared/types';
+import type {
+  BoardDemoInstruction,
+  KeyMomentItem,
+  MoveFactSheet,
+  OpponentMode,
+  PlayerColor,
+} from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import { buildDrillStateFromMistake, type DrillSessionState } from '../components/DrillPanel';
 import {
@@ -15,9 +21,11 @@ import {
 } from '../core/gameRouter';
 import { buildMistakeId, type MistakeDrillItem } from '../core/mistakeBook';
 import { buildSlideFromBoardDemo19 } from '../core/presentation19';
+import type { BoardSetupDraft } from '../core/setup19';
 import type { GameTree19 } from '../core/sgf';
 import {
   type ActiveScoringState,
+  buildSnapshotSignature,
   deriveFinishedScoringFromTree,
   type FactCacheEntry,
   goToMainLineMove,
@@ -43,6 +51,10 @@ export interface UseWorkbenchNavigationOptions {
   isWorkbenchView: boolean;
   boardVersion: number;
   playerColor: PlayerColor;
+  opponentMode: OpponentMode;
+  setOpponentMode: Dispatch<SetStateAction<OpponentMode>>;
+  setupDraft: BoardSetupDraft | null;
+  setSetupDraft: Dispatch<SetStateAction<BoardSetupDraft | null>>;
   currentKyu: number;
   recentGames: RecentGameEntry[];
   mistakesRef: MutableRefObject<MistakeDrillItem[]>;
@@ -73,7 +85,12 @@ export interface UseWorkbenchNavigationOptions {
   clearBoardOverlays: () => void;
   bumpTree: () => void;
   getCurrentGameTitle: (isReview: boolean, kyu: number) => string;
-  handleStartNewGame: (opts: { kyu: number; playerColor: PlayerColor; handicap: number }) => void;
+  handleStartNewGame: (opts: {
+    opponentMode?: OpponentMode;
+    kyu: number;
+    playerColor: PlayerColor;
+    handicap: number;
+  }) => void;
   setActiveView: Dispatch<SetStateAction<AppRouteView>>;
   setGameId: Dispatch<SetStateAction<string>>;
   setPlayerColor: Dispatch<SetStateAction<PlayerColor>>;
@@ -96,6 +113,10 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     isWorkbenchView,
     boardVersion,
     playerColor,
+    opponentMode,
+    setOpponentMode,
+    setupDraft,
+    setSetupDraft,
     currentKyu,
     recentGames,
     mistakesRef,
@@ -153,6 +174,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       abortAiInFlight();
       setMobileNavOpen(false);
       clearBoardOverlays();
+      setSetupDraft(null);
       setReviewTask(null);
 
       const switchingGame = targetGameId !== gameId;
@@ -167,13 +189,22 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
         const hydrated = hydrateTreeFromLocal(targetGameId, moveNum ?? null, drillItem);
         treeRef.current = hydrated.tree;
         setPlayerColor(hydrated.playerColor);
+        setOpponentMode(hydrated.opponentMode);
         const derivedScoring = deriveFinishedScoringFromTree(hydrated.tree);
         setScoringState(derivedScoring);
         if (derivedScoring) {
           settledGamesRef.current.add(targetGameId);
         }
         if (hydrated.hydrated && hydrated.sgf) {
-          lastSavedSgfRef.current.set(targetGameId, hydrated.sgf);
+          lastSavedSgfRef.current.set(
+            targetGameId,
+            buildSnapshotSignature({
+              sgf: hydrated.sgf,
+              playerColor: hydrated.playerColor,
+              opponentMode: hydrated.opponentMode,
+              cursorDepth: hydrated.tree.current.depth,
+            }),
+          );
         }
 
         if (!hydrated.hydrated && (moveNum !== undefined || drillItem)) {
@@ -274,10 +305,12 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       setGameId,
       setKeyMoments,
       setMobileNavOpen,
+      setOpponentMode,
       setPlayerColor,
       setPresentationState,
       setReviewTask,
       setScoringState,
+      setSetupDraft,
       setWinrateCurve,
       settledGamesRef,
       treeRef,
@@ -293,6 +326,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       setReviewTask(null);
       setPresentationState(null);
       setDrillState(null);
+      setSetupDraft(null);
       setActiveView(view);
       if (pushUrl) {
         pushAppRoute({ view });
@@ -307,6 +341,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       setMobileNavOpen,
       setPresentationState,
       setReviewTask,
+      setSetupDraft,
     ],
   );
 
@@ -407,16 +442,25 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     }
   }, [activeView, boardVersion, drillState, gameId, pendingRouteJumpRef, treeRef]);
 
-  // 本地快照持久化：错题下跳过、SGF 未变时不重写、不覆盖既有对弈/研究模式与标题
+  // 本地快照持久化：错题/自由摆子下跳过、使用完整签名判定变更、不覆盖既有对弈/研究模式与标题
   useEffect(() => {
     if (activeView !== 'play' && activeView !== 'review') return;
-    if (drillState) return;
+    if (drillState || setupDraft) return;
     const tree = treeRef.current;
     const moveCount = Math.max(0, tree.mainLine(tree.root).length - 1);
-    if (moveCount <= 0 && tree.setup.length === 0 && !tree.info.RE) return;
+    if (
+      moveCount <= 0 &&
+      tree.setup.length === 0 &&
+      !tree.info.RE &&
+      opponentMode !== 'human'
+    ) {
+      return;
+    }
 
     const sgf = tree.toSGF();
-    if (lastSavedSgfRef.current.get(gameId) === sgf) return;
+    const cursorDepth = tree.current.depth;
+    const sig = buildSnapshotSignature({ sgf, playerColor, opponentMode, cursorDepth });
+    if (lastSavedSgfRef.current.get(gameId) === sig) return;
 
     const now = Date.now();
     const prevEntry = loadRecentGames().find((g) => g.gameId === gameId);
@@ -428,24 +472,29 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     saveLocalGameSnapshot(gameId, {
       sgf,
       playerColor,
+      opponentMode,
       studyMode: persistedStudyMode,
+      cursorDepth,
       updatedAt: now,
     });
-    lastSavedSgfRef.current.set(gameId, sgf);
+    lastSavedSgfRef.current.set(gameId, sig);
 
-    setRecentGames(
-      upsertRecentGame({
-        gameId,
-        title,
-        moveCount,
-        kyu: prevEntry?.kyu ?? currentKyu,
-        playerColor,
-        studyMode: persistedStudyMode,
-        handicap: tree.handicap,
-        komi: tree.komi,
-        updatedAt: now,
-      }),
-    );
+    if (moveCount > 0 || tree.setup.length > 0 || tree.info.RE || prevEntry) {
+      setRecentGames(
+        upsertRecentGame({
+          gameId,
+          title,
+          moveCount,
+          kyu: prevEntry?.kyu ?? currentKyu,
+          playerColor,
+          opponentMode,
+          studyMode: persistedStudyMode,
+          handicap: tree.handicap,
+          komi: tree.komi,
+          updatedAt: now,
+        }),
+      );
+    }
   }, [
     activeView,
     boardVersion,
@@ -454,8 +503,10 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     gameId,
     getCurrentGameTitle,
     lastSavedSgfRef,
+    opponentMode,
     playerColor,
     setRecentGames,
+    setupDraft,
     treeRef,
   ]);
 
@@ -466,6 +517,12 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       if (photoModalOpen || newGameOpen || settingsOpen) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (setupDraft && e.key === 'Escape') {
+        e.preventDefault();
+        setSetupDraft(null);
+        return;
+      }
 
       if (presentationState && activePresentationFrameCount > 0) {
         if (e.key === 'Escape') {
@@ -540,7 +597,9 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     setPresentationState,
     setSelectedPoints,
     setScoringState,
+    setSetupDraft,
     settingsOpen,
+    setupDraft,
     treeRef,
   ]);
 
