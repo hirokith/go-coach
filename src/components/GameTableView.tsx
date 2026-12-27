@@ -691,7 +691,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       className="relative flex min-h-0 w-full flex-1 flex-col gap-2 px-2.5 pt-[calc(0.5rem+var(--app-safe-top))] pb-[calc(0.5rem+var(--app-safe-bottom))] sm:px-4 lg:h-full lg:overflow-hidden"
     >
       {/* 一、顶部悬浮交锋 HUD（乌木描金漆框 + 自定义段位玉牌） */}
-      <header className="go-lacquer-frame relative z-20 flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
+      <header className="go-lacquer-frame relative z-30 flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
         <CornerFiligree />
 
         {/* 左区：返回大厅 + 自定义段位腰牌弹出匣 */}
@@ -1670,16 +1670,6 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               <div className="flex items-center gap-2">
                 <SpiritOrb mood={spiritMood} size="sm" />
                 <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">弈灵围棋老师</span>
-                <span
-                  className={[
-                    'go-font-display rounded-full px-2 py-0.5 text-[10px] font-medium',
-                    connected
-                      ? 'bg-[var(--go-badge-emerald-bg)] text-[var(--go-badge-emerald-text)]'
-                      : 'bg-[var(--go-surface-3)] text-[var(--go-text-3)]',
-                  ].join(' ')}
-                >
-                  {connected ? '云端在线' : '本地引擎'}
-                </span>
               </div>
               <IconButton
                 size="sm"

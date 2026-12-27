@@ -256,12 +256,6 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
           />
         </div>
 
-        {draftMode === 'human' && (
-          <p className="rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/55 px-3 py-2 text-xs leading-relaxed text-[var(--go-text-2)]">
-            双人面对面轮流落子，也可在开局后点击底部「摆子」摆设死活题与定式推演。本局不计入排位与错题本。
-          </p>
-        )}
-
         {/* 底部主战开局键 */}
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <Button variant="secondary" size="md" onClick={onClose}>

@@ -89,9 +89,9 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       open={open}
       onClose={onClose}
       badgeZh="机关"
-      title="棋境与引擎设置"
+      title="棋境设置"
       icon={<Settings className="h-4 w-4" />}
-      ariaLabel="棋境与引擎设置"
+      ariaLabel="棋境设置"
     >
       <div className="space-y-4 overflow-y-auto px-6 py-4 text-sm">
         {/* 意境与视角令牌 */}
@@ -128,8 +128,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               value={boardPerspective}
               onChange={onChangePerspective}
               options={[
-                { value: 'pedestal', label: '厚木正俯视', sublabel: '精确制图视角' },
-                { value: 'tilt', label: '微倾立体棋桌', sublabel: '沉浸临场视角' },
+                { value: 'pedestal', label: '厚木正俯视' },
+                { value: 'tilt', label: '微倾立体棋桌' },
               ]}
             />
           </div>
@@ -166,18 +166,18 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             type="password"
             value={passcode}
             onChange={(e) => onChangePasscode(e.target.value)}
-            placeholder="若服务端设置了 FAMILY_PASSCODE 请在此填写"
-            className="go-input w-full rounded-xl px-3 py-2 text-xs"
+            placeholder="输入访问口令（未设置可留空）"
+            className="go-input w-full rounded-md px-3 py-2 text-xs"
           />
         </div>
 
-        {/* 本地 KataGo 引擎与权重缓存 */}
+        {/* 本地对弈引擎与模型缓存 */}
         <div className="space-y-2.5 border-t border-[var(--go-line)] pt-3.5">
           <div className="flex items-center justify-between text-xs">
             <span className="go-font-display font-semibold text-[var(--go-text-2)]">
-              本地 KataGo 引擎
+              本地对弈引擎
             </span>
-            <span className="go-seal-gold go-font-display rounded px-2 py-0.5 text-[10.5px]">
+            <span className="go-font-display text-[11px] text-[var(--go-text-3)]">
               {engineSummary}
             </span>
           </div>
@@ -193,18 +193,18 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               <DownloadCloud className="h-3.5 w-3.5" />
               <span>
                 {loadingHumanNet
-                  ? '正在下载并缓存 humanv0 真人棋风网...'
-                  : '下载启用 humanv0 真人棋风网 (~94MB)'}
+                  ? '正在下载拟真棋风模型…'
+                  : '下载拟真棋风模型 (~94MB)'}
               </span>
             </Button>
           )}
 
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="sm" onClick={() => mainFileRef.current?.click()}>
-              <Upload className="h-3.5 w-3.5" /> 导入 b18 权重
+              <Upload className="h-3.5 w-3.5" /> 导入主模型
             </Button>
             <Button variant="secondary" size="sm" onClick={() => humanFileRef.current?.click()}>
-              <Upload className="h-3.5 w-3.5" /> 导入 humanv0
+              <Upload className="h-3.5 w-3.5" /> 导入棋风模型
             </Button>
             <Button variant="danger" size="sm" onClick={onClearModelCache} className="ml-auto">
               <Trash2 className="h-3.5 w-3.5" /> 清理缓存

@@ -212,7 +212,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     async (args: { fromNodeId: string; moves: string[]; reason?: string }) => {
       const engine = engineRef.current;
       if (!engine || !engineReady) {
-        return { error: '本地 KataGo b18 引擎尚未加载完成' };
+        return { error: '棋力引擎准备中，请稍候' };
       }
       const tree = treeRef.current;
       const startNode = tree.findNodeById(args.fromNodeId) ?? tree.current;
@@ -300,7 +300,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           nodeId: payload.nodeId,
           moveNum: payload.moveNum,
           role: 'assistant',
-          content: `${local.text}\n\n（注：当前未连接 Worker 后端服务，已由本地 KataGo b18 引擎直接生成解析）`,
+          content: local.text,
           status: 'done',
           ...(local.demo ? { demo: local.demo } : {}),
           createdAt: Date.now(),
@@ -422,7 +422,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setReviewTask({
         kind: 'game_summary',
         stage: 'error',
-        detail: '本地 KataGo b18 引擎尚未准备就绪',
+        detail: '棋力引擎准备中，请稍候',
         percent: 100,
         startedAt: Date.now(),
         error: engineError ?? '请等待顶部引擎权重加载完成后再点击整盘复盘',

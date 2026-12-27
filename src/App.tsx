@@ -276,7 +276,7 @@ export default function App() {
   const onBoardDemoRef = useRef<(demo: BoardDemoInstruction) => void>(() => {});
   const onAnalyzeVariationToolRef = useRef<
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
-  >(async () => ({ error: '本地 KataGo b18 引擎尚未加载完成' }));
+  >(async () => ({ error: '棋力引擎准备中，请稍候' }));
   const clearPresentationRef = useRef<() => void>(() => {});
   const pendingMistakeAlertRef = useRef<{ nodeId: string; fact: MoveFactSheet } | null>(null);
   const dismissedMistakeNodeIdsRef = useRef<Set<string>>(new Set());
@@ -916,7 +916,7 @@ export default function App() {
     }
     const engine = engineRef.current;
     if (!engine || !engineReady) {
-      showToast('本地 KataGo 引擎仍在准备中，请稍候');
+      showToast('棋力引擎准备中，请稍候');
       return;
     }
     setHintLoading(true);
@@ -1551,8 +1551,10 @@ export default function App() {
         updateAvailable={pwa.updateAvailable}
         engineSummary={
           engineReady
-            ? `${engineReady.backend.toUpperCase()} · ${engineReady.humanModelName ? 'b18 + humanv0 双网' : 'b18 级位校准单网'}`
-            : '加载中 / 未就绪'
+            ? engineReady.humanModelName
+              ? '已就绪 · 拟真棋风'
+              : '已就绪'
+            : '准备中…'
         }
         onClose={() => setSettingsOpen(false)}
         onInstallPwa={() => void handleInstallPwa()}
@@ -1571,16 +1573,16 @@ export default function App() {
           const engine = engineRef.current;
           if (!engine) return;
           try {
-            showToast('开始下载并缓存 humanv0 真人级段位棋风网...');
+            showToast('正在下载拟真棋风模型…');
             const status = await engine.init({ enableDualNet: true });
             setEngineReady(status);
             showToast(
               status.humanModelName
-                ? 'humanv0 真人级段位棋风网已启用并永久缓存！'
-                : '未能加载 humanv0，继续使用 KaTrain 级位校准模式',
+                ? '拟真棋风模型已启用'
+                : '未能加载拟真棋风模型，继续使用标准模式',
             );
           } catch (err) {
-            showToast(err instanceof Error ? err.message : 'humanv0 加载失败');
+            showToast(err instanceof Error ? err.message : '模型加载失败');
           }
         }}
         onUploadModelFile={async (slot, file) => {

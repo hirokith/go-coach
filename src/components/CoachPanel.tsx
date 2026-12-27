@@ -174,8 +174,6 @@ function renderInteractiveCoachText(
 export const CoachPanel: React.FC<CoachPanelProps> = ({
   embedded = false,
   hideHeader = false,
-  connected,
-  llmConfigured,
   messages,
   latestFact,
   keyMoments,
@@ -387,9 +385,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           ? '局部读盘中'
           : latestFact
             ? `第 ${latestFact.moveNum} 手 · ${latestFact.gradeLabelZh}`
-            : connected && llmConfigured
-              ? '云端教练在线'
-              : '本地 KataGo 简评';
+            : '静候落子';
 
   return (
     <RootTag
@@ -430,11 +426,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           <div className="flex items-center gap-2">
             <SpiritOrb mood={orbMood} size="sm" />
             <h2 className="text-sm font-semibold text-[var(--go-text-1)]">弈灵 · 围棋老师</h2>
-            {connected && !llmConfigured && (
-              <span className="rounded-md bg-[var(--go-surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--go-text-3)]">
-                本地简评
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-1.5">

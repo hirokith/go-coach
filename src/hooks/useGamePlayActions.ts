@@ -891,11 +891,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         pushAppRoute({ view: targetView, gameId: newId, moveNum: asStudy ? endMoveNum : null });
         bumpTree();
 
-        showToast(
-          asStudy
-            ? `棋谱已导入独立复盘路由 /review/${newId}`
-            : `实拍局面已生成独立对弈路由 /g/${newId}`,
-        );
+        showToast(asStudy ? '棋谱已导入' : '实拍局面已导入');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'SGF 棋谱解析失败');
       }

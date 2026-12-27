@@ -262,7 +262,7 @@ export function HomeView(props: HomeViewProps) {
       </header>
 
       {/* 二、中央主战舞台：左（排位道场）+ 右（继续战局） */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* 模式 1：排位道场（人机闯段） */}
         <article className="go-lacquer-frame go-lattice-subtle relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-6">
           <CornerFiligree />
@@ -274,9 +274,6 @@ export function HomeView(props: HomeViewProps) {
                 <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
                   道场试炼
                 </h2>
-                <p className="text-[11px] text-[var(--go-text-3)]">
-                  KataGo 拟真级段位 · 棋盘闪烁支招与失误警策
-                </p>
               </div>
             </div>
 
@@ -466,7 +463,7 @@ export function HomeView(props: HomeViewProps) {
                   榧木棋案已备好
                 </h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--go-text-2)]">
-                  轻点左侧「开始对弈」即可入局，推荐选点与 1–5 静态变化将直接在棋盘上闪烁浮现。
+                  从左侧开始你的第一局对弈。
                 </p>
               </div>
             </div>
@@ -487,7 +484,7 @@ export function HomeView(props: HomeViewProps) {
                 双人博弈与摆题沙盒
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
-                同屏面对面轮流落子，或开启自由摆子沙盒摆设死活题与定式推演，随时呼唤弈灵闪烁支招。
+                同屏面对面手谈，或自由摆设死活与定式局面。
               </p>
             </div>
           </div>
@@ -548,8 +545,8 @@ export function HomeView(props: HomeViewProps) {
               </div>
               <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
                 {nextDrill
-                  ? `源自「${nextDrill.gameTitle}」第 ${nextDrill.moveNum} 手（失 ${nextDrill.ptLoss} 目），找出正解并查看 1–5 静态变化。`
-                  : '对局中的重大失误会自动收录为闯关残局，供你反复推敲棋感。'}
+                  ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手（失 ${nextDrill.ptLoss} 目）`
+                  : '实战中的关键失误会自动收录于此，供随时重练。'}
               </p>
             </div>
           </div>

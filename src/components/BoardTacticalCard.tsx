@@ -176,7 +176,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
       {/* 1..5 纵向细金脉络手顺卷轴 */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between px-0.5 text-[10.5px] text-[var(--go-text-3)]">
-          <span className="go-font-display">棋谱手顺（盘面已标 1–{activeOption.steps.length}）</span>
+          <span className="go-font-display">变化手顺</span>
           {activeOption.allCapturedPoints.length > 0 && (
             <span className="go-seal px-1.5 py-0.5 text-[9.5px] font-bold">
               提 {activeOption.allCapturedPoints.length} 子

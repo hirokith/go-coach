@@ -317,13 +317,11 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             <p className="go-font-display text-base font-bold text-[var(--go-text-1)]">
               {headlineZh}
             </p>
-            <span className="go-seal-gold go-font-display shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums">
-              {judgmentLoading
-                ? '更新中'
-                : judgment.fromEngine
-                  ? `黑 ${judgment.blackWinratePct}%`
-                  : '几何'}
-            </span>
+            {(judgmentLoading || judgment.fromEngine) && (
+              <span className="go-seal-gold go-font-display shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums">
+                {judgmentLoading ? '推算中' : `黑 ${judgment.blackWinratePct}%`}
+              </span>
+            )}
           </div>
 
           <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full border border-[var(--go-accent-border)] bg-[linear-gradient(180deg,#ffffff,#ddd5c5)] shadow-[inset_0_1px_3px_rgba(0,0,0,0.4)]">
