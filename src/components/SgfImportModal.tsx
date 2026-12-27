@@ -2,10 +2,11 @@
  * 导入棋谱弹窗：粘贴野狐 / 弈客分享链接、SGF 文本，或选择本地 .sgf 文件
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { FileUp, Loader2, X } from 'lucide-react';
+import { FileUp, Loader2 } from 'lucide-react';
 import { classifyImportInput, fetchFoxSgf, fetchYikeSgf } from '../core/foxwq';
 import { GameTree19 } from '../core/sgf';
-import { Button, IconButton } from './ui/TouchControls';
+import { GameModalShell } from './ui/GameModalShell';
+import { Button } from './ui/TouchControls';
 
 export interface SgfImportModalProps {
   open: boolean;
@@ -111,33 +112,21 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      onClick={onClose}
+    <GameModalShell
+      open={open}
+      onClose={onClose}
+      badgeZh="识谱"
+      title="导入棋谱"
+      icon={<FileUp className="h-4 w-4" />}
+      asForm
+      onSubmit={(e) => void handleSubmit(e)}
+      ariaLabel="导入棋谱"
     >
-      <form
-        onSubmit={(e) => void handleSubmit(e)}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
-        role="dialog"
-        aria-modal="true"
-        aria-label="导入棋谱"
-      >
-        <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <FileUp className="h-4 w-4 text-stone-800" />
-            <h3 className="text-base font-semibold text-stone-900">导入棋谱</h3>
-          </div>
-          <IconButton size="md" onClick={onClose} aria-label="关闭弹窗">
-            <X className="h-5 w-5" />
-          </IconButton>
-        </div>
-
-        <div className="space-y-3 p-5">
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-stone-500">
-              分享链接（野狐 / 弈客）或 SGF 文本
-            </span>
+      <div className="space-y-3 overflow-y-auto px-6 py-4">
+        <label className="block space-y-1.5">
+          <span className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
+            分享链接（野狐 / 弈客）或 SGF 文本
+          </span>
             <textarea
               value={text}
               onChange={(e) => {
@@ -148,15 +137,15 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
               rows={3}
               autoFocus
               placeholder="粘贴野狐或弈客分享链接，或直接粘贴 SGF 棋谱内容"
-              className="w-full resize-none rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
+              className="go-input w-full resize-none rounded-xl px-3 py-2 text-sm"
             />
           </label>
-          <p className="text-[11px] text-stone-400">
+          <p className="text-[11px] text-[var(--go-text-3)]">
             支持野狐 App、弈客少儿围棋分享链接，或本地 .sgf 文件
           </p>
 
           {error && (
-            <div role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <div role="alert" className="rounded-lg bg-[var(--go-badge-rose-bg)] px-3 py-2 text-xs text-[var(--go-badge-rose-text)]">
               <p>{error}</p>
               {failedYikeUrl && (
                 <a
@@ -171,7 +160,7 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 border-t border-stone-100 pt-3.5">
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--go-line)] pt-3.5">
             <Button variant="secondary" size="md" onClick={() => fileInputRef.current?.click()}>
               <FileUp className="h-3.5 w-3.5" />
               选择本地文件
@@ -187,17 +176,16 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
           </div>
         </div>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".sgf,application/x-go-sgf,text/plain"
-          className="hidden"
-          onChange={(e) => {
-            void handleFile(e.target.files?.[0]);
-            e.target.value = '';
-          }}
-        />
-      </form>
-    </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".sgf,application/x-go-sgf,text/plain"
+        className="hidden"
+        onChange={(e) => {
+          void handleFile(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+    </GameModalShell>
   );
 };

@@ -66,27 +66,21 @@ export function DrillsBookView(props: DrillsBookViewProps) {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-6 sm:px-8">
-      {/* 顶部错题概览与一键闯关 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-xl font-bold tracking-tight text-stone-900">错题训练</h1>
+        <h1 className="text-xl font-bold tracking-tight text-[var(--go-text-1)]">错题试炼</h1>
 
         <div className="flex items-center gap-2.5">
-          <span className="rounded-full bg-[#f5eee3] px-3 py-1.5 text-xs font-semibold text-[#9a5519] tabular-nums">
+          <span className="rounded-full bg-[var(--go-badge-soft-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--go-badge-soft-text)] tabular-nums">
             {stats.unsolved} 道待攻克 · {stats.mastered} 已掌握
           </span>
           {firstUnsolved && (
-            <button
-              type="button"
-              onClick={() => props.onPracticeMistake(firstUnsolved)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1c1b1a] px-3.5 text-xs font-semibold text-white transition hover:bg-stone-800"
-            >
+            <Button variant="primary" size="md" onClick={() => props.onPracticeMistake(firstUnsolved)}>
               <Flame className="h-3.5 w-3.5" /> 立即闯关下一题
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
-      {/* 状态与薄弱项标签过滤 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {[
@@ -104,8 +98,8 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                 className={[
                   'inline-flex min-h-9 items-center rounded-full px-3.5 text-xs font-semibold transition',
                   active
-                    ? 'bg-[#1c1b1a] text-white'
-                    : 'border border-[#e5dfd4] bg-white text-stone-600 hover:bg-stone-50',
+                    ? 'go-btn-primary'
+                    : 'border border-[var(--go-line)] bg-[var(--go-surface-2)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                 ].join(' ')}
               >
                 {tab.label}
@@ -116,7 +110,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
 
         {stats.topTags.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-stone-400">薄弱项筛选：</span>
+            <span className="text-[11px] font-medium text-[var(--go-text-3)]">薄弱项筛选：</span>
             {stats.topTags.map(([tag]) => {
               const active = selectedTag === tag;
               return (
@@ -127,8 +121,8 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                   className={[
                     'inline-flex min-h-8 items-center rounded-lg px-2.5 text-[11px] font-medium transition',
                     active
-                      ? 'bg-[#1c1b1a] text-white'
-                      : 'bg-[#f5eee3] text-[#9a5519] hover:bg-[#ede2d2]',
+                      ? 'go-btn-primary'
+                      : 'bg-[var(--go-badge-soft-bg)] text-[var(--go-badge-soft-text)] hover:brightness-110',
                   ].join(' ')}
                 >
                   {formatTacticalTagZh(tag)}
@@ -139,23 +133,18 @@ export function DrillsBookView(props: DrillsBookViewProps) {
         )}
       </div>
 
-      {/* 错题特写卡片列表 */}
       {filteredMistakes.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#ded8cd] bg-white/75 px-6 py-16 text-center">
-          <Sparkles className="h-8 w-8 text-stone-300" />
-          <p className="mt-3 text-sm font-medium text-stone-700">
+        <div className="go-card flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-16 text-center">
+          <Sparkles className="h-8 w-8 text-[var(--go-text-3)]" />
+          <p className="mt-3 text-sm font-medium text-[var(--go-text-1)]">
             {props.mistakes.length === 0 ? '还没有收录到实战错题' : '当前筛选条件下没有错题'}
           </p>
-          <p className="mt-1 text-xs text-stone-400">
+          <p className="mt-1 text-xs text-[var(--go-text-3)]">
             在对弈落子或点击“整盘复盘”后，亏损超过 2 目的失误手会自动整理到这里供反复练习
           </p>
-          <button
-            type="button"
-            onClick={props.onBackToBoard}
-            className="mt-4 rounded-xl bg-[#1c1b1a] px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800"
-          >
-            返回首页开局
-          </button>
+          <Button variant="primary" size="md" onClick={props.onBackToBoard} className="mt-4">
+            返回主厅开局
+          </Button>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -166,7 +155,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
             return (
               <div
                 key={item.id}
-                className="flex flex-col justify-between gap-3.5 rounded-2xl border border-[#ebe7df] bg-white p-4 shadow-[0_1px_2px_rgba(28,25,23,0.03)] transition hover:border-stone-300"
+                className="go-card flex flex-col justify-between gap-3.5 rounded-2xl p-4 transition hover:border-[var(--go-accent-border)]"
               >
                 <div className="flex items-start gap-3.5">
                   <MiniBoardThumbnail
@@ -182,45 +171,45 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                         className={[
                           'rounded-md px-2 py-0.5 text-[11px] font-semibold',
                           isSevere
-                            ? 'bg-rose-50 text-rose-600'
-                            : 'bg-[#f8efe2] text-[#b8651b]',
+                            ? 'bg-[var(--go-badge-rose-bg)] text-[var(--go-badge-rose-text)]'
+                            : 'bg-[var(--go-badge-soft-bg)] text-[var(--go-badge-soft-text)]',
                         ].join(' ')}
                       >
                         {item.gradeLabelZh} · -{item.ptLoss.toFixed(1)}目
                       </span>
 
                       {solved ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--go-badge-emerald-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--go-badge-emerald-text)]">
                           <CheckCircle2 className="h-3 w-3" /> 已掌握
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-500">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--go-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--go-text-3)]">
                           <Target className="h-3 w-3" /> 待攻克
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-1.5 truncate text-sm font-bold text-stone-900">
+                    <div className="mt-1.5 truncate text-sm font-bold text-[var(--go-text-1)]">
                       {item.gameTitle} · 第 {item.moveNum} 手
                     </div>
 
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-stone-500">
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--go-text-2)]">
                       {item.noteZh}
                     </p>
 
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-md bg-rose-50/80 px-2 py-0.5 font-mono text-[11px] text-rose-600">
+                      <span className="rounded-md bg-[var(--go-badge-rose-bg)] px-2 py-0.5 font-mono text-[11px] text-[var(--go-badge-rose-text)]">
                         实战 {item.playedCoord}
                       </span>
                       {solved && (
-                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700">
+                        <span className="rounded-md bg-[var(--go-badge-emerald-bg)] px-2 py-0.5 font-mono text-[11px] text-[var(--go-badge-emerald-text)]">
                           正解 {item.bestCoord}
                         </span>
                       )}
                       {item.tacticalTags.slice(0, 2).map((t) => (
                         <span
                           key={t}
-                          className="rounded-md bg-[#f6f3ec] px-2 py-0.5 text-[11px] font-medium text-stone-600"
+                          className="rounded-md bg-[var(--go-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--go-text-2)]"
                         >
                           {formatTacticalTagZh(t)}
                         </span>
@@ -229,7 +218,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 border-t border-stone-100 pt-3">
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--go-line)] pt-3">
                   <div className="flex items-center gap-2">
                     <Button variant="primary" size="sm" onClick={() => props.onPracticeMistake(item)}>
                       <RotateCcw className="h-3.5 w-3.5" /> 立即闯关此题

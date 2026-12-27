@@ -22,9 +22,10 @@ import {
   X,
 } from 'lucide-react';
 import type { OpponentMode, PlayerColor } from '../../shared/types';
-import { BLACK, type StoneNumColor } from '../core/board19';
+import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
 import { buildAppUrl } from '../core/gameRouter';
 import type { BoardSetupDraft, SetupTool } from '../core/setup19';
+import { GoBowlBadge } from './GoBowlBadge';
 import { Button, IconButton } from './ui/TouchControls';
 
 export interface BoardControlBarProps {
@@ -56,6 +57,7 @@ export interface BoardControlBarProps {
   lastMoveIsPass: boolean;
   lastMoveColor: StoneNumColor | 0;
   playerNumColor: StoneNumColor;
+  playerColor?: PlayerColor;
   blackCaptures: number;
   whiteCaptures: number;
   isCoachBusy?: boolean;
@@ -104,6 +106,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
   lastMoveIsPass,
   lastMoveColor,
   playerNumColor,
+  playerColor = 'black',
   blackCaptures,
   whiteCaptures,
   isCoachBusy = false,
@@ -195,12 +198,23 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
       : '白方已停一手'
     : 'AI 已停一手';
 
+  const blackSeatLabel = isHumanVsHuman ? '黑方' : playerColor === 'black' ? '黑棋 · 你' : '黑棋 · AI';
+  const whiteSeatLabel = isHumanVsHuman ? '白方' : playerColor === 'white' ? '白棋 · 你' : '白棋 · AI';
+  const blackActive = !isCountingConfirm && !isPlayFinished && toPlay === BLACK;
+  const whiteActive = !isCountingConfirm && !isPlayFinished && toPlay === WHITE;
+  const blackPassed = !isCountingConfirm && lastMoveIsPass && lastMoveColor === BLACK;
+  const whitePassed = !isCountingConfirm && lastMoveIsPass && lastMoveColor === WHITE;
+
   const autoSpeakBtn =
     speechSupported && onToggleAutoSpeak ? (
       <IconButton
         size="md"
         onClick={onToggleAutoSpeak}
-        className={autoSpeak ? 'bg-stone-100 text-stone-800 hover:bg-stone-200' : ''}
+        className={
+          autoSpeak
+            ? 'border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+            : ''
+        }
         title={autoSpeak ? '自动语音朗读：已开启（点击静音）' : '自动语音朗读：已静音（点击开启）'}
         aria-label={autoSpeak ? '关闭自动朗读' : '开启自动朗读'}
       >
@@ -209,7 +223,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
     ) : null;
 
   return (
-    <div className="w-full shrink-0 border-b border-stone-100 bg-white px-2.5 py-1.5 text-xs sm:px-3">
+    <div className="w-full shrink-0 border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/60 px-2.5 py-2 text-xs sm:px-3">
       {setupDraft ? (
         <div className="space-y-1.5" role="region" aria-label="自由摆子控制栏">
           <div className="flex flex-wrap items-center justify-between gap-1">
@@ -251,7 +265,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
               size="sm"
               onClick={onClearSetupStones}
               disabled={(setupStoneCounts?.black ?? 0) + (setupStoneCounts?.white ?? 0) === 0}
-              className="gap-1 px-2 text-stone-500 hover:text-rose-600"
+              className="gap-1 px-2 hover:text-[var(--go-badge-rose-text)]"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>清空</span>
@@ -260,7 +274,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
 
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-medium text-stone-500">先手</span>
+              <span className="text-[11px] font-medium text-[var(--go-text-2)]">先手</span>
               <Button
                 variant={setupDraft.toPlay === 'black' ? 'primary' : 'secondary'}
                 size="sm"
@@ -282,14 +296,14 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
             </div>
 
             {setupStoneCounts && (
-              <span className="shrink-0 text-[11px] text-stone-400 tabular-nums">
+              <span className="shrink-0 text-[11px] text-[var(--go-text-3)] tabular-nums">
                 黑{setupStoneCounts.black}·白{setupStoneCounts.white}
               </span>
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-t border-stone-100 pt-1.5">
-            <span className="truncate text-[11px] text-stone-400">
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--go-line)] pt-1.5">
+            <span className="truncate text-[11px] text-[var(--go-text-3)]">
               {currentDepth > 0 ? '完成后将作为第 0 手初始局面' : '摆好后点完成即可开始试下'}
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -307,7 +321,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
       ) : studyMode ? (
         isEmptyReview ? (
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-stone-500">空谱研究 · 点击棋盘摆子</span>
+            <span className="truncate text-[var(--go-text-2)]">空谱研究 · 点击棋盘摆子</span>
             <div className="flex shrink-0 items-center gap-1">
               <Button
                 variant="secondary"
@@ -321,7 +335,7 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
             </div>
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div className="flex items-center gap-0.5">
               <IconButton
                 size="md"
@@ -350,10 +364,10 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
                   disabled={totalMainLineMoves === 0}
                   value={Math.min(currentDepth, totalMainLineMoves)}
                   onChange={(e) => onJumpMoveNumber(Number(e.target.value))}
-                  className="h-2 w-full cursor-pointer accent-stone-800 disabled:opacity-30"
+                  className="h-2 w-full cursor-pointer accent-[var(--go-accent)] disabled:opacity-30"
                   aria-label="复盘手数进度条"
                 />
-                <span className="shrink-0 font-mono text-[11px] font-medium text-stone-600 tabular-nums">
+                <span className="shrink-0 font-mono text-[11px] font-medium text-[var(--go-text-2)] tabular-nums">
                   {currentDepth}/{totalMainLineMoves}
                 </span>
               </div>
@@ -379,19 +393,19 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-1.5">
-              <span className="truncate text-[11px] text-stone-400 tabular-nums">
-                {hasCaptures ? `黑${blackCaptures}·白${whiteCaptures}` : ''}
+              <span className="truncate text-[11px] text-[var(--go-text-3)] tabular-nums">
+                {hasCaptures ? `提子 黑${blackCaptures}·白${whiteCaptures}` : ''}
               </span>
               <div className="flex shrink-0 items-center gap-1">
                 {onRequestGameSummary && (
                   <Button
-                    variant="secondary"
+                    variant="warm"
                     size="sm"
                     disabled={isCoachBusy}
                     onClick={onRequestGameSummary}
                     className="gap-1 px-2"
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                    <Sparkles className="h-3.5 w-3.5" />
                     <span>整盘复盘</span>
                   </Button>
                 )}
@@ -422,11 +436,11 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
           </div>
         )
       ) : isPlayFinished && finishedHeadlineZh ? (
-        <div className="space-y-1">
+        <div className="space-y-2">
           <div className="flex items-center justify-between gap-2 text-xs">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-              <span className="truncate font-semibold text-stone-800">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+              <span className="truncate font-semibold text-[var(--go-text-1)]">
                 已终局 · {finishedHeadlineZh}
               </span>
             </div>
@@ -468,215 +482,214 @@ export const BoardControlBar: React.FC<BoardControlBarProps> = ({
             </Button>
             {onRequestGameSummary && (
               <Button
-                variant="secondary"
+                variant="warm"
                 size="sm"
                 disabled={isCoachBusy}
                 onClick={onRequestGameSummary}
                 className="gap-1 px-2"
               >
-                <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                <Sparkles className="h-3.5 w-3.5" />
                 <span>整盘复盘</span>
               </Button>
             )}
           </div>
         </div>
-      ) : isUnstartedPlay ? (
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-stone-800">
-            <span
-              className={[
-                'h-2.5 w-2.5 shrink-0 rounded-full',
-                toPlay === BLACK ? 'bg-stone-900' : 'bg-white ring-1 ring-stone-400',
-              ].join(' ')}
-            />
-            <span className="truncate">
-              {aiThinking ? 'AI 思考中...' : `轮到${toPlay === BLACK ? '黑棋' : '白棋'} · 落子开局`}
-            </span>
-          </span>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {isHumanVsHuman && onEnterSetupMode && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onEnterSetupMode}
-                title="进入自由摆子模式，摆死活题或指定初始棋形"
-                className="gap-1 px-2"
-              >
-                <LayoutGrid className="h-3.5 w-3.5 text-stone-600" />
-                <span>自由摆子</span>
-              </Button>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={onHint}
-              disabled={!engineReady || aiThinking}
-            >
-              <Lightbulb className="h-3.5 w-3.5 text-amber-600" /> 支一招
-            </Button>
-            {autoSpeakBtn}
-          </div>
-        </div>
       ) : (
-        <div>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span
-                className={[
-                  'h-2.5 w-2.5 shrink-0 rounded-full',
-                  isCountingConfirm
-                    ? 'bg-emerald-500'
-                    : toPlay === BLACK
-                      ? 'bg-stone-900'
-                      : 'bg-white ring-1 ring-stone-400',
-                ].join(' ')}
-              />
-              <span className="truncate font-medium text-stone-800 tabular-nums">
-                {isCountingConfirm
-                  ? '点目确认中（点击死子切换归属）'
-                  : aiThinking
-                    ? 'AI 思考中...'
-                    : `轮到${toPlay === BLACK ? '黑棋' : '白棋'} · 第 ${currentDepth} 手`}
+        <div className="space-y-2">
+          {/* 双席位黑白碁笥棋盒 */}
+          <div className="flex items-stretch gap-2">
+            <GoBowlBadge
+              color={BLACK}
+              label={blackSeatLabel}
+              captures={blackCaptures}
+              active={blackActive}
+              thinking={blackActive && aiThinking}
+              passed={blackPassed}
+            />
+            <GoBowlBadge
+              color={WHITE}
+              label={whiteSeatLabel}
+              captures={whiteCaptures}
+              active={whiteActive}
+              thinking={whiteActive && aiThinking}
+              passed={whitePassed}
+            />
+          </div>
+
+          {isUnstartedPlay ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-[11px] font-medium text-[var(--go-text-2)]">
+                {aiThinking ? 'AI 思索开局…' : '落子开局'}
               </span>
-              {!isCountingConfirm && lastMoveIsPass && (isHumanVsHuman || lastMoveColor !== playerNumColor) && (
-                <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                  {passBadgeLabel}
-                </span>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              {!isCountingConfirm && hasCaptures && (
-                <span className="shrink-0 text-[11px] text-stone-400 tabular-nums">
-                  黑{blackCaptures}·白{whiteCaptures}
-                </span>
-              )}
-              {autoSpeakBtn}
-            </div>
-          </div>
-
-          <div className="mt-1 flex items-center justify-between gap-0.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setEndMenuOpen(false);
-                onUndo();
-              }}
-              disabled={!hasParent && !isCountingConfirm}
-              className="gap-1 px-1.5"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> 悔棋
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onHint}
-              disabled={!engineReady || aiThinking || isCountingConfirm}
-              className="gap-1 px-1.5"
-            >
-              <Lightbulb className="h-3.5 w-3.5 text-amber-600" /> 支一招
-            </Button>
-            <Button
-              variant={judgmentOpen ? 'primary' : 'ghost'}
-              size="sm"
-              onClick={() => {
-                setEndMenuOpen(false);
-                onToggleJudgment();
-              }}
-              disabled={isCountingConfirm}
-              aria-pressed={judgmentOpen}
-              title="一键查看当前黑白领地分布与目数形势判断"
-              className="gap-1 px-1.5"
-            >
-              <Scale className="h-3.5 w-3.5" />
-              <span>形势</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setEndMenuOpen(false);
-                onPass();
-              }}
-              disabled={!canHumanPlayNow}
-              className="gap-1 px-1.5"
-            >
-              <SkipForward className="h-3.5 w-3.5" /> 停一手
-            </Button>
-
-            <div ref={endContainerRef} className="relative shrink-0">
-              <Button
-                ref={endTriggerRef}
-                variant={endMenuOpen || isCountingConfirm ? 'primary' : 'ghost'}
-                size="sm"
-                onClick={() => setEndMenuOpen((v) => !v)}
-                onKeyDown={handleEndTriggerKeyDown}
-                disabled={!hasParent && !hasSetup}
-                aria-haspopup="menu"
-                aria-expanded={endMenuOpen}
-                className="gap-0.5 px-1.5"
-              >
-                <Flag className="h-3.5 w-3.5" />
-                <span>结束</span>
-                <ChevronDown className="h-3 w-3 opacity-70" />
-              </Button>
-
-              {endMenuOpen && (
-                <div
-                  ref={endMenuRef}
-                  role="menu"
-                  aria-label="结束对局选项"
-                  className="absolute top-full right-0 z-40 mt-1.5 w-44 rounded-xl border border-stone-200/90 bg-white py-1 text-xs shadow-lg"
+              <div className="flex shrink-0 items-center gap-1">
+                {isHumanVsHuman && onEnterSetupMode && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onEnterSetupMode}
+                    title="进入自由摆子模式，摆死活题或指定初始棋形"
+                    className="gap-1 px-2"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span>自由摆子</span>
+                  </Button>
+                )}
+                <Button
+                  variant="warm"
+                  size="sm"
+                  onClick={onHint}
+                  disabled={!engineReady || aiThinking}
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setEndMenuOpen(false);
-                      endTriggerRef.current?.focus();
-                      onRequestManualCounting();
-                    }}
-                    className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50 focus:bg-stone-50 focus:outline-none"
-                  >
-                    <Calculator className="h-3.5 w-3.5 text-emerald-600" />
-                    <span>点目结算</span>
-                  </button>
-                  <div className="my-1 border-t border-stone-100" aria-hidden="true" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setEndMenuOpen(false);
-                      endTriggerRef.current?.focus();
-                      onRequestResign();
-                    }}
-                    className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left font-medium text-rose-600 transition hover:bg-rose-50/70 focus:bg-rose-50/70 focus:outline-none"
-                  >
-                    <Flag className="h-3.5 w-3.5 text-rose-500" />
-                    <span>投子认输</span>
-                  </button>
-                </div>
-              )}
+                  <Lightbulb className="h-3.5 w-3.5" /> 支一招
+                </Button>
+                {autoSpeakBtn}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div>
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--go-text-2)]">
+                  <span className="font-mono font-semibold text-[var(--go-accent-text)] tabular-nums">
+                    第 {currentDepth} 手
+                  </span>
+                  {isCountingConfirm && (
+                    <span className="truncate text-[var(--go-badge-emerald-text)]">
+                      点目确认中（点击死子切换）
+                    </span>
+                  )}
+                  {!isCountingConfirm &&
+                    lastMoveIsPass &&
+                    (isHumanVsHuman || lastMoveColor !== playerNumColor) && (
+                      <span className="shrink-0 rounded-full bg-[var(--go-badge-soft-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--go-badge-soft-text)]">
+                        {passBadgeLabel}
+                      </span>
+                    )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {isHumanVsHuman && !isCountingConfirm && onEnterSetupMode && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setEndMenuOpen(false);
+                        onEnterSetupMode();
+                      }}
+                      title="编辑初始棋形，完成后从第 0 手重新试下"
+                      className="gap-1 px-2"
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                      <span>摆子</span>
+                    </Button>
+                  )}
+                  {autoSpeakBtn}
+                </div>
+              </div>
 
-          {isHumanVsHuman && !isCountingConfirm && onEnterSetupMode && (
-            <div className="mt-1 flex items-center justify-end border-t border-stone-100 pt-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setEndMenuOpen(false);
-                  onEnterSetupMode();
-                }}
-                title="编辑初始棋形，完成后从第 0 手重新试下"
-                className="gap-1 px-2.5"
-              >
-                <LayoutGrid className="h-3.5 w-3.5 text-stone-600" />
-                <span>自由摆子</span>
-              </Button>
+              <div className="mt-1.5 flex items-center justify-between gap-0.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setEndMenuOpen(false);
+                    onUndo();
+                  }}
+                  disabled={!hasParent && !isCountingConfirm}
+                  className="gap-1 px-1.5"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> 悔棋
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onHint}
+                  disabled={!engineReady || aiThinking || isCountingConfirm}
+                  className="gap-1 px-1.5"
+                >
+                  <Lightbulb className="h-3.5 w-3.5 text-[var(--go-accent)]" /> 支一招
+                </Button>
+                <Button
+                  variant={judgmentOpen ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => {
+                    setEndMenuOpen(false);
+                    onToggleJudgment();
+                  }}
+                  disabled={isCountingConfirm}
+                  aria-pressed={judgmentOpen}
+                  title="一键查看当前黑白领地分布与目数形势判断"
+                  className="gap-1 px-1.5"
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  <span>形势</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setEndMenuOpen(false);
+                    onPass();
+                  }}
+                  disabled={!canHumanPlayNow}
+                  className="gap-1 px-1.5"
+                >
+                  <SkipForward className="h-3.5 w-3.5" /> 停一手
+                </Button>
+
+                <div ref={endContainerRef} className="relative shrink-0">
+                  <Button
+                    ref={endTriggerRef}
+                    variant={endMenuOpen || isCountingConfirm ? 'primary' : 'ghost'}
+                    size="sm"
+                    onClick={() => setEndMenuOpen((v) => !v)}
+                    onKeyDown={handleEndTriggerKeyDown}
+                    disabled={!hasParent && !hasSetup}
+                    aria-haspopup="menu"
+                    aria-expanded={endMenuOpen}
+                    className="gap-0.5 px-1.5"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    <span>结束</span>
+                    <ChevronDown className="h-3 w-3 opacity-70" />
+                  </Button>
+
+                  {endMenuOpen && (
+                    <div
+                      ref={endMenuRef}
+                      role="menu"
+                      aria-label="结束对局选项"
+                      className="go-modal-panel absolute top-full right-0 z-40 mt-1.5 w-44 rounded-xl py-1 text-xs"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setEndMenuOpen(false);
+                          endTriggerRef.current?.focus();
+                          onRequestManualCounting();
+                        }}
+                        className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left text-[var(--go-text-1)] transition hover:bg-[var(--go-surface-2)] focus:bg-[var(--go-surface-2)] focus:outline-none"
+                      >
+                        <Calculator className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>点目结算</span>
+                      </button>
+                      <div className="my-1 border-t border-[var(--go-line)]" aria-hidden="true" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setEndMenuOpen(false);
+                          endTriggerRef.current?.focus();
+                          onRequestResign();
+                        }}
+                        className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left font-medium text-[var(--go-badge-rose-text)] transition hover:bg-rose-500/12 focus:bg-rose-500/12 focus:outline-none"
+                      >
+                        <Flag className="h-3.5 w-3.5" />
+                        <span>投子认输</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </div>

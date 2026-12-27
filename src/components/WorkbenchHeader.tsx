@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Box,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -20,6 +21,7 @@ import {
   WEAKEST_KYU,
 } from '../../shared/types';
 import type { AppRouteView } from '../core/gameRouter';
+import type { BoardPerspective } from '../core/theme';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 const ALL_KYUS: number[] = [];
@@ -39,6 +41,8 @@ export interface WorkbenchHeaderProps {
   opponentMode?: OpponentMode;
   currentKyu?: number;
   onChangeKyu?: (kyu: number) => void;
+  boardPerspective?: BoardPerspective;
+  onToggleBoardPerspective?: () => void;
   drill: {
     mistakeMoveNum: number;
     gameTitle: string;
@@ -70,6 +74,8 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
   opponentMode = 'ai',
   currentKyu,
   onChangeKyu,
+  boardPerspective = 'pedestal',
+  onToggleBoardPerspective,
   drill,
   onSwitchPlay,
   onSwitchReview,
@@ -175,7 +181,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
   const displayTitle = compactPlayHeaderTitle(gameTitle, activeView);
 
   return (
-    <div className="w-full shrink-0 rounded-t-2xl border-b border-stone-100 bg-[#fcfbf9]">
+    <div className="w-full shrink-0 rounded-t-2xl border-b border-[var(--go-line)] bg-[var(--go-surface-header)]">
       <div className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-1">
         {drill ? (
           <>
@@ -186,13 +192,13 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                 onClick={drill.onReturnFromDrill ?? drill.onBackToDrillsBook}
                 className="px-2.5"
               >
-                <ArrowLeft className="h-3.5 w-3.5 text-stone-500" />
+                <ArrowLeft className="h-3.5 w-3.5 text-[var(--go-text-3)]" />
                 <span>
                   {drill.onReturnFromDrill ? (drill.returnLabelZh ?? '返回') : '错题本'}
                 </span>
               </Button>
               <h2
-                className="truncate text-xs font-bold text-stone-900"
+                className="truncate text-xs font-bold text-[var(--go-text-1)]"
                 title={`${drill.gameTitle} · 第 ${drill.mistakeMoveNum} 手`}
               >
                 第 {drill.mistakeMoveNum} 手
@@ -209,7 +215,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   title="上一题"
                   aria-label="上一题"
                 >
-                  <ChevronLeft className="h-4 w-4 text-stone-500" />
+                  <ChevronLeft className="h-4 w-4" />
                 </IconButton>
                 <IconButton
                   tone="outlined"
@@ -219,7 +225,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   title="下一题"
                   aria-label="下一题"
                 >
-                  <ChevronRight className="h-4 w-4 text-stone-500" />
+                  <ChevronRight className="h-4 w-4" />
                 </IconButton>
                 <Button
                   variant="secondary"
@@ -228,7 +234,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   title="查看原局复盘"
                   className="px-2.5"
                 >
-                  <BookOpen className="h-3.5 w-3.5 text-stone-500" />
+                  <BookOpen className="h-3.5 w-3.5" />
                   <span>原局</span>
                 </Button>
               </div>
@@ -240,7 +246,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
               <div
                 role="tablist"
                 aria-label="当前棋局模式切换"
-                className="inline-flex min-h-8 shrink-0 items-center rounded-xl border border-[#e5dfd4] bg-[#f2eee6] p-0.5 text-xs any-pointer-coarse:min-h-9"
+                className="go-segmented inline-flex min-h-8 shrink-0 items-center rounded-xl p-0.5 text-xs any-pointer-coarse:min-h-9"
               >
                 <button
                   type="button"
@@ -250,8 +256,8 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   className={[
                     'relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 font-semibold transition any-pointer-coarse:min-h-8',
                     activeView === 'play'
-                      ? 'bg-white text-[#c86d1f] shadow-2xs'
-                      : 'text-stone-600 hover:text-stone-900',
+                      ? 'go-segmented-active'
+                      : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                   ].join(' ')}
                 >
                   <TouchTarget axis="vertical" />
@@ -265,8 +271,8 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   className={[
                     'relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 font-semibold transition any-pointer-coarse:min-h-8',
                     activeView === 'review'
-                      ? 'bg-white text-[#c86d1f] shadow-2xs'
-                      : 'text-stone-600 hover:text-stone-900',
+                      ? 'go-segmented-active'
+                      : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                   ].join(' ')}
                 >
                   <TouchTarget axis="vertical" />
@@ -281,7 +287,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                 <>
                   <Button
                     ref={rankTriggerRef}
-                    variant="secondary"
+                    variant={rankOpen ? 'warm' : 'secondary'}
                     size="sm"
                     onClick={() => {
                       setMoreOpen(false);
@@ -291,22 +297,19 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                     aria-expanded={rankOpen}
                     aria-label={`调节 AI 陪练棋力，当前 ${formatStandardRank(currentKyu)}`}
                     title="点击调节当前对局 AI 陪练级段位"
-                    className={[
-                      'shrink-0 gap-1 px-2',
-                      rankOpen ? 'border-stone-300 bg-stone-100 text-stone-900' : '',
-                    ].join(' ')}
+                    className="shrink-0 gap-1 px-2"
                   >
                     <span>{formatStandardRank(currentKyu)}</span>
-                    <ChevronDown className="h-3 w-3 text-stone-400" />
+                    <ChevronDown className="h-3 w-3 opacity-70" />
                   </Button>
 
                   {rankOpen && (
                     <div
                       role="dialog"
                       aria-label="调节 AI 陪练级段位"
-                      className="absolute top-full left-0 z-40 mt-1.5 w-64 rounded-xl border border-stone-200/90 bg-white p-3 text-xs shadow-lg"
+                      className="go-modal-panel absolute top-full left-0 z-40 mt-1.5 w-64 rounded-xl p-3 text-xs"
                     >
-                      <div className="mb-2 text-[11px] font-semibold text-stone-500">
+                      <div className="mb-2 text-[11px] font-semibold text-[var(--go-text-2)]">
                         AI 陪练棋力（下一手即生效）
                       </div>
                       <div className="relative">
@@ -317,7 +320,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                             onChangeKyu(clampKyu(Number(e.target.value)));
                             setRankOpen(false);
                           }}
-                          className="min-h-9 w-full appearance-none rounded-lg border border-stone-200 bg-stone-50 py-1.5 pr-7 pl-2.5 text-xs font-semibold text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none any-pointer-coarse:min-h-10"
+                          className="go-input min-h-9 w-full appearance-none rounded-lg py-1.5 pr-7 pl-2.5 text-xs font-semibold any-pointer-coarse:min-h-10"
                         >
                           {ALL_KYUS.map((k) => (
                             <option key={k} value={k}>
@@ -326,7 +329,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                           ))}
                         </select>
                         <ChevronDown
-                          className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+                          className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--go-text-3)]"
                           aria-hidden="true"
                         />
                       </div>
@@ -344,8 +347,8 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                               className={[
                                 'inline-flex min-h-8 items-center justify-center rounded-lg px-2 text-[11px] font-medium transition any-pointer-coarse:min-h-9',
                                 active
-                                  ? 'bg-[#1c1b1a] text-white'
-                                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200',
+                                  ? 'go-btn-primary font-semibold'
+                                  : 'bg-[var(--go-surface-2)] text-[var(--go-text-2)] hover:bg-[var(--go-surface-3)] hover:text-[var(--go-text-1)]',
                               ].join(' ')}
                             >
                               {formatStandardRank(p.kyu)}·{p.tag}
@@ -358,7 +361,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                 </>
               ) : (
                 <h2
-                  className="truncate text-xs font-semibold text-stone-700"
+                  className="truncate text-xs font-semibold text-[var(--go-text-2)]"
                   title={gameTitle}
                 >
                   {displayTitle}
@@ -367,13 +370,31 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              {onToggleBoardPerspective && (
+                <IconButton
+                  tone="outlined"
+                  size="md"
+                  onClick={onToggleBoardPerspective}
+                  aria-pressed={boardPerspective === 'tilt'}
+                  title={boardPerspective === 'tilt' ? '切换为战术正俯视' : '切换为微倾立体棋桌视角'}
+                  aria-label="切换棋盘视角"
+                  className={
+                    boardPerspective === 'tilt'
+                      ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                      : ''
+                  }
+                >
+                  <Box className="h-4 w-4" />
+                </IconButton>
+              )}
+
               <Button
                 variant="primary"
                 size="sm"
                 onClick={onOpenNewGame}
                 className="hidden px-2.5 lg:inline-flex"
               >
-                <Plus className="h-3.5 w-3.5" /> 新对局
+                <Plus className="h-3.5 w-3.5" /> 新局
               </Button>
 
               <div ref={moreContainerRef} className="relative">
@@ -390,7 +411,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                   aria-expanded={moreOpen}
                   aria-label="更多对局操作"
                   title="更多操作（导出 / 分享）"
-                  className={moreOpen ? 'border-stone-300 bg-stone-100 text-stone-900' : ''}
+                  className={moreOpen ? 'border-[var(--go-accent-border)] text-[var(--go-text-1)]' : ''}
                 >
                   <MoreHorizontal className="h-4 w-4" />
                 </IconButton>
@@ -400,7 +421,7 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                     ref={menuRef}
                     role="menu"
                     aria-label="更多对局操作"
-                    className="absolute top-full right-0 z-40 mt-1.5 w-44 rounded-xl border border-stone-200/90 bg-white py-1 text-xs shadow-lg"
+                    className="go-modal-panel absolute top-full right-0 z-40 mt-1.5 w-44 rounded-xl py-1 text-xs"
                   >
                     <button
                       type="button"
@@ -410,9 +431,9 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                         moreTriggerRef.current?.focus();
                         onExportSgf();
                       }}
-                      className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50 focus:bg-stone-50 focus:outline-none"
+                      className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left text-[var(--go-text-1)] transition hover:bg-[var(--go-surface-2)] focus:bg-[var(--go-surface-2)] focus:outline-none"
                     >
-                      <Download className="h-3.5 w-3.5 text-stone-500" />
+                      <Download className="h-3.5 w-3.5 text-[var(--go-text-3)]" />
                       <span>导出 SGF 棋谱</span>
                     </button>
                     <button
@@ -423,9 +444,9 @@ export const WorkbenchHeader: React.FC<WorkbenchHeaderProps> = ({
                         moreTriggerRef.current?.focus();
                         onShareLink();
                       }}
-                      className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left text-stone-700 transition hover:bg-stone-50 focus:bg-stone-50 focus:outline-none"
+                      className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left text-[var(--go-text-1)] transition hover:bg-[var(--go-surface-2)] focus:bg-[var(--go-surface-2)] focus:outline-none"
                     >
-                      <Link2 className="h-3.5 w-3.5 text-stone-500" />
+                      <Link2 className="h-3.5 w-3.5 text-[var(--go-text-3)]" />
                       <span>复制分享链接</span>
                     </button>
                   </div>

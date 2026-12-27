@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
 import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
+import { playSettlementChime } from '../core/gameSound';
 import {
   type AppRouteView,
   type RecentGameEntry,
@@ -230,6 +231,13 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       });
 
       const shouldRecordRank = mode !== 'human' && args.recordRankOutcome !== false;
+      playSettlementChime(
+        mode === 'human' || args.winner === 0
+          ? 'neutral'
+          : args.winner === playerNumColor
+            ? 'win'
+            : 'loss',
+      );
       if (shouldRecordRank && !settledGamesRef.current.has(gameId)) {
         settledGamesRef.current.add(gameId);
         const outcome =

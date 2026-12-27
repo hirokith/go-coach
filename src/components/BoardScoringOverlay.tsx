@@ -1,8 +1,16 @@
-import React from 'react';
+/**
+ * 终局胜负战报匾额与形势判断卡（BoardScoringOverlay）
+ *
+ * - 双层描金乌木漆匣外框 + 四角古铜回纹榫卯；
+ * - 终局态呈现大号行楷朱砂印章（胜 / 惜 / 和）+ 宋刻战果匾额标题；
+ * - 黑曜/白玉双色领地对决能量槽。
+ */
+import React, { useEffect, useState } from 'react';
 import { Calculator, Check, Sparkles, X } from 'lucide-react';
 import type { OpponentMode } from '../../shared/types';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
+import { CornerFiligree } from './ui/GameModalShell';
 import { Button, IconButton } from './ui/TouchControls';
 
 export interface ScoringBreakdown {
@@ -34,10 +42,36 @@ export interface BoardScoringOverlayProps {
   onClose: () => void;
 }
 
-/**
- * 嵌入右侧工作舱动态态势卡槽的形势判断、点目确认与终局胜负结算卡片
- * （弹出时左侧棋盘零遮挡、零缩放抖动，所有操作与关闭按钮均达标 >=36px 触控热区）
- */
+function useCountUpNumber(target: number, enabled: boolean): number {
+  const [val, setVal] = useState(enabled ? 0 : target);
+
+  useEffect(() => {
+    if (!enabled) {
+      setVal(target);
+      return;
+    }
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    if (still) {
+      setVal(target);
+      return;
+    }
+    const start = performance.now();
+    const duration = 450;
+    let raf = 0;
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setVal(Math.round(target * eased * 10) / 10);
+      if (p < 1) raf = window.requestAnimationFrame(tick);
+      else setVal(target);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [target, enabled]);
+
+  return val;
+}
+
 export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   mode,
   opponentMode = 'ai',
@@ -61,122 +95,110 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   const isDraw = score ? score.winner === 0 : headlineZh.includes('和棋');
   const winnerLabelZh = score
     ? score.winner === BLACK
-      ? '黑方胜'
-      : '白方胜'
+      ? '黑胜'
+      : '白胜'
     : headlineZh.startsWith('黑')
-      ? '黑方胜'
-      : '白方胜';
+      ? '黑胜'
+      : '白胜';
 
   const blackRatioPct = judgment
     ? Math.max(8, Math.min(92, (judgment.blackEst / Math.max(1, judgment.blackEst + judgment.whiteEst)) * 100))
     : 50;
 
+  const animatedBlack = useCountUpNumber(score?.black ?? 0, mode === 'finished' && Boolean(score));
+  const animatedWhite = useCountUpNumber(score?.white ?? 0, mode === 'finished' && Boolean(score));
+
   const dialogLabel =
     mode === 'judgment' ? '形势判断' : mode === 'confirming' ? '点目确认' : '对局结算结果';
 
+  const stampChar = isDraw ? '和' : opponentMode === 'human' ? '毕' : isPlayerWin ? '胜' : '惜';
+
   return (
     <div
-      className="w-full shrink-0 rounded-xl bg-[#1c1b1a] px-3.5 py-2.5 text-stone-100 shadow-sm ring-1 ring-stone-800/80"
+      className="go-lacquer-frame go-modal-unfold relative w-full shrink-0 overflow-hidden rounded-2xl p-4 text-[var(--go-text-1)]"
       role="region"
       aria-label={dialogLabel}
     >
+      <CornerFiligree />
+
       <div className="flex items-center justify-between gap-2 text-xs">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate font-semibold text-stone-300">
-            {mode === 'judgment'
-              ? `形势判断${judgment ? ` · 第 ${judgment.moveNum} 手` : ''}`
-              : mode === 'confirming'
-                ? '点目数子确认'
-                : '对局结算完成'}
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={[
+              'shrink-0 px-1.5 py-0.5 text-[10px] font-bold',
+              mode === 'judgment'
+                ? 'go-seal-gold'
+                : mode === 'confirming'
+                  ? 'go-seal-jade'
+                  : isDraw
+                    ? 'go-seal-gold'
+                    : isPlayerWin || opponentMode === 'human'
+                      ? 'go-seal'
+                      : 'go-seal-gold',
+            ].join(' ')}
+          >
+            {mode === 'judgment' ? '形势' : mode === 'confirming' ? '点目' : '战报'}
           </span>
-
-          {mode === 'judgment' && judgment && (
-            <span
-              className={[
-                'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums',
-                judgment.leader === 0
-                  ? 'bg-stone-500/30 text-stone-200'
-                  : judgment.leader === BLACK
-                    ? 'bg-white/16 text-white'
-                    : 'bg-amber-400/22 text-amber-200',
-              ].join(' ')}
-            >
-              {judgmentLoading
-                ? '更新中…'
-                : judgment.fromEngine
-                  ? `黑胜率 ${judgment.blackWinratePct}%`
-                  : '几何围空'}
-            </span>
-          )}
-
-          {mode === 'finished' && (
-            <span
-              className={[
-                'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                isDraw
-                  ? 'bg-stone-500/30 text-stone-200'
-                  : opponentMode === 'human'
-                    ? 'bg-emerald-500/28 text-emerald-200'
-                    : isPlayerWin
-                      ? 'bg-emerald-500/28 text-emerald-200'
-                      : 'bg-amber-500/25 text-amber-200',
-              ].join(' ')}
-            >
-              {isDraw
-                ? opponentMode === 'human'
-                  ? '和棋'
-                  : '平局'
-                : opponentMode === 'human'
-                  ? winnerLabelZh
-                  : isPlayerWin
-                    ? '本局获胜'
-                    : '本局惜败'}
-            </span>
-          )}
+          <span className="go-font-display truncate text-xs font-bold text-[var(--go-text-2)]">
+            {mode === 'judgment'
+              ? `局势推算${judgment ? ` · 第 ${judgment.moveNum} 手` : ''}`
+              : mode === 'confirming'
+                ? '点目数子核验'
+                : '终局战果'}
+          </span>
         </div>
 
         <IconButton
-          tone="dark"
-          size="md"
+          tone="outlined"
+          size="sm"
           onClick={onClose}
-          className="-mt-0.5 -mr-1 rounded-full"
+          className="rounded-full"
           title="关闭卡片"
           aria-label="关闭"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
         </IconButton>
       </div>
 
       {mode === 'judgment' && judgment ? (
-        <div className="mt-1">
-          <p className="text-sm font-semibold text-white">{headlineZh}</p>
+        <div className="mt-2.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="go-font-display text-base font-bold text-[var(--go-text-1)]">
+              {headlineZh}
+            </p>
+            <span className="go-seal-gold shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+              {judgmentLoading
+                ? '更新中'
+                : judgment.fromEngine
+                  ? `黑 ${judgment.blackWinratePct}%`
+                  : '几何'}
+            </span>
+          </div>
 
-          {/* 黑白子空占比对照条 */}
-          <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-white/85 ring-1 ring-white/20">
+          <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full border border-[var(--go-accent-border)] bg-[linear-gradient(180deg,#ffffff,#ddd5c5)] shadow-[inset_0_1px_3px_rgba(0,0,0,0.4)]">
             <div
-              className="h-full bg-stone-900 transition-all duration-200"
+              className="h-full bg-[linear-gradient(180deg,#3f3f46,#09090b)] transition-all duration-300"
               style={{ width: `${blackRatioPct.toFixed(1)}%` }}
             />
           </div>
 
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 font-mono text-xs text-stone-300 tabular-nums">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 font-mono text-xs text-[var(--go-text-2)] tabular-nums">
             <span>
-              ● 黑预估 {judgment.blackEst}
-              <span className="text-stone-400">（实空 {judgment.firmBlackTerritory}）</span>
+              ● 黑 {judgment.blackEst}
+              <span className="text-[var(--go-text-3)]">（空 {judgment.firmBlackTerritory}）</span>
             </span>
             <span>
-              ○ 白预估 {judgment.whiteEst}
-              <span className="text-stone-400">（实空 {judgment.firmWhiteTerritory}）</span>
+              ○ 白 {judgment.whiteEst}
+              <span className="text-[var(--go-text-3)]">（空 {judgment.firmWhiteTerritory}）</span>
             </span>
           </div>
 
-          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-stone-400">
+          <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-[var(--go-text-3)]">
             <span className="truncate">
-              {sublineZh ??
-                `贴 ${judgment.komi} 目${judgment.bonus > 0 ? `（让子贴还 ${judgment.bonus}）` : ''} · 方块越大代表领地越稳固`}
+              {sublineZh ?? `贴 ${judgment.komi} 目${judgment.bonus > 0 ? `（让子还 ${judgment.bonus}）` : ''}`}
             </span>
             {canEnterCounting && onEnterCounting && (
-              <Button variant="dark" size="sm" onClick={onEnterCounting} className="px-2.5 text-[11px]">
+              <Button variant="secondary" size="sm" onClick={onEnterCounting} className="px-2.5 text-[11px]">
                 <Calculator className="h-3.5 w-3.5 text-emerald-400" />
                 <span>点目结算</span>
               </Button>
@@ -185,35 +207,81 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
         </div>
       ) : (
         <>
-          <div className="mt-1">
-            <p className="text-sm font-semibold text-white">{headlineZh}</p>
-            {score && (
-              <p className="mt-1 font-mono text-xs text-stone-300 tabular-nums">
-                ● 黑方子空 {score.black} · ○ 白方子空 {score.white} · 贴 {score.komi} 目
-                {score.bonus > 0 ? `（让子贴还 ${score.bonus}）` : ''}
-                {score.deadCount > 0 ? ` · 死子 ${score.deadCount}` : ''}
-              </p>
+          <div className="mt-3 flex items-center gap-3">
+            {mode === 'finished' && (
+              <span
+                className={[
+                  'go-font-brush grid h-14 w-14 shrink-0 rotate-[-4deg] place-items-center text-4xl leading-none',
+                  isDraw
+                    ? 'go-seal-gold'
+                    : isPlayerWin || opponentMode === 'human'
+                      ? 'go-seal'
+                      : 'go-seal-gold',
+                ].join(' ')}
+              >
+                {stampChar}
+              </span>
             )}
-            {sublineZh && <p className="mt-1 text-[11px] text-stone-400">{sublineZh}</p>}
+            <div className="min-w-0 flex-1">
+              <p className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
+                {headlineZh}
+              </p>
+              {mode === 'finished' && (
+                <p className="mt-0.5 text-[11px] text-[var(--go-accent-text)]">
+                  {isDraw
+                    ? '棋逢对手 · 握手言和'
+                    : opponentMode === 'human'
+                      ? `${winnerLabelZh} · 精彩手谈`
+                      : isPlayerWin
+                        ? '本局奏凯 · 段位精进'
+                        : '虽败犹荣 · 复盘悟道'}
+                </p>
+              )}
+            </div>
           </div>
 
+          {score && (
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="flex items-baseline justify-between rounded-xl border border-[var(--go-line)] bg-[var(--go-surface-2)]/75 px-3 py-2">
+                <span className="go-font-display text-[11px] text-[var(--go-text-3)]">● 黑方子空</span>
+                <span className="font-mono text-sm font-bold text-[var(--go-text-1)] tabular-nums">
+                  {Number.isInteger(score.black) ? Math.round(animatedBlack) : animatedBlack.toFixed(1)}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between rounded-xl border border-[var(--go-line)] bg-[var(--go-surface-2)]/75 px-3 py-2">
+                <span className="go-font-display text-[11px] text-[var(--go-text-3)]">○ 白方子空</span>
+                <span className="font-mono text-sm font-bold text-[var(--go-text-1)] tabular-nums">
+                  {Number.isInteger(score.white) ? Math.round(animatedWhite) : animatedWhite.toFixed(1)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {score && (
+            <p className="mt-2 font-mono text-[11px] text-[var(--go-text-3)] tabular-nums">
+              贴 {score.komi} 目{score.bonus > 0 ? ` · 让子贴还 ${score.bonus}` : ''}
+              {score.deadCount > 0 ? ` · 提死子 ${score.deadCount}` : ''}
+            </p>
+          )}
+          {sublineZh && <p className="mt-1 text-[11px] text-[var(--go-text-2)]">{sublineZh}</p>}
+
           {mode === 'confirming' ? (
-            <div className="mt-3 flex items-center justify-end gap-2">
-              <Button variant="dark" size="sm" onClick={onCancelConfirm}>
-                继续下棋
+            <div className="mt-3.5 flex items-center justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={onCancelConfirm}>
+                继续对弈
               </Button>
               <Button variant="emerald" size="sm" onClick={onConfirmScore}>
                 <Check className="h-3.5 w-3.5" />
-                <span>确认终局结算</span>
+                <span>确认结算</span>
               </Button>
             </div>
           ) : (
-            <div className="mt-3 flex items-center justify-end gap-2">
-              <Button variant="dark" size="sm" onClick={onClose}>
+            <div className="mt-3.5 flex items-center justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={onClose}>
                 查看盘面
               </Button>
               {onRequestGameSummary && (
-                <Button variant="amber" size="sm" onClick={onRequestGameSummary}>
+                <Button variant="primary" size="sm" onClick={onRequestGameSummary}>
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>整盘复盘</span>
                 </Button>

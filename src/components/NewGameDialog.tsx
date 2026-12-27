@@ -1,5 +1,13 @@
+/**
+ * 设局开战匣（NewGameDialog）
+ *
+ * 全面器物化改造，零原生 `<select>` / `<checkbox>`：
+ * - 双层描金乌木漆匣 `<GameModalShell>` + 朱砂「弈局」方印 + 宋刻标题；
+ * - 立体段位步进坛 + 五阶境界直达令牌；
+ * - 九枚让子令牌阵 `<GameTokenPicker>` + 黑白云子先后手棋牌。
+ */
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, Shuffle, Swords, X } from 'lucide-react';
+import { Minus, Plus, Shuffle, Swords } from 'lucide-react';
 import {
   clampKyu,
   describeChineseRankStage,
@@ -9,7 +17,9 @@ import {
   STRONGEST_KYU,
   WEAKEST_KYU,
 } from '../../shared/types';
-import { IconButton, TouchTarget } from './ui/TouchControls';
+import { playUiTick } from '../core/gameSound';
+import { GameModalShell, GameTokenPicker } from './ui/GameModalShell';
+import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface NewGameDialogProps {
   open: boolean;
@@ -25,15 +35,24 @@ export interface NewGameDialogProps {
   }) => void;
 }
 
-const ALL_KYUS: number[] = [];
-for (let k = WEAKEST_KYU; k >= STRONGEST_KYU; k--) ALL_KYUS.push(k);
+const QUICK_RANK_PRESETS: ReadonlyArray<{ value: number; label: string; sublabel: string }> = [
+  { value: 22, label: '22级', sublabel: '启蒙' },
+  { value: 15, label: '15级', sublabel: '入门' },
+  { value: 10, label: '10级', sublabel: '围空' },
+  { value: 5, label: '5级', sublabel: '进阶' },
+  { value: 0, label: '1段', sublabel: '初段' },
+];
 
-const QUICK_RANK_PRESETS: ReadonlyArray<{ kyu: number; tag: string }> = [
-  { kyu: 22, tag: '启蒙' },
-  { kyu: 15, tag: '入门' },
-  { kyu: 10, tag: '围空' },
-  { kyu: 5, tag: '进阶' },
-  { kyu: 0, tag: '初段' },
+const HANDICAP_TOKENS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: '分先' },
+  { value: 2, label: '让2' },
+  { value: 3, label: '让3' },
+  { value: 4, label: '让4' },
+  { value: 5, label: '让5' },
+  { value: 6, label: '让6' },
+  { value: 7, label: '让7' },
+  { value: 8, label: '让8' },
+  { value: 9, label: '让9' },
 ];
 
 type ColorChoice = PlayerColor | 'random';
@@ -60,17 +79,6 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
     }
   }, [open, currentKyu, playerColor, handicap]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (draftMode === 'human') {
@@ -95,233 +103,176 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      onClick={onClose}
+    <GameModalShell
+      open={open}
+      onClose={onClose}
+      badgeZh="弈局"
+      title="设局开战"
+      icon={<Swords className="h-4.5 w-4.5" />}
+      asForm
+      onSubmit={handleSubmit}
+      ariaLabel="设局开战"
     >
-      <form
-        onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
-      >
-        <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Swords className="h-4 w-4 text-stone-800" />
-            <h3 className="text-base font-semibold text-stone-900">开启新对局</h3>
-          </div>
-          <IconButton size="md" onClick={onClose} aria-label="关闭弹窗">
-            <X className="h-5 w-5" />
-          </IconButton>
-        </div>
+      <div className="space-y-4 overflow-y-auto px-6 py-4 text-sm">
+        {/* 模式对决令牌 */}
+        <GameTokenPicker
+          ariaLabel="对弈模式"
+          columnsClass="grid-cols-2"
+          value={draftMode}
+          onChange={setDraftMode}
+          options={[
+            { value: 'ai', label: '排位人机试炼', sublabel: '计入段位与错题' },
+            { value: 'human', label: '同屏双人博弈', sublabel: '可自由摆题试下' },
+          ]}
+        />
 
-        <div className="space-y-4 p-5 text-sm">
-          {/* 0. 对弈模式切换 */}
-          <div
-            role="tablist"
-            aria-label="对弈模式"
-            className="grid grid-cols-2 rounded-xl border border-[#e8e2d7] bg-[#f3efe7] p-1 text-xs"
-          >
-            {(
-              [
-                { value: 'ai', label: '人机对弈' },
-                { value: 'human', label: '人人对弈' },
-              ] as const
-            ).map((item) => {
-              const selected = draftMode === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setDraftMode(item.value)}
-                  className={[
-                    'relative inline-flex min-h-8 items-center justify-center rounded-lg transition',
-                    selected
-                      ? 'bg-white font-semibold text-stone-900 shadow-2xs'
-                      : 'font-medium text-stone-600 hover:text-stone-900',
-                  ].join(' ')}
+        {draftMode === 'ai' && (
+          <>
+            {/* 立体段位步进坛 + 五阶境界直达 */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="go-font-display font-semibold text-[var(--go-text-2)]">对手棋力</span>
+                <span className="text-[11px] text-[var(--go-text-3)]">
+                  {describeChineseRankStage(draftKyu)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-surface-2)]/75 px-3 py-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.35)]">
+                <IconButton
+                  tone="outlined"
+                  size="md"
+                  disabled={draftKyu >= WEAKEST_KYU}
+                  onClick={() => {
+                    playUiTick('switch');
+                    setDraftKyu((k) => clampKyu(k + 1));
+                  }}
+                  aria-label="降低对手棋力"
                 >
-                  <TouchTarget axis="vertical" />
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
+                  <Minus className="h-4 w-4" />
+                </IconButton>
 
-          {draftMode === 'human' ? (
-            <div className="space-y-3">
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-stone-500">让子设置 (19路)</span>
-                <div className="relative">
-                  <select
-                    value={draftHandicap}
-                    onChange={(e) => setDraftHandicap(Number(e.target.value))}
-                    className="w-full appearance-none rounded-xl border border-stone-200 bg-stone-50 py-2 pr-8 pl-3 text-sm font-medium text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
-                  >
-                    <option value={0}>分先 (贴 7.5 目)</option>
-                    {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
-                      <option key={h} value={h}>
-                        让 {h} 子
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
-                    aria-hidden="true"
-                  />
-                </div>
-              </label>
-              <p className="rounded-xl bg-[#faf8f4] px-3 py-2 text-xs leading-relaxed text-stone-500">
-                双人面对面轮流落子，也可在开局后点击「自由摆子」摆死活题试下。本局不计入个人排位与错题本。
-              </p>
+                <span className="go-font-brush text-3xl leading-none text-[var(--go-accent-text)]">
+                  {formatStandardRank(draftKyu)}
+                </span>
+
+                <IconButton
+                  tone="outlined"
+                  size="md"
+                  disabled={draftKyu <= STRONGEST_KYU}
+                  onClick={() => {
+                    playUiTick('switch');
+                    setDraftKyu((k) => clampKyu(k - 1));
+                  }}
+                  aria-label="提高对手棋力"
+                >
+                  <Plus className="h-4 w-4" />
+                </IconButton>
+              </div>
+              <GameTokenPicker
+                ariaLabel="快速选择棋力境界"
+                columnsClass="grid-cols-5"
+                value={draftKyu}
+                onChange={(k) => setDraftKyu(clampKyu(k))}
+                options={QUICK_RANK_PRESETS}
+              />
             </div>
-          ) : (
-            <>
-              {/* 1. 国内陪练级段位 + 快捷档位 */}
-              <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="space-y-1">
-                    <span className="text-xs font-medium text-stone-500">国内陪练级段位 (25级~6段)</span>
-                    <div className="relative">
-                      <select
-                        value={draftKyu}
-                        onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
-                        className="w-full appearance-none rounded-xl border border-stone-200 bg-stone-50 py-2 pr-8 pl-3 text-sm font-medium text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
-                      >
-                        {ALL_KYUS.map((k) => (
-                          <option key={k} value={k}>
-                            {formatStandardRank(k)} · {describeChineseRankStage(k)}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </label>
 
-                  <label className="space-y-1">
-                    <span className="text-xs font-medium text-stone-500">让子设置 (19路)</span>
-                    <div className="relative">
-                      <select
-                        value={draftHandicap}
-                        onChange={(e) => setDraftHandicap(Number(e.target.value))}
-                        className="w-full appearance-none rounded-xl border border-stone-200 bg-stone-50 py-2 pr-8 pl-3 text-sm font-medium text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
-                      >
-                        <option value={0}>分先 (贴 7.5 目)</option>
-                        {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
-                          <option key={h} value={h}>
-                            让 {h} 子
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </label>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-stone-400">常用档位：</span>
-                  {QUICK_RANK_PRESETS.map((p) => {
-                    const active = draftKyu === p.kyu;
-                    return (
-                      <button
-                        key={p.kyu}
-                        type="button"
-                        onClick={() => setDraftKyu(p.kyu)}
-                        className={[
-                          'relative inline-flex min-h-8 items-center rounded-full px-3 text-[11px] font-medium transition',
-                          active
-                            ? 'bg-[#1c1b1a] text-white'
-                            : 'bg-stone-100 text-stone-600 hover:bg-stone-200',
-                        ].join(' ')}
-                      >
-                        <TouchTarget axis="vertical" />
-                        {formatStandardRank(p.kyu)}·{p.tag}
-                      </button>
-                    );
-                  })}
-                </div>
+            {/* 执子棋牌 */}
+            <div className="space-y-2">
+              <span className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
+                猜先执子
+              </span>
+              <div role="radiogroup" aria-label="选择执子颜色" className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      value: 'black',
+                      label: draftHandicap >= 2 ? '执黑受让' : '执黑先行',
+                      stone: 'black' as const,
+                    },
+                    {
+                      value: 'white',
+                      label: draftHandicap >= 2 ? '执白让子' : '执白后行',
+                      stone: 'white' as const,
+                    },
+                    { value: 'random', label: '猜先随机', stone: null },
+                  ] as const
+                ).map((item) => {
+                  const selected = draftColor === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        playUiTick('switch');
+                        setDraftColor(item.value);
+                      }}
+                      className={[
+                        'relative flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] transition-all duration-150',
+                        selected
+                          ? 'go-font-display border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68),0_0_14px_-4px_rgba(255,168,72,0.5)]'
+                          : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.3)] hover:border-[var(--go-accent-border)]',
+                      ].join(' ')}
+                    >
+                      <TouchTarget axis="vertical" />
+                      {item.stone ? (
+                        <span
+                          className={[
+                            'h-4 w-4 rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.5)]',
+                            item.stone === 'black'
+                              ? 'bg-[radial-gradient(circle_at_35%_30%,#6b7280,#18181b_55%,#050507)] ring-1 ring-white/25'
+                              : 'bg-[radial-gradient(circle_at_35%_30%,#ffffff,#f3efe6_62%,#beb6a6)] ring-1 ring-stone-400/50',
+                          ].join(' ')}
+                        />
+                      ) : (
+                        <Shuffle className="h-4 w-4 text-[var(--go-accent)]" />
+                      )}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
+            </div>
+          </>
+        )}
 
-              {/* 2. 执子选择 */}
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-stone-500">执子先后</span>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDraftColor('black')}
-                    className={[
-                      'inline-flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-semibold transition',
-                      draftColor === 'black'
-                        ? 'border-stone-900 bg-stone-900 text-white'
-                        : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
-                    ].join(' ')}
-                  >
-                    <span className="h-3 w-3 rounded-full bg-stone-950 ring-1 ring-white/40" />
-                    <span>{draftHandicap >= 2 ? '我执黑受让' : '我执黑先行'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setDraftColor('white')}
-                    className={[
-                      'inline-flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-semibold transition',
-                      draftColor === 'white'
-                        ? 'border-stone-900 bg-stone-900 text-white'
-                        : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
-                    ].join(' ')}
-                  >
-                    <span className="h-3 w-3 rounded-full bg-white ring-1 ring-stone-400" />
-                    <span>{draftHandicap >= 2 ? '我执白让子' : '我执白后行'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setDraftColor('random')}
-                    className={[
-                      'inline-flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-semibold transition',
-                      draftColor === 'random'
-                        ? 'border-stone-900 bg-stone-900 text-white'
-                        : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
-                    ].join(' ')}
-                  >
-                    <Shuffle className="h-3.5 w-3.5" />
-                    <span>随机猜先</span>
-                  </button>
-                </div>
-                {draftHandicap >= 2 && (
-                  <p className="text-[11px] text-stone-400">
-                    让 {draftHandicap} 子对局将在星位预设黑子（黑贴 0.5 目），开局由白棋落第 1 手。
-                  </p>
-                )}
-              </div>
-            </>
-          )}
-
-          {/* 3. 底部确认栏 */}
-          <div className="flex items-center justify-end gap-2 border-t border-stone-100 pt-3.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs font-semibold text-stone-600 transition hover:bg-stone-50"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              className="rounded-xl bg-[#1c1b1a] px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-stone-800"
-            >
-              开始对弈
-            </button>
+        {/* 让子令牌阵 */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="go-font-display font-semibold text-[var(--go-text-2)]">
+              让子规制（十九路）
+            </span>
+            <span className="text-[11px] text-[var(--go-text-3)]">
+              {draftHandicap >= 2 ? `让 ${draftHandicap} 子 · 贴 0.5 目` : '分先 · 黑贴 7.5 目'}
+            </span>
           </div>
+          <GameTokenPicker
+            ariaLabel="让子设置"
+            columnsClass="grid-cols-5 sm:grid-cols-9"
+            value={draftHandicap}
+            onChange={setDraftHandicap}
+            options={HANDICAP_TOKENS}
+          />
         </div>
-      </form>
-    </div>
+
+        {draftMode === 'human' && (
+          <p className="rounded-xl border border-[var(--go-line)] bg-[var(--go-surface-2)]/55 px-3 py-2 text-xs leading-relaxed text-[var(--go-text-2)]">
+            双人面对面轮流落子，也可在开局后点击底部「摆子」摆设死活题与定式推演。本局不计入排位与错题本。
+          </p>
+        )}
+
+        {/* 底部主战开局键 */}
+        <div className="flex items-center justify-end gap-2.5 pt-2">
+          <Button variant="secondary" size="md" onClick={onClose}>
+            暂不入局
+          </Button>
+          <Button type="submit" variant="primary" size="md" className="min-w-[140px] gap-2">
+            <Swords className="h-4 w-4" />
+            <span>奉子开局</span>
+          </Button>
+        </div>
+      </div>
+    </GameModalShell>
   );
 };

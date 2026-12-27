@@ -1,4 +1,5 @@
 import React from 'react';
+import { playUiTick } from '../../core/gameSound';
 
 /**
  * Catalyst 风格触屏隐形热区扩展层：
@@ -46,24 +47,21 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 const BUTTON_VARIANT_CLASS: Record<ButtonVariant, string> = {
-  primary: 'bg-[#1c1b1a] font-semibold text-white hover:bg-stone-800 active:bg-stone-950',
-  secondary:
-    'border border-[#e5dfd4] bg-white font-medium text-stone-700 hover:bg-stone-50 hover:text-stone-900 active:bg-stone-100',
-  warm:
-    'border border-[#dcd5c9] bg-[#f7f4ee] font-semibold text-stone-900 hover:bg-[#efeae0] active:bg-[#e7e0d3]',
+  primary: 'go-btn-primary go-font-display font-bold',
+  secondary: 'go-btn-secondary go-font-display font-semibold',
+  warm: 'go-btn-warm go-font-display font-bold',
   subtle:
-    'bg-stone-100 font-medium text-stone-700 hover:bg-stone-200/80 hover:text-stone-900 active:bg-stone-200',
+    'border border-[var(--go-line)] bg-[var(--go-surface-2)] font-medium text-[var(--go-text-2)] hover:border-[var(--go-accent-border)] hover:bg-[var(--go-surface-3)] hover:text-[var(--go-text-1)]',
   ghost:
-    'font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 active:bg-stone-200/60',
+    'font-medium text-[var(--go-text-2)] hover:bg-[var(--go-surface-2)]/80 hover:text-[var(--go-accent-text)]',
   dark:
-    'bg-white/12 font-medium text-stone-100 hover:bg-white/20 active:bg-white/25',
-  emerald:
-    'bg-emerald-500 font-semibold text-white shadow-xs hover:bg-emerald-400 active:bg-emerald-600',
-  amber:
-    'bg-amber-500 font-semibold text-stone-950 shadow-xs hover:bg-amber-400 active:bg-amber-500/90',
-  danger:
-    'border border-rose-200 bg-white font-medium text-rose-600 hover:bg-rose-50 active:bg-rose-100/70',
+    'border border-white/15 bg-white/10 font-medium text-stone-100 shadow-[0_2px_0_rgba(0,0,0,0.45)] hover:bg-white/18 active:translate-y-[1px]',
+  emerald: 'go-btn-emerald go-font-display font-bold',
+  amber: 'go-btn-primary go-font-display font-bold',
+  danger: 'go-btn-danger go-font-display font-semibold',
 };
+
+const TICK_VARIANTS = new Set<ButtonVariant>(['primary', 'warm', 'emerald', 'amber']);
 
 const BUTTON_SIZE_BASE: Record<
   ButtonSize,
@@ -97,25 +95,32 @@ const CUSTOM_RADIUS_RE = /(?:^|\s)rounded(?:-\S+)?(?=$|\s)/;
 const CUSTOM_FONT_SIZE_RE = /(?:^|\s)text-(?:xs|sm|base|lg|xl|\[\d+(?:\.\d+)?(?:px|rem)\])(?=$|\s)/;
 
 /**
- * Catalyst 风格跨端通用按钮原语：
- * 桌面鼠标端保持紧凑精致密度（28 / 32 / 36px），触屏设备自动舒展并确保 ≥36px 点击热区。
+ * 东方器物立体游戏按键原语（保留桌面紧凑密度与触屏 >=36px 热区护栏）
  */
 export const Button: React.FC<ButtonProps> = ({
   variant = 'secondary',
   size = 'sm',
   type = 'button',
   className = '',
+  onClick,
   children,
   ref,
   ...rest
 }) => {
   const sizeSpec = BUTTON_SIZE_BASE[size];
+  const handleClick: React.MouseEventHandler<HTMLButtonElement> = (e) => {
+    if (!rest.disabled && TICK_VARIANTS.has(variant)) {
+      playUiTick('tap');
+    }
+    onClick?.(e);
+  };
   return (
     <button
       ref={ref}
       type={type}
+      onClick={handleClick}
       className={[
-        'inline-flex shrink-0 items-center justify-center whitespace-nowrap touch-manipulation select-none transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-35',
+        'inline-flex shrink-0 items-center justify-center whitespace-nowrap touch-manipulation select-none transition-all duration-150 disabled:pointer-events-none disabled:opacity-35',
         sizeSpec.minH,
         CUSTOM_GAP_RE.test(className) ? '' : sizeSpec.gap,
         CUSTOM_PX_RE.test(className) ? '' : sizeSpec.px,
@@ -150,13 +155,13 @@ export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonEl
 }
 
 const ICON_TONE_CLASS: Record<IconButtonTone, string> = {
-  light: 'text-stone-500 hover:bg-stone-100 hover:text-stone-900 active:bg-stone-200/70',
-  outlined:
-    'border border-[#e5dfd4] bg-white text-stone-600 hover:bg-stone-50 hover:text-stone-900 active:bg-stone-100',
-  dark: 'text-stone-300 hover:bg-white/12 hover:text-white active:bg-white/20',
-  danger: 'text-stone-400 hover:bg-rose-50 hover:text-rose-600 active:bg-rose-100/80',
-  sky: 'text-sky-700 hover:bg-sky-100 active:bg-sky-200/70',
-  rose: 'text-rose-600 hover:bg-rose-100 active:bg-rose-200/70',
+  light:
+    'border border-transparent text-[var(--go-text-2)] hover:border-[var(--go-accent-border)] hover:bg-[var(--go-surface-2)]/90 hover:text-[var(--go-accent-text)] active:translate-y-[1px]',
+  outlined: 'go-btn-secondary',
+  dark: 'border border-white/15 bg-white/8 text-stone-200 hover:bg-white/16 active:translate-y-[1px]',
+  danger: 'text-[var(--go-text-3)] hover:bg-rose-500/16 hover:text-rose-400 active:translate-y-[1px]',
+  sky: 'text-sky-400 hover:bg-sky-500/16 active:translate-y-[1px]',
+  rose: 'text-rose-400 hover:bg-rose-500/16 active:translate-y-[1px]',
 };
 
 const ICON_SIZE_BASE: Record<
@@ -190,7 +195,7 @@ export const IconButton: React.FC<IconButtonProps> = ({
       ref={ref}
       type={type}
       className={[
-        'grid shrink-0 place-items-center touch-manipulation select-none transition active:scale-[0.96] disabled:pointer-events-none disabled:opacity-35',
+        'grid shrink-0 place-items-center touch-manipulation select-none transition-all duration-150 disabled:pointer-events-none disabled:opacity-35',
         sizeSpec.box,
         CUSTOM_RADIUS_RE.test(className) ? '' : sizeSpec.radius,
         ICON_TONE_CLASS[tone],

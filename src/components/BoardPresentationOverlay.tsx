@@ -82,7 +82,7 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
 
   return (
     <div
-      className="w-full shrink-0 rounded-xl border border-[#ebe5dc] bg-white px-2.5 py-2 text-stone-900"
+      className="go-subcard w-full shrink-0 rounded-xl px-2.5 py-2 text-[var(--go-text-1)]"
       role="region"
       aria-label="棋盘走势推演播放器"
     >
@@ -92,7 +92,7 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
           variant="ghost"
           size="sm"
           onClick={onClose}
-          className="-ml-1 gap-0.5 px-1.5 font-semibold text-stone-600"
+          className="-ml-1 gap-0.5 px-1.5 font-semibold"
           title={`${backLabel} (Esc)`}
         >
           <ChevronLeft className="h-4 w-4" />
@@ -127,9 +127,9 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
 
       {/* 标题 */}
       <div className="mt-1 flex items-baseline gap-2 px-0.5">
-        <h3 className="truncate text-sm font-bold">{activeSlide.titleZh}</h3>
+        <h3 className="truncate text-sm font-bold text-[var(--go-text-1)]">{activeSlide.titleZh}</h3>
         {activeSlide.lossLabelZh && (
-          <span className="shrink-0 font-mono text-xs font-semibold text-rose-600">
+          <span className="shrink-0 font-mono text-xs font-semibold text-[var(--go-badge-rose-text)]">
             {activeSlide.lossLabelZh}
           </span>
         )}
@@ -140,7 +140,7 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
         <div
           role="tablist"
           aria-label="推演分支切换"
-          className="mt-1.5 inline-flex min-h-8 items-center rounded-lg bg-[#efeae0] p-0.5 text-[11px] any-pointer-coarse:min-h-9"
+          className="go-segmented mt-1.5 inline-flex min-h-8 items-center rounded-lg p-0.5 text-[11px] any-pointer-coarse:min-h-9"
         >
           {activeSlide.branches.map((br) => {
             const selected = br.key === activeBranch.key;
@@ -153,7 +153,9 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
                 onClick={() => onSelectBranch(br.key)}
                 className={[
                   'relative inline-flex min-h-7 items-center rounded-md px-3 font-medium transition any-pointer-coarse:min-h-8',
-                  selected ? BRANCH_ACTIVE_CLASS[br.tone] : 'text-stone-600 hover:text-stone-900',
+                  selected
+                    ? BRANCH_ACTIVE_CLASS[br.tone]
+                    : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                 ].join(' ')}
               >
                 <TouchTarget axis="vertical" />
@@ -166,7 +168,7 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
 
       {/* 棋理字幕 */}
       <p
-        className="mt-1.5 line-clamp-3 px-0.5 text-[13px] leading-snug text-stone-800"
+        className="mt-1.5 line-clamp-3 px-0.5 text-[13px] leading-snug text-[var(--go-text-1)]"
         title={activeFrame.captionZh}
       >
         {activeFrame.captionZh}
@@ -203,10 +205,10 @@ export const BoardPresentationOverlay: React.FC<BoardPresentationOverlayProps> =
                   className={[
                     'h-1.5 w-full rounded-full transition-colors',
                     isCurrent
-                      ? 'bg-stone-900'
+                      ? 'bg-[var(--go-accent)]'
                       : isPast
                         ? BRANCH_PAST_BAR_CLASS[activeBranch.tone]
-                        : 'bg-stone-200 group-hover:bg-stone-300',
+                        : 'bg-[var(--go-surface-3)] group-hover:bg-[var(--go-line-strong)]',
                   ].join(' ')}
                 />
               </button>

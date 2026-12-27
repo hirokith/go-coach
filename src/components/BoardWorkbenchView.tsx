@@ -13,6 +13,7 @@ import type { AppRouteView } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
 import type { PresentationBranch, PresentationBranchKey } from '../core/presentation19';
 import type { BoardSetupDraft, SetupTool } from '../core/setup19';
+import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import type { ActiveScoringState } from '../core/workbenchHelpers';
 import type { TerritoryJudgment19, WinratePoint19 } from '../engine/mcts19';
 import type { PresentationPlaybackState } from '../hooks/usePresentationSlides';
@@ -155,6 +156,9 @@ export interface BoardWorkbenchViewProps {
   onCoachJumpToMoveNumber: (targetMove: number) => void;
   onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
   onSendQuestion: (q: string, label?: string) => void;
+  themeMode: GoThemeMode;
+  boardPerspective: BoardPerspective;
+  onToggleBoardPerspective: () => void;
 }
 
 export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
@@ -283,6 +287,9 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
   onCoachJumpToMoveNumber,
   onSpotlightCoord,
   onSendQuestion,
+  themeMode,
+  boardPerspective,
+  onToggleBoardPerspective,
 }) => {
   const lastMessage = messages[messages.length - 1];
   const isCoachBusy = Boolean(
@@ -411,11 +418,13 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
           onExitAnnotateMode={onExitAnnotateMode}
           onExitDemoPreview={onExitDemoPreview}
           onPlayPoint={onPlayPoint}
+          perspectiveMode={boardPerspective}
+          themeMode={themeMode}
         />
       </section>
 
-      {/* 右侧一体化状态驱动工作舱（不设 overflow-hidden 以避免下拉菜单被裁切） */}
-      <aside className="flex h-[580px] max-h-[82dvh] min-h-0 flex-col rounded-2xl border border-[#ebe7df] bg-white shadow-[0_1px_3px_rgba(28,25,23,0.03)] lg:h-full lg:max-h-none">
+      {/* 右侧悬浮毛玻璃战术舱（不设 overflow-hidden 以避免下拉菜单被裁切） */}
+      <aside className="go-glass-panel flex h-[580px] max-h-[82dvh] min-h-0 flex-col rounded-2xl lg:h-full lg:max-h-none">
         {/* 第 1 层：紧凑对局顶栏 */}
         <WorkbenchHeader
           activeView={activeView}
@@ -423,6 +432,8 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
           opponentMode={opponentMode}
           currentKyu={currentKyu}
           onChangeKyu={onChangeKyu}
+          boardPerspective={boardPerspective}
+          onToggleBoardPerspective={onToggleBoardPerspective}
           drill={
             drillState
               ? {
@@ -482,6 +493,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
             lastMoveIsPass={currentMoveIsPass}
             lastMoveColor={currentMoveColor}
             playerNumColor={playerNumColor}
+            playerColor={playerColor}
             blackCaptures={currentBoard.captures[BLACK]}
             whiteCaptures={currentBoard.captures[WHITE]}
             isCoachBusy={isCoachBusy}
@@ -504,7 +516,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
 
         {/* 第 3 层：按需弹出动态态势卡槽（平时高度为 0，弹出时左侧棋盘零抖动） */}
         {dynamicStatusSlot && (
-          <div className="shrink-0 border-b border-stone-100 bg-[#faf8f4] px-2.5 py-1.5">
+          <div className="shrink-0 border-b border-[var(--go-line)] bg-[var(--go-surface-2)]/70 px-2.5 py-2">
             {dynamicStatusSlot}
           </div>
         )}
@@ -566,6 +578,7 @@ export const BoardWorkbenchView: React.FC<BoardWorkbenchViewProps> = ({
             onJumpToMoveNumber={onCoachJumpToMoveNumber}
             onSpotlightCoord={onSpotlightCoord}
             onSendQuestion={onSendQuestion}
+            aiThinking={aiThinking}
           />
         )}
       </aside>

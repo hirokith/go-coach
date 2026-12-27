@@ -133,13 +133,13 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
   );
 
   return (
-    <div className="shrink-0 border-b border-stone-100 bg-stone-50/55 px-4 py-2.5">
+    <div className="shrink-0 border-b border-[var(--go-line)] bg-[var(--go-surface-2)]/55 px-4 py-2.5">
       {chartData && (
         <div ref={chartWrapRef}>
-          <div className="mb-1 flex items-center justify-between text-[11px] text-stone-500">
+          <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--go-text-2)]">
             <span>{playerColor === 'black' ? '黑方' : '白方'}胜率走势</span>
             {inspectedPoint && (!presentationOpen || hoverMove !== null) && (
-              <span className="font-mono tabular-nums">
+              <span className="font-mono tabular-nums text-[var(--go-accent-text)]">
                 第 {inspectedPoint.moveNum} 手 · {inspectedPoint.wr.toFixed(0)}% (
                 {inspectedPoint.lead >= 0 ? `+${inspectedPoint.lead}` : inspectedPoint.lead}目)
               </span>
@@ -149,7 +149,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
           <svg
             ref={svgRef}
             viewBox={`0 0 ${chartData.W} ${chartData.H}`}
-            className="block h-[88px] w-full cursor-crosshair overflow-visible rounded-lg bg-white ring-1 ring-stone-200/70 select-none"
+            className="block h-[88px] w-full cursor-crosshair overflow-visible rounded-lg border border-[var(--go-line)] bg-[var(--go-chart-bg)] select-none"
             onPointerMove={(e) => {
               const m = resolveMoveFromClientX(e.clientX);
               if (m !== null) {
@@ -174,8 +174,8 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
           >
             <defs>
               <linearGradient id="wrAreaFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#10b981" stopOpacity="0.18" />
-                <stop offset="100%" stopColor="#10b981" stopOpacity="0.01" />
+                <stop offset="0%" stopColor="#ffb454" stopOpacity="0.24" />
+                <stop offset="100%" stopColor="#ffb454" stopOpacity="0.01" />
               </linearGradient>
             </defs>
 
@@ -184,7 +184,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
               y1={chartData.q1Y}
               x2={chartData.W - chartData.padX}
               y2={chartData.q1Y}
-              stroke="#f5f5f4"
+              stroke="var(--go-chart-grid)"
               strokeWidth="1"
             />
             <line
@@ -192,7 +192,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
               y1={chartData.midY}
               x2={chartData.W - chartData.padX}
               y2={chartData.midY}
-              stroke="#e7e5e4"
+              stroke="var(--go-line-strong)"
               strokeWidth="1"
               strokeDasharray="3 3"
             />
@@ -201,7 +201,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
               y1={chartData.q3Y}
               x2={chartData.W - chartData.padX}
               y2={chartData.q3Y}
-              stroke="#f5f5f4"
+              stroke="var(--go-chart-grid)"
               strokeWidth="1"
             />
 
@@ -209,8 +209,8 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
             <path
               d={chartData.linePath}
               fill="none"
-              stroke="#059669"
-              strokeWidth="1.85"
+              stroke="var(--go-accent)"
+              strokeWidth="1.95"
               strokeLinejoin="round"
               strokeLinecap="round"
             />
@@ -222,17 +222,17 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
                   y1={4}
                   x2={inspectedPoint.x}
                   y2={chartData.H - 4}
-                  stroke="#78716c"
+                  stroke="var(--go-text-3)"
                   strokeWidth="1.1"
                   strokeDasharray="2.5 2"
                 />
                 <circle
                   cx={inspectedPoint.x}
                   cy={inspectedPoint.y}
-                  r="3.2"
-                  fill="#059669"
-                  stroke="#ffffff"
-                  strokeWidth="1.2"
+                  r="3.4"
+                  fill="var(--go-accent)"
+                  stroke="#0f1219"
+                  strokeWidth="1.3"
                 />
               </g>
             )}
@@ -284,7 +284,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
                 key={km.nodeId}
                 type="button"
                 onClick={() => onOpenMomentSlide(idx)}
-                className="relative inline-flex min-h-8 shrink-0 items-center border-b-2 border-transparent text-stone-500 transition hover:text-stone-800"
+                className="relative inline-flex min-h-8 shrink-0 items-center border-b-2 border-transparent text-[var(--go-text-2)] transition hover:text-[var(--go-accent-text)]"
               >
                 <TouchTarget axis="vertical" />
                 第{km.moveNum}手{km.isTurningPoint ? '·胜负处' : ''}

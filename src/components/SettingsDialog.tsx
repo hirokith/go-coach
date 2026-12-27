@@ -1,21 +1,38 @@
+/**
+ * 棋境机关匣（SettingsDialog）
+ *
+ * 全部原生 `<input type="checkbox">` 替换为立体 `<GameSwitch>` 拨杆开关，
+ * 外壳统一使用 `<GameModalShell>` 双层描金乌木漆匣。
+ */
 import React, { useRef } from 'react';
 import {
+  Box,
   Download,
   DownloadCloud,
+  Moon,
   RefreshCw,
+  Settings,
+  Sun,
   Trash2,
   Upload,
   Wifi,
   WifiOff,
-  X,
 } from 'lucide-react';
-import { Button, IconButton } from './ui/TouchControls';
+import type { BoardPerspective, GoThemeMode } from '../core/theme';
+import { GameModalShell, GameSwitch, GameTokenPicker } from './ui/GameModalShell';
+import { Button } from './ui/TouchControls';
 
 export interface SettingsDialogProps {
   open: boolean;
   passcode: string;
   confirmTap: boolean;
   showLiberties: boolean;
+  themeMode: GoThemeMode;
+  boardPerspective: BoardPerspective;
+  soundEnabled: boolean;
+  onChangeTheme: (mode: GoThemeMode) => void;
+  onChangePerspective: (perspective: BoardPerspective) => void;
+  onToggleSound: () => void;
   engineSummary: string;
   hasHumanNet?: boolean;
   loadingHumanNet?: boolean;
@@ -40,6 +57,12 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   passcode,
   confirmTap,
   showLiberties,
+  themeMode,
+  boardPerspective,
+  soundEnabled,
+  onChangeTheme,
+  onChangePerspective,
+  onToggleSound,
   engineSummary,
   hasHumanNet = false,
   loadingHumanNet = false,
@@ -61,168 +84,210 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   const mainFileRef = useRef<HTMLInputElement>(null);
   const humanFileRef = useRef<HTMLInputElement>(null);
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      onClick={onClose}
+    <GameModalShell
+      open={open}
+      onClose={onClose}
+      badgeZh="机关"
+      title="棋境与引擎设置"
+      icon={<Settings className="h-4 w-4" />}
+      ariaLabel="棋境与引擎设置"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
-      >
-        <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-5 py-3.5">
-          <h3 className="text-base font-semibold text-stone-900">交互与引擎设置</h3>
-          <IconButton size="md" onClick={onClose} aria-label="关闭设置">
-            <X className="h-5 w-5" />
-          </IconButton>
-        </div>
-
-        <div className="space-y-4 overflow-y-auto p-5 text-sm">
-          {/* 交互辅助开关 */}
-          <div className="space-y-2.5">
-            <label className="flex cursor-pointer items-center justify-between">
-              <span className="text-xs font-medium text-stone-700">平板防误触落子确认（准星 + 确认浮标）</span>
-              <input
-                type="checkbox"
-                checked={confirmTap}
-                onChange={(e) => onToggleConfirmTap(e.target.checked)}
-                className="h-4 w-4 accent-stone-900"
-              />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between">
-              <span className="text-xs font-medium text-stone-700">棋子显示气数紧气提醒 (1~3气)</span>
-              <input
-                type="checkbox"
-                checked={showLiberties}
-                onChange={(e) => onToggleShowLiberties(e.target.checked)}
-                className="h-4 w-4 accent-stone-900"
-              />
-            </label>
-          </div>
-
-          {/* 家庭口令 */}
-          <div className="space-y-1 border-t border-stone-100 pt-3.5">
-            <label className="text-xs font-medium text-stone-500">家庭访问口令（连接云端 AI 老师）</label>
-            <input
-              type="password"
-              value={passcode}
-              onChange={(e) => onChangePasscode(e.target.value)}
-              placeholder="若服务端设置了 FAMILY_PASSCODE 请在此填写"
-              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-800 focus:border-stone-400 focus:bg-white focus:outline-none"
+      <div className="space-y-4 overflow-y-auto px-6 py-4 text-sm">
+        {/* 意境与视角令牌 */}
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <span className="go-font-display flex items-center gap-1.5 text-xs font-semibold text-[var(--go-text-2)]">
+              {themeMode === 'night' ? (
+                <Moon className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+              ) : (
+                <Sun className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+              )}
+              棋室意境
+            </span>
+            <GameTokenPicker
+              ariaLabel="选择棋室意境"
+              columnsClass="grid-cols-2"
+              value={themeMode}
+              onChange={onChangeTheme}
+              options={[
+                { value: 'night', label: '夜弈暖灯', sublabel: '花窗幽室 · 鎏金' },
+                { value: 'day', label: '昼弈茶室', sublabel: '宣纸轩窗 · 竹影' },
+              ]}
             />
           </div>
 
-          {/* KataGo b18 引擎与真人棋风双网管理 */}
-          <div className="space-y-2.5 border-t border-stone-100 pt-3.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-stone-500">本地引擎状态</span>
-              <span className="font-mono text-stone-700">{engineSummary}</span>
-            </div>
-
-            {!hasHumanNet && onEnableHumanNet && (
-              <button
-                type="button"
-                disabled={loadingHumanNet}
-                onClick={onEnableHumanNet}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:opacity-50"
-              >
-                <DownloadCloud className="h-3.5 w-3.5" />
-                <span>
-                  {loadingHumanNet
-                    ? '正在下载并缓存 humanv0 真人棋风网...'
-                    : '下载并启用 humanv0 真人级段位棋风网 (~94MB)'}
-                </span>
-              </button>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={() => mainFileRef.current?.click()}>
-                <Upload className="h-3.5 w-3.5" /> 导入 b18 主权重
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => humanFileRef.current?.click()}>
-                <Upload className="h-3.5 w-3.5" /> 导入 humanv0 权重
-              </Button>
-              <Button variant="danger" size="sm" onClick={onClearModelCache} className="ml-auto">
-                <Trash2 className="h-3.5 w-3.5" /> 清理缓存
-              </Button>
-              <input
-                ref={mainFileRef}
-                type="file"
-                accept=".bin,.gz"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) onUploadModelFile('main', f);
-                }}
-              />
-              <input
-                ref={humanFileRef}
-                type="file"
-                accept=".bin,.gz"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) onUploadModelFile('human', f);
-                }}
-              />
-            </div>
-          </div>
-
-          {/* 应用与离线状态 */}
-          <div className="space-y-2.5 border-t border-stone-100 pt-3.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-stone-500">应用与离线状态</span>
-              <span className="inline-flex items-center gap-1.5 text-stone-700">
-                <span>{isStandalone ? '独立应用 (PWA)' : '浏览器标签页'}</span>
-                <span className="text-stone-300">/</span>
-                <span
-                  className={[
-                    'inline-flex items-center gap-1 font-medium',
-                    isOffline ? 'text-amber-700' : 'text-emerald-700',
-                  ].join(' ')}
-                >
-                  {isOffline ? (
-                    <>
-                      <WifiOff className="h-3 w-3" /> 离线
-                    </>
-                  ) : (
-                    <>
-                      <Wifi className="h-3 w-3" /> 在线
-                    </>
-                  )}
-                </span>
-              </span>
-            </div>
-
-            {((canInstallPwa && onInstallPwa) || (updateAvailable && onApplyPwaUpdate)) && (
-              <div className="flex flex-wrap gap-2">
-                {canInstallPwa && onInstallPwa && (
-                  <Button
-                    variant="warm"
-                    size="sm"
-                    aria-disabled={installingPwa}
-                    onClick={() => {
-                      if (!installingPwa) onInstallPwa();
-                    }}
-                    className="border-[#e6dccb] bg-[#f8f3ea] px-3 text-[#9a5519] hover:bg-[#f2e9da] aria-disabled:opacity-60"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>{installingPwa ? '正在安装…' : '安装应用'}</span>
-                  </Button>
-                )}
-                {updateAvailable && onApplyPwaUpdate && (
-                  <Button variant="primary" size="sm" onClick={onApplyPwaUpdate} className="px-3">
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>立即更新</span>
-                  </Button>
-                )}
-              </div>
-            )}
+          <div className="space-y-1.5">
+            <span className="go-font-display flex items-center gap-1.5 text-xs font-semibold text-[var(--go-text-2)]">
+              <Box className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+              棋案视角
+            </span>
+            <GameTokenPicker
+              ariaLabel="选择棋盘视角"
+              columnsClass="grid-cols-2"
+              value={boardPerspective}
+              onChange={onChangePerspective}
+              options={[
+                { value: 'pedestal', label: '厚木正俯视', sublabel: '精确制图视角' },
+                { value: 'tilt', label: '微倾立体棋桌', sublabel: '沉浸临场视角' },
+              ]}
+            />
           </div>
         </div>
+
+        {/* 立体拨杆开关组 */}
+        <div className="space-y-2 border-t border-[var(--go-line)] pt-3.5">
+          <GameSwitch
+            checked={soundEnabled}
+            onChange={() => onToggleSound()}
+            label="木石落子 / 器物声效"
+            description="那智黑石、蛤碁石叩击榧木与竹木玉牌声"
+          />
+          <GameSwitch
+            checked={confirmTap}
+            onChange={onToggleConfirmTap}
+            label="防误触二段落子确认"
+            description="平板/触屏落子时弹出十字准星与确认浮标"
+          />
+          <GameSwitch
+            checked={showLiberties}
+            onChange={onToggleShowLiberties}
+            label="紧气预警数字提示"
+            description="当棋块仅剩 1–3 口气时在棋子中央提示"
+          />
+        </div>
+
+        {/* 家庭口令 */}
+        <div className="space-y-1.5 border-t border-[var(--go-line)] pt-3.5">
+          <label className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
+            云端密令（连接 AI 老师）
+          </label>
+          <input
+            type="password"
+            value={passcode}
+            onChange={(e) => onChangePasscode(e.target.value)}
+            placeholder="若服务端设置了 FAMILY_PASSCODE 请在此填写"
+            className="go-input w-full rounded-xl px-3 py-2 text-xs"
+          />
+        </div>
+
+        {/* 本地 KataGo 引擎与权重缓存 */}
+        <div className="space-y-2.5 border-t border-[var(--go-line)] pt-3.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="go-font-display font-semibold text-[var(--go-text-2)]">
+              本地 KataGo 引擎
+            </span>
+            <span className="go-seal-gold rounded px-2 py-0.5 font-mono text-[10.5px]">
+              {engineSummary}
+            </span>
+          </div>
+
+          {!hasHumanNet && onEnableHumanNet && (
+            <Button
+              variant="warm"
+              size="sm"
+              disabled={loadingHumanNet}
+              onClick={onEnableHumanNet}
+              className="w-full justify-center"
+            >
+              <DownloadCloud className="h-3.5 w-3.5" />
+              <span>
+                {loadingHumanNet
+                  ? '正在下载并缓存 humanv0 真人棋风网...'
+                  : '下载启用 humanv0 真人棋风网 (~94MB)'}
+              </span>
+            </Button>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={() => mainFileRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5" /> 导入 b18 权重
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => humanFileRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5" /> 导入 humanv0
+            </Button>
+            <Button variant="danger" size="sm" onClick={onClearModelCache} className="ml-auto">
+              <Trash2 className="h-3.5 w-3.5" /> 清理缓存
+            </Button>
+            <input
+              ref={mainFileRef}
+              type="file"
+              accept=".bin,.gz"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onUploadModelFile('main', f);
+              }}
+            />
+            <input
+              ref={humanFileRef}
+              type="file"
+              accept=".bin,.gz"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onUploadModelFile('human', f);
+              }}
+            />
+          </div>
+        </div>
+
+        {/* 应用与离线状态 */}
+        <div className="space-y-2.5 border-t border-[var(--go-line)] pt-3.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="go-font-display font-semibold text-[var(--go-text-2)]">
+              应用与连接状态
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[var(--go-text-1)]">
+              <span>{isStandalone ? '独立应用 (PWA)' : '浏览器窗口'}</span>
+              <span className="text-[var(--go-text-3)]">·</span>
+              <span
+                className={[
+                  'inline-flex items-center gap-1 font-medium',
+                  isOffline
+                    ? 'text-[var(--go-accent-text)]'
+                    : 'text-[var(--go-badge-emerald-text)]',
+                ].join(' ')}
+              >
+                {isOffline ? (
+                  <>
+                    <WifiOff className="h-3 w-3" /> 离线
+                  </>
+                ) : (
+                  <>
+                    <Wifi className="h-3 w-3" /> 在线
+                  </>
+                )}
+              </span>
+            </span>
+          </div>
+
+          {((canInstallPwa && onInstallPwa) || (updateAvailable && onApplyPwaUpdate)) && (
+            <div className="flex flex-wrap gap-2">
+              {canInstallPwa && onInstallPwa && (
+                <Button
+                  variant="warm"
+                  size="sm"
+                  aria-disabled={installingPwa}
+                  onClick={() => {
+                    if (!installingPwa) onInstallPwa();
+                  }}
+                  className="px-3 aria-disabled:opacity-60"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{installingPwa ? '正在安装…' : '安装应用'}</span>
+                </Button>
+              )}
+              {updateAvailable && onApplyPwaUpdate && (
+                <Button variant="primary" size="sm" onClick={onApplyPwaUpdate} className="px-3">
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>立即更新</span>
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </GameModalShell>
   );
 };

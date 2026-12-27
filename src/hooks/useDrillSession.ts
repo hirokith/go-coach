@@ -3,6 +3,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
 import type { DrillSessionState } from '../components/DrillPanel';
 import { BLACK, type Board19, coordToPt, PASS, ptToCoord } from '../core/board19';
+import { playDrillFeedback } from '../core/gameSound';
 import { type AppRouteView, pushAppRoute } from '../core/gameRouter';
 import {
   buildMistakeId,
@@ -128,6 +129,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       if (!drillState || drillState.status !== 'trying') return;
       const coord = ptToCoord(p);
       if (coord === drillState.expectedCoord || drillState.topCoords.includes(coord)) {
+        playDrillFeedback(true);
         const solvedMistakes = markMistakeSolved(
           drillState.mistakeGameId,
           drillState.mistakeMoveNum,
@@ -146,6 +148,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         );
         showToast(`答对了！${coord} 正中要点`);
       } else {
+        playDrillFeedback(false);
         const feedbackZh =
           drillState.playedCoord && coord === drillState.playedCoord
             ? '正是实战下错的位置，换个思路试试看'

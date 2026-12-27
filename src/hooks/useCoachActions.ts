@@ -68,6 +68,7 @@ export interface UseCoachActionsOptions {
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
   showToast: (msg: string) => void;
   bumpTree: () => void;
+  onMoveFactReady?: (nodeId: string, fact: MoveFactSheet, fastMode: boolean) => void;
   launchPresentationSlides: (
     slides: PresentationSlide[],
     initialIdx?: number,
@@ -109,6 +110,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     setScoringState,
     showToast,
     bumpTree,
+    onMoveFactReady,
     launchPresentationSlides,
     openDemoAsPresentation,
   } = opts;
@@ -161,6 +163,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           setActiveFact(fact);
         }
 
+        if (!evalOpts.silentActiveFact && onMoveFactReady) {
+          onMoveFactReady(nodeId, fact, useFast);
+        }
+
         if (
           opponentModeRef.current !== 'human' &&
           (studyModeRef.current ||
@@ -191,6 +197,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       factsMapRef,
       gameId,
       getCurrentGameTitle,
+      onMoveFactReady,
       opponentModeRef,
       playerColorRef,
       setActiveFact,

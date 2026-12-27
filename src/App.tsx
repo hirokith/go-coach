@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Moon,
+  RefreshCw,
+  ScrollText,
+  Settings,
+  Sun,
+  Target,
+  TrendingUp,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type {
   BoardDemoInstruction,
   KeyMomentItem,
@@ -8,18 +20,23 @@ import type {
   PlayerColor,
 } from '../shared/types';
 import { formatStandardRank } from '../shared/types';
-import { AppSidebar } from './components/AppSidebar';
-import { BoardWorkbenchView } from './components/BoardWorkbenchView';
+import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import type { ReviewTaskProgress } from './components/CoachPanel';
 import { buildDrillStateFromMistake, type DrillSessionState } from './components/DrillPanel';
 import { DrillsBookView } from './components/DrillsBookView';
+import {
+  GameTableView,
+  type TacticalOverlayState,
+} from './components/GameTableView';
 import { GamesLibraryView } from './components/GamesLibraryView';
 import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
 import { PhotoImportModal } from './components/PhotoImportModal';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SgfImportModal } from './components/SgfImportModal';
+import { SpiritOrb } from './components/SpiritOrb';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
+import { CornerFiligree } from './components/ui/GameModalShell';
 import { Button, IconButton } from './components/ui/TouchControls';
 import { BLACK, type StoneNumColor, WHITE } from './core/board19';
 import {
@@ -42,20 +59,35 @@ import {
   buildSetupPreviewBoard19,
   countSetupDraftStones,
 } from './core/setup19';
+import {
+  applyThemeToDocument,
+  type BoardPerspective,
+  type GoThemeMode,
+  loadBoardPerspective,
+  loadThemeMode,
+  saveBoardPerspective,
+  saveThemeMode,
+} from './core/theme';
+import { isSoundEnabled, setSoundEnabled } from './core/gameSound';
 import { GameTree19 } from './core/sgf';
+import {
+  buildTacticalOverlayFromAnalysis19,
+  buildTacticalOverlayFromDrill19,
+  buildTacticalOverlayFromFact19,
+  buildTacticalOverlayFromSlide19,
+  type TacticalOverlayModel,
+} from './core/tacticalOverlay19';
 import {
   type ActiveScoringState,
   buildSnapshotSignature,
   deriveFinishedScoringFromTree,
   type FactCacheEntry,
-  formatEngineBootStatus,
-  formatSidebarEngineState,
   goToMainLineMove,
   hydrateTreeFromLocal,
 } from './core/workbenchHelpers';
 import { type EngineReadyStatus, KataGoClient19 } from './engine/client';
 import type { WinratePoint19 } from './engine/mcts19';
-import { clearCachedModels, type ModelLoadProgress } from './engine/modelCache';
+import { clearCachedModels } from './engine/modelCache';
 import { type EvaluateMoveNodeFn, useCoachActions } from './hooks/useCoachActions';
 import { useCoachSession } from './hooks/useCoachSession';
 import { useDrillSession } from './hooks/useDrillSession';
@@ -95,13 +127,13 @@ export default function App() {
   );
 
   const [activeView, setActiveView] = useState<AppRouteView>(INITIAL_ROUTE.view);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
-    INITIAL_ROUTE.view === 'play' || INITIAL_ROUTE.view === 'review',
-  );
   const [gameId, setGameId] = useState<string>(INITIAL_ROUTE.gameId);
   const [recentGames, setRecentGames] = useState<RecentGameEntry[]>(() => loadRecentGames());
   const [mistakes, setMistakes] = useState<MistakeDrillItem[]>(initialMistakes);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [, setMobileNavOpen] = useState(false);
+  const [coachDrawerOpen, setCoachDrawerOpen] = useState(false);
+  const [tacticalOverlay, setTacticalOverlay] = useState<TacticalOverlayState | null>(null);
+  const [hintLoading, setHintLoading] = useState(false);
   const [passcode, setPasscode] = useState<string>(() => {
     try {
       return localStorage.getItem('go-coach:passcode') ?? '';
@@ -121,7 +153,6 @@ export default function App() {
   const [annotateMode, setAnnotateMode] = useState(false);
   const [selectedPoints, setSelectedPoints] = useState<number[]>([]);
   const [engineReady, setEngineReady] = useState<EngineReadyStatus | null>(null);
-  const [engineProgress, setEngineProgress] = useState<ModelLoadProgress | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [aiThinking, setAiThinking] = useState(false);
   const [analyzingMove, setAnalyzingMove] = useState(false);
@@ -137,6 +168,49 @@ export default function App() {
   const [sgfImportOpen, setSgfImportOpen] = useState(false);
   const [newGameOpen, setNewGameOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [themeMode, setThemeMode] = useState<GoThemeMode>(() => loadThemeMode());
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
+  const [boardPerspective, setBoardPerspective] = useState<BoardPerspective>(() =>
+    loadBoardPerspective(),
+  );
+
+  useEffect(() => {
+    applyThemeToDocument(themeMode);
+  }, [themeMode]);
+
+  const handleToggleTheme = useCallback(() => {
+    setThemeMode((prev) => {
+      const next: GoThemeMode = prev === 'night' ? 'day' : 'night';
+      saveThemeMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangeTheme = useCallback((next: GoThemeMode) => {
+    saveThemeMode(next);
+    setThemeMode(next);
+  }, []);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabledState((prev) => {
+      const next = !prev;
+      setSoundEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleTogglePerspective = useCallback(() => {
+    setBoardPerspective((prev) => {
+      const next: BoardPerspective = prev === 'pedestal' ? 'tilt' : 'pedestal';
+      saveBoardPerspective(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangePerspective = useCallback((next: BoardPerspective) => {
+    saveBoardPerspective(next);
+    setBoardPerspective(next);
+  }, []);
 
   const treeRef = useRef<GameTree19>(initialHydration.tree);
   const engineRef = useRef<KataGoClient19 | null>(null);
@@ -204,6 +278,9 @@ export default function App() {
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
   >(async () => ({ error: '本地 KataGo b18 引擎尚未加载完成' }));
   const clearPresentationRef = useRef<() => void>(() => {});
+  const pendingMistakeAlertRef = useRef<{ nodeId: string; fact: MoveFactSheet } | null>(null);
+  const dismissedMistakeNodeIdsRef = useRef<Set<string>>(new Set());
+  const lastAutoReviewKeyRef = useRef<string | null>(null);
   const drillStateRef = useRef<DrillSessionState | null>(initialDrillState);
   const setDrillStateRef = useRef<(next: DrillSessionState | null) => void>(() => {});
   const setScoringStateRef = useRef<(next: ActiveScoringState | null) => void>(() => {});
@@ -221,11 +298,27 @@ export default function App() {
   }, []);
   const clearBoardOverlays = useCallback(() => {
     clearPresentationRef.current();
+    setTacticalOverlay(null);
+    pendingMistakeAlertRef.current = null;
     setBoardDemo(null);
     setHintCoord(null);
     setSpotlightCoord(null);
     setSelectedPoints([]);
     setAnnotateMode(false);
+  }, []);
+  const showTacticalOverlay = useCallback((model: TacticalOverlayModel) => {
+    setHintCoord(null);
+    setSpotlightCoord(null);
+    setBoardDemo(null);
+    setAnnotateMode(false);
+    setTacticalOverlay({
+      model,
+      activeOptionId: model.defaultOptionId,
+      highlightedStep: null,
+    });
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setCoachDrawerOpen(false);
+    }
   }, []);
   const handleSnapshotSaved = useCallback((id: string, sgf: string) => {
     lastSavedSgfRef.current.set(
@@ -252,11 +345,10 @@ export default function App() {
   const pwa = usePwa();
 
   useEffect(() => {
-    setSidebarCollapsed(isWorkbenchView);
-  }, [isWorkbenchView]);
-
-  useEffect(() => {
     document.documentElement.classList.toggle('workbench-locked', isWorkbenchView);
+    if (!isWorkbenchView) {
+      setCoachDrawerOpen(false);
+    }
     return () => {
       document.documentElement.classList.remove('workbench-locked');
     };
@@ -265,7 +357,6 @@ export default function App() {
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    const unsub = engine.onProgress((p) => setEngineProgress(p));
     engine
       .init()
       .then((status) => {
@@ -273,9 +364,6 @@ export default function App() {
         setEngineError(null);
       })
       .catch((err) => setEngineError(err instanceof Error ? err.message : String(err)));
-    return () => {
-      unsub();
-    };
   }, []);
 
   const handleInstallPwa = useCallback(async () => {
@@ -455,6 +543,30 @@ export default function App() {
   };
 
   const clearDrill = useCallback(() => setDrillStateRef.current(null), []);
+  const handleMoveFactReady = useCallback(
+    (nodeId: string, fact: MoveFactSheet) => {
+      if (
+        studyModeRef.current ||
+        opponentModeRef.current === 'human' ||
+        drillStateRef.current ||
+        dismissedMistakeNodeIdsRef.current.has(nodeId)
+      ) {
+        return;
+      }
+      const isPlayerMove =
+        fact.mover === (playerColorRef.current === 'black' ? 'black' : 'white');
+      if (
+        isPlayerMove &&
+        fact.ptLoss >= 3.5 &&
+        (fact.grade === 'mistake' || fact.grade === 'blunder') &&
+        fact.bestCoord !== 'PASS' &&
+        fact.bestCoord !== fact.playedCoord
+      ) {
+        pendingMistakeAlertRef.current = { nodeId, fact };
+      }
+    },
+    [],
+  );
   const coachActions = useCoachActions({
     treeRef,
     engineRef,
@@ -487,6 +599,7 @@ export default function App() {
     setScoringState: scoring.setScoringState,
     showToast,
     bumpTree,
+    onMoveFactReady: handleMoveFactReady,
     launchPresentationSlides: presentation.launchPresentationSlides,
     openDemoAsPresentation: presentation.openDemoAsPresentation,
   });
@@ -658,55 +771,363 @@ export default function App() {
     () => (selectedPoints.length > 0 ? buildBoardSelectionContext19(currentBoard, selectedPoints) : null),
     [boardVersion, currentBoard, selectedPoints],
   );
-  const engineBootStatus = useMemo(
-    () => formatEngineBootStatus(engineReady, engineError, engineProgress),
-    [engineError, engineProgress, engineReady],
+
+  // 将所有 PresentationSlide（教练评语第X手、工具演示、关键失误跳转）统一升级为棋盘静态数字透视
+  useEffect(() => {
+    const ps = presentation.presentationState;
+    if (!ps || ps.slides.length === 0) return;
+    const slide = ps.slides[Math.max(0, Math.min(ps.slides.length - 1, ps.slideIdx))];
+    if (!slide) return;
+    const model = buildTacticalOverlayFromSlide19(slide);
+    if (model) {
+      showTacticalOverlay(model);
+      presentation.setPresentationState(null);
+    }
+  }, [presentation.presentationState, presentation.setPresentationState, showTacticalOverlay]);
+
+  // 对局中人类玩家走出明显失误且 AI 应手落定后，自动在棋盘闪烁刚才错过的推荐落点
+  useEffect(() => {
+    if (
+      !isWorkbenchView ||
+      studyMode ||
+      opponentMode === 'human' ||
+      setupDraft ||
+      drill.drillState ||
+      aiThinking ||
+      isPlayFinished ||
+      isCountingConfirm
+    ) {
+      return;
+    }
+    const pending = pendingMistakeAlertRef.current;
+    if (!pending) return;
+    const tree = treeRef.current;
+    const mistakeNode = tree.findNodeById(pending.nodeId);
+    if (!mistakeNode || !mistakeNode.parent) {
+      pendingMistakeAlertRef.current = null;
+      return;
+    }
+    // 仅当玩家还没走下一手（停在失误手本身或其紧接的 AI 应手）时弹出
+    const stillAtTurn =
+      tree.current.id === pending.nodeId || tree.current.parent?.id === pending.nodeId;
+    if (!stillAtTurn) {
+      pendingMistakeAlertRef.current = null;
+      return;
+    }
+    pendingMistakeAlertRef.current = null;
+    dismissedMistakeNodeIdsRef.current.add(pending.nodeId);
+    const model = buildTacticalOverlayFromFact19({
+      id: `alert_${pending.nodeId}`,
+      source: 'mistake_alert',
+      baseBoard: mistakeNode.parent.board,
+      fact: pending.fact,
+    });
+    if (model) {
+      showTacticalOverlay(model);
+    }
+  }, [
+    aiThinking,
+    boardVersion,
+    drill.drillState,
+    isCountingConfirm,
+    isPlayFinished,
+    isWorkbenchView,
+    opponentMode,
+    setupDraft,
+    showTacticalOverlay,
+    studyMode,
+  ]);
+
+  // 复盘模式下切换手数，自动在棋盘闪烁该手最佳推荐点并展示 1..5 静态数字变化对比
+  useEffect(() => {
+    if (
+      !isWorkbenchView ||
+      !studyMode ||
+      setupDraft ||
+      drill.drillState ||
+      annotateMode
+    ) {
+      return;
+    }
+    const tree = treeRef.current;
+    const node = tree.current;
+    if (node.depth === 0 || node.isPass || !node.parent) {
+      lastAutoReviewKeyRef.current = null;
+      return;
+    }
+    const viewKey = `${gameId}:${node.id}`;
+    if (lastAutoReviewKeyRef.current === viewKey) return;
+
+    const cached = factsMapRef.current.get(node.id);
+    if (cached) {
+      lastAutoReviewKeyRef.current = viewKey;
+      const fact = cached.fact;
+      if (fact.bestCoord !== 'PASS' && fact.bestCoord !== fact.playedCoord && fact.ptLoss >= 1.0) {
+        const model = buildTacticalOverlayFromFact19({
+          id: `rev_${node.id}`,
+          source: 'review_fact',
+          baseBoard: node.parent.board,
+          fact,
+        });
+        if (model) showTacticalOverlay(model);
+      }
+      return;
+    }
+
+    if (!engineReady) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void coachActions.evaluateMoveNode(node.id, { fast: true }).then((fact) => {
+        if (cancelled || !fact || treeRef.current.current.id !== node.id || !node.parent) return;
+        lastAutoReviewKeyRef.current = viewKey;
+        if (fact.bestCoord !== 'PASS' && fact.bestCoord !== fact.playedCoord && fact.ptLoss >= 1.5) {
+          const model = buildTacticalOverlayFromFact19({
+            id: `rev_${node.id}`,
+            source: 'review_fact',
+            baseBoard: node.parent.board,
+            fact,
+          });
+          if (model) showTacticalOverlay(model);
+        }
+      });
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    annotateMode,
+    boardVersion,
+    coachActions,
+    drill.drillState,
+    engineReady,
+    gameId,
+    isWorkbenchView,
+    setupDraft,
+    showTacticalOverlay,
+    studyMode,
+  ]);
+
+  // 升级「✦ 支一招」：在棋盘上直接闪烁 Top A/B/C 推荐落点并铺开 1..5 静态数字变化
+  const handleSmartHint = useCallback(async () => {
+    if (tacticalOverlay?.model.source === 'hint') {
+      setTacticalOverlay(null);
+      return;
+    }
+    const engine = engineRef.current;
+    if (!engine || !engineReady) {
+      showToast('本地 KataGo 引擎仍在准备中，请稍候');
+      return;
+    }
+    setHintLoading(true);
+    try {
+      const tree = treeRef.current;
+      const curNode = tree.current;
+      const { promise } = engine.analyzePosition(tree.recipe(curNode), 36);
+      const an = await promise;
+      if (treeRef.current.current.id !== curNode.id) return;
+      const model = buildTacticalOverlayFromAnalysis19({
+        id: `hint_${curNode.id}_${Date.now()}`,
+        moveNum: curNode.depth,
+        baseBoard: curNode.board,
+        analysis: an,
+        canCommitMove: canHumanPlayNow && !studyMode,
+        maxCandidates: 3,
+      });
+      if (model) {
+        showTacticalOverlay(model);
+      } else {
+        showToast('当前局面暂无推荐落点（可能已接近终局）');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '推算推荐落点失败');
+    } finally {
+      setHintLoading(false);
+    }
+  }, [canHumanPlayNow, engineReady, showTacticalOverlay, showToast, studyMode, tacticalOverlay?.model.source]);
+
+  const handleOpenCurrentReviewOverlay = useCallback(async () => {
+    const tree = treeRef.current;
+    const node = tree.current;
+    if (node.depth > 0 && node.parent) {
+      const cached = factsMapRef.current.get(node.id)?.fact ?? activeFact;
+      if (cached && cached.moveNum === node.depth && cached.bestCoord !== 'PASS') {
+        const model = buildTacticalOverlayFromFact19({
+          id: `rev_manual_${node.id}`,
+          source: 'review_fact',
+          baseBoard: node.parent.board,
+          fact: cached,
+        });
+        if (model) {
+          showTacticalOverlay(model);
+          return;
+        }
+      }
+    }
+    await handleSmartHint();
+  }, [activeFact, handleSmartHint, showTacticalOverlay]);
+
+  const handleCommitTacticalMove = useCallback(
+    (pt: number) => {
+      setTacticalOverlay(null);
+      gameActions.handlePlayPoint(pt);
+    },
+    [gameActions],
   );
-  const sidebarEngineState = useMemo(
-    () => formatSidebarEngineState(engineReady, engineError, engineBootStatus),
-    [engineBootStatus, engineError, engineReady],
+
+  const handleUndoAndPlayBest = useCallback(
+    (bestPt: number) => {
+      setTacticalOverlay(null);
+      pendingMistakeAlertRef.current = null;
+      gameActions.handleUndo();
+      window.setTimeout(() => {
+        gameActions.handlePlayPoint(bestPt);
+      }, 60);
+    },
+    [gameActions],
+  );
+
+  const handleDrillRevealOverlay = useCallback(() => {
+    drill.handleDrillReveal();
+    const ds = drill.drillState;
+    if (!ds) return;
+    const tree = treeRef.current;
+    const parentNd =
+      tree.findNodeById(ds.parentNodeId) ??
+      tree.mainLine(tree.root)[Math.max(0, ds.mistakeMoveNum - 1)] ??
+      tree.current;
+    const model = buildTacticalOverlayFromDrill19({
+      baseBoard: parentNd.board,
+      drill: ds,
+    });
+    if (model) {
+      showTacticalOverlay(model);
+    }
+  }, [drill, showTacticalOverlay]);
+
+  const handleDrillPlaySolutionOverlay = useCallback(() => {
+    const ds = drill.drillState;
+    if (!ds) return;
+    const tree = treeRef.current;
+    const parentNd =
+      tree.findNodeById(ds.parentNodeId) ??
+      tree.mainLine(tree.root)[Math.max(0, ds.mistakeMoveNum - 1)] ??
+      tree.current;
+    const model = buildTacticalOverlayFromDrill19({
+      baseBoard: parentNd.board,
+      drill: ds,
+    });
+    if (model) {
+      showTacticalOverlay(model);
+    } else {
+      drill.handleDrillPlaySolution();
+    }
+  }, [drill, showTacticalOverlay]);
+
+  const handlePracticeActiveTacticalMove = useCallback(() => {
+    setTacticalOverlay(null);
+    drill.handleStartDrill();
+  }, [drill]);
+
+  const renderVenueHeader = (title: string) => (
+    <header className="mx-auto w-full max-w-6xl px-4 pt-[calc(0.875rem+var(--app-safe-top))] sm:px-7">
+      <div className="go-lacquer-frame relative flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5">
+        <CornerFiligree />
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => nav.openStandalonePage('home')}
+            className="go-font-display gap-1 px-2 text-[var(--go-text-2)] hover:text-[var(--go-accent-text)]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>大厅</span>
+          </Button>
+          <span className="h-4 w-px bg-[var(--go-line)]" aria-hidden="true" />
+          <SpiritOrb mood="calm" size="sm" />
+          <h1 className="go-font-brush text-2xl leading-none tracking-wider text-[var(--go-text-1)]">
+            {title}
+          </h1>
+        </div>
+
+        <nav className="flex items-center gap-1" aria-label="场馆切换">
+          <Button
+            variant={activeView === 'games' ? 'warm' : 'ghost'}
+            size="sm"
+            onClick={() => nav.openStandalonePage('games')}
+            className="gap-1"
+          >
+            <ScrollText className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">战谱馆</span>
+          </Button>
+          <Button
+            variant={activeView === 'drills' ? 'warm' : 'ghost'}
+            size="sm"
+            onClick={() => nav.openStandalonePage('drills')}
+            className="gap-1"
+          >
+            <Target className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">错题集</span>
+          </Button>
+          <Button
+            variant={activeView === 'stats' ? 'warm' : 'ghost'}
+            size="sm"
+            onClick={() => nav.openStandalonePage('stats')}
+            className="gap-1"
+          >
+            <TrendingUp className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">战绩</span>
+          </Button>
+          <span className="mx-0.5 hidden h-4 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
+          <IconButton
+            size="md"
+            onClick={handleToggleTheme}
+            aria-label="切换昼夜主题"
+          >
+            {themeMode === 'night' ? (
+              <Sun className="h-4 w-4 text-[var(--go-accent)]" />
+            ) : (
+              <Moon className="h-4 w-4 text-[var(--go-accent)]" />
+            )}
+          </IconButton>
+          <IconButton
+            size="md"
+            onClick={handleToggleSound}
+            aria-label="切换落子音效"
+          >
+            {soundEnabled ? (
+              <Volume2 className="h-4 w-4 text-[var(--go-accent)]" />
+            ) : (
+              <VolumeX className="h-4 w-4" />
+            )}
+          </IconButton>
+          <IconButton
+            size="md"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="系统设置"
+          >
+            <Settings className="h-4 w-4" />
+          </IconButton>
+        </nav>
+      </div>
+    </header>
   );
 
   return (
     <div
       className={[
-        'flex min-h-full flex-col bg-[#f6f4f0] text-stone-900 lg:flex-row',
+        'relative flex min-h-full flex-col bg-transparent text-[var(--go-text-1)]',
         isWorkbenchView ? 'lg:h-full lg:min-h-0 lg:max-h-full lg:overflow-hidden' : '',
       ].join(' ')}
     >
-      <AppSidebar
-        activeView={activeView}
-        drillActive={Boolean(drill.drillState)}
-        fillViewport={isWorkbenchView}
-        collapsed={sidebarCollapsed}
-        onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
-        profile={session.profile}
-        levelBanner={session.levelBanner}
-        gamesCount={recentGames.length}
-        unsolvedMistakeCount={drill.unsolvedMistakeCount}
-        engineState={sidebarEngineState}
-        isOffline={pwa.isOffline}
-        canInstallPwa={pwa.canInstall}
-        installingPwa={pwa.installing}
-        onInstallPwa={() => void handleInstallPwa()}
-        mobileOpen={mobileNavOpen}
-        onToggleMobileOpen={setMobileNavOpen}
-        onNavigateHome={() => nav.openStandalonePage('home')}
-        onNavigatePlay={nav.handleNavigateSidebarPlay}
-        onNavigateGames={() => nav.openStandalonePage('games')}
-        onNavigateDrills={() => nav.openStandalonePage('drills')}
-        onOpenPhotoImport={() => setPhotoModalOpen(true)}
-        onNavigateStats={() => nav.openStandalonePage('stats')}
-        onOpenNewGameDialog={() => setNewGameOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
+      <AmbientLightCanvas theme={themeMode} />
 
       <div
         className={[
-          'flex min-w-0 flex-1 flex-col pr-[var(--app-safe-right)]',
+          'relative z-10 flex min-w-0 flex-1 flex-col pr-[var(--app-safe-right)] pl-[var(--app-safe-left)]',
           isWorkbenchView
-            ? 'min-h-0 pl-[var(--app-safe-left)] lg:h-full lg:overflow-hidden lg:pl-0'
-            : 'pb-[var(--app-safe-bottom)] pl-[var(--app-safe-left)] lg:pt-[var(--app-safe-top)] lg:pl-0',
+            ? 'min-h-0 lg:h-full lg:overflow-hidden'
+            : 'pb-[var(--app-safe-bottom)]',
         ].join(' ')}
       >
         {activeView === 'home' && (
@@ -714,6 +1135,14 @@ export default function App() {
             profile={session.profile}
             recentGames={recentGames}
             mistakes={mistakes}
+            themeMode={themeMode}
+            soundEnabled={soundEnabled}
+            canInstallPwa={pwa.canInstall}
+            installingPwa={pwa.installing}
+            onInstallPwa={() => void handleInstallPwa()}
+            onToggleTheme={handleToggleTheme}
+            onToggleSound={handleToggleSound}
+            onOpenSettings={() => setSettingsOpen(true)}
             onStartQuickGame={gameActions.handleStartNewGame}
             onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
             onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
@@ -722,76 +1151,85 @@ export default function App() {
             onImportSgfClick={() => setSgfImportOpen(true)}
             onOpenGamesLibrary={() => nav.openStandalonePage('games')}
             onOpenDrillsBook={() => nav.openStandalonePage('drills')}
+            onOpenStats={() => nav.openStandalonePage('stats')}
           />
         )}
 
         {activeView === 'games' && (
-          <GamesLibraryView
-            currentGameId={gameId}
-            games={recentGames}
-            mistakes={mistakes}
-            onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
-            onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
-            onStartNewGame={() => setNewGameOpen(true)}
-            onImportSgfClick={() => setSgfImportOpen(true)}
-            onOpenPhotoImport={() => setPhotoModalOpen(true)}
-            onExportGameSgf={gameActions.handleExportSavedGameSgf}
-            onCopyGameLink={async (path, label) => {
-              const fullUrl = `${window.location.origin}${path}`;
-              try {
-                await navigator.clipboard.writeText(fullUrl);
-                showToast(`已复制「${label}」独立链接`);
-              } catch {
-                showToast(fullUrl);
-              }
-            }}
-            onDeleteGame={gameActions.handleDeleteSavedGame}
-          />
+          <>
+            {renderVenueHeader('战谱馆')}
+            <GamesLibraryView
+              currentGameId={gameId}
+              games={recentGames}
+              mistakes={mistakes}
+              onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
+              onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
+              onStartNewGame={() => setNewGameOpen(true)}
+              onImportSgfClick={() => setSgfImportOpen(true)}
+              onOpenPhotoImport={() => setPhotoModalOpen(true)}
+              onExportGameSgf={gameActions.handleExportSavedGameSgf}
+              onCopyGameLink={async (path, label) => {
+                const fullUrl = `${window.location.origin}${path}`;
+                try {
+                  await navigator.clipboard.writeText(fullUrl);
+                  showToast(`已复制「${label}」独立链接`);
+                } catch {
+                  showToast(fullUrl);
+                }
+              }}
+              onDeleteGame={gameActions.handleDeleteSavedGame}
+            />
+          </>
         )}
 
         {activeView === 'drills' && (
-          <DrillsBookView
-            mistakes={mistakes}
-            profile={session.profile}
-            onPracticeMistake={nav.openDrillMistake}
-            onInspectSolution={(item) =>
-              nav.openBoardRoute({
-                view: 'review',
-                targetGameId: item.gameId,
-                moveNum: item.moveNum,
-                inspectDemo: {
-                  moves: item.bestPv.slice(0, 4),
-                  highlights: [
-                    { coord: item.playedCoord, tone: 'bad', label: '实战' },
-                    { coord: item.bestCoord, tone: 'good', label: '正解' },
-                  ],
-                },
-              })
-            }
-            onDeleteMistake={(id) => {
-              setMistakes(deleteMistakeItem(id));
-              showToast('已从错题本移除');
-            }}
-            onBackToBoard={() => nav.openStandalonePage('home')}
-          />
+          <>
+            {renderVenueHeader('残局错题集')}
+            <DrillsBookView
+              mistakes={mistakes}
+              profile={session.profile}
+              onPracticeMistake={nav.openDrillMistake}
+              onInspectSolution={(item) =>
+                nav.openBoardRoute({
+                  view: 'review',
+                  targetGameId: item.gameId,
+                  moveNum: item.moveNum,
+                  inspectDemo: {
+                    moves: item.bestPv.slice(0, 4),
+                    highlights: [
+                      { coord: item.playedCoord, tone: 'bad', label: '实战' },
+                      { coord: item.bestCoord, tone: 'good', label: '正解' },
+                    ],
+                  },
+                })
+              }
+              onDeleteMistake={(id) => {
+                setMistakes(deleteMistakeItem(id));
+                showToast('已从错题本移除');
+              }}
+              onBackToBoard={() => nav.openStandalonePage('home')}
+            />
+          </>
         )}
 
         {activeView === 'stats' && (
-          <StatsAnalysisView
-            profile={session.profile}
-            games={recentGames}
-            mistakes={mistakes}
-            onStartNewGame={() => setNewGameOpen(true)}
-            onOpenDrills={() => nav.openStandalonePage('drills')}
-            onPracticeMistake={nav.openDrillMistake}
-            onOpenGames={() => nav.openStandalonePage('games')}
-          />
+          <>
+            {renderVenueHeader('修行战绩')}
+            <StatsAnalysisView
+              profile={session.profile}
+              games={recentGames}
+              mistakes={mistakes}
+              onStartNewGame={() => setNewGameOpen(true)}
+              onOpenDrills={() => nav.openStandalonePage('drills')}
+              onPracticeMistake={nav.openDrillMistake}
+              onOpenGames={() => nav.openStandalonePage('games')}
+            />
+          </>
         )}
 
         {isWorkbenchView && (
-          <BoardWorkbenchView
+          <GameTableView
             activeView={activeView}
-            gameId={gameId}
             gameTitle={getCurrentGameTitle(studyMode, session.profile.currentKyu)}
             currentKyu={session.profile.currentKyu}
             onChangeKyu={gameActions.handleChangeCurrentKyu}
@@ -825,6 +1263,7 @@ export default function App() {
             confirmTap={confirmTap}
             showLiberties={showLiberties}
             hintCoord={hintCoord}
+            hintLoading={hintLoading}
             spotlightCoord={spotlightCoord}
             boardDemo={boardDemo}
             demoBaseBoard={
@@ -835,14 +1274,24 @@ export default function App() {
             annotateMode={annotateMode}
             selectedPoints={selectedPoints}
             liveSelectionContext={liveSelectionContext}
+            tacticalOverlay={tacticalOverlay}
+            onSelectTacticalOption={(optionId) =>
+              setTacticalOverlay((prev) =>
+                prev ? { ...prev, activeOptionId: optionId, highlightedStep: null } : null,
+              )
+            }
+            onHighlightTacticalStep={(step) =>
+              setTacticalOverlay((prev) => (prev ? { ...prev, highlightedStep: step } : null))
+            }
+            onCommitTacticalMove={handleCommitTacticalMove}
+            onUndoAndPlayBest={handleUndoAndPlayBest}
+            onCloseTacticalOverlay={() => setTacticalOverlay(null)}
+            onOpenCurrentReviewOverlay={() => void handleOpenCurrentReviewOverlay()}
             presentationState={presentation.presentationState}
             activePresentationBranch={presentation.activePresentationBranch}
             activeSlideMoveNum={presentation.activeSlideMoveNum}
-            onSelectSlide={presentation.selectSlide}
-            onSelectBranch={presentation.selectBranch}
             onSelectStep={presentation.selectStep}
             onToggleBranch={presentation.toggleBranch}
-            onClosePresentation={() => presentation.setPresentationState(null)}
             scoringState={scoring.scoringState}
             judgmentOpen={scoring.judgmentOpen}
             judgmentData={scoring.judgmentData}
@@ -875,22 +1324,19 @@ export default function App() {
             drillState={drill.drillState}
             drillDisplayBoard={drill.displayBoard}
             drillDisplayLastMove={drill.displayLastMove}
-            drillSolvedCount={drill.currentDrillRecord?.solvedCount ?? 0}
             unsolvedMistakeCount={drill.unsolvedMistakeCount}
-            masteredMistakeCount={drill.masteredMistakeCount}
             prevDrillMistake={drill.prevDrillMistake}
             nextDrillMistake={drill.nextDrillMistake}
             onOpenDrillMistake={nav.openDrillMistake}
             onBackToDrillsBook={() => nav.openStandalonePage('drills')}
             onDrillHint={drill.handleDrillHint}
-            onDrillReveal={drill.handleDrillReveal}
+            onDrillReveal={handleDrillRevealOverlay}
             onDrillRetry={drill.handleDrillRetry}
-            onDrillPlaySolution={drill.handleDrillPlaySolution}
-            onDrillViewOriginalReview={drill.handleDrillViewOriginalReview}
+            onDrillPlaySolution={handleDrillPlaySolutionOverlay}
             onReturnFromDrill={drill.handleReturnFromDrill}
             onStartDrill={drill.handleStartDrill}
-            onPracticeKeyMoment={drill.handlePracticeKeyMoment}
-            onPracticeActivePresentationSlide={drill.handlePracticeActivePresentationSlide}
+            onPracticeActiveTacticalMove={handlePracticeActiveTacticalMove}
+            onBackHome={() => nav.openStandalonePage('home')}
             onSwitchPlay={() => nav.openBoardRoute({ view: 'play', targetGameId: gameId })}
             onContinuePlay={() =>
               nav.openBoardRoute({ view: 'play', targetGameId: gameId, keepCurrentNode: true })
@@ -903,6 +1349,8 @@ export default function App() {
               })
             }
             onExportSgf={gameActions.handleExportCurrentSgf}
+            onImportSgfClick={() => setSgfImportOpen(true)}
+            onOpenPhotoImport={() => setPhotoModalOpen(true)}
             onShareLink={async () => {
               try {
                 await navigator.clipboard.writeText(window.location.href);
@@ -916,23 +1364,33 @@ export default function App() {
               }
             }}
             onOpenNewGame={() => setNewGameOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
             onPlayPoint={gameActions.handlePlayPoint}
             onChangeSelectedPoints={(pts) => {
               presentation.setPresentationState(null);
+              setTacticalOverlay(null);
               setBoardDemo(null);
               setSelectedPoints(pts);
             }}
-            onExitAnnotateMode={() => setAnnotateMode(false)}
+            onExitAnnotateMode={() => {
+              setAnnotateMode(false);
+              if (selectedPoints.length > 0) {
+                setCoachDrawerOpen(true);
+              }
+            }}
             onExitDemoPreview={() => {
               presentation.setPresentationState(null);
+              setTacticalOverlay(null);
               setBoardDemo(null);
               setSpotlightCoord(null);
             }}
             onJumpMoveNumber={gameActions.handleJumpMoveNumber}
             onStepBy={gameActions.handleStepBy}
             onUndo={gameActions.handleUndo}
-            onHint={() => void gameActions.handleHint()}
+            onHint={() => void handleSmartHint()}
             onPass={() => void gameActions.handlePass()}
+            coachDrawerOpen={coachDrawerOpen}
+            onSetCoachDrawerOpen={setCoachDrawerOpen}
             connected={session.connected}
             llmConfigured={session.llmConfigured}
             messages={session.messages}
@@ -952,6 +1410,7 @@ export default function App() {
                 return;
               }
               presentation.setPresentationState(null);
+              setTacticalOverlay(null);
               scoring.setJudgmentOpen(false);
               setAnnotateMode((v) => !v);
             }}
@@ -985,12 +1444,14 @@ export default function App() {
               if (demo) presentation.openDemoAsPresentation(demo, nd.depth);
               else {
                 presentation.setPresentationState(null);
+                setTacticalOverlay(null);
                 setBoardDemo(null);
               }
             }}
             onCoachJumpToMoveNumber={(targetMove) => {
               setSpotlightCoord(null);
               presentation.setPresentationState(null);
+              setTacticalOverlay(null);
               if (!studyMode) {
                 goToMainLineMove(treeRef.current, targetMove);
                 setActiveView('review');
@@ -1004,7 +1465,7 @@ export default function App() {
             }}
             onSpotlightCoord={(coord, contextMsg) => {
               setSpotlightCoord(coord);
-              if (coord && contextMsg?.nodeId && !presentation.presentationState) {
+              if (coord && contextMsg?.nodeId && !presentation.presentationState && !tacticalOverlay) {
                 const nd = treeRef.current.findNodeById(contextMsg.nodeId);
                 if (nd && studyMode && treeRef.current.current.id !== nd.id) {
                   treeRef.current.goTo(nd);
@@ -1015,6 +1476,12 @@ export default function App() {
               }
             }}
             onSendQuestion={(q, label) => void coachActions.handleSendQuestion(q, label)}
+            themeMode={themeMode}
+            soundEnabled={soundEnabled}
+            boardPerspective={boardPerspective}
+            onToggleTheme={handleToggleTheme}
+            onToggleSound={handleToggleSound}
+            onToggleBoardPerspective={handleTogglePerspective}
           />
         )}
       </div>
@@ -1022,7 +1489,7 @@ export default function App() {
       {pwa.updateAvailable && !pwa.updateDismissed && (
         <div
           role="status"
-          className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2 rounded-2xl border border-[#e3dbd0] bg-white/95 py-1.5 pr-1.5 pl-3.5 text-xs text-stone-800 shadow-lg backdrop-blur"
+          className="go-glass-panel fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2 rounded-2xl py-1.5 pr-1.5 pl-3.5 text-xs text-[var(--go-text-1)]"
         >
           <span className="font-medium">发现弈灵新版本</span>
           <Button variant="primary" size="xs" onClick={pwa.applyUpdate}>
@@ -1036,7 +1503,7 @@ export default function App() {
       )}
 
       {toastMsg && (
-        <div className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 -translate-x-1/2 rounded-full bg-stone-900/92 px-4 py-2 text-xs font-medium text-white shadow-xl backdrop-blur">
+        <div className="go-glass-panel fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 -translate-x-1/2 rounded-full border-[var(--go-accent-border)] px-4 py-2 text-xs font-medium text-[var(--go-text-1)]">
           {toastMsg}
         </div>
       )}
@@ -1070,6 +1537,12 @@ export default function App() {
         passcode={passcode}
         confirmTap={confirmTap}
         showLiberties={showLiberties}
+        themeMode={themeMode}
+        boardPerspective={boardPerspective}
+        soundEnabled={soundEnabled}
+        onChangeTheme={handleChangeTheme}
+        onChangePerspective={handleChangePerspective}
+        onToggleSound={handleToggleSound}
         hasHumanNet={Boolean(engineReady?.humanModelName)}
         isStandalone={pwa.isStandalone}
         isOffline={pwa.isOffline}
