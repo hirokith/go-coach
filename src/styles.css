@@ -104,6 +104,11 @@ body,
   margin: 0;
 }
 
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
 @layer base {
   button,
   [role="button"],
@@ -743,9 +748,23 @@ html[data-theme="day"] .go-board-slab {
   }
 }
 
-.pwa-safe-top-bar,
-.pwa-top-edge-guard {
+.pwa-safe-top-bar {
   display: none;
+}
+
+.pwa-top-edge-guard {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: max(12px, env(safe-area-inset-top, 0px));
+  z-index: 2147483647;
+  pointer-events: none;
+  color: transparent;
+  background-color: var(--go-bg-0);
+  -webkit-background-clip: text;
+  background-clip: text;
 }
 
 @media (min-width: 1024px) {
@@ -784,19 +803,5 @@ html[data-theme="day"] .go-board-slab {
     html.workbench-locked .pwa-safe-top-bar {
       background-color: var(--go-bg-0);
     }
-  }
-
-  .pwa-top-edge-guard {
-    display: block;
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: max(12px, env(safe-area-inset-top, 0px));
-    z-index: 2147483647;
-    pointer-events: none;
-    background-color: var(--go-bg-0);
-    -webkit-background-clip: text;
-    background-clip: text;
   }
 }

@@ -550,6 +550,8 @@ describe('iPadOS PWA 顶部安全区与防玻璃模糊结构校验', () => {
 
     expect(html).toContain('class="pwa-safe-top-bar"');
     expect(html).toContain('class="pwa-top-edge-guard"');
+    expect(html).toContain('name="apple-mobile-web-app-status-bar-style" content="default"');
+    expect(html).not.toContain('black-translucent');
     expect(css).toContain('--app-safe-top: env(safe-area-inset-top, 0px);');
     expect(css).toContain('--app-safe-bottom: env(safe-area-inset-bottom, 0px);');
     expect(css).not.toContain('100vh');
