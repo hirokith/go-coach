@@ -1404,6 +1404,7 @@ export default function App() {
             speechSupported={speech.supported}
             autoSpeak={speech.autoSpeak}
             speakingId={speech.speakingId}
+            ttsStatusLabel={speech.ttsStatusLabel}
             onDismissReviewError={() => setReviewTask(null)}
             onToggleAnnotateMode={() => {
               if (setupDraft) {
@@ -1541,6 +1542,17 @@ export default function App() {
         themeMode={themeMode}
         boardPerspective={boardPerspective}
         soundEnabled={soundEnabled}
+        voiceId={speech.voiceId}
+        ttsStatusLabel={speech.ttsStatusLabel}
+        isPreviewingVoice={speech.speakingId === 'settings_preview'}
+        onChangeVoiceId={speech.setVoiceId}
+        onPreviewVoice={() =>
+          speech.speakText(
+            '你好，我是弈灵围棋老师。落子无悔，让我们一起复盘 Q16 与 D4 的精彩变化吧。',
+            'settings_preview',
+          )
+        }
+        onStopPreviewVoice={speech.stopSpeaking}
         onChangeTheme={handleChangeTheme}
         onChangePerspective={handleChangePerspective}
         onToggleSound={handleToggleSound}

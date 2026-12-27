@@ -11,12 +11,15 @@ import {
   Moon,
   RefreshCw,
   Settings,
+  Square,
   Sun,
   Trash2,
   Upload,
+  Volume2,
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { KOKORO_VOICE_OPTIONS, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import { GameModalShell, GameSwitch, GameTokenPicker } from './ui/GameModalShell';
 import { BoardPerspectiveIcon } from './ui/GoIcons';
@@ -30,6 +33,12 @@ export interface SettingsDialogProps {
   themeMode: GoThemeMode;
   boardPerspective: BoardPerspective;
   soundEnabled: boolean;
+  voiceId?: KokoroVoiceId;
+  ttsStatusLabel?: string | null;
+  isPreviewingVoice?: boolean;
+  onChangeVoiceId?: (id: KokoroVoiceId) => void;
+  onPreviewVoice?: () => void;
+  onStopPreviewVoice?: () => void;
   onChangeTheme: (mode: GoThemeMode) => void;
   onChangePerspective: (perspective: BoardPerspective) => void;
   onToggleSound: () => void;
@@ -60,6 +69,12 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   themeMode,
   boardPerspective,
   soundEnabled,
+  voiceId = 'zf_001',
+  ttsStatusLabel = null,
+  isPreviewingVoice = false,
+  onChangeVoiceId,
+  onPreviewVoice,
+  onStopPreviewVoice,
   onChangeTheme,
   onChangePerspective,
   onToggleSound,
@@ -156,6 +171,51 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             description="当棋块仅剩 1–3 口气时在棋子中央提示"
           />
         </div>
+
+        {/* 弈灵语音音色（Kokoro-82M 按需缓存） */}
+        {onChangeVoiceId && (
+          <div className="space-y-2 border-t border-[var(--go-line)] pt-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="go-font-display flex items-center gap-1.5 text-xs font-semibold text-[var(--go-text-2)]">
+                <Volume2 className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+                弈灵语音音色
+              </span>
+              {onPreviewVoice && (
+                <Button
+                  variant="warm"
+                  size="xs"
+                  onClick={() => {
+                    if (isPreviewingVoice && onStopPreviewVoice) onStopPreviewVoice();
+                    else onPreviewVoice();
+                  }}
+                >
+                  {isPreviewingVoice ? (
+                    <>
+                      <Square className="h-2.5 w-2.5" />
+                      <span>{ttsStatusLabel ?? '停止试听'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-3 w-3" />
+                      <span>试听音色</span>
+                    </>
+                  )}
+                </Button>
+              )}
+            </div>
+            <GameTokenPicker
+              ariaLabel="选择弈灵语音音色"
+              columnsClass="grid-cols-2"
+              value={voiceId}
+              onChange={onChangeVoiceId}
+              options={KOKORO_VOICE_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+                sublabel: opt.sublabel,
+              }))}
+            />
+          </div>
+        )}
 
         {/* 家庭口令 */}
         <div className="space-y-1.5 border-t border-[var(--go-line)] pt-3.5">

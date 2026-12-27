@@ -543,7 +543,6 @@ export async function startOpenAiLocalProxyBridge(opts) {
 
   const server = http.createServer(async (req, res) => {
     try {
-      const targetUrl = new URL(req.url || '/', upstreamOrigin);
       const chunks = [];
       for await (const ch of req) {
         chunks.push(Buffer.isBuffer(ch) ? ch : Buffer.from(ch));
@@ -569,17 +568,43 @@ export async function startOpenAiLocalProxyBridge(opts) {
         cleanHeaders['content-length'] = String(bodyBuffer.length);
       }
 
-      const upstreamRes = await dispatchProxiedRequest({
-        targetUrl,
-        method: req.method || 'POST',
-        headers: cleanHeaders,
-        bodyBuffer,
-        proxyConfig: {
-          httpsProxy: opts.httpsProxy,
-          httpProxy: opts.httpProxy,
-          noProxy: opts.noProxy ?? '',
-        },
-      });
+      let currentTargetUrl = new URL(req.url || '/', upstreamOrigin);
+      const isSafeRedirectMethod = req.method === 'GET' || req.method === 'HEAD';
+      let upstreamRes = null;
+
+      for (let hops = 0; hops <= 5; hops += 1) {
+        const resCandidate = await dispatchProxiedRequest({
+          targetUrl: currentTargetUrl,
+          method: req.method || 'POST',
+          headers: cleanHeaders,
+          bodyBuffer,
+          proxyConfig: {
+            httpsProxy: opts.httpsProxy,
+            httpProxy: opts.httpProxy,
+            noProxy: opts.noProxy ?? '',
+          },
+        });
+        const statusCode = resCandidate.statusCode || 200;
+        const locationHeader = resCandidate.headers.location;
+        const isRedirect =
+          statusCode === 301 ||
+          statusCode === 302 ||
+          statusCode === 303 ||
+          statusCode === 307 ||
+          statusCode === 308;
+
+        if (isSafeRedirectMethod && isRedirect && typeof locationHeader === 'string' && hops < 5) {
+          resCandidate.resume();
+          currentTargetUrl = new URL(locationHeader, currentTargetUrl);
+          continue;
+        }
+        upstreamRes = resCandidate;
+        break;
+      }
+
+      if (!upstreamRes) {
+        throw new Error('上游重定向次数超过限制');
+      }
 
       /** @type {Record<string, string | string[]>} */
       const outHeaders = {};

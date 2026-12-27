@@ -1,18 +1,39 @@
 /**
- * 浏览器原生中文语音朗读 Hook（Web Speech API，预留云端 TTS 扩展口）
+ * 弈灵中文神经语音朗读 Hook（Kokoro-82M v1.1-zh WebGPU 优先 + WASM 降级 + 系统语音兜底）
  *
- * 默认静音（`initialEnabled = false`），仅当用户主动开启顶部“朗读”开关或点击单条“朗读”时播报。
+ * 1. 按需懒加载：仅当用户点击「朗读」或「试听音色」或开启自动朗读时，才启动 `kokoroTtsWorker` 并从同源 `/r2-models/hf/...` 拉取模型写入浏览器 CacheStorage；
+ * 2. iPadOS / iOS 手势解锁：在用户点击回调内同步创建/恢复 `AudioContext`；
+ * 3. 多句流式排队播报：按短句逐段接收 24kHz PCM，用 `AudioBufferSourceNode` 无缝衔接播放；
+ * 4. 优雅兜底：选为 `system` 或 Kokoro 加载失败时，自动使用经围棋文本规范化的浏览器 `speechSynthesis` 朗读。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { KOKORO_VOICE_IDS, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
+import type {
+  TtsRuntimeDevice,
+  TtsWorkerRequest,
+  TtsWorkerResponse,
+} from '../tts/kokoroTtsWorker';
+import {
+  normalizeGoSpeechText,
+  splitGoSpeechClauses,
+} from '../tts/normalizeGoSpeechText';
 
 const AUTO_SPEAK_STORAGE_KEY = 'go-coach:auto-speak-v2';
+const VOICE_ID_STORAGE_KEY = 'go-coach:tts-voice-v1';
 
-function cleanCoachTextForSpeech(markdown: string): string {
-  return markdown
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/[*_#>`~•-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+function isValidVoiceId(raw: string | null): raw is KokoroVoiceId {
+  return raw !== null && (KOKORO_VOICE_IDS as readonly string[]).includes(raw);
+}
+
+function resolveTtsAssetOrigin(): string {
+  const explicitBase = (import.meta as { env?: { VITE_WORKER_ORIGIN?: string } }).env
+    ?.VITE_WORKER_ORIGIN;
+  if (explicitBase) return explicitBase.replace(/\/+$/, '');
+  if (typeof window !== 'undefined' && window.location.port === '5173') {
+    return `${window.location.protocol}//${window.location.hostname}:8787`;
+  }
+  if (typeof window !== 'undefined') return window.location.origin;
+  return 'http://localhost:8787';
 }
 
 export function useSpeechSynthesis(initialEnabled = false) {
@@ -24,41 +45,94 @@ export function useSpeechSynthesis(initialEnabled = false) {
       return initialEnabled;
     }
   });
+  const [voiceId, setVoiceIdState] = useState<KokoroVoiceId>(() => {
+    try {
+      const saved = localStorage.getItem(VOICE_ID_STORAGE_KEY);
+      return isValidVoiceId(saved) ? saved : 'zf_001';
+    } catch {
+      return 'zf_001';
+    }
+  });
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const supported = typeof window !== 'undefined' && 'speechSynthesis' in window;
-  const utterRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const [ttsStatusLabel, setTtsStatusLabel] = useState<string | null>(null);
+  const [ttsDevice, setTtsDevice] = useState<TtsRuntimeDevice | 'system' | null>(null);
 
-  const toggleAutoSpeak = useCallback((next?: boolean) => {
-    setAutoSpeak((prev) => {
-      const val = next ?? !prev;
+  const webAudioSupported =
+    typeof window !== 'undefined' &&
+    ('AudioContext' in window || 'webkitAudioContext' in window);
+  const systemSpeechSupported =
+    typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const supported = webAudioSupported || systemSpeechSupported;
+
+  const voiceIdRef = useRef<KokoroVoiceId>(voiceId);
+  voiceIdRef.current = voiceId;
+  const workerRef = useRef<Worker | null>(null);
+  const workerFailedRef = useRef(false);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const nextPlayTimeRef = useRef(0);
+  const streamFinishedRef = useRef(true);
+  const requestIdRef = useRef(0);
+  const activeMessageIdRef = useRef<string | null>(null);
+  const utterRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const fallbackWarnedRef = useRef(false);
+  const pendingFallbackTextRef = useRef<{ requestId: number; messageId: string; text: string } | null>(
+    null,
+  );
+
+  const ensureAudioContextUnlocked = useCallback((): AudioContext | null => {
+    if (!webAudioSupported) return null;
+    try {
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        const win = window as Window & { webkitAudioContext?: typeof AudioContext };
+        const Ctor = window.AudioContext ?? win.webkitAudioContext;
+        if (!Ctor) return null;
+        audioCtxRef.current = new Ctor();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+      return audioCtxRef.current;
+    } catch {
+      return null;
+    }
+  }, [webAudioSupported]);
+
+  const stopAudioNodes = useCallback(() => {
+    for (const src of activeSourcesRef.current) {
       try {
-        localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, val ? '1' : '0');
+        src.onended = null;
+        src.stop();
+        src.disconnect();
       } catch {
-        // ignore
+        // ignore already stopped nodes
       }
-      if (!val && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        setSpeakingId(null);
-      }
-      return val;
-    });
+    }
+    activeSourcesRef.current.clear();
+    nextPlayTimeRef.current = 0;
+    streamFinishedRef.current = true;
   }, []);
 
-  const stopSpeaking = useCallback(() => {
-    if (!supported) return;
-    window.speechSynthesis.cancel();
-    utterRef.current = null;
-    setSpeakingId(null);
-  }, [supported]);
-
-  const speakText = useCallback(
-    (text: string, messageId = 'manual') => {
-      if (!supported) return;
-      const cleaned = cleanCoachTextForSpeech(text);
-      if (!cleaned) return;
-
+  const stopSystemSpeech = useCallback(() => {
+    if (systemSpeechSupported) {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(cleaned);
+    }
+    utterRef.current = null;
+  }, [systemSpeechSupported]);
+
+  const speakViaSystem = useCallback(
+    (cleanedText: string, messageId: string) => {
+      if (!systemSpeechSupported || !cleanedText) {
+        setSpeakingId(null);
+        setTtsStatusLabel(null);
+        return;
+      }
+      stopAudioNodes();
+      stopSystemSpeech();
+      setTtsDevice('system');
+      setTtsStatusLabel(null);
+
+      const utter = new SpeechSynthesisUtterance(cleanedText);
       utter.lang = 'zh-CN';
       utter.rate = 1.02;
 
@@ -69,25 +143,278 @@ export function useSpeechSynthesis(initialEnabled = false) {
       if (zhVoice) utter.voice = zhVoice;
 
       utter.onstart = () => setSpeakingId(messageId);
-      utter.onend = () => setSpeakingId((cur) => (cur === messageId ? null : cur));
-      utter.onerror = () => setSpeakingId((cur) => (cur === messageId ? null : cur));
+      utter.onend = () => {
+        if (activeMessageIdRef.current === messageId) {
+          activeMessageIdRef.current = null;
+        }
+        setSpeakingId((cur) => (cur === messageId ? null : cur));
+      };
+      utter.onerror = () => {
+        if (activeMessageIdRef.current === messageId) {
+          activeMessageIdRef.current = null;
+        }
+        setSpeakingId((cur) => (cur === messageId ? null : cur));
+      };
 
+      activeMessageIdRef.current = messageId;
       utterRef.current = utter;
       window.speechSynthesis.speak(utter);
     },
-    [supported],
+    [stopAudioNodes, stopSystemSpeech, systemSpeechSupported],
+  );
+
+  const enqueuePcmChunk = useCallback(
+    (requestId: number, pcm: Float32Array, sampleRate: number) => {
+      if (requestId !== requestIdRef.current) return;
+      const ctx = ensureAudioContextUnlocked();
+      if (!ctx) return;
+
+      const buffer = ctx.createBuffer(1, pcm.length, sampleRate);
+      buffer.copyToChannel(pcm as Float32Array<ArrayBuffer>, 0);
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+
+      const now = ctx.currentTime;
+      const startAt = Math.max(now + 0.03, nextPlayTimeRef.current);
+      nextPlayTimeRef.current = startAt + buffer.duration + 0.06;
+
+      activeSourcesRef.current.add(source);
+      setTtsStatusLabel(null);
+
+      source.onended = () => {
+        activeSourcesRef.current.delete(source);
+        source.disconnect();
+        if (
+          requestId === requestIdRef.current &&
+          streamFinishedRef.current &&
+          activeSourcesRef.current.size === 0
+        ) {
+          activeMessageIdRef.current = null;
+          setSpeakingId(null);
+          setTtsStatusLabel(null);
+        }
+      };
+
+      source.start(startAt);
+    },
+    [ensureAudioContextUnlocked],
+  );
+
+  const ensureWorker = useCallback((): Worker | null => {
+    if (workerFailedRef.current || !webAudioSupported || typeof Worker === 'undefined') {
+      return null;
+    }
+    if (workerRef.current) return workerRef.current;
+
+    try {
+      const worker = new Worker(new URL('../tts/kokoroTtsWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+      worker.onmessage = (ev: MessageEvent<TtsWorkerResponse>) => {
+        const msg = ev.data;
+        if (!msg) return;
+
+        if (msg.type === 'progress') {
+          if (activeMessageIdRef.current !== null) {
+            setTtsStatusLabel(msg.label);
+          }
+          return;
+        }
+
+        if (msg.type === 'ready') {
+          setTtsDevice(msg.device);
+          return;
+        }
+
+        if (msg.type === 'chunk') {
+          enqueuePcmChunk(msg.requestId, msg.pcm, msg.sampleRate);
+          return;
+        }
+
+        if (msg.type === 'done') {
+          if (msg.requestId !== requestIdRef.current) return;
+          streamFinishedRef.current = true;
+          if (activeSourcesRef.current.size === 0) {
+            activeMessageIdRef.current = null;
+            setSpeakingId(null);
+            setTtsStatusLabel(null);
+          }
+          return;
+        }
+
+        if (msg.type === 'error') {
+          const isCurrent = msg.requestId === undefined || msg.requestId === requestIdRef.current;
+          if (!isCurrent) return;
+          // 首次加载或合成失败时自动降级回系统语音并避免重复打扰
+          workerFailedRef.current = true;
+          const pending = pendingFallbackTextRef.current;
+          pendingFallbackTextRef.current = null;
+          if (!fallbackWarnedRef.current) {
+            fallbackWarnedRef.current = true;
+            console.warn('[kokoro-tts] 神经语音暂不可用，已回退系统语音:', msg.message);
+          }
+          if (pending && pending.requestId === requestIdRef.current) {
+            speakViaSystem(pending.text, pending.messageId);
+          } else {
+            activeMessageIdRef.current = null;
+            setSpeakingId(null);
+            setTtsStatusLabel(null);
+          }
+        }
+      };
+
+      worker.onerror = () => {
+        workerFailedRef.current = true;
+        const pending = pendingFallbackTextRef.current;
+        pendingFallbackTextRef.current = null;
+        if (pending && pending.requestId === requestIdRef.current) {
+          speakViaSystem(pending.text, pending.messageId);
+        } else {
+          setSpeakingId(null);
+          setTtsStatusLabel(null);
+        }
+      };
+
+      workerRef.current = worker;
+      return worker;
+    } catch {
+      workerFailedRef.current = true;
+      return null;
+    }
+  }, [enqueuePcmChunk, speakViaSystem, webAudioSupported]);
+
+  const stopSpeaking = useCallback(() => {
+    requestIdRef.current += 1;
+    pendingFallbackTextRef.current = null;
+    activeMessageIdRef.current = null;
+    stopAudioNodes();
+    stopSystemSpeech();
+    if (workerRef.current) {
+      const msg: TtsWorkerRequest = { type: 'cancel' };
+      workerRef.current.postMessage(msg);
+    }
+    setSpeakingId(null);
+    setTtsStatusLabel(null);
+  }, [stopAudioNodes, stopSystemSpeech]);
+
+  const setVoiceId = useCallback(
+    (next: KokoroVoiceId) => {
+      voiceIdRef.current = next;
+      setVoiceIdState(next);
+      try {
+        localStorage.setItem(VOICE_ID_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+      if (next === 'system') {
+        setTtsDevice('system');
+      }
+      // 若切换为 Kokoro 音色，允许重新尝试 Worker（覆盖先前瞬时失败状态）
+      if (next !== 'system' && workerFailedRef.current) {
+        workerFailedRef.current = false;
+        workerRef.current?.terminate();
+        workerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const toggleAutoSpeak = useCallback(
+    (next?: boolean) => {
+      setAutoSpeak((prev) => {
+        const val = next ?? !prev;
+        try {
+          localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, val ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        if (val) {
+          ensureAudioContextUnlocked();
+        } else {
+          stopSpeaking();
+        }
+        return val;
+      });
+    },
+    [ensureAudioContextUnlocked, stopSpeaking],
+  );
+
+  const speakText = useCallback(
+    (text: string, messageId = 'manual', overrideVoice?: KokoroVoiceId) => {
+      if (!supported) return;
+      const cleaned = normalizeGoSpeechText(text);
+      if (!cleaned) return;
+
+      const targetVoice = overrideVoice ?? voiceIdRef.current;
+      stopSpeaking();
+
+      const myReqId = ++requestIdRef.current;
+      activeMessageIdRef.current = messageId;
+
+      if (targetVoice === 'system' || workerFailedRef.current) {
+        speakViaSystem(cleaned, messageId);
+        return;
+      }
+
+      // 必须在用户点击手势调用栈内同步解锁 AudioContext（适配 iPadOS / iOS）
+      const ctx = ensureAudioContextUnlocked();
+      const worker = ensureWorker();
+      if (!ctx || !worker) {
+        speakViaSystem(cleaned, messageId);
+        return;
+      }
+
+      const clauses = splitGoSpeechClauses(cleaned, 110);
+      if (clauses.length === 0) return;
+
+      streamFinishedRef.current = false;
+      nextPlayTimeRef.current = 0;
+      pendingFallbackTextRef.current = { requestId: myReqId, messageId, text: cleaned };
+      setSpeakingId(messageId);
+      setTtsStatusLabel(ttsDevice === 'webgpu' || ttsDevice === 'wasm' ? '合成中…' : '准备语音引擎…');
+
+      const payload: TtsWorkerRequest = {
+        type: 'synthesize',
+        requestId: myReqId,
+        baseOrigin: resolveTtsAssetOrigin(),
+        clauses,
+        voice: targetVoice,
+        speed: 1.03,
+      };
+      worker.postMessage(payload);
+    },
+    [
+      ensureAudioContextUnlocked,
+      ensureWorker,
+      speakViaSystem,
+      stopSpeaking,
+      supported,
+      ttsDevice,
+    ],
   );
 
   useEffect(() => {
     return () => {
-      if (supported) window.speechSynthesis.cancel();
+      stopAudioNodes();
+      stopSystemSpeech();
+      workerRef.current?.terminate();
+      workerRef.current = null;
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {});
+      }
     };
-  }, [supported]);
+  }, [stopAudioNodes, stopSystemSpeech]);
 
   return {
     supported,
     autoSpeak,
     speakingId,
+    ttsStatusLabel,
+    ttsDevice,
+    voiceId,
+    setVoiceId,
     toggleAutoSpeak,
     speakText,
     stopSpeaking,

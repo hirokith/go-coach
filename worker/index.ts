@@ -7,11 +7,15 @@
  * 2. `/api/session/:gameId/*`：家庭访问口令（FAMILY_PASSCODE）鉴权后路由至对应 `GameCoachDO`；
  * 3. 静态 PWA 资源转发并注入 `COOP/COEP` 隔离头，确保 WASM 多线程加速可用。
  */
+import { resolveAllowedKokoroHfPath, resolveAllowedOrtPath } from '../shared/kokoroModelKeys';
 import { resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 import { handleYikeSgfRequest } from './yikeHandler';
 
 export { GameCoachDO, resolveUpstreamModelStoreKey };
+
+// 仅对 ≤ 64 MiB 的资产在回源时通过 tee() 落盘 R2，避免超大权重双流缓冲突破 Worker 128 MB 内存限制
+const MAX_R2_TEE_CACHE_BYTES = 64 * 1024 * 1024;
 
 const UPSTREAM_MODEL_MIRRORS: Record<string, string> = {
   'kata1-b18c384nbt.f16.bin.gz':
@@ -36,9 +40,12 @@ function withIsolationHeaders(res: Response): Response {
   });
 }
 
-function buildModelStreamHeaders(size?: number | null): Headers {
+function buildModelStreamHeaders(
+  size?: number | null,
+  contentType = 'application/octet-stream',
+): Headers {
   const headers = new Headers();
-  headers.set('Content-Type', 'application/octet-stream');
+  headers.set('Content-Type', contentType);
   headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
   headers.set('Access-Control-Allow-Origin', '*');
@@ -75,11 +82,129 @@ export default {
       });
     }
 
-    // 1. 同源 R2 模型权重下发（未命中时服务端免跨域流式回源，并自动落盘缓存至本地/云端 R2）
+    // 1. 同源 R2 模型权重下发（支持 KataGo 与白名单 Kokoro v1.1-zh 语音模型免翻墙回源及 R2 自动落盘缓存）
     if (url.pathname.startsWith('/r2-models/')) {
       const key = decodeURIComponent(url.pathname.slice('/r2-models/'.length));
       if (!key) {
         return new Response('Missing model key', { status: 400 });
+      }
+
+      // 1a. Kokoro-82M v1.1-zh 白名单代理回源与 R2 自动落盘
+      if (key.startsWith('hf/')) {
+        const kokoroTarget = resolveAllowedKokoroHfPath(key);
+        if (!kokoroTarget) {
+          return new Response('Forbidden model path', { status: 403 });
+        }
+
+        if (env.MODEL_BUCKET) {
+          const obj = await env.MODEL_BUCKET.get(kokoroTarget.storeKey);
+          if (obj) {
+            return new Response(obj.body, {
+              status: 200,
+              headers: buildModelStreamHeaders(obj.size, kokoroTarget.contentType),
+            });
+          }
+        }
+
+        const hfOrigin = env.HF_LOCAL_PROXY_PORT?.trim()
+          ? `http://127.0.0.1:${env.HF_LOCAL_PROXY_PORT.trim()}`
+          : 'https://huggingface.co';
+        const upstreamUrl = `${hfOrigin}/${kokoroTarget.upstreamPath}`;
+        const upstreamRes = await fetch(upstreamUrl, {
+          headers: {
+            'Accept-Encoding': 'identity',
+            'User-Agent': 'go-coach-worker/0.1',
+          },
+          redirect: 'follow',
+        });
+        if (!upstreamRes.ok || !upstreamRes.body) {
+          return new Response(
+            `Upstream Kokoro asset returned HTTP ${upstreamRes.status}`,
+            { status: upstreamRes.status === 404 ? 404 : 502, headers: buildModelStreamHeaders(null) },
+          );
+        }
+
+        const hasContentEncoding = Boolean(upstreamRes.headers.get('content-encoding'));
+        const rawLen = !hasContentEncoding ? Number(upstreamRes.headers.get('content-length') ?? 0) : 0;
+        const headers = buildModelStreamHeaders(rawLen, kokoroTarget.contentType);
+
+        if (
+          env.MODEL_BUCKET &&
+          rawLen > 0 &&
+          rawLen <= MAX_R2_TEE_CACHE_BYTES &&
+          typeof FixedLengthStream !== 'undefined'
+        ) {
+          const bucket = env.MODEL_BUCKET;
+          const [clientStream, storeStream] = upstreamRes.body.tee();
+          const fixed = new FixedLengthStream(rawLen);
+          const pipePromise = storeStream.pipeTo(fixed.writable);
+          const putPromise = bucket.put(kokoroTarget.storeKey, fixed.readable, {
+            httpMetadata: { contentType: kokoroTarget.contentType },
+          });
+          ctx.waitUntil(Promise.all([pipePromise, putPromise]).catch(() => {}));
+          return new Response(clientStream, { status: 200, headers });
+        }
+
+        return new Response(upstreamRes.body, { status: 200, headers });
+      }
+
+      // 1b. ONNX Runtime Web WASM/MJS 白名单代理回源与 R2 自动落盘（规避 Static Assets 25 MiB 上限）
+      if (key.startsWith('ort/')) {
+        const ortTarget = resolveAllowedOrtPath(key);
+        if (!ortTarget) {
+          return new Response('Forbidden ort path', { status: 403 });
+        }
+
+        if (env.MODEL_BUCKET) {
+          const obj = await env.MODEL_BUCKET.get(ortTarget.storeKey);
+          if (obj) {
+            return new Response(obj.body, {
+              status: 200,
+              headers: buildModelStreamHeaders(obj.size, ortTarget.contentType),
+            });
+          }
+        }
+
+        const jsdelivrOrigin = env.JSDELIVR_LOCAL_PROXY_PORT?.trim()
+          ? `http://127.0.0.1:${env.JSDELIVR_LOCAL_PROXY_PORT.trim()}`
+          : 'https://cdn.jsdelivr.net';
+        const upstreamUrl = `${jsdelivrOrigin}/${ortTarget.upstreamPath}`;
+        const upstreamRes = await fetch(upstreamUrl, {
+          headers: {
+            'Accept-Encoding': 'identity',
+            'User-Agent': 'go-coach-worker/0.1',
+          },
+          redirect: 'follow',
+        });
+        if (!upstreamRes.ok || !upstreamRes.body) {
+          return new Response(
+            `Upstream ORT asset returned HTTP ${upstreamRes.status}`,
+            { status: upstreamRes.status === 404 ? 404 : 502, headers: buildModelStreamHeaders(null) },
+          );
+        }
+
+        const hasContentEncoding = Boolean(upstreamRes.headers.get('content-encoding'));
+        const rawLen = !hasContentEncoding ? Number(upstreamRes.headers.get('content-length') ?? 0) : 0;
+        const headers = buildModelStreamHeaders(rawLen, ortTarget.contentType);
+
+        if (
+          env.MODEL_BUCKET &&
+          rawLen > 0 &&
+          rawLen <= MAX_R2_TEE_CACHE_BYTES &&
+          typeof FixedLengthStream !== 'undefined'
+        ) {
+          const bucket = env.MODEL_BUCKET;
+          const [clientStream, storeStream] = upstreamRes.body.tee();
+          const fixed = new FixedLengthStream(rawLen);
+          const pipePromise = storeStream.pipeTo(fixed.writable);
+          const putPromise = bucket.put(ortTarget.storeKey, fixed.readable, {
+            httpMetadata: { contentType: ortTarget.contentType },
+          });
+          ctx.waitUntil(Promise.all([pipePromise, putPromise]).catch(() => {}));
+          return new Response(clientStream, { status: 200, headers });
+        }
+
+        return new Response(upstreamRes.body, { status: 200, headers });
       }
 
       if (env.MODEL_BUCKET) {

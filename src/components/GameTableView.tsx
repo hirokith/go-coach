@@ -238,6 +238,7 @@ export interface GameTableViewProps {
   speechSupported: boolean;
   autoSpeak: boolean;
   speakingId: string | null;
+  ttsStatusLabel?: string | null;
   onDismissReviewError: () => void;
   onToggleAnnotateMode: () => void;
   onClearSelection: () => void;
@@ -382,6 +383,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   speechSupported,
   autoSpeak,
   speakingId,
+  ttsStatusLabel = null,
   onDismissReviewError,
   onToggleAnnotateMode,
   onClearSelection,
@@ -1786,6 +1788,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 speechSupported={speechSupported}
                 autoSpeak={autoSpeak}
                 speakingId={speakingId}
+                ttsStatusLabel={ttsStatusLabel}
                 annotateMode={annotateMode}
                 selectionContext={liveSelectionContext}
                 onDismissReviewError={onDismissReviewError}

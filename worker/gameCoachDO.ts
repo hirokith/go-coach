@@ -49,6 +49,8 @@ export interface WorkerEnv extends LlmEnvVars {
   MODEL_BUCKET?: R2Bucket;
   BROWSER?: BrowserRun;
   FAMILY_PASSCODE?: string;
+  HF_LOCAL_PROXY_PORT?: string;
+  JSDELIVR_LOCAL_PROXY_PORT?: string;
 }
 
 interface PendingClientToolState {

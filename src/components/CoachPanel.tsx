@@ -67,6 +67,7 @@ export interface CoachPanelProps {
   speechSupported: boolean;
   autoSpeak: boolean;
   speakingId: string | null;
+  ttsStatusLabel?: string | null;
   annotateMode: boolean;
   selectionContext: BoardSelectionContext | null;
   onDismissReviewError: () => void;
@@ -194,6 +195,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   speechSupported,
   autoSpeak,
   speakingId,
+  ttsStatusLabel = null,
   annotateMode,
   selectionContext,
   onDismissReviewError,
@@ -651,9 +653,15 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         >
                           <TouchTarget />
                           {isSpeaking ? (
-                            <>
-                              <Square className="h-2.5 w-2.5" /> 停止
-                            </>
+                            ttsStatusLabel ? (
+                              <>
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" /> {ttsStatusLabel}
+                              </>
+                            ) : (
+                              <>
+                                <Square className="h-2.5 w-2.5" /> 停止
+                              </>
+                            )
                           ) : (
                             <>
                               <Play className="h-2.5 w-2.5" /> 朗读

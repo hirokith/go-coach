@@ -99,6 +99,8 @@ async function main() {
     const targets = [
       { label: 'Gemini', baseUrl: geminiBaseUrl, varName: 'GEMINI_LOCAL_PROXY_PORT' },
       { label: 'OpenAI', baseUrl: openAiBaseUrl, varName: 'OPENAI_LOCAL_PROXY_PORT' },
+      { label: 'HuggingFace', baseUrl: 'https://huggingface.co', varName: 'HF_LOCAL_PROXY_PORT' },
+      { label: 'jsDelivr', baseUrl: 'https://cdn.jsdelivr.net', varName: 'JSDELIVR_LOCAL_PROXY_PORT' },
     ];
 
     for (const item of targets) {

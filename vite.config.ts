@@ -36,8 +36,29 @@ function pwaServiceWorkerPlugin(): Plugin {
   };
 }
 
+function externalizeOrtWasmAssetPlugin(): Plugin {
+  return {
+    name: 'go-coach-externalize-ort-wasm',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.includes('onnxruntime-web') || !code.includes('ort-wasm-simd-threaded')) {
+        return null;
+      }
+      const rewritten = code.replace(
+        /new\s+URL\(\s*(['"])(ort-wasm-simd-threaded(?:\.[a-z0-9]+)?\.wasm)\1\s*,\s*import\.meta\.url\s*\)/g,
+        'new URL("/r2-models/ort/$2", self.location.origin)',
+      );
+      return rewritten === code ? null : { code: rewritten, map: null };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [pwaServiceWorkerPlugin()],
+  plugins: [externalizeOrtWasmAssetPlugin(), pwaServiceWorkerPlugin()],
+  worker: {
+    format: 'es',
+    plugins: () => [externalizeOrtWasmAssetPlugin()],
+  },
   preview: {
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',

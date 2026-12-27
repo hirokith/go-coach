@@ -286,6 +286,12 @@ describe('PWA Service Worker 构建注入 (scripts/pwaSwBuild.mjs)', () => {
       writeFileRecursive(tmpDir, 'assets/index-abc123.js', 'console.log(1)');
       writeFileRecursive(tmpDir, 'assets/index-abc123.js.map', '{}');
       writeFileRecursive(tmpDir, 'assets/style-def456.css', 'body{}');
+      writeFileRecursive(tmpDir, 'assets/kokoroTtsWorker-xyz.js', 'console.log(2)');
+      writeFileRecursive(
+        tmpDir,
+        'assets/ort-wasm-simd-threaded.asyncify-abc.wasm',
+        new Uint8Array([0, 97, 115, 109]),
+      );
       writeFileRecursive(tmpDir, 'icons/icon-192.png', new Uint8Array([1, 2, 3]));
       writeFileRecursive(tmpDir, 'icons/icon-512.png', new Uint8Array([4, 5, 6]));
       writeFileRecursive(tmpDir, 'tfjs/tfjs-backend-wasm.wasm', new Uint8Array([7, 8, 9]));
