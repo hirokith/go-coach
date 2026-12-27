@@ -131,9 +131,42 @@ export interface MoveFactSheet {
   bestPv: string[];
   tacticalTags: string[];
   tacticalNotesZh: string[];
+  rootCauseZh?: string;
+  bestMoveNotesZh?: string[];
   senteThreat?: SenteThreatFact;
   areaPurpose?: AreaPurposeFact;
   refutation?: RefutationFact;
+}
+
+export interface GameStageSummary {
+  key: 'opening' | 'middlegame' | 'endgame';
+  labelZh: '布局' | '中盘' | '官子与收束';
+  rangeLabelZh: string;
+  startMove: number;
+  endMove: number;
+  startBlackWinratePct: number;
+  endBlackWinratePct: number;
+  startBlackScoreLead: number;
+  endBlackScoreLead: number;
+  blackMistakes: number;
+  whiteMistakes: number;
+  peakSwingMove?: number;
+  peakSwingPtLoss?: number;
+  narrativeZh: string;
+}
+
+export interface GameReviewOverview {
+  blackName: string;
+  whiteName: string;
+  komi: number;
+  totalMoves: number;
+  resultText?: string;
+  reviewTarget: 'black' | 'white' | 'both';
+  headlineZh: string;
+  stages: GameStageSummary[];
+  blackMistakeStats: { inaccuracies: number; mistakes: number; blunders: number };
+  whiteMistakeStats: { inaccuracies: number; mistakes: number; blunders: number };
+  habitSummaryZh: string;
 }
 
 export interface KeyMomentItem {

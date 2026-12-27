@@ -1393,6 +1393,7 @@ export default function App() {
             onSetCoachDrawerOpen={setCoachDrawerOpen}
             connected={session.connected}
             llmConfigured={session.llmConfigured}
+            authRequired={session.authRequired}
             messages={session.messages}
             activeFact={activeFact}
             keyMoments={keyMoments}

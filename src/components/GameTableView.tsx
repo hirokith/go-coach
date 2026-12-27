@@ -93,6 +93,22 @@ function extractFirstGoCoord(text: string): string | null {
   return m?.[1] ? m[1].toUpperCase() : null;
 }
 
+/** 判定历史点评或棋理事实相对于当前手数是否仍具有坐镇条提醒时效 */
+export function isMoveFreshForTableWhisper(args: {
+  moveNum: number;
+  currentDepth: number;
+  studyMode: boolean;
+  isHumanVsHuman: boolean;
+}): boolean {
+  const { moveNum, currentDepth, studyMode, isHumanVsHuman } = args;
+  if (currentDepth <= 0 || moveNum <= 0) return false;
+  if (studyMode || isHumanVsHuman) {
+    return moveNum === currentDepth;
+  }
+  // 人机对弈中，仅当前刚落下的手或 AI 刚应完的上一手（玩家刚下的那一手）有效；玩家继续落下一手即翻篇过期
+  return moveNum === currentDepth || moveNum === currentDepth - 1;
+}
+
 export interface TacticalOverlayState {
   model: TacticalOverlayModel;
   activeOptionId: string;
@@ -211,6 +227,7 @@ export interface GameTableViewProps {
   onSetCoachDrawerOpen: (open: boolean) => void;
   connected: boolean;
   llmConfigured: boolean;
+  authRequired?: boolean;
   messages: ChatMessageRecord[];
   activeFact: MoveFactSheet | null;
   keyMoments: KeyMomentItem[];
@@ -354,6 +371,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   onSetCoachDrawerOpen,
   connected,
   llmConfigured,
+  authRequired = false,
   messages,
   activeFact,
   keyMoments,
@@ -400,6 +418,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const endRef = useRef<HTMLDivElement>(null);
   const rankRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const autoFlashedKeysRef = useRef<Set<string>>(new Set());
 
   // VR 第一人称视线微视差（仅更新 CSS 变量 --vr-rx / --vr-ry，零 React state 渲染开销）
   useEffect(() => {
@@ -504,64 +523,109 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         (lastMessage.status === 'streaming' || lastMessage.status === 'waiting_client_tool')),
   );
 
+  const freshActiveFact = useMemo(() => {
+    if (!activeFact) return null;
+    return isMoveFreshForTableWhisper({
+      moveNum: activeFact.moveNum,
+      currentDepth,
+      studyMode,
+      isHumanVsHuman,
+    })
+      ? activeFact
+      : null;
+  }, [activeFact, currentDepth, isHumanVsHuman, studyMode]);
+
+  const freshLastMessage = useMemo(() => {
+    if (
+      !lastMessage ||
+      lastMessage.role !== 'assistant' ||
+      !lastMessage.content ||
+      lastMessage.status === 'error'
+    ) {
+      return null;
+    }
+    return isMoveFreshForTableWhisper({
+      moveNum: lastMessage.moveNum,
+      currentDepth,
+      studyMode,
+      isHumanVsHuman,
+    })
+      ? lastMessage
+      : null;
+  }, [currentDepth, isHumanVsHuman, lastMessage, studyMode]);
+
   const spiritMood: SpiritOrbMood = useMemo(() => {
     if (aiThinking || analyzingMove || isCoachBusy) return 'thinking';
     if (tacticalOverlay?.model.source === 'mistake_alert') return 'warning';
-    if (activeFact && (activeFact.grade === 'mistake' || activeFact.grade === 'blunder')) {
+    if (freshActiveFact && (freshActiveFact.grade === 'mistake' || freshActiveFact.grade === 'blunder')) {
       return 'warning';
     }
-    if (activeFact && (activeFact.grade === 'best' || activeFact.grade === 'good')) {
+    if (freshActiveFact && (freshActiveFact.grade === 'best' || freshActiveFact.grade === 'good')) {
       return 'brilliant';
     }
     if (speakingId) return 'speaking';
     return 'calm';
-  }, [activeFact, aiThinking, analyzingMove, isCoachBusy, speakingId, tacticalOverlay]);
+  }, [aiThinking, analyzingMove, freshActiveFact, isCoachBusy, speakingId, tacticalOverlay]);
 
-  // 弈灵角落精炼单句气泡（只在非抽屉打开且没有占用侧翼浮卡时展示）
+  // 弈灵角落精炼单句气泡（只在非抽屉打开且没有占用侧翼浮卡时展示，且严格过滤过期手数）
   const whisper = useMemo<{
     id: string;
     text: string;
     tone: 'normal' | 'warn';
     coord: string | null;
   } | null>(() => {
-    if (coachDrawerOpen || setupDraft || drillState) return null;
+    if (coachDrawerOpen || setupDraft || drillState || tacticalOverlay) return null;
     if (reviewTask && reviewTask.stage !== 'error') {
       return { id: `task_${reviewTask.stage}`, text: reviewTask.detail, tone: 'normal', coord: null };
     }
     if (aiThinking) {
       return { id: 'ai_think', text: '弈灵正在推敲落点…', tone: 'normal', coord: null };
     }
-    if (lastMessage && lastMessage.role === 'assistant' && lastMessage.content && lastMessage.status !== 'error') {
-      const firstSentence = lastMessage.content.replace(/\*\*/g, '').split(/[。\n！!]/)[0]?.trim() ?? '';
+    if (freshLastMessage) {
+      const firstSentence =
+        freshLastMessage.content.replace(/\*\*/g, '').split(/[。\n！!]/)[0]?.trim() ?? '';
       if (firstSentence.length >= 4) {
         return {
-          id: `msg_${lastMessage.id}`,
+          id: `msg_${freshLastMessage.id}`,
           text: firstSentence.length > 34 ? `${firstSentence.slice(0, 34)}…` : firstSentence,
           tone: 'normal',
-          coord: extractFirstGoCoord(firstSentence) ?? extractFirstGoCoord(lastMessage.content.slice(0, 120)),
+          coord:
+            extractFirstGoCoord(firstSentence) ??
+            extractFirstGoCoord(freshLastMessage.content.slice(0, 120)),
         };
       }
     }
-    if (activeFact && activeFact.tacticalNotesZh[0] && !tacticalOverlay) {
-      const isBad = activeFact.grade === 'mistake' || activeFact.grade === 'blunder';
-      const txt = `第${activeFact.moveNum}手 ${activeFact.gradeLabelZh}：${activeFact.tacticalNotesZh[0]}`;
+    const briefReason = freshActiveFact?.rootCauseZh ?? freshActiveFact?.tacticalNotesZh[0];
+    if (freshActiveFact && briefReason) {
+      const isBad =
+        freshActiveFact.grade === 'mistake' || freshActiveFact.grade === 'blunder';
+      const txt = `第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}：${briefReason}`;
       const textCoord = extractFirstGoCoord(txt);
       const fallbackCoord =
-        activeFact.grade !== 'best' &&
-        activeFact.grade !== 'good' &&
-        activeFact.bestCoord !== 'PASS' &&
-        activeFact.bestCoord !== activeFact.playedCoord
-          ? activeFact.bestCoord
+        freshActiveFact.grade !== 'best' &&
+        freshActiveFact.grade !== 'good' &&
+        freshActiveFact.bestCoord !== 'PASS' &&
+        freshActiveFact.bestCoord !== freshActiveFact.playedCoord
+          ? freshActiveFact.bestCoord
           : null;
       return {
-        id: `fact_${activeFact.moveNum}_${activeFact.playedCoord}`,
+        id: `fact_${freshActiveFact.moveNum}_${freshActiveFact.playedCoord}`,
         text: txt.length > 34 ? `${txt.slice(0, 34)}…` : txt,
         tone: isBad ? 'warn' : 'normal',
         coord: textCoord ?? fallbackCoord,
       };
     }
     return null;
-  }, [activeFact, aiThinking, coachDrawerOpen, drillState, lastMessage, reviewTask, setupDraft, tacticalOverlay]);
+  }, [
+    aiThinking,
+    coachDrawerOpen,
+    drillState,
+    freshActiveFact,
+    freshLastMessage,
+    reviewTask,
+    setupDraft,
+    tacticalOverlay,
+  ]);
 
   const showWhisper = Boolean(whisper && whisper.id !== dismissedWhisperId);
 
@@ -571,10 +635,21 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       : null;
 
   useEffect(() => {
+    if (currentDepth === 0 || autoFlashedKeysRef.current.size > 200) {
+      autoFlashedKeysRef.current.clear();
+    }
+  }, [currentDepth, gameTitle]);
+
+  useEffect(() => {
     if (!activeWhisperCoordKey || !whisper?.coord) {
       setTransientSpotlight(null);
       return;
     }
+    // 同一条提醒整盘仅自动呼吸闪烁 1 次，避免 AI 思考周期切换导致旧坐标反复闪烁
+    if (autoFlashedKeysRef.current.has(activeWhisperCoordKey)) {
+      return;
+    }
+    autoFlashedKeysRef.current.add(activeWhisperCoordKey);
     setTransientSpotlight({ coord: whisper.coord, depth: currentDepth });
     const timer = window.setTimeout(() => {
       setTransientSpotlight(null);
@@ -692,7 +767,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   return (
     <div
       ref={stageRef}
-      className="relative flex min-h-0 w-full flex-1 flex-col gap-2 px-2.5 pt-[calc(0.5rem+var(--app-safe-top))] pb-[calc(0.5rem+var(--app-safe-bottom))] sm:px-4 lg:h-full lg:overflow-hidden"
+      className="relative flex min-h-0 w-full flex-1 flex-col gap-2 px-2.5 pt-[max(0.5rem,var(--app-safe-top))] pb-[max(0.5rem,var(--app-safe-bottom))] sm:px-4 lg:h-full lg:overflow-hidden lg:px-6 lg:py-2.5"
     >
       {/* 一、顶部悬浮交锋 HUD（乌木描金漆框 + 自定义段位玉牌） */}
       <header className="go-lacquer-frame relative z-30 flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
@@ -1184,7 +1259,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         {/* 三、右侧常驻战术指挥栏（移动端顺排于棋盘下方） */}
         <div
           data-tactical-rail="true"
-          className="relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[336px] lg:items-stretch lg:justify-end lg:gap-2.5 xl:w-[352px]"
+          className="relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[336px] lg:items-stretch lg:justify-end lg:gap-2.5 lg:pr-1.5 lg:pb-3.5 xl:w-[352px] xl:pr-2.5 xl:pb-4"
         >
           {/* 层 A：动态战术 / 形势 / 战报卡槽 */}
           {sidePanelContent && (
@@ -1668,7 +1743,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           <aside
             role="dialog"
             aria-label="弈灵围棋老师"
-            className="go-modal-panel fixed top-[calc(0.5rem+var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[calc(0.5rem+var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[356px] flex-col overflow-hidden rounded-lg"
+            className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[356px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3 py-2">
               <div className="flex items-center gap-2">
@@ -1690,6 +1765,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 hideHeader
                 connected={connected}
                 llmConfigured={llmConfigured}
+                authRequired={authRequired}
+                onOpenSettings={() => {
+                  onSetCoachDrawerOpen(false);
+                  onOpenSettings();
+                }}
                 messages={messages}
                 latestFact={activeFact}
                 keyMoments={keyMoments}

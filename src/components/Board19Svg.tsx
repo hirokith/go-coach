@@ -733,7 +733,12 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       {/* 2.5D 高拟物厚榧木棋桌底座（进入圈选/摆子/点目时平滑回归正俯视） */}
       <div
         data-tilt={tiltActive ? 'true' : 'false'}
-        className="go-board-pedestal relative flex w-full max-w-[min(80dvh,730px)] items-center justify-center lg:w-[min(calc(100cqw-16px),calc(100cqh-28px),920px)] lg:max-w-none"
+        className={[
+          'go-board-pedestal relative flex w-full max-w-[min(82dvh,740px)] items-center justify-center lg:max-w-none',
+          tiltActive
+            ? 'lg:w-[min(calc(100cqw-12px),calc(100cqh-20px),920px)]'
+            : 'lg:w-[min(calc(100cqw-12px),calc(100cqh-14px),920px)]',
+        ].join(' ')}
       >
         {/* 旧式无播放器静态历史回放提示浮条 */}
         {!annotateMode && !activePresentation && isLegacyHistoricalPreview && onExitDemoPreview && (

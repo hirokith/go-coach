@@ -49,6 +49,8 @@ export interface CoachPanelProps {
   hideHeader?: boolean;
   connected: boolean;
   llmConfigured: boolean;
+  authRequired?: boolean;
+  onOpenSettings?: () => void;
   messages: ChatMessageRecord[];
   latestFact: MoveFactSheet | null;
   keyMoments: KeyMomentItem[];
@@ -174,6 +176,8 @@ function renderInteractiveCoachText(
 export const CoachPanel: React.FC<CoachPanelProps> = ({
   embedded = false,
   hideHeader = false,
+  authRequired = false,
+  onOpenSettings,
   messages,
   latestFact,
   keyMoments,
@@ -463,6 +467,24 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           onScroll={handleScroll}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
+          {authRequired && (
+            <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-[11.5px] leading-snug text-[var(--go-accent-text)]">
+              <span className="min-w-0 flex-1">
+                当前未填写访问口令，暂使用本地引擎复盘；填入后可启用云端 AI 深度讲评。
+              </span>
+              {onOpenSettings && (
+                <Button
+                  variant="warm"
+                  size="xs"
+                  onClick={onOpenSettings}
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  填写口令
+                </Button>
+              )}
+            </div>
+          )}
+
           {hasVisualReviewDeck ? (
             <ReviewDeck
               curve={winrateCurve}

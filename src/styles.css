@@ -769,7 +769,10 @@ html[data-theme="day"] .go-board-slab {
 
 @media (min-width: 1024px) {
   html.workbench-locked,
-  html.workbench-locked body {
+  html.workbench-locked body,
+  html.workbench-locked #root {
+    height: 100%;
+    height: 100dvh;
     overflow: hidden;
     overscroll-behavior: none;
   }

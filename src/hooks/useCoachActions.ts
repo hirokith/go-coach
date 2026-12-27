@@ -12,7 +12,11 @@ import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../components/DrillPanel';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
-import { buildMoveFactSheet19, selectKeyMoments19 } from '../core/explain19';
+import {
+  buildGameReviewOverview19,
+  buildMoveFactSheet19,
+  selectKeyMoments19,
+} from '../core/explain19';
 import { type MistakeDrillItem, recordMistakeFromFact } from '../core/mistakeBook';
 import {
   buildSlideFromFactSheet19,
@@ -464,7 +468,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
       const pickedMoveNums: number[] = [];
       for (const c of cruxList) {
-        if (pickedMoveNums.length >= 4) break;
+        if (pickedMoveNums.length >= 5) break;
         if (pickedMoveNums.every((m) => Math.abs(m - c.moveNum) >= 6)) {
           pickedMoveNums.push(c.moveNum);
         }
@@ -494,9 +498,21 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
-      const moments = selectKeyMoments19(candidates, currentKyuRef.current, { max: 3 });
+      const moments = selectKeyMoments19(candidates, currentKyuRef.current, { max: 4 });
       setKeyMoments(moments);
       keyMomentsRef.current = moments;
+
+      const gameOverview = buildGameReviewOverview19({
+        curve,
+        cruxCandidates: cruxList,
+        keyMoments: moments,
+        totalMoves: line.length,
+        komi: tree.komi,
+        ...(tree.info.PB ? { blackName: tree.info.PB } : {}),
+        ...(tree.info.PW ? { whiteName: tree.info.PW } : {}),
+        ...(tree.info.RE ? { resultText: tree.info.RE } : {}),
+        reviewTarget: reviewBothSides ? 'both' : playerNumColor === BLACK ? 'black' : 'white',
+      });
 
       // 整盘复盘完成不自动强弹推演黑卡，仅将棋盘安静定位到胜负手，保留右侧阅读空间
       if (moments.length > 0 && studyMode) {
@@ -523,6 +539,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         nodeId: tree.current.id,
         moveNum: tree.current.depth,
         keyMoments: moments,
+        gameOverview,
       });
 
       if (!sent) {
@@ -531,6 +548,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           nodeId: tree.current.id,
           moveNum: tree.current.depth,
           keyMoments: moments,
+          gameOverview,
         });
       }
     } catch (err) {

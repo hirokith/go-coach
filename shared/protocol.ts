@@ -1,6 +1,7 @@
 import type {
   BoardDemoInstruction,
   BoardSelectionContext,
+  GameReviewOverview,
   KeyMomentItem,
   MoveFactSheet,
   OpponentMode,
@@ -44,6 +45,7 @@ export type ClientToServerMessage =
       switchedBranch?: boolean;
       factSheet?: MoveFactSheet;
       keyMoments?: KeyMomentItem[];
+      gameOverview?: GameReviewOverview;
       question?: string;
       displayQuestion?: string;
       boardSelection?: BoardSelectionContext;

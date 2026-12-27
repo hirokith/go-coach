@@ -81,33 +81,97 @@ export function buildLocalFallbackCoachReply(
     return { text: parts.join('\n'), ...(demo ? { demo } : {}) };
   }
 
-  // 2. 赛后整盘关键手复盘
+  // 2. 赛后整盘关键手复盘（三段式深度棋理报告）
   if (msg.mode === 'game_summary') {
     const kms = msg.keyMoments ?? [];
-    if (kms.length === 0) {
+    const overview = msg.gameOverview;
+    const phaseLabelMap: Record<'opening' | 'middlegame' | 'endgame', string> = {
+      opening: '布局',
+      middlegame: '中盘',
+      endgame: '官子',
+    };
+
+    if (kms.length === 0 && !overview) {
       return {
         text: '这盘棋你的发挥非常稳健，没有检测到明显的失误手！继续保持对大场和棋形连接的敏锐度。',
       };
     }
-    const lines = [`本局共筛选出 ${kms.length} 处最值得复盘的关键时刻（点击上方“关键手”标签可在棋盘摆出正解）：`];
-    for (const km of kms) {
-      const f = km.factSheet;
-      const reason = f.tacticalNotesZh[0] ?? (f.refutation ? `给了对手在 ${f.refutation.replyCoord} 反击的机会` : '行棋方向偏缓');
-      lines.push(
-        `• 第 ${km.moveNum} 手${km.isTurningPoint ? '【胜负处】' : ''}：实战走了 ${km.playedCoord}（-${km.ptLoss}目），${reason}；当时更好的选点是 ${km.bestCoord}。`,
+
+    const sections: string[] = [];
+
+    if (overview) {
+      const stageLines = overview.stages.map(
+        (st) => `• ${st.labelZh}（${st.rangeLabelZh}）：${st.narrativeZh}。`,
       );
+      const bStat = overview.blackMistakeStats;
+      const wStat = overview.whiteMistakeStats;
+      const statLine =
+        `失误分布：黑方 缓手 ${bStat.inaccuracies} / 失误 ${bStat.mistakes} / 恶手 ${bStat.blunders}` +
+        `；白方 缓手 ${wStat.inaccuracies} / 失误 ${wStat.mistakes} / 恶手 ${wStat.blunders}。`;
+      sections.push([`【全局形势脉络】`, overview.headlineZh, ...stageLines, statLine].join('\n'));
     }
-    const first = kms[0]!;
+
+    if (kms.length === 0) {
+      sections.push('【关键转折】\n全谱未检测到明显大恶手，双方攻防节奏较为紧凑稳健。');
+    } else {
+      const detailLines = [`【关键转折深度拆解】（共 ${kms.length} 处核心节点，点击手数可在棋盘逐帧对照）`];
+      for (const km of kms) {
+        const f = km.factSheet;
+        const moverZh = f.mover === 'black' ? '黑' : '白';
+        const phaseZh = phaseLabelMap[f.phase];
+        const tag = km.isTurningPoint ? '【全场胜负处】' : `【${phaseZh}${f.gradeLabelZh}】`;
+        const cause =
+          f.rootCauseZh ??
+          f.tacticalNotesZh[0] ??
+          (f.refutation ? `给了对手在 ${f.refutation.replyCoord} 反击的机会` : '行棋方向偏缓');
+        const refutPart = f.refutation
+          ? (() => {
+              const r = f.refutation;
+              const body = r.consequenceZh.includes(r.replyCoord)
+                ? r.consequenceZh
+                : `在 ${r.replyCoord} ${r.consequenceZh}`;
+              const pvSuffix =
+                r.pv.length > 1
+                  ? body.includes('（')
+                    ? `，后续参考 ${r.pv.slice(0, 3).join(' → ')}`
+                    : `（后续参考 ${r.pv.slice(0, 3).join(' → ')}）`
+                  : '';
+              return ` 对手惩罚：可紧接着${body}${pvSuffix}。`;
+            })()
+          : '';
+        const bestWhy =
+          f.bestMoveNotesZh && f.bestMoveNotesZh.length > 0
+            ? f.bestMoveNotesZh.join('，')
+            : `更能兼顾全局大局与局部效率`;
+        const bestSeq = f.bestPv.length > 1 ? `，参考次序 ${f.bestPv.slice(0, 3).join(' → ')}` : '';
+        detailLines.push(
+          `• 第 ${km.moveNum} 手${tag}（${moverZh}）实战 ${km.playedCoord}（-${km.ptLoss}目${
+            f.wrLossPct >= 5 ? `，胜率下滑约 ${f.wrLossPct}%` : ''
+          }）\n  病因：${cause}。${refutPart}\n  正解：宜改走 ${km.bestCoord}，${bestWhy}${bestSeq}。`,
+        );
+      }
+      sections.push(detailLines.join('\n'));
+    }
+
+    if (overview?.habitSummaryZh) {
+      sections.push(`【棋风诊断与下局锦囊】\n${overview.habitSummaryZh}。`);
+    }
+
+    const first = kms[0];
     return {
-      text: lines.join('\n'),
-      demo: {
-        fromNodeId: first.factSheet.beforeNodeId ?? first.nodeId,
-        moves: first.factSheet.bestPv.slice(0, 4),
-        highlights: [
-          { coord: first.bestCoord, tone: 'good', label: '正解' },
-          { coord: first.playedCoord, tone: 'bad', label: '实战' },
-        ],
-      },
+      text: sections.join('\n\n'),
+      ...(first
+        ? {
+            demo: {
+              fromNodeId: first.factSheet.beforeNodeId ?? first.nodeId,
+              moves: first.factSheet.bestPv.slice(0, 4),
+              highlights: [
+                { coord: first.bestCoord, tone: 'good', label: '正解' },
+                { coord: first.playedCoord, tone: 'bad', label: '实战' },
+              ],
+            },
+          }
+        : {}),
     };
   }
 
@@ -125,11 +189,16 @@ export function buildLocalFallbackCoachReply(
       };
     }
 
+    const rootCause = f.rootCauseZh ? `${f.rootCauseZh}。` : notes;
     const refut = f.refutation
       ? `实战走后对手可紧接着在 ${f.refutation.replyCoord}（${f.refutation.consequenceZh}）。`
       : '';
+    const bestWhy =
+      f.bestMoveNotesZh && f.bestMoveNotesZh.length > 0
+        ? `（${f.bestMoveNotesZh.join('，')}）`
+        : '';
     return {
-      text: `第 ${f.moveNum} 手 (${f.playedCoord}) 属于${f.gradeLabelZh}（约亏损 ${f.ptLoss} 目）。${notes}${refut}刚才更推荐下在 ${f.bestCoord}，已在棋盘上标出推荐选点与后续变化！`,
+      text: `第 ${f.moveNum} 手 (${f.playedCoord}) 属于${f.gradeLabelZh}（约亏损 ${f.ptLoss} 目）。${rootCause}${refut}刚才更推荐下在 ${f.bestCoord}${bestWhy}，已在棋盘上标出推荐选点与后续变化！`,
       demo: {
         fromNodeId: f.beforeNodeId ?? msg.nodeId,
         moves: f.bestPv.slice(0, 4),

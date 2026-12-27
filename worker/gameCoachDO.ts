@@ -12,6 +12,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type {
   ChatMessageRecord,
   ClientToServerMessage,
+  CoachTriggerMode,
   ServerToClientMessage,
 } from '../shared/protocol';
 import {
@@ -450,17 +451,20 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  private resolveEffortForTurn(): ReasoningEffortLevel {
+  private resolveEffortForTurn(mode: CoachTriggerMode): ReasoningEffortLevel {
     const raw = (this.env.LLM_REASONING_EFFORT ?? '').trim().toLowerCase();
     if (raw === 'none' || raw === 'low' || raw === 'medium' || raw === 'high') {
       return raw;
     }
-    // 本地 KataGo b18 已预先完成全部算路与目差事实计算，默认使用 low 推理档位可将首字延迟从 40s+ 降至 3~6s
+    // 整盘深度复盘需要更充裕的棋理整合推演；单手与自由追问默认 low 保障首字低延迟
+    if (mode === 'game_summary') {
+      return 'medium';
+    }
     return 'low';
   }
 
   private async handleAskCoach(msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>): Promise<void> {
-    const effort: ReasoningEffortLevel = this.resolveEffortForTurn();
+    const effort: ReasoningEffortLevel = this.resolveEffortForTurn(msg.mode);
     const useDeepModel = msg.mode !== 'move_review';
     const candidates = resolveLlmCandidates(this.env, useDeepModel);
     const apiKeyConfigured = candidates.length > 0;
@@ -561,6 +565,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       moveNum: msg.moveNum,
       ...(msg.factSheet ? { factSheet: msg.factSheet } : {}),
       ...(msg.keyMoments ? { keyMoments: msg.keyMoments } : {}),
+      ...(msg.gameOverview ? { gameOverview: msg.gameOverview } : {}),
       ...(msg.boardSelection ? { boardSelection: msg.boardSelection } : {}),
       ...(msg.question ? { studentQuestion: msg.question } : {}),
     });

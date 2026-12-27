@@ -10,6 +10,8 @@
 import type {
   AreaPurposeFact,
   BoardRegion19,
+  GameReviewOverview,
+  GameStageSummary,
   KeyMomentItem,
   MoveFactSheet,
   MoveGrade,
@@ -34,6 +36,7 @@ import {
   ptY,
   type StoneNumColor,
   toFlatIndex,
+  WHITE,
 } from './board19';
 import { ladderCapture19, ladderThreat19 } from './ladder';
 
@@ -253,12 +256,12 @@ function describeImmediateTacticZh(before: Board19, after: Board19, move: number
     const targetPt = atariEnemyPoints[0]!;
     const targetStones = after.chainStones(targetPt);
     const ladSeq = ladderCapture19(after, targetPt);
-    if (ladSeq && ladSeq.length >= 3) {
+    if (ladSeq && ladSeq.length >= 5) {
       tags.push('atari', 'ladder_works');
       notes.push(`打吃对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子，且征子成立可直接征死`);
     } else if (ladSeq) {
       tags.push('atari');
-      notes.push(`打吃并吃住对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子`);
+      notes.push(`打吃并可吃住对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子`);
     } else {
       tags.push('atari');
       notes.push(`打吃对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子（剩 1 口气）`);
@@ -554,7 +557,7 @@ export function buildMoveFactSheet19(args: {
     const consequenceZh =
       replyTactic.notes[0] ??
       (regionOf19(bestMove !== PASS ? bestMove : topReply.move) !== (move !== PASS ? regionOf19(move) : 'center')
-        ? `脱先抢占 ${REGION_ZH[regionOf19(topReply.move)]} 的大场 ${ptToCoord(topReply.move)}`
+        ? `脱先抢占${REGION_ZH[regionOf19(topReply.move)]}大场 ${ptToCoord(topReply.move)}`
         : `在 ${ptToCoord(topReply.move)} 反击占优`);
     refutation = {
       replyCoord: ptToCoord(topReply.move),
@@ -564,7 +567,126 @@ export function buildMoveFactSheet19(args: {
   }
 
   const phase: MoveFactSheet['phase'] =
-    moveNum <= 50 ? 'opening' : moveNum <= 170 ? 'middlegame' : 'endgame';
+    moveNum <= 50 ? 'opening' : moveNum <= 160 ? 'middlegame' : 'endgame';
+
+  const isBadMove = grade === 'inaccuracy' || grade === 'mistake' || grade === 'blunder';
+
+  // 5. 提炼失误真实病因（避免拿表面的联络/打吃动作充当亏损原因）
+  let rootCauseZh: string | undefined;
+  if (isBadMove) {
+    const playedCoord = ptToCoord(move);
+    const bestCoordStr = ptToCoord(bestMove);
+    const playedReg = move !== PASS ? regionOf19(move) : 'center';
+    const bestReg = bestMove !== PASS ? regionOf19(bestMove) : 'center';
+    const playedLineHeight =
+      move !== PASS
+        ? Math.min(ptX(move), ptY(move), N - 1 - ptX(move), N - 1 - ptY(move)) + 1
+        : 4;
+    const hasSuperficialAction =
+      tags.includes('atari') || tags.includes('capture') || tags.includes('connect');
+    const loseNote = notes.find((n) => n.includes('陷入被杀危险'));
+    const deadTargetNote = notes.find((n) => n.includes('废子'));
+
+    if (tags.includes('loses_stones') && loseNote) {
+      const actionHint = tags.includes('atari')
+        ? `在 ${playedCoord} 打吃`
+        : tags.includes('capture')
+          ? `在 ${playedCoord} 提子`
+          : tags.includes('connect')
+            ? `在 ${playedCoord} 粘连`
+            : `在 ${playedCoord} 落子`;
+      rootCauseZh = hasSuperficialAction
+        ? `表面上${actionHint}，实则错失局部防线急所，${loseNote}`
+        : `未及时补棋，${loseNote}`;
+    } else if (tags.includes('self_atari')) {
+      rootCauseZh = notes.find((n) => n.includes('自撞一气') || n.includes('仍然只有 1 口气')) ??
+        `在 ${playedCoord} 自撞一气，白白给对手送吃机会`;
+    } else if (tags.includes('ladder_escape_fails')) {
+      rootCauseZh = notes.find((n) => n.includes('征死')) ??
+        `在 ${playedCoord} 强行逃征，棋子反而越跑越死`;
+    } else if (tags.includes('hopeless_rescue')) {
+      rootCauseZh = '强行逃跑原本难以做活的死棋，结果越死越多、亏损进一步扩大';
+    } else if (tags.includes('fills_own_eye')) {
+      rootCauseZh = `在 ${playedCoord} 填掉了自己的眼位，严重削弱局部做活余地`;
+    } else if (tags.includes('dead_target') && deadTargetNote) {
+      rootCauseZh = `${deadTargetNote}${bestMove !== PASS ? `，错失 ${REGION_ZH[bestReg]} ${bestCoordStr} 的要点` : ''}`;
+    } else if (tags.includes('redundant_connect')) {
+      rootCauseZh = notes.find((n) => n.includes('实粘')) ??
+        `在 ${playedCoord} 重复补棋形成凝形，落了后手`;
+    } else if (tags.includes('empty_triangle')) {
+      rootCauseZh = `在 ${playedCoord} 走出空三角愚形，棋子挤在一处效率偏低且气紧`;
+    } else if (tags.includes('early_first_line')) {
+      rootCauseZh = `布局/中盘阶段过早在 ${playedCoord} 一线爬行，围空效率极低`;
+    } else if (tags.includes('low_liberties') && ptLoss >= 3.5) {
+      rootCauseZh = notes.find((n) => n.includes('仅剩 2 口气')) ??
+        `在 ${playedCoord} 落子后己方棋块气紧，陷入被动受攻`;
+    } else if (hasSuperficialAction) {
+      if (bestMove !== PASS && bestReg !== playedReg) {
+        rootCauseZh = `${playedLineHeight <= 2 ? '在低位' : '局部'}贪图表面${
+          tags.includes('atari') ? '打吃' : tags.includes('capture') ? '提子' : '求连'
+        }而落了后手，错失脱先抢占 ${REGION_ZH[bestReg]} ${bestCoordStr} 全局要点的时机`;
+      } else {
+        rootCauseZh = `局部虽有${
+          tags.includes('atari') ? '叫吃' : tags.includes('capture') ? '提子' : '联络'
+        }动作，但应对次序或整形方向失当，棋形反而受制${bestMove !== PASS ? `（${bestCoordStr} 才是局部急所）` : ''}`;
+      }
+    } else if (bestMove !== PASS && bestReg !== playedReg) {
+      rootCauseZh = `局部行棋偏缓，错失了转战 ${REGION_ZH[bestReg]} ${bestCoordStr} 的全局大场或急所`;
+    } else if (bestMove !== PASS) {
+      rootCauseZh = `在 ${REGION_ZH[playedReg]} ${playedCoord} 的选点偏缓，未能抓住 ${bestCoordStr} 这一局部要害`;
+    } else {
+      rootCauseZh = '局部行棋方向偏缓，亏损了目数与先手主动';
+    }
+  }
+
+  // 6. 零额外推理开销的正解棋理意图分析
+  const bestMoveNotesZh: string[] = [];
+  if (!isBest && bestMove !== PASS && beforeBoard.isLegal(bestMove)) {
+    const bestCoordStr = ptToCoord(bestMove);
+    const bestReg = regionOf19(bestMove);
+    const playedReg = move !== PASS ? regionOf19(move) : 'center';
+    const bestLineHeight =
+      Math.min(ptX(bestMove), ptY(bestMove), N - 1 - ptX(bestMove), N - 1 - ptY(bestMove)) + 1;
+
+    const bestAfter = beforeBoard.clone();
+    bestAfter.play(bestMove);
+    const bestTactic = describeImmediateTacticZh(beforeBoard, bestAfter, bestMove);
+
+    if (topReply && topReply.move !== PASS && manhattan(bestMove, topReply.move) <= 1) {
+      bestMoveNotesZh.push(`敌之要点即我之要点，抢先占据 ${bestCoordStr} 这一双方必争的攻防急所`);
+    }
+    if (tags.includes('loses_stones') && bestMoveNotesZh.length === 0) {
+      bestMoveNotesZh.push(`优先护住己方薄味与做活要害，避免局部棋块受攻受损`);
+    }
+    if (bestTactic.tags.includes('double_atari')) {
+      bestMoveNotesZh.push(`形成双打吃反击，一举掌握局部主动`);
+    } else if (bestTactic.tags.includes('rescue')) {
+      bestMoveNotesZh.push(`及时救出受攻要子并舒展气数`);
+    } else if (bestTactic.cutTargets.length >= 2) {
+      bestMoveNotesZh.push(`直接切断对方联系，将敌形分而攻之`);
+    } else if (bestTactic.tags.includes('atari')) {
+      bestMoveNotesZh.push(`以先手叫吃整形施压，逼迫对手应对`);
+    } else if (bestTactic.tags.includes('connect') && !bestTactic.tags.includes('redundant_connect')) {
+      bestMoveNotesZh.push(`可靠联络己方分散棋块，消除断点隐患`);
+    }
+
+    if (bestMoveNotesZh.length < 2) {
+      const hasMutual = bestMoveNotesZh.some((n) => n.includes('双方必争'));
+      if (bestReg !== playedReg && !hasMutual) {
+        bestMoveNotesZh.push(
+          `脱先转身抢占${REGION_ZH[bestReg]} ${bestCoordStr} 的${bestLineHeight >= 4 && phase === 'opening' ? '高效率大场' : '全局急所'}，争夺主动权`,
+        );
+      } else if (bestMoveNotesZh.length === 0) {
+        bestMoveNotesZh.push(
+          bestLineHeight === 3
+            ? `落点 ${bestCoordStr} 兼顾三线实地与根基稳固，效率更高`
+            : bestLineHeight === 4
+              ? `落点 ${bestCoordStr} 面向中腹取势舒展，避免被压制`
+              : `落点 ${bestCoordStr} 位置更紧凑关键，兼具整形与攻防价值`,
+        );
+      }
+    }
+  }
 
   return {
     moveNum,
@@ -585,9 +707,226 @@ export function buildMoveFactSheet19(args: {
     bestPv: bestEntry ? [bestEntry.move, ...bestEntry.pv.slice(0, 4)].map(ptToCoord) : [],
     tacticalTags: [...new Set(tags)],
     tacticalNotesZh: notes,
+    ...(rootCauseZh ? { rootCauseZh } : {}),
+    ...(bestMoveNotesZh.length > 0 ? { bestMoveNotesZh: bestMoveNotesZh.slice(0, 2) } : {}),
     ...(senteThreat ? { senteThreat } : {}),
     ...(areaPurpose ? { areaPurpose } : {}),
     ...(refutation ? { refutation } : {}),
+  };
+}
+
+/** 复盘全局走势摘要所需的精简粗扫失误输入 */
+export interface ReviewCruxInput {
+  moveNum: number;
+  mover: StoneNumColor;
+  estimatedPtLoss: number;
+  wrLoss: number;
+}
+
+/** 复盘全局走势摘要所需的胜率曲线采样点 */
+export interface ReviewCurvePoint {
+  moveNum: number;
+  blackWinratePct: number;
+  blackScoreLead: number;
+}
+
+function classifyCruxSeverity(ptLoss: number, wrLoss: number): 'inaccuracy' | 'mistake' | 'blunder' | null {
+  if (ptLoss >= 9.0 || wrLoss >= 0.25) return 'blunder';
+  if (ptLoss >= 4.0 || wrLoss >= 0.12) return 'mistake';
+  if (ptLoss >= 1.8 || wrLoss >= 0.04) return 'inaccuracy';
+  return null;
+}
+
+function formatLeadZh(blackLead: number): string {
+  const abs = Math.abs(blackLead).toFixed(1);
+  if (Math.abs(blackLead) < 1.5) return '势均力敌';
+  return blackLead > 0 ? `黑领先约 ${abs} 目` : `白领先约 ${abs} 目`;
+}
+
+/** 基于全谱胜率曲线、粗扫失误与精算关键手，生成结构化三阶段全局复盘概览 */
+export function buildGameReviewOverview19(args: {
+  curve: ReviewCurvePoint[];
+  cruxCandidates: ReviewCruxInput[];
+  keyMoments: KeyMomentItem[];
+  totalMoves: number;
+  komi: number;
+  blackName?: string;
+  whiteName?: string;
+  resultText?: string;
+  reviewTarget: 'black' | 'white' | 'both';
+}): GameReviewOverview {
+  const {
+    curve,
+    cruxCandidates,
+    keyMoments,
+    totalMoves,
+    komi,
+    blackName = '黑方',
+    whiteName = '白方',
+    resultText,
+    reviewTarget,
+  } = args;
+
+  const findCurvePoint = (targetMove: number): ReviewCurvePoint => {
+    if (curve.length === 0) {
+      return { moveNum: targetMove, blackWinratePct: 50, blackScoreLead: 0 };
+    }
+    const exact = curve.find((p) => p.moveNum === targetMove);
+    if (exact) return exact;
+    let nearest = curve[0]!;
+    let bestDist = Math.abs(nearest.moveNum - targetMove);
+    for (const ptItem of curve) {
+      const dist = Math.abs(ptItem.moveNum - targetMove);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = ptItem;
+      }
+    }
+    return nearest;
+  };
+
+  const blackMistakeStats = { inaccuracies: 0, mistakes: 0, blunders: 0 };
+  const whiteMistakeStats = { inaccuracies: 0, mistakes: 0, blunders: 0 };
+
+  for (const c of cruxCandidates) {
+    const sev = classifyCruxSeverity(c.estimatedPtLoss, c.wrLoss);
+    if (!sev) continue;
+    const bucket = c.mover === BLACK ? blackMistakeStats : whiteMistakeStats;
+    if (sev === 'blunder') bucket.blunders++;
+    else if (sev === 'mistake') bucket.mistakes++;
+    else bucket.inaccuracies++;
+  }
+
+  const allStageDefs: ReadonlyArray<{
+    key: GameStageSummary['key'];
+    labelZh: GameStageSummary['labelZh'];
+    startMove: number;
+    endMove: number;
+  }> = [
+    { key: 'opening', labelZh: '布局', startMove: 1, endMove: Math.min(50, totalMoves) },
+    { key: 'middlegame', labelZh: '中盘', startMove: 51, endMove: Math.min(160, totalMoves) },
+    { key: 'endgame', labelZh: '官子与收束', startMove: 161, endMove: totalMoves },
+  ];
+  const stageDefs = allStageDefs.filter((d) => d.startMove <= totalMoves);
+
+  const stages: GameStageSummary[] = stageDefs.map((def) => {
+    const startPt = findCurvePoint(Math.max(0, def.startMove - 1));
+    const endPt = findCurvePoint(def.endMove);
+    const stageCrux = cruxCandidates.filter(
+      (c) => c.moveNum >= def.startMove && c.moveNum <= def.endMove,
+    );
+    const blackMistakes = stageCrux.filter(
+      (c) => c.mover === BLACK && classifyCruxSeverity(c.estimatedPtLoss, c.wrLoss) !== null,
+    ).length;
+    const whiteMistakes = stageCrux.filter(
+      (c) => c.mover === WHITE && classifyCruxSeverity(c.estimatedPtLoss, c.wrLoss) !== null,
+    ).length;
+
+    let peak: ReviewCruxInput | undefined;
+    for (const c of stageCrux) {
+      if (
+        !peak ||
+        c.estimatedPtLoss + c.wrLoss * 20 > peak.estimatedPtLoss + peak.wrLoss * 20
+      ) {
+        peak = c;
+      }
+    }
+
+    const startWr = +startPt.blackWinratePct.toFixed(1);
+    const endWr = +endPt.blackWinratePct.toFixed(1);
+    const startLead = +startPt.blackScoreLead.toFixed(1);
+    const endLead = +endPt.blackScoreLead.toFixed(1);
+    const swing = +(endWr - startWr).toFixed(1);
+
+    let narrativeZh = `收于黑胜率 ${endWr}%（${formatLeadZh(endLead)}）`;
+    if (Math.abs(swing) >= 18) {
+      narrativeZh = `${swing > 0 ? '黑方大幅扭转并确立优势' : '白方强力反攻占据主动'}，收于黑胜率 ${endWr}%（${formatLeadZh(endLead)}）`;
+    } else if (def.key === 'opening') {
+      narrativeZh = `布局定型后${formatLeadZh(endLead)}（黑胜率 ${endWr}%）`;
+    } else if (def.key === 'endgame') {
+      narrativeZh = `进入官子收束后${formatLeadZh(endLead)}（黑胜率 ${endWr}%）`;
+    } else {
+      narrativeZh = `中盘鏖战后${formatLeadZh(endLead)}（黑胜率 ${endWr}%）`;
+    }
+    if (peak && peak.estimatedPtLoss >= 4.0) {
+      const peakSide = peak.mover === BLACK ? '黑' : '白';
+      narrativeZh += `；最大波动出现在第 ${peak.moveNum} 手（${peakSide}约亏 ${peak.estimatedPtLoss.toFixed(1)} 目）`;
+    }
+
+    return {
+      key: def.key,
+      labelZh: def.labelZh,
+      rangeLabelZh: `${def.startMove}–${def.endMove}手`,
+      startMove: def.startMove,
+      endMove: def.endMove,
+      startBlackWinratePct: startWr,
+      endBlackWinratePct: endWr,
+      startBlackScoreLead: startLead,
+      endBlackScoreLead: endLead,
+      blackMistakes,
+      whiteMistakes,
+      ...(peak ? { peakSwingMove: peak.moveNum, peakSwingPtLoss: +peak.estimatedPtLoss.toFixed(1) } : {}),
+      narrativeZh,
+    };
+  });
+
+  const endCurve = findCurvePoint(totalMoves);
+  const turning = keyMoments.find((m) => m.isTurningPoint) ?? keyMoments[0];
+  let headlineZh = `共 ${totalMoves} 手，终盘${formatLeadZh(endCurve.blackScoreLead)}（黑胜率 ${endCurve.blackWinratePct.toFixed(1)}%）`;
+  if (turning) {
+    const turnSide = turning.factSheet.mover === 'black' ? blackName : whiteName;
+    headlineZh += `；全场最大转折在第 ${turning.moveNum} 手（${turnSide}失约 ${turning.ptLoss.toFixed(1)} 目）`;
+  }
+  if (resultText) {
+    headlineZh += `，记录结果：${resultText}`;
+  }
+  headlineZh += '。';
+
+  // 统计核心棋理短板标签
+  const tagCounts = new Map<string, number>();
+  for (const km of keyMoments) {
+    for (const tag of km.factSheet.tacticalTags) {
+      tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+    }
+  }
+  const hasTag = (t: string) => (tagCounts.get(t) ?? 0) > 0;
+  const totalBlunders = blackMistakeStats.blunders + whiteMistakeStats.blunders;
+  const totalMistakes = blackMistakeStats.mistakes + whiteMistakeStats.mistakes;
+  const habits: string[] = [];
+  if (hasTag('loses_stones')) {
+    habits.push('战斗时需优先排查自身薄弱棋块与生死要害，切忌贪吃小利忽视补棋');
+  }
+  if (hasTag('empty_triangle') || hasTag('redundant_connect')) {
+    habits.push('补棋前多看一步是否已有虎口或双的弹性连接，少走凝形空三角');
+  }
+  if (hasTag('early_first_line') || hasTag('dead_target')) {
+    habits.push('注意区分活子与废子，避免在低位或死棋上耗费先手');
+  }
+  if (hasTag('self_atari') || hasTag('ladder_escape_fails') || hasTag('hopeless_rescue')) {
+    habits.push('接子逃跑前务必先数清气数并推算征子与退路，不可强行硬跑');
+  }
+  if (habits.length === 0) {
+    if (totalBlunders >= 8 || totalMistakes >= 16) {
+      habits.push('本局中后盘大幅波动与失误较多，建议复盘时先盯紧关键节点的大局取舍与薄棋防卫');
+    } else if (turning && turning.ptLoss >= 8) {
+      habits.push('整体局面一度咬得很紧，重点强化复杂战斗中的关键胜负手判断');
+    } else {
+      habits.push('行棋节奏较为稳健，下局可多留意先手交换与跨区域大场转换');
+    }
+  }
+
+  return {
+    blackName,
+    whiteName,
+    komi,
+    totalMoves,
+    ...(resultText ? { resultText } : {}),
+    reviewTarget,
+    headlineZh,
+    stages,
+    blackMistakeStats,
+    whiteMistakeStats,
+    habitSummaryZh: habits.slice(0, 2).join('；'),
   };
 }
 
