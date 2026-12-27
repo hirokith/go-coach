@@ -44,7 +44,7 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
   return (
     <div
       className={[
-        'relative flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border px-2.5 py-1 transition-all duration-300',
+        'relative flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-2.5 py-1 transition-all duration-300',
         active
           ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] shadow-[0_0_20px_-10px_rgba(255,168,72,0.55),inset_0_1px_0_rgba(255,232,186,0.16)]'
           : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/85',

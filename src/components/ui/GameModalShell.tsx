@@ -16,21 +16,19 @@ export const CornerFiligree: React.FC<{ className?: string }> = ({ className = '
   <div aria-hidden="true" className={`pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] ${className}`}>
     {(
       [
-        'top-1.5 left-1.5',
-        'top-1.5 right-1.5 -scale-x-100',
-        'bottom-1.5 left-1.5 -scale-y-100',
-        'right-1.5 bottom-1.5 -scale-100',
+        'top-1 left-1',
+        'top-1 right-1 -scale-x-100',
+        'bottom-1 left-1 -scale-y-100',
+        'right-1 bottom-1 -scale-100',
       ] as const
     ).map((pos) => (
       <svg
         key={pos}
-        viewBox="0 0 20 20"
-        className={`absolute h-3.5 w-3.5 text-[var(--go-accent)] opacity-55 ${pos}`}
+        viewBox="0 0 14 14"
+        className={`absolute h-2.5 w-2.5 text-[var(--go-accent)] opacity-35 ${pos}`}
         fill="none"
       >
-        <path d="M1 14V3C1 1.9 1.9 1 3 1H14" stroke="currentColor" strokeWidth="1.6" />
-        <path d="M4.5 9V4.5H9" stroke="currentColor" strokeWidth="1.2" opacity="0.8" />
-        <circle cx="4.5" cy="4.5" r="1.2" fill="currentColor" />
+        <path d="M1 10V2C1 1.45 1.45 1 2 1H10" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
       </svg>
     ))}
   </div>
@@ -88,11 +86,10 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
       </div>
 
       <IconButton
-        tone="outlined"
         size="md"
         onClick={onClose}
         aria-label="关闭弹窗"
-        className="rounded-full"
+        className="-mr-1.5 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
       >
         <X className="h-4 w-4" />
       </IconButton>
@@ -109,7 +106,7 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
     </div>
   );
 
-  const panelClass = `go-lacquer-frame go-modal-unfold relative flex max-h-[calc(100dvh-2rem)] w-full ${maxWidthClass} flex-col overflow-hidden rounded-2xl`;
+  const panelClass = `go-lacquer-frame go-modal-unfold relative flex max-h-[calc(100dvh-2rem)] w-full ${maxWidthClass} flex-col overflow-hidden rounded-lg`;
 
   return (
     <div
@@ -167,7 +164,7 @@ export const GameSwitch: React.FC<GameSwitchProps> = ({
       playUiTick('switch');
       onChange(!checked);
     }}
-    className="relative flex min-h-10 w-full items-center justify-between gap-3 rounded-xl border border-[var(--go-line)] bg-[var(--go-surface-2)]/65 px-3 py-2 text-left transition hover:border-[var(--go-accent-border)]"
+    className="relative flex min-h-10 w-full items-center justify-between gap-3 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/65 px-3 py-2 text-left transition hover:border-[var(--go-accent-border)]"
   >
     <TouchTarget axis="vertical" />
     <div className="min-w-0 flex-1">

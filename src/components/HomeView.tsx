@@ -160,7 +160,7 @@ export function HomeView(props: HomeViewProps) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 pt-[calc(1rem+var(--app-safe-top))] pb-[calc(1.5rem+var(--app-safe-bottom))] sm:px-7">
       {/* 一、山门顶栏：毛笔书法牌匾「弈境」+ 朱砂印章 + 场馆入口 */}
-      <header className="go-lacquer-frame relative flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
+      <header className="go-lacquer-frame relative flex flex-wrap items-center justify-between gap-3 rounded-lg px-5 py-3.5">
         <CornerFiligree />
 
         <div className="flex items-center gap-3.5">
@@ -293,7 +293,7 @@ export function HomeView(props: HomeViewProps) {
       {/* 二、中央主战舞台：左（排位道场）+ 右（继续战局） */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
         {/* 模式 1：排位道场（人机闯段） */}
-        <article className="go-lacquer-frame go-lattice-subtle relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6">
+        <article className="go-lacquer-frame go-lattice-subtle relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-6">
           <CornerFiligree />
 
           <div>
@@ -315,7 +315,7 @@ export function HomeView(props: HomeViewProps) {
             </div>
 
             {/* 级段位毛笔行楷步进坛 */}
-            <div className="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-[var(--go-accent-border)] bg-[var(--go-surface-2)]/70 px-4 py-3 shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)]">
+            <div className="mt-5 flex items-center justify-between gap-3 rounded-md border border-[var(--go-accent-border)] bg-[var(--go-surface-2)]/70 px-4 py-3 shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)]">
               <IconButton
                 tone="outlined"
                 size="md"
@@ -378,7 +378,7 @@ export function HomeView(props: HomeViewProps) {
                         setDraftColor(item.value);
                       }}
                       className={[
-                        'relative flex min-h-9 items-center justify-center gap-1.5 rounded-xl border text-xs transition-all duration-150',
+                        'relative flex min-h-9 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150',
                         selected
                           ? 'go-font-display border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68)]'
                           : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)]',
@@ -415,7 +415,7 @@ export function HomeView(props: HomeViewProps) {
             variant="primary"
             size="md"
             onClick={handleStartRanked}
-            className="h-12 w-full justify-center gap-2 rounded-xl text-base tracking-widest"
+            className="h-12 w-full justify-center gap-2 rounded-md text-base tracking-widest"
           >
             <Swords className="h-4.5 w-4.5" />
             <span>奉子开局</span>
@@ -423,7 +423,7 @@ export function HomeView(props: HomeViewProps) {
         </article>
 
         {/* 模式 2：继续战局（立体迷你棋盘预览） */}
-        <article className="go-lacquer-frame go-lattice-subtle relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-6">
+        <article className="go-lacquer-frame go-lattice-subtle relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-6">
           <CornerFiligree />
 
           {featuredGame ? (
@@ -534,7 +534,7 @@ export function HomeView(props: HomeViewProps) {
       {/* 三、双副模式战牌：双人博弈 & 摆题沙盒 / 残局错题闯关 */}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {/* 模式 3：双人博弈 & 摆题沙盒 */}
-        <article className="go-lacquer-frame relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5">
+        <article className="go-lacquer-frame relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-5">
           <CornerFiligree />
 
           <div className="flex items-start gap-3">
@@ -587,7 +587,7 @@ export function HomeView(props: HomeViewProps) {
         </article>
 
         {/* 模式 4：残局错题闯关 */}
-        <article className="go-lacquer-frame relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl p-5">
+        <article className="go-lacquer-frame relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-5">
           <CornerFiligree />
 
           <div className="flex items-start gap-3">

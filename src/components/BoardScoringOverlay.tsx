@@ -87,7 +87,7 @@ const WinnerStoneBadge: React.FC<{
   const isBlack = winnerColor === BLACK;
 
   return (
-    <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-[var(--go-accent-border)] bg-[radial-gradient(circle_at_35%_25%,rgba(255,190,94,0.18),rgba(14,17,24,0.55)_75%)] shadow-[0_0_20px_-8px_rgba(255,168,72,0.55),inset_0_1px_0_rgba(255,232,186,0.2)]">
+    <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-lg border border-[var(--go-accent-border)] bg-[radial-gradient(circle_at_35%_25%,rgba(255,190,94,0.18),rgba(14,17,24,0.55)_75%)] shadow-[0_0_20px_-8px_rgba(255,168,72,0.55),inset_0_1px_0_rgba(255,232,186,0.2)]">
       {isDraw ? (
         <div className="flex items-center -space-x-2.5">
           <span
@@ -260,7 +260,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 
   return (
     <div
-      className="go-lacquer-frame go-modal-unfold relative w-full shrink-0 overflow-hidden rounded-2xl p-4 text-[var(--go-text-1)]"
+      className="go-lacquer-frame go-modal-unfold relative w-full shrink-0 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)]"
       role="region"
       aria-label={dialogLabel}
     >
@@ -301,10 +301,9 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
         </div>
 
         <IconButton
-          tone="outlined"
           size="sm"
           onClick={onClose}
-          className="rounded-full"
+          className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
           title="关闭卡片"
           aria-label="关闭"
         >
@@ -363,15 +362,15 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           <div className="mt-3 flex items-center gap-3">
             {mode === 'finished' && isHumanVsAi ? (
               isDraw ? (
-                <span className="go-seal-gold go-font-brush grid h-14 w-14 shrink-0 place-items-center rounded-xl text-4xl leading-none">
+                <span className="go-seal-gold go-font-brush grid h-14 w-14 shrink-0 place-items-center rounded-md text-4xl leading-none">
                   和
                 </span>
               ) : isPlayerWin ? (
-                <span className="go-seal go-font-brush grid h-14 w-14 shrink-0 rotate-[-4deg] place-items-center rounded-xl text-4xl leading-none ring-2 ring-amber-300/60 shadow-[0_0_24px_-4px_rgba(239,68,68,0.62)]">
+                <span className="go-seal go-font-brush grid h-14 w-14 shrink-0 rotate-[-4deg] place-items-center rounded-md text-4xl leading-none ring-2 ring-amber-300/60 shadow-[0_0_24px_-4px_rgba(239,68,68,0.62)]">
                   胜
                 </span>
               ) : (
-                <span className="go-font-brush grid h-14 w-14 shrink-0 rotate-[-2deg] place-items-center rounded-xl border-2 border-sky-300/45 bg-[linear-gradient(180deg,rgba(68,94,148,0.46),rgba(30,42,68,0.68))] text-4xl leading-none text-sky-100 shadow-[inset_0_0_0_1px_rgba(224,242,254,0.18),0_6px_16px_-6px_rgba(0,0,0,0.65)]">
+                <span className="go-font-brush grid h-14 w-14 shrink-0 rotate-[-2deg] place-items-center rounded-md border-2 border-sky-300/45 bg-[linear-gradient(180deg,rgba(68,94,148,0.46),rgba(30,42,68,0.68))] text-4xl leading-none text-sky-100 shadow-[inset_0_0_0_1px_rgba(224,242,254,0.18),0_6px_16px_-6px_rgba(0,0,0,0.65)]">
                   {lossStampChar}
                 </span>
               )
@@ -430,7 +429,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div
                   className={[
-                    'flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-all',
+                    'flex items-center justify-between gap-2 rounded-md border px-3 py-2 transition-all',
                     blackWon
                       ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] shadow-[0_0_16px_-8px_rgba(255,168,72,0.5)]'
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65',
@@ -453,7 +452,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 
                 <div
                   className={[
-                    'flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-all',
+                    'flex items-center justify-between gap-2 rounded-md border px-3 py-2 transition-all',
                     whiteWon
                       ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] shadow-[0_0_16px_-8px_rgba(255,168,72,0.5)]'
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65',

@@ -691,7 +691,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       className="relative flex min-h-0 w-full flex-1 flex-col gap-2 px-2.5 pt-[calc(0.5rem+var(--app-safe-top))] pb-[calc(0.5rem+var(--app-safe-bottom))] sm:px-4 lg:h-full lg:overflow-hidden"
     >
       {/* 一、顶部悬浮交锋 HUD（乌木描金漆框 + 自定义段位玉牌） */}
-      <header className="go-lacquer-frame relative z-20 flex shrink-0 items-center justify-between gap-2 rounded-2xl px-3 py-1 sm:px-3.5">
+      <header className="go-lacquer-frame relative z-20 flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
         <CornerFiligree />
 
         {/* 左区：返回大厅 + 自定义段位腰牌弹出匣 */}
@@ -729,7 +729,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 aria-haspopup="menu"
                 aria-expanded={rankMenuOpen}
                 aria-label="切换陪练级段位"
-                className="go-btn-warm go-font-display relative inline-flex min-h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold whitespace-nowrap transition-all"
+                className="go-btn-warm go-font-display relative inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold whitespace-nowrap transition-all"
               >
                 <TouchTarget axis="vertical" />
                 <span>道场 · {formatStandardRank(currentKyu)}</span>
@@ -740,7 +740,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 <div
                   role="menu"
                   aria-label="选择道场棋力"
-                  className="go-lacquer-frame go-modal-unfold absolute top-full left-0 z-40 mt-2 w-[268px] overflow-hidden rounded-2xl p-3"
+                  className="go-lacquer-frame go-modal-unfold absolute top-full left-0 z-40 mt-2 w-[268px] overflow-hidden rounded-lg p-3"
                 >
                   <CornerFiligree />
                   <div className="mb-2 flex items-center justify-between px-0.5">
@@ -862,7 +862,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               </Button>
             </>
           ) : (
-            <div className="go-segmented hidden items-center rounded-xl p-0.5 sm:flex">
+            <div className="go-segmented hidden items-center rounded-md p-0.5 sm:flex">
               <button
                 type="button"
                 onClick={onSwitchPlay}
@@ -949,7 +949,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             {moreMenuOpen && (
               <div
                 role="menu"
-                className="go-lacquer-frame go-font-display go-modal-unfold absolute top-full right-0 z-40 mt-2 w-48 overflow-hidden rounded-2xl p-1.5 text-xs"
+                className="go-lacquer-frame go-font-display go-modal-unfold absolute top-full right-0 z-40 mt-2 w-48 overflow-hidden rounded-lg p-1.5 text-xs"
               >
                 <button
                   type="button"
@@ -1195,7 +1195,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               onMouseEnter={() => setWhisperHovered(true)}
               onMouseLeave={() => setWhisperHovered(false)}
               className={[
-                'go-lacquer-frame go-font-display relative hidden items-center gap-2.5 rounded-2xl px-3 py-2 text-xs lg:flex',
+                'go-lacquer-frame go-font-display relative hidden items-center gap-2.5 rounded-lg px-3 py-2 text-xs lg:flex',
                 showWhisper && whisper?.tone === 'warn'
                   ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
                   : 'text-[var(--go-text-1)]',
@@ -1263,7 +1263,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             </div>
           )}
 
-          <div className="go-lacquer-frame relative flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl px-2.5 py-2 sm:gap-1.5 sm:px-3 lg:w-full lg:flex-col lg:items-stretch lg:gap-1.5 lg:p-2.5">
+          <div className="go-lacquer-frame relative flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-lg px-2.5 py-2 sm:gap-1.5 sm:px-3 lg:w-full lg:flex-col lg:items-stretch lg:gap-1.5 lg:p-2.5">
             <CornerFiligree />
             {setupDraft ? (
               <>
@@ -1573,7 +1573,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     {endMenuOpen && (
                       <div
                         role="menu"
-                        className="go-lacquer-frame go-font-display go-modal-unfold absolute right-0 bottom-full z-40 mb-2 w-44 overflow-hidden rounded-2xl p-1.5 text-xs"
+                        className="go-lacquer-frame go-font-display go-modal-unfold absolute right-0 bottom-full z-40 mb-2 w-44 overflow-hidden rounded-lg p-1.5 text-xs"
                       >
                         <button
                           type="button"
@@ -1617,7 +1617,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               onMouseEnter={() => setWhisperHovered(true)}
               onMouseLeave={() => setWhisperHovered(false)}
               className={[
-                'go-lacquer-frame go-font-display hidden max-w-[290px] items-center gap-2 rounded-2xl px-3.5 py-2 text-xs shadow-lg sm:flex',
+                'go-lacquer-frame go-font-display relative hidden max-w-[290px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs shadow-lg sm:flex',
                 whisper.tone === 'warn'
                   ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
                   : 'text-[var(--go-text-1)]',
@@ -1664,7 +1664,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           <aside
             role="dialog"
             aria-label="弈灵围棋老师"
-            className="go-modal-panel fixed top-[calc(0.5rem+var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[calc(0.5rem+var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[356px] flex-col overflow-hidden rounded-2xl"
+            className="go-modal-panel fixed top-[calc(0.5rem+var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[calc(0.5rem+var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[356px] flex-col overflow-hidden rounded-lg"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3 py-2">
               <div className="flex items-center gap-2">

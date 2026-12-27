@@ -73,7 +73,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
     <aside
       role="region"
       aria-label={model.titleZh}
-      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-2xl p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none"
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none"
     >
       <CornerFiligree />
 
@@ -87,7 +87,12 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             {model.titleZh}
           </h3>
         </div>
-        <IconButton tone="outlined" size="sm" onClick={onClose} aria-label="关闭战术透视" className="rounded-full">
+        <IconButton
+          size="sm"
+          onClick={onClose}
+          aria-label="关闭战术透视"
+          className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
+        >
           <X className="h-3.5 w-3.5" />
         </IconButton>
         <div
@@ -124,7 +129,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
                   onSelectOption(opt.id);
                 }}
                 className={[
-                  'go-font-display relative flex min-h-10 flex-col items-center justify-center rounded-xl border px-1.5 py-1 text-center transition-all duration-150',
+                  'go-font-display relative flex min-h-10 flex-col items-center justify-center rounded-md border px-1.5 py-1 text-center transition-all duration-150',
                   selected
                     ? opt.tone === 'bad'
                       ? 'border-rose-500/55 bg-[linear-gradient(180deg,rgba(225,29,72,0.28),rgba(136,19,55,0.22))] font-bold text-[var(--go-badge-rose-text)] shadow-[0_2px_0_rgba(108,12,42,0.65)]'
@@ -159,7 +164,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
       {/* 核心棋理一言 */}
       <div
         className={[
-          'rounded-xl border px-3 py-2 text-xs leading-relaxed',
+          'rounded-md border px-3 py-2 text-xs leading-relaxed',
           isBadBranch
             ? 'border-rose-500/30 bg-rose-500/12 text-[var(--go-text-1)]'
             : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-1)]',

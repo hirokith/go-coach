@@ -1031,7 +1031,7 @@ export default function App() {
 
   const renderVenueHeader = (title: string) => (
     <header className="mx-auto w-full max-w-6xl px-4 pt-[calc(0.875rem+var(--app-safe-top))] sm:px-7">
-      <div className="go-lacquer-frame relative flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5">
+      <div className="go-lacquer-frame relative flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-2.5">
         <CornerFiligree />
         <div className="flex items-center gap-2.5">
           <Button

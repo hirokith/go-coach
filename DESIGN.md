@@ -43,18 +43,18 @@ modes: night (default), day
 | `--go-accent-soft` | `rgba(184, 93, 20, 0.11)` | 选中胶囊淡琥珀衬底 |
 | `--go-accent-ink` | `#ffffff` | 深墨或茶珀主按钮白字 |
 
-## 2. 空间与圆角层级（Radius & Depth）
+## 2. 空间与圆角层级（天圆地方 · 隐框金脊）
 
-- **悬浮舱 / 主舞台卡片**：`rounded-2xl`（`16px`），辅以 `1px` 柔边光晕与微弱内顶部高光（`inset 0 1px 0`）；
-- **操作控件 / 输入框 / 碁笥席位**：`rounded-xl`（`12px`）或 `rounded-lg`（`8px`）；
-- **模式标签 / 提示 / 徽章**：`rounded-full`（`999px`）；
-- 拒绝无意义圆角同质化与多层卡片套娃（最多两层层级：玻璃外舱 → 内容行/轻凹槽）。
+- **天圆**：仅围棋云子、木质碁笥、弈灵呼吸光核保留正圆（`rounded-full`）；
+- **地方**：乌木漆器面板、弹窗、顶栏、技能盘统一收紧为挺拔利落的直方微倒角（`rounded-lg` `8px`），内嵌凹槽/令牌/比分卡统一 `rounded-md`（`6px`）；
+- **隐框金脊**：拒绝满屏肥圆角双黄套框，`.go-lacquer-frame` 采用 `1px` 暗檀微边 + 顶边渐隐鎏金流光脊线（`::before`）+ 极简 L 型单线暗铜包角；
+- **无框轻叉**：方形面板与弹窗右上角关闭键统一使用无底无框的直方轻隐按钮（`rounded-md`），消除圆饼抢视线。
 
 ## 2.5 字体与东方器物体系（Typography & Oriental Artifacts）
 
 - **三层中国风字体栈**：`--go-font-brush`（`Ma Shan Zheng` 马善政行楷）用于山门大标题、战报匾额与印章落款；`--go-font-display`（`LXGW WenKai` 霞鹜文楷，原生 400/700 双字重）用于按钮、牌匾与段位标题；正文搭配 `Noto Serif SC` 思源宋体保证长文与数字清晰度。
 - **印章与铭牌**：`.go-seal` 系列提供朱砂 / 翠玉方印与阴刻质感，配合 `BoardTacticalCard` 与战报匾额区分正解、误着与胜负状态。
-- **器物按键与弹窗**：`.go-btn-*` 采用 `3px` 立体底托与按压下沉反馈；`.go-lacquer-frame` 以双层描金漆框与四角古铜回纹榫卯构建弹窗外壳（由 `GameModalShell` 统一封装），并配套 `GameSwitch` 立体拨杆与 `GameTokenPicker` 棋牌令牌阵替换原生表单控件。
+- **器物按键与弹窗**：`.go-btn-*` 采用 `3px` 立体底托与按压下沉反馈；`.go-lacquer-frame` 采用直方微倒角隐退微边与顶边鎏金流光脊线（由 `GameModalShell` 统一封装），并配套 `GameSwitch` 立体拨杆与 `GameTokenPicker` 棋牌令牌阵替换原生表单控件。
 
 ## 3. 动效与声学准则（60fps & Game Juice）
 
