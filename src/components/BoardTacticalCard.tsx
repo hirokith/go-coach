@@ -178,18 +178,13 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             </span>
           )}
         </div>
-        <div className="relative max-h-[196px] space-y-1 overflow-y-auto pr-0.5 lg:max-h-[264px]">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-3 bottom-3 left-[17px] w-px"
-            style={{
-              background:
-                'linear-gradient(180deg, var(--go-accent-border) 0%, var(--go-line) 100%)',
-            }}
-          />
-          {activeOption.steps.map((s) => {
+        <div className="flex max-h-[196px] flex-col gap-1 overflow-y-auto pr-0.5 lg:max-h-[264px]">
+          {activeOption.steps.map((s, idx) => {
             const isActive = highlightedStep === s.step;
             const isBlack = s.color === BLACK;
+            const totalSteps = activeOption.steps.length;
+            const isFirst = idx === 0;
+            const isLast = idx === totalSteps - 1;
             return (
               <button
                 key={`${activeOption.id}-${s.step}-${s.pt}`}
@@ -198,29 +193,44 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
                 onMouseLeave={() => onHighlightStep(null)}
                 onClick={() => onHighlightStep(isActive ? null : s.step)}
                 className={[
-                  'relative flex min-h-8 w-full items-start gap-2.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-all',
+                  'relative flex min-h-8 w-full items-start gap-2.5 rounded-lg border px-2 py-[5px] text-left text-[11px] transition-all',
                   isActive
                     ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-text-1)]'
                     : 'border-transparent bg-transparent text-[var(--go-text-2)] hover:border-[var(--go-line)] hover:bg-[var(--go-surface-2)]/55 hover:text-[var(--go-text-1)]',
                 ].join(' ')}
               >
                 <TouchTarget axis="vertical" />
-                <span
-                  className={[
-                    'relative z-10 mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-extrabold tabular-nums shadow-[0_2px_4px_rgba(0,0,0,0.45)]',
-                    isBlack
-                      ? 'bg-[radial-gradient(circle_at_35%_30%,#6b7280,#18181b_55%,#050507)] text-white ring-1 ring-white/25'
-                      : 'bg-[radial-gradient(circle_at_35%_30%,#ffffff,#f3efe6_62%,#c2baaa)] text-stone-950 ring-1 ring-stone-400/50',
-                  ].join(' ')}
-                >
-                  {s.step}
+                <span className="relative flex w-5 shrink-0 justify-center self-stretch">
+                  {totalSteps > 1 && (
+                    <span
+                      aria-hidden="true"
+                      className={[
+                        'pointer-events-none absolute left-1/2 w-px -translate-x-1/2 bg-[var(--go-accent-border)]/55',
+                        isFirst
+                          ? 'top-[10px] bottom-[-8px]'
+                          : isLast
+                            ? 'top-[-8px] h-[18px]'
+                            : 'top-[-8px] bottom-[-8px]',
+                      ].join(' ')}
+                    />
+                  )}
+                  <span
+                    className={[
+                      'relative z-10 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] leading-none font-extrabold tabular-nums shadow-[0_2px_4px_rgba(0,0,0,0.45)]',
+                      isBlack
+                        ? 'bg-[radial-gradient(circle_at_35%_30%,#6b7280,#18181b_55%,#050507)] text-white ring-1 ring-white/25'
+                        : 'bg-[radial-gradient(circle_at_35%_30%,#ffffff,#f3efe6_62%,#c2baaa)] text-stone-950 ring-1 ring-stone-400/50',
+                    ].join(' ')}
+                  >
+                    {s.step}
+                  </span>
                 </span>
-                <span className="min-w-0 flex-1 leading-snug">
-                  <span className="mr-1.5 font-mono font-bold text-[var(--go-text-1)]">
+                <span className="min-w-0 flex-1 leading-5">
+                  <span className="go-font-display mr-1.5 font-bold text-[var(--go-text-1)] tabular-nums">
                     {s.coord}
                   </span>
                   {s.badgeZh && (
-                    <span className="go-seal-gold mr-1.5 rounded px-1 py-0.5 text-[9.5px] font-bold">
+                    <span className="go-seal-gold mr-1.5 inline-flex h-4 items-center rounded px-1 py-0 align-middle text-[9.5px] font-bold -translate-y-[1px]">
                       {s.badgeZh}
                     </span>
                   )}
