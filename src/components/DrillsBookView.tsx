@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { PlayerProfileState } from '../../shared/types';
 import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import { sanitizeNoCoords } from '../core/progressiveHint19';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton } from './ui/TouchControls';
@@ -194,7 +195,14 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                     </div>
 
                     <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--go-text-2)]">
-                      {item.noteZh}
+                      {item.noteZh
+                        ? solved
+                          ? item.noteZh
+                          : sanitizeNoCoords(
+                              item.noteZh,
+                              item.playedCoord ? [item.playedCoord] : undefined,
+                            )
+                        : ''}
                     </p>
 
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">

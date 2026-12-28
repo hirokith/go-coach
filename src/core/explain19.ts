@@ -183,7 +183,7 @@ function playSequenceOnClone(board: Board19, seq: number[], maxSteps = 6): Board
   return b;
 }
 
-function describeImmediateTacticZh(before: Board19, after: Board19, move: number): {
+export function describeImmediateTacticZh(before: Board19, after: Board19, move: number): {
   tags: string[];
   notes: string[];
   rescuedStones: number[];

@@ -34,6 +34,7 @@ export interface BoardTacticalCardProps {
   activeOptionId: string;
   highlightedStep: number | null;
   slideNav?: BoardTacticalSlideNav | null;
+  isLiveMistakeReveal?: boolean;
   onSelectOption: (optionId: string) => void;
   onHighlightStep: (step: number | null) => void;
   onCommitMove?: (pt: number) => void;
@@ -61,6 +62,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
   activeOptionId,
   highlightedStep,
   slideNav,
+  isLiveMistakeReveal = false,
   onSelectOption,
   onHighlightStep,
   onCommitMove,
@@ -210,6 +212,38 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
         {activeOption.headlineZh}
       </div>
 
+      {/* 满 7 遍揭晓或查看正解时展示的三段式完整原因说明 */}
+      {model.explanation && (
+        <div className="space-y-2 rounded-md border border-[var(--go-accent-border)]/50 bg-[var(--go-surface-2)]/55 px-3 py-2.5 text-[11.5px] leading-relaxed">
+          <div className="go-font-display font-bold text-[var(--go-accent-text)]">
+            {model.explanation.summaryZh}
+          </div>
+          {model.explanation.whyPlayedBadZh.length > 0 && (
+            <div className="space-y-0.5">
+              <div className="font-semibold text-[var(--go-badge-rose-text)]">为何失误</div>
+              <ul className="list-disc space-y-0.5 pl-4 text-[var(--go-text-2)]">
+                {model.explanation.whyPlayedBadZh.map((line, i) => (
+                  <li key={`bad-${i}`}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {model.explanation.whyBestGoodZh.length > 0 && (
+            <div className="space-y-0.5">
+              <div className="font-semibold text-[var(--go-badge-emerald-text)]">正解思路</div>
+              <ul className="list-disc space-y-0.5 pl-4 text-[var(--go-text-2)]">
+                {model.explanation.whyBestGoodZh.map((line, i) => (
+                  <li key={`good-${i}`}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="rounded border border-[var(--go-line)] bg-[var(--go-accent-soft)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--go-accent-text)]">
+            棋理要点：{model.explanation.takeawayZh}
+          </div>
+        </div>
+      )}
+
       {/* 1..5 纵向细金脉络手顺卷轴 */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between px-0.5 text-[10.5px] text-[var(--go-text-3)]">
@@ -306,11 +340,19 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             className="flex-1 gap-1 whitespace-nowrap"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>悔棋改下 {bestOption.anchorCoord}</span>
+            <span>改下正解 {bestOption.anchorCoord} 继续</span>
           </Button>
         )}
 
-        {(model.source === 'mistake_alert' || model.source === 'review_fact') &&
+        {model.source === 'mistake_alert' && isLiveMistakeReveal && onRetryDrill && (
+          <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1 whitespace-nowrap">
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>再试一次</span>
+          </Button>
+        )}
+
+        {((model.source === 'mistake_alert' && !isLiveMistakeReveal) ||
+          model.source === 'review_fact') &&
           onPracticeDrill && (
             <Button
               variant="secondary"
@@ -358,8 +400,8 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
         )}
 
         {model.source === 'mistake_alert' && (
-          <Button variant="ghost" size="sm" onClick={onClose} className="ml-auto">
-            继续
+          <Button variant="ghost" size="sm" onClick={onClose} className="ml-auto whitespace-nowrap">
+            {isLiveMistakeReveal ? '保留原手继续' : '继续'}
           </Button>
         )}
       </div>

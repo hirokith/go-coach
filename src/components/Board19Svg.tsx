@@ -38,6 +38,7 @@ import {
   snapGridFloatToBoardPoint19,
 } from '../core/selection19';
 import type { SetupTool } from '../core/setup19';
+import type { RegionZoneBounds } from '../core/progressiveHint19';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import { TouchTarget } from './ui/TouchControls';
 
@@ -91,6 +92,8 @@ export interface Board19SvgProps {
   onDismissTerritoryView?: () => void;
   onToggleDeadStoneChain?: (p: number) => void;
   drillPlayedCoord?: string | null;
+  drillTriedCoords?: readonly string[];
+  directionZone?: RegionZoneBounds | null;
   setupTool?: SetupTool | null;
   annotateMode?: boolean;
   selectedPoints?: readonly number[];
@@ -135,6 +138,8 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   onDismissTerritoryView,
   onToggleDeadStoneChain,
   drillPlayedCoord = null,
+  drillTriedCoords,
+  directionZone = null,
   setupTool = null,
   annotateMode = false,
   selectedPoints = [],
@@ -402,6 +407,16 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     const p = coordToPt(drillPlayedCoord);
     return p !== null && p !== PASS ? p : null;
   }, [drillPlayedCoord]);
+
+  const drillTriedPoints = useMemo(() => {
+    if (!drillTriedCoords || drillTriedCoords.length === 0) return [];
+    const pts: number[] = [];
+    for (const c of drillTriedCoords) {
+      const p = coordToPt(c);
+      if (p !== null && p !== PASS) pts.push(p);
+    }
+    return pts;
+  }, [drillTriedCoords]);
 
   const selectionBounds = useMemo(() => {
     if (selectedPoints.length < 2) return null;
@@ -1050,6 +1065,41 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               />
             </g>
           )}
+
+          {/* 错题试改满 3 遍解锁的九宫方向提示柔和引导框（宽范围提示区域，不泄露具体落点） */}
+          {!activeTactical && !activePresentation && !scoringView && !territoryView && directionZone && (() => {
+            const pad = CELL * 0.32;
+            const x = posX(directionZone.x0) - pad;
+            const y = posY(directionZone.y0) - pad;
+            const w = (directionZone.x1 - directionZone.x0) * CELL + pad * 2;
+            const h = (directionZone.y1 - directionZone.y0) * CELL + pad * 2;
+            const corner = 24;
+            return (
+              <g pointerEvents="none" aria-hidden="true">
+                <rect
+                  x={x}
+                  y={y}
+                  width={w}
+                  height={h}
+                  rx="20"
+                  fill="#f59e0b"
+                  fillOpacity="0.09"
+                  stroke="#d97706"
+                  strokeOpacity="0.62"
+                  strokeWidth="3"
+                  strokeDasharray="12 8"
+                />
+                <path
+                  d={`M ${x} ${y + corner} L ${x} ${y} L ${x + corner} ${y} M ${x + w - corner} ${y} L ${x + w} ${y} L ${x + w} ${y + corner} M ${x + w} ${y + h - corner} L ${x + w} ${y + h} L ${x + w - corner} ${y + h} M ${x + corner} ${y + h} L ${x} ${y + h} L ${x} ${y + h - corner}`}
+                  fill="none"
+                  stroke="#b45309"
+                  strokeOpacity="0.88"
+                  strokeWidth="4.2"
+                  strokeLinecap="round"
+                />
+              </g>
+            );
+          })()}
 
           {/* 顶部暖灯聚光柔和蒙版 */}
           <rect
@@ -2115,6 +2165,42 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               </g>
             );
           })()}
+
+          {/* 错题闯关：已试过但未通过的空点轻标（避免重复点击，不拦截落子） */}
+          {!activeTactical &&
+            !activePresentation &&
+            !scoringView &&
+            !territoryView &&
+            drillTriedPoints.length > 0 && (
+              <g pointerEvents="none">
+                {drillTriedPoints.map((tp) => {
+                  if (renderBoard.color[tp] !== EMPTY || tp === drillPlayedPoint) return null;
+                  const cx = posX(ptX(tp));
+                  const cy = posY(ptY(tp));
+                  return (
+                    <g key={`drill-tried-${tp}`}>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R * 0.52}
+                        fill="#78716c"
+                        fillOpacity="0.14"
+                        stroke="#78716c"
+                        strokeOpacity="0.58"
+                        strokeWidth="2"
+                      />
+                      <path
+                        d={`M ${cx - 5.5} ${cy - 5.5} L ${cx + 5.5} ${cy + 5.5} M ${cx + 5.5} ${cy - 5.5} L ${cx - 5.5} ${cy + 5.5}`}
+                        stroke="#57534e"
+                        strokeOpacity="0.72"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
 
           {/* 错题闯关：淡暖棕圆环标记实战误着位置（排除线索，不拦截落子点击） */}
           {!activePresentation &&

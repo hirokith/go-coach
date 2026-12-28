@@ -418,7 +418,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     const totalMoves = Math.max(0, tree.mainLine(tree.root).length - 1);
     const curDepth = tree.current.depth;
 
-    if (drillState && drillState.mistakeGameId === gameId) {
+    if (drillState && drillState.mode === 'book_drill' && drillState.mistakeGameId === gameId) {
       replaceAppRoute({
         view: activeView,
         gameId,
