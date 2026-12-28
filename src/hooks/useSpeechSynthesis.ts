@@ -195,7 +195,8 @@ export function useSpeechSynthesis(initialEnabled = false) {
         }
         if (requestId !== requestIdRef.current) return;
         if ((ctx.state as AudioContextState) !== 'running') {
-          // 浏览器策略仍拦截音频播放（如刷新后无手势自动播报），避免在 suspended 上下文永久卡死 speakingId
+          // 浏览器策略仍拦截音频播放（如刷新后无手势自动播报），作废当前请求并清理状态避免后续分片重复等待
+          requestIdRef.current += 1;
           pendingFallbackTextRef.current = null;
           activeMessageIdRef.current = null;
           streamFinishedRef.current = true;
@@ -290,9 +291,11 @@ export function useSpeechSynthesis(initialEnabled = false) {
         }
 
         if (msg.type === 'error') {
-          const isCurrent = msg.requestId === undefined || msg.requestId === requestIdRef.current;
+          const curReqId = requestIdRef.current;
+          const isCurrent = msg.requestId === undefined || msg.requestId === curReqId;
           if (!isCurrent) return;
-          // 首次加载或合成失败时自动降级回系统语音并避免重复打扰
+          // 首次加载或合成失败时作废当前请求（阻止排队 PCM 继续入队）并降级回系统语音
+          requestIdRef.current += 1;
           workerFailedRef.current = true;
           const pending = pendingFallbackTextRef.current;
           pendingFallbackTextRef.current = null;
@@ -300,7 +303,7 @@ export function useSpeechSynthesis(initialEnabled = false) {
             fallbackWarnedRef.current = true;
             console.warn('[kokoro-tts] 神经语音暂不可用，已回退系统语音:', msg.message);
           }
-          if (pending && pending.requestId === requestIdRef.current) {
+          if (pending && pending.requestId === curReqId) {
             speakViaSystem(pending.text, pending.messageId);
           } else {
             activeMessageIdRef.current = null;
@@ -311,12 +314,15 @@ export function useSpeechSynthesis(initialEnabled = false) {
       };
 
       worker.onerror = () => {
+        const curReqId = requestIdRef.current;
+        requestIdRef.current += 1;
         workerFailedRef.current = true;
         const pending = pendingFallbackTextRef.current;
         pendingFallbackTextRef.current = null;
-        if (pending && pending.requestId === requestIdRef.current) {
+        if (pending && pending.requestId === curReqId) {
           speakViaSystem(pending.text, pending.messageId);
         } else {
+          activeMessageIdRef.current = null;
           setSpeakingId(null);
           setTtsStatusLabel(null);
         }
