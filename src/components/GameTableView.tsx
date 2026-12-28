@@ -69,7 +69,7 @@ import { Board19Svg } from './Board19Svg';
 import { BoardScoringOverlay } from './BoardScoringOverlay';
 import { BoardTacticalCard } from './BoardTacticalCard';
 import { CoachPanel, type ReviewTaskProgress } from './CoachPanel';
-import type { DrillSessionState } from './DrillPanel';
+import type { DrillSessionState } from '../core/drillSession';
 import { GoBowlBadge } from './GoBowlBadge';
 import { SpiritOrb, type SpiritOrbMood } from './SpiritOrb';
 import { CornerFiligree } from './ui/GameModalShell';

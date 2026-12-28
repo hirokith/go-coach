@@ -10,7 +10,7 @@ import type {
 } from '../../shared/types';
 import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
-import type { DrillSessionState } from '../components/DrillPanel';
+import type { DrillSessionState } from '../core/drillSession';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
 import {
   buildGameReviewOverview19,

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
-import type { DrillSessionState } from '../components/DrillPanel';
+import type { DrillSessionState } from '../core/drillSession';
 import { BLACK, type Board19, coordToPt, PASS, ptToCoord } from '../core/board19';
 import { playDrillFeedback } from '../core/gameSound';
 import { type AppRouteView, pushAppRoute } from '../core/gameRouter';

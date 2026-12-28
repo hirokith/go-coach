@@ -10,7 +10,7 @@ import type {
 } from '../../shared/types';
 import { clampKyu, formatStandardRank } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
-import type { DrillSessionState } from '../components/DrillPanel';
+import type { DrillSessionState } from '../core/drillSession';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
 import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
 import { playIllegalTap, playPassTone, playStoneClack } from '../core/gameSound';

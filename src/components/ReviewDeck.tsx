@@ -17,7 +17,7 @@ export interface ReviewDeckProps {
 
 /**
  * 右侧面板顶部极简胜率走势与关键手索引条：
- * 详细的“正解推演 / 实战吃亏”逐帧播放控件与字幕已直接叠加在左侧 19×19 棋盘上（`BoardPresentationOverlay`），
+ * 详细的“正解推演 / 实战吃亏”变化推演与步骤说明已统一在棋盘侧翼战术卡（`BoardTacticalCard`）呈现，
  * 此处仅保留全谱胜率折线与一键呼出棋盘幻灯的关键手标签，避免左右两侧控件重复。
  */
 export const ReviewDeck: React.FC<ReviewDeckProps> = ({

@@ -8,7 +8,7 @@ import type {
   PlayerColor,
 } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
-import { buildDrillStateFromMistake, type DrillSessionState } from '../components/DrillPanel';
+import { buildDrillStateFromMistake, type DrillSessionState } from '../core/drillSession';
 import {
   type AppRouteView,
   loadRecentGames,

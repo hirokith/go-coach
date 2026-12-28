@@ -22,7 +22,7 @@ import type {
 import { formatStandardRank } from '../shared/types';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import type { ReviewTaskProgress } from './components/CoachPanel';
-import { buildDrillStateFromMistake, type DrillSessionState } from './components/DrillPanel';
+import { buildDrillStateFromMistake, type DrillSessionState } from './core/drillSession';
 import { DrillsBookView } from './components/DrillsBookView';
 import {
   GameTableView,
