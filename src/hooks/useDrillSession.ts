@@ -172,8 +172,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
   useEffect(() => {
     const ds = drillStateRef.current;
     if (!ds || !activeSessionKey || activeSessionStatus !== 'trying') return;
-    if (!engineReady || !evaluateMoveNodeRef?.current) return;
-    if (deepFetchedKeysRef.current.has(activeSessionKey)) return;
+    if (!evaluateMoveNodeRef?.current && !factsMapRef.current.size) return;
 
     const tree = treeRef.current;
     const targetNode =
@@ -182,6 +181,58 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       null;
     if (!targetNode || !targetNode.parent) return;
 
+    const parentNd = targetNode.parent;
+    const applyDeepFact = (deepFact: MoveFactSheet) => {
+      setDrillState((prev) => {
+        if (!prev || getDrillSessionKey(prev) !== activeSessionKey) return prev;
+        const nextExpected =
+          deepFact.bestCoord !== 'PASS' ? deepFact.bestCoord : prev.expectedCoord;
+        const nextTriedCoords = prev.triedCoords.filter((c) => c !== nextExpected);
+        const noteZh = deepFact.refutation?.consequenceZh
+          ? `实战走 ${deepFact.playedCoord} 后，对方可${deepFact.refutation.consequenceZh}`
+          : deepFact.tacticalNotesZh[0] ?? prev.noteZh;
+        const nextDirectionHint =
+          prev.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
+            ? buildDirectionHint19({
+                beforeBoard: parentNd.board,
+                expectedCoord: nextExpected,
+                playedCoord: prev.playedCoord,
+                fact: deepFact,
+                tacticalTags: deepFact.tacticalTags,
+              })
+            : prev.directionHint;
+        const nextExplanation =
+          prev.status === 'revealed' || prev.status === 'solved'
+            ? buildFullExplanation19({
+                moveNum: prev.mistakeMoveNum,
+                playedCoord: prev.playedCoord,
+                expectedCoord: nextExpected,
+                ptLoss: deepFact.ptLoss,
+                gradeLabelZh: deepFact.gradeLabelZh,
+                fact: deepFact,
+                noteZh,
+                tacticalTags: deepFact.tacticalTags,
+              })
+            : prev.explanation;
+        return {
+          ...prev,
+          factSheet: deepFact,
+          expectedCoord: nextExpected,
+          triedCoords: nextTriedCoords,
+          topCoords: [nextExpected, ...deepFact.bestPv.slice(0, 1)],
+          bestPv: deepFact.bestPv.length > 0 ? deepFact.bestPv : prev.bestPv,
+          playedPv: deepFact.playedPv.length > 0 ? deepFact.playedPv : prev.playedPv,
+          ptLoss: deepFact.ptLoss,
+          gradeLabelZh: deepFact.gradeLabelZh,
+          tacticalTags: deepFact.tacticalTags,
+          ...(noteZh ? { noteZh } : {}),
+          ...(nextDirectionHint ? { directionHint: nextDirectionHint } : {}),
+          ...(nextExplanation ? { explanation: nextExplanation } : {}),
+        };
+      });
+    };
+
+    // 优先检查本地已缓存的深算结果，重开同一道错题时即使已在 deepFetchedKeysRef 中也能立即回填 ownershipLedger
     const cached = factsMapRef.current.get(targetNode.id);
     if (
       cached &&
@@ -191,38 +242,14 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         cached.fact.bestCoord === 'PASS')
     ) {
       deepFetchedKeysRef.current.add(activeSessionKey);
-      if (!ds.factSheet) {
-        const parentNd = targetNode.parent;
-        setDrillState((prev) => {
-          if (!prev || getDrillSessionKey(prev) !== activeSessionKey) return prev;
-          const nextExpected =
-            cached.fact.bestCoord !== 'PASS' ? cached.fact.bestCoord : prev.expectedCoord;
-          const nextDirectionHint =
-            prev.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
-              ? buildDirectionHint19({
-                  beforeBoard: parentNd.board,
-                  expectedCoord: nextExpected,
-                  playedCoord: prev.playedCoord,
-                  fact: cached.fact,
-                  tacticalTags: cached.fact.tacticalTags,
-                })
-              : prev.directionHint;
-          return {
-            ...prev,
-            factSheet: cached.fact,
-            expectedCoord: nextExpected,
-            topCoords: [nextExpected, ...cached.fact.bestPv.slice(0, 1)],
-            bestPv: cached.fact.bestPv.length > 0 ? cached.fact.bestPv : prev.bestPv,
-            playedPv: cached.fact.playedPv.length > 0 ? cached.fact.playedPv : prev.playedPv,
-            ptLoss: cached.fact.ptLoss,
-            gradeLabelZh: cached.fact.gradeLabelZh,
-            tacticalTags: cached.fact.tacticalTags,
-            ...(nextDirectionHint ? { directionHint: nextDirectionHint } : {}),
-          };
-        });
+      if (ds.factSheet !== cached.fact) {
+        applyDeepFact(cached.fact);
       }
       return;
     }
+
+    if (!engineReady || !evaluateMoveNodeRef?.current) return;
+    if (deepFetchedKeysRef.current.has(activeSessionKey)) return;
 
     deepFetchedKeysRef.current.add(activeSessionKey);
     let cancelled = false;
@@ -236,53 +263,8 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       })
       .then((deepFact) => {
         settled = true;
-        if (cancelled || !deepFact || !targetNode.parent) return;
-        const parentNd = targetNode.parent;
-        setDrillState((prev) => {
-          if (!prev || getDrillSessionKey(prev) !== activeSessionKey) return prev;
-          const nextExpected =
-            deepFact.bestCoord !== 'PASS' ? deepFact.bestCoord : prev.expectedCoord;
-          const noteZh = deepFact.refutation?.consequenceZh
-            ? `实战走 ${deepFact.playedCoord} 后，对方可${deepFact.refutation.consequenceZh}`
-            : deepFact.tacticalNotesZh[0] ?? prev.noteZh;
-          const nextDirectionHint =
-            prev.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
-              ? buildDirectionHint19({
-                  beforeBoard: parentNd.board,
-                  expectedCoord: nextExpected,
-                  playedCoord: prev.playedCoord,
-                  fact: deepFact,
-                  tacticalTags: deepFact.tacticalTags,
-                })
-              : prev.directionHint;
-          const nextExplanation =
-            prev.status === 'revealed' || prev.status === 'solved'
-              ? buildFullExplanation19({
-                  moveNum: prev.mistakeMoveNum,
-                  playedCoord: prev.playedCoord,
-                  expectedCoord: nextExpected,
-                  ptLoss: deepFact.ptLoss,
-                  gradeLabelZh: deepFact.gradeLabelZh,
-                  fact: deepFact,
-                  noteZh,
-                  tacticalTags: deepFact.tacticalTags,
-                })
-              : prev.explanation;
-          return {
-            ...prev,
-            factSheet: deepFact,
-            expectedCoord: nextExpected,
-            topCoords: [nextExpected, ...deepFact.bestPv.slice(0, 1)],
-            bestPv: deepFact.bestPv.length > 0 ? deepFact.bestPv : prev.bestPv,
-            playedPv: deepFact.playedPv.length > 0 ? deepFact.playedPv : prev.playedPv,
-            ptLoss: deepFact.ptLoss,
-            gradeLabelZh: deepFact.gradeLabelZh,
-            tacticalTags: deepFact.tacticalTags,
-            ...(noteZh ? { noteZh } : {}),
-            ...(nextDirectionHint ? { directionHint: nextDirectionHint } : {}),
-            ...(nextExplanation ? { explanation: nextExplanation } : {}),
-          };
-        });
+        if (cancelled || !deepFact) return;
+        applyDeepFact(deepFact);
       })
       .catch(() => {
         settled = true;
@@ -367,8 +349,8 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         return;
       }
 
-      // 重复点击已试错坐标：不计入 3/7 遍尝试次数
-      if (current.triedCoords.includes(coord)) {
+      // 重复点击已试错坐标：不计入 3/7 遍尝试次数（但若深算修正后该点已成当前一选正解则放行判定）
+      if (coord !== current.expectedCoord && current.triedCoords.includes(coord)) {
         playDrillFeedback(false);
         setDrillState((prev) =>
           prev

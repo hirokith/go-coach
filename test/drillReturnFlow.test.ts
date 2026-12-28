@@ -561,6 +561,21 @@ describe('drill return flow', () => {
     expect(currentDrillState!.explanation!.summaryZh).toContain('R4');
     expect(revealedCount).toBe(1);
     expect(lastRevealed!.status).toBe('revealed');
+
+    // 回归：若深算将已试过的 C3 修正为当前 expectedCoord，重新点击 C3 应放行判对而不被重复去重拦下
+    drillHolder!.setDrillState({
+      ...currentDrillState!,
+      status: 'trying',
+      expectedCoord: 'C3',
+      triedCoords: ['C3'],
+      wrongAttemptCount: 1,
+    });
+    render();
+    await drillHolder!.handleDrillPlayPoint(coordToPt('C3')!);
+    render();
+    expect(currentDrillState!.status).toBe('solved');
+    expect(currentDrillState!.solvedCoord).toBe('C3');
+    expect(currentDrillState!.solvedQuality).toBe('best');
   });
 
   it('串联对弈进错题、远端推演防清空、原位返回对局以及复盘续弈/切换对弈语义', () => {
