@@ -142,7 +142,7 @@ export interface OwnershipLedgerFact {
   totalDeltaPts: number;
   /** KataGo 引擎报告的目数损失 */
   ptLoss: number;
-  /** 当 ΣΔown 与 ptLoss 偏差超过 40% 时标记为 low，提示老师仅讲大方向 */
+  /** 当 ptLoss >= 2.0 且（totalDeltaPts <= 0 或 ΣΔown 与 ptLoss 偏差超过 40%）时标记为 low，提示老师仅讲大方向；小于 2 目不做比例偏差降级 */
   confidence: 'high' | 'low';
   /** 主亏损区与对手反击区重合且远离实战落子时，自然判定为落后手 */
   isGote: boolean;
@@ -187,8 +187,9 @@ export interface GameStageSummary {
   endBlackWinratePct: number;
   startBlackScoreLead: number;
   endBlackScoreLead: number;
-  blackMistakes: number;
-  whiteMistakes: number;
+  /** 仅当该方被纳入扫描时填充；单边复盘省略未扫描一方避免误报 0 失误 */
+  blackMistakes?: number;
+  whiteMistakes?: number;
   peakSwingMove?: number;
   peakSwingPtLoss?: number;
   narrativeZh: string;
@@ -203,8 +204,9 @@ export interface GameReviewOverview {
   reviewTarget: 'black' | 'white' | 'both';
   headlineZh: string;
   stages: GameStageSummary[];
-  blackMistakeStats: { inaccuracies: number; mistakes: number; blunders: number };
-  whiteMistakeStats: { inaccuracies: number; mistakes: number; blunders: number };
+  /** 仅当该方被纳入扫描时填充；单边复盘省略未扫描一方 */
+  blackMistakeStats?: { inaccuracies: number; mistakes: number; blunders: number };
+  whiteMistakeStats?: { inaccuracies: number; mistakes: number; blunders: number };
   habitSummaryZh: string;
 }
 

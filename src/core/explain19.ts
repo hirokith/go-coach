@@ -466,11 +466,13 @@ export function buildOwnershipLedger19(args: {
     }
   }
 
-  // 第二级：对剩余未归属且 |Δ| >= 0.30 的同号点按 4-邻接 BFS 聚合成地域片区
+  // 第二级：对剩余未归属的空点（color === EMPTY）且 |Δ| >= 0.30 的同号点按 4-邻接 BFS 聚合成地域片区
+  // 必须先校验 beforeBoard.color === EMPTY，防止踏入一维加边棋盘的 EDGE 哨兵并经 toFlatIndex 跨行折返，同时避免未进第一级的棋子混报为空地
   const bfsVisited = new Uint8Array(AREA);
   const TERRITORY_THRESHOLD = 0.3;
 
   for (const startPt of POINTS) {
+    if (beforeBoard.color[startPt] !== EMPTY) continue;
     const startIdx = toFlatIndex(startPt);
     if (claimed[startIdx] || bfsVisited[startIdx]) continue;
     const startDelta = delta[startIdx] ?? 0;
@@ -497,6 +499,7 @@ export function buildOwnershipLedger19(args: {
 
       for (const d of D4) {
         const nb = cur + d;
+        if (beforeBoard.color[nb] !== EMPTY) continue;
         const nbIdx = toFlatIndex(nb);
         if (nbIdx < 0 || nbIdx >= AREA || claimed[nbIdx] || bfsVisited[nbIdx]) continue;
         const nbDelta = delta[nbIdx] ?? 0;
@@ -1103,13 +1106,16 @@ export function buildGameReviewOverview19(args: {
     return nearest;
   };
 
-  const blackMistakeStats = { inaccuracies: 0, mistakes: 0, blunders: 0 };
-  const whiteMistakeStats = { inaccuracies: 0, mistakes: 0, blunders: 0 };
+  const scannedBlack = reviewTarget === 'black' || reviewTarget === 'both';
+  const scannedWhite = reviewTarget === 'white' || reviewTarget === 'both';
+  const blackMistakeStats = scannedBlack ? { inaccuracies: 0, mistakes: 0, blunders: 0 } : undefined;
+  const whiteMistakeStats = scannedWhite ? { inaccuracies: 0, mistakes: 0, blunders: 0 } : undefined;
 
   for (const c of cruxCandidates) {
     const sev = classifyCruxSeverity(c.estimatedPtLoss, c.wrLoss);
     if (!sev) continue;
     const bucket = c.mover === BLACK ? blackMistakeStats : whiteMistakeStats;
+    if (!bucket) continue;
     if (sev === 'blunder') bucket.blunders++;
     else if (sev === 'mistake') bucket.mistakes++;
     else bucket.inaccuracies++;
@@ -1181,8 +1187,8 @@ export function buildGameReviewOverview19(args: {
       endBlackWinratePct: endWr,
       startBlackScoreLead: startLead,
       endBlackScoreLead: endLead,
-      blackMistakes,
-      whiteMistakes,
+      ...(scannedBlack ? { blackMistakes } : {}),
+      ...(scannedWhite ? { whiteMistakes } : {}),
       ...(peak ? { peakSwingMove: peak.moveNum, peakSwingPtLoss: +peak.estimatedPtLoss.toFixed(1) } : {}),
       narrativeZh,
     };
@@ -1208,8 +1214,8 @@ export function buildGameReviewOverview19(args: {
     }
   }
   const hasTag = (t: string) => (tagCounts.get(t) ?? 0) > 0;
-  const totalBlunders = blackMistakeStats.blunders + whiteMistakeStats.blunders;
-  const totalMistakes = blackMistakeStats.mistakes + whiteMistakeStats.mistakes;
+  const totalBlunders = (blackMistakeStats?.blunders ?? 0) + (whiteMistakeStats?.blunders ?? 0);
+  const totalMistakes = (blackMistakeStats?.mistakes ?? 0) + (whiteMistakeStats?.mistakes ?? 0);
   const habits: string[] = [];
   if (hasTag('loses_stones')) {
     habits.push('战斗时需优先排查自身薄弱棋块与生死要害，切忌贪吃小利忽视补棋');
@@ -1242,8 +1248,8 @@ export function buildGameReviewOverview19(args: {
     reviewTarget,
     headlineZh,
     stages,
-    blackMistakeStats,
-    whiteMistakeStats,
+    ...(blackMistakeStats ? { blackMistakeStats } : {}),
+    ...(whiteMistakeStats ? { whiteMistakeStats } : {}),
     habitSummaryZh: habits.slice(0, 2).join('；'),
   };
 }

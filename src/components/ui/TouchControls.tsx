@@ -109,7 +109,8 @@ export const Button: React.FC<ButtonProps> = ({
 }) => {
   const sizeSpec = BUTTON_SIZE_BASE[size];
   const handleClick: React.MouseEventHandler<HTMLButtonElement> = (e) => {
-    if (!rest.disabled && TICK_VARIANTS.has(variant)) {
+    const isAriaDisabled = rest['aria-disabled'] === true || rest['aria-disabled'] === 'true';
+    if (!rest.disabled && !isAriaDisabled && TICK_VARIANTS.has(variant)) {
       playUiTick('tap');
     }
     onClick?.(e);
@@ -160,7 +161,7 @@ const ICON_TONE_CLASS: Record<IconButtonTone, string> = {
   outlined: 'go-btn-secondary',
   dark: 'border border-white/15 bg-white/8 text-stone-200 hover:bg-white/16 active:translate-y-[1px]',
   danger: 'text-[var(--go-text-3)] hover:bg-rose-500/16 hover:text-rose-400 active:translate-y-[1px]',
-  sky: 'text-sky-400 hover:bg-sky-500/16 active:translate-y-[1px]',
+  sky: 'text-[var(--go-badge-sky-text)] hover:bg-[var(--go-badge-sky-bg)] active:translate-y-[1px]',
   rose: 'text-rose-400 hover:bg-rose-500/16 active:translate-y-[1px]',
 };
 

@@ -22,6 +22,15 @@ export function normalizeGoSpeechText(markdown: string): string {
     // 剔除代码块与内联反引号
     .replace(/```[\s\S]*?```/g, '')
     .replace(/`([^`]*)`/g, '$1')
+    // 剥离标准 Markdown 图片与链接的 URL，保留可读标签（限定常见协议/路径/锚点，避免误伤 [黑32](-20.4目) 等围棋注释）
+    .replace(
+      /!\[([^\]]*)\]\((?:https?:\/\/|\/|data:)[^)\s]+(?:\s+"[^"]*")?\)/g,
+      '$1',
+    )
+    .replace(
+      /\[([^\]]+)\]\((?:https?:\/\/|mailto:|\/|#)[^)\s]+(?:\s+"[^"]*")?\)/g,
+      '$1',
+    )
     // 去除 Markdown 标题、加粗、引用符及项目圆点符号
     .replace(/^\s{0,3}#{1,6}\s*/gm, '')
     .replace(/^\s*>\s?/gm, '')
@@ -82,7 +91,7 @@ export function splitGoSpeechClauses(text: string, maxLen = 110): string[] {
 
     let rest = s;
     while (rest.length > limit) {
-      const windowSlice = rest.slice(0, limit + 1);
+      const windowSlice = rest.slice(0, limit);
       let cut = Math.max(
         windowSlice.lastIndexOf('，'),
         windowSlice.lastIndexOf('、'),

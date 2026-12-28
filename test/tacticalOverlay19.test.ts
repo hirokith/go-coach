@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MoveFactSheet } from '../shared/types';
 import { BLACK, Board19, coordToPt, WHITE } from '../src/core/board19';
 import type { PositionAnalysis19 } from '../src/core/explain19';
+import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
 import {
   buildTacticalOverlayFromAnalysis19,
   buildTacticalOverlayFromDrill19,
@@ -35,8 +36,6 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
       { c: 'Q16', pv: ['D4', 'Q4', 'D16', 'R14'], wr: 0.56, lead: 1.4, visits: 60, prior: 0.42 },
       { c: 'D4', pv: ['Q16', 'Q4', 'D16'], wr: 0.54, lead: 0.8, visits: 28, prior: 0.25 },
       { c: 'Q4', pv: ['D16', 'Q16'], wr: 0.52, lead: 0.2, visits: 12, prior: 0.14 },
-      // 低访问低先验候选应被过滤
-      { c: 'A1', pv: [], wr: 0.2, lead: -9.5, visits: 1, prior: 0.002 },
     ]);
 
     const model = buildTacticalOverlayFromAnalysis19({
@@ -155,5 +154,64 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
     expect(drillModel).not.toBeNull();
     expect(drillModel?.options).toHaveLength(2);
     expect(drillModel?.source).toBe('drill_solution');
+  });
+
+  it('前 3 位中的低访问且低先验候选会被真实过滤，不生成伪推荐项', () => {
+    const board = new Board19();
+    const analysis = createEmptyAnalysis([
+      { c: 'Q16', pv: ['D4', 'Q4'], wr: 0.56, lead: 1.4, visits: 60, prior: 0.42 },
+      // 放在前 3 位内测试过滤条件（visits < 2 且 prior < 0.04）
+      { c: 'A1', pv: [], wr: 0.2, lead: -9.5, visits: 1, prior: 0.002 },
+      { c: 'D4', pv: ['Q16', 'Q4'], wr: 0.54, lead: 0.8, visits: 28, prior: 0.25 },
+    ]);
+
+    const model = buildTacticalOverlayFromAnalysis19({
+      id: 'filter_test',
+      moveNum: 0,
+      baseBoard: board,
+      analysis,
+      canCommitMove: true,
+    });
+
+    expect(model).not.toBeNull();
+    expect(model?.options.map((o) => o.anchorCoord)).toEqual(['Q16', 'D4']);
+    expect(model?.options.map((o) => o.tag)).toEqual(['A', 'B']);
+  });
+
+  it('推演分支遇到 PASS 时正确推进回合翻转，不导致后续手棋色错乱', () => {
+    const board = new Board19();
+    const fact: MoveFactSheet = {
+      moveNum: 1,
+      mover: 'black',
+      playerRankLabel: '1段',
+      coachTier: 'strong',
+      phase: 'endgame',
+      playedCoord: 'A1',
+      bestCoord: 'Q16',
+      grade: 'mistake',
+      gradeLabelZh: '失误',
+      ptLoss: 3.5,
+      wrLossPct: 12,
+      blackWinrateAfter: 45,
+      blackScoreLeadAfter: -2,
+      playedPv: [],
+      // 黑 Q16 -> 白 PASS -> 黑 D4 -> 白 Q4
+      bestPv: ['Q16', 'PASS', 'D4', 'Q4'],
+      tacticalTags: [],
+      tacticalNotesZh: [],
+    };
+
+    const slide = buildSlideFromFactSheet19({
+      id: 'pass_flip_test',
+      baseBoard: board,
+      fact,
+    });
+    expect(slide).not.toBeNull();
+    const bestBranch = slide?.branches.find((b) => b.key === 'best');
+    expect(bestBranch?.frames.map((f) => [f.coord, f.color])).toEqual([
+      ['Q16', BLACK],
+      ['D4', BLACK],
+      ['Q4', WHITE],
+    ]);
   });
 });

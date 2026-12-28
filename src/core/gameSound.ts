@@ -54,6 +54,13 @@ export function resetSoundRuntimeForTest(): void {
   sharedAudioCtx = null;
 }
 
+interface NavigatorWithUserActivation {
+  userActivation?: {
+    isActive: boolean;
+    hasBeenActive: boolean;
+  };
+}
+
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const win = window as WindowWithWebkitAudio;
@@ -63,7 +70,16 @@ function getAudioContext(): AudioContext | null {
     sharedAudioCtx = new AudioCtx();
   }
   const ctx = sharedAudioCtx;
-  if (ctx.state === 'suspended') {
+  if (ctx.state !== 'running') {
+    // 无当前用户激活手势（如页面初载后台 AI 自动落子）时，避免在 suspended 上下文堆积陈旧节点在后续点击集中爆音；
+    // 若用户正在交互或环境不支持 userActivation，则允许异步 resume 并正常调度，防止吞掉首声。
+    const ua =
+      typeof navigator !== 'undefined'
+        ? (navigator as Navigator & NavigatorWithUserActivation).userActivation
+        : undefined;
+    if (ua && !ua.isActive) {
+      return null;
+    }
     void ctx.resume().catch(() => {});
   }
   return ctx;

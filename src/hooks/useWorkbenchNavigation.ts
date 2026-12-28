@@ -530,16 +530,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
           setPresentationState(null);
           return;
         }
-        if (e.key === ' ' || e.key === 'ArrowRight') {
-          e.preventDefault();
-          selectPresentationStep(Math.min(activePresentationFrameCount, presentationState.step + 1));
-          return;
-        }
-        if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          selectPresentationStep(Math.max(1, presentationState.step - 1));
-          return;
-        }
       }
 
       if (scoringState?.overlayVisible && e.key === 'Escape') {

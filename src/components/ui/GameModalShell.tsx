@@ -7,7 +7,7 @@
  * - `<GameSwitch />`：凹槽深檀立体拨杆开关（取代原生 `<input type="checkbox">`）
  * - `<GameTokenPicker />`：镶金棋牌令牌阵（取代原生 `<select>`）
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { playUiTick } from '../../core/gameSound';
 import { IconButton, TouchTarget } from './TouchControls';
@@ -47,6 +47,9 @@ export interface GameModalShellProps {
   children: React.ReactNode;
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const GameModalShell: React.FC<GameModalShellProps> = ({
   open,
   onClose,
@@ -59,15 +62,60 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
   ariaLabel,
   children,
 }) => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const dialogRef = useRef<HTMLDivElement & HTMLFormElement>(null);
+
   useEffect(() => {
     if (!open) return;
     playUiTick('open');
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialogEl = dialogRef.current;
+    if (dialogEl && !dialogEl.contains(document.activeElement)) {
+      const firstFocusable = dialogEl.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      (firstFocusable ?? dialogEl).focus();
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        if (e.shiftKey) {
+          if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (
+          document.activeElement === last ||
+          !dialogRef.current.contains(document.activeElement)
+        ) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -115,6 +163,8 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
     >
       {asForm ? (
         <form
+          ref={dialogRef}
+          tabIndex={-1}
           onSubmit={onSubmit}
           onClick={(e) => e.stopPropagation()}
           role="dialog"
@@ -128,6 +178,8 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
         </form>
       ) : (
         <div
+          ref={dialogRef}
+          tabIndex={-1}
           onClick={(e) => e.stopPropagation()}
           role="dialog"
           aria-modal="true"

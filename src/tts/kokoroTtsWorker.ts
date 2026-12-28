@@ -147,29 +147,35 @@ async function ensureKokoroReady(baseOrigin: string): Promise<KokoroTTS> {
 
   initPromise = (async () => {
     const { voicePath } = configureAssetOrigins(baseOrigin);
-    const onProgress = createKokoroProgressAggregator((snap) => {
-      post({ type: 'progress', percent: snap.percent, label: snap.label });
-    });
     const canWebGpu = await detectWebGpuAvailable();
-    const attempts: TtsRuntimeDevice[] = canWebGpu ? ['webgpu', 'wasm'] : ['wasm'];
+    // WebGPU 走 fp16（音质最佳）；WASM 降级走 q8（model_quantized.onnx），避免重复触发 fp16 失败且显著降内存提速
+    const attempts: ReadonlyArray<{ device: TtsRuntimeDevice; dtype: 'fp16' | 'q8' }> = canWebGpu
+      ? [
+          { device: 'webgpu', dtype: 'fp16' },
+          { device: 'wasm', dtype: 'q8' },
+        ]
+      : [{ device: 'wasm', dtype: 'q8' }];
 
     let lastError: unknown = null;
-    for (const device of attempts) {
+    for (const attempt of attempts) {
       try {
+        const onProgress = createKokoroProgressAggregator((snap) => {
+          post({ type: 'progress', percent: snap.percent, label: snap.label });
+        });
         post({
           type: 'progress',
           percent: 0,
-          label: device === 'webgpu' ? '准备语音引擎…' : '准备兼容语音引擎…',
+          label: attempt.device === 'webgpu' ? '准备语音引擎…' : '准备兼容语音引擎…',
         });
         const model = await KokoroTTS.from_pretrained(KOKORO_MODEL_ID, {
-          dtype: 'fp16',
-          device,
+          dtype: attempt.dtype,
+          device: attempt.device,
           voicePath,
           progress_callback: (ev) => onProgress(ev as KokoroProgressEventInfo),
         });
         ttsInstance = model;
-        ttsDevice = device;
-        post({ type: 'ready', device });
+        ttsDevice = attempt.device;
+        post({ type: 'ready', device: attempt.device });
         return model;
       } catch (err) {
         lastError = err;

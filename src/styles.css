@@ -46,6 +46,8 @@ html[data-theme="night"] {
   --go-badge-rose-text: #fda4af;
   --go-badge-emerald-bg: rgba(16, 185, 129, 0.18);
   --go-badge-emerald-text: #6ee7b7;
+  --go-badge-sky-bg: rgba(56, 189, 248, 0.16);
+  --go-badge-sky-text: #7dd3fc;
   --go-chart-bg: rgba(10, 12, 18, 0.72);
   --go-chart-grid: rgba(236, 232, 225, 0.08);
   --go-scrim: rgba(3, 4, 7, 0.72);
@@ -87,6 +89,8 @@ html[data-theme="day"] {
   --go-badge-rose-text: #be123c;
   --go-badge-emerald-bg: #d1fae5;
   --go-badge-emerald-text: #047857;
+  --go-badge-sky-bg: #e0f2fe;
+  --go-badge-sky-text: #0369a1;
   --go-chart-bg: #ffffff;
   --go-chart-grid: rgba(120, 113, 108, 0.18);
   --go-scrim: rgba(20, 16, 12, 0.45);
@@ -123,41 +127,43 @@ body {
   }
 }
 
-/* 集中式语义表面组件类，避免各视图重复堆叠双主题判断 */
-.go-glass-panel {
-  background-color: var(--go-surface-glass);
-  border: 1px solid var(--go-line);
-  box-shadow: var(--go-panel-shadow);
-  backdrop-filter: blur(18px) saturate(135%);
-  -webkit-backdrop-filter: blur(18px) saturate(135%);
-}
+/* 集中式语义表面组件类，置于 components 层使 Tailwind utilities（如 border-dashed / hover:border-*）可正常覆写 */
+@layer components {
+  .go-glass-panel {
+    background-color: var(--go-surface-glass);
+    border: 1px solid var(--go-line);
+    box-shadow: var(--go-panel-shadow);
+    backdrop-filter: blur(18px) saturate(135%);
+    -webkit-backdrop-filter: blur(18px) saturate(135%);
+  }
 
-.go-card {
-  background-color: var(--go-surface-glass);
-  border: 1px solid var(--go-line);
-  box-shadow: var(--go-card-shadow);
-  backdrop-filter: blur(14px) saturate(125%);
-  -webkit-backdrop-filter: blur(14px) saturate(125%);
-}
+  .go-card {
+    background-color: var(--go-surface-glass);
+    border: 1px solid var(--go-line);
+    box-shadow: var(--go-card-shadow);
+    backdrop-filter: blur(14px) saturate(125%);
+    -webkit-backdrop-filter: blur(14px) saturate(125%);
+  }
 
-.go-card-lit {
-  background: var(--go-lit-glow), var(--go-surface-glass);
-  border: 1px solid var(--go-accent-border);
-  box-shadow: var(--go-panel-shadow);
-  backdrop-filter: blur(18px) saturate(135%);
-  -webkit-backdrop-filter: blur(18px) saturate(135%);
-}
+  .go-card-lit {
+    background: var(--go-lit-glow), var(--go-surface-glass);
+    border: 1px solid var(--go-accent-border);
+    box-shadow: var(--go-panel-shadow);
+    backdrop-filter: blur(18px) saturate(135%);
+    -webkit-backdrop-filter: blur(18px) saturate(135%);
+  }
 
-.go-subcard {
-  background-color: var(--go-surface-2);
-  border: 1px solid var(--go-line);
-}
+  .go-subcard {
+    background-color: var(--go-surface-2);
+    border: 1px solid var(--go-line);
+  }
 
-.go-modal-panel {
-  background-color: var(--go-surface-1);
-  border: 1px solid var(--go-line-strong);
-  box-shadow: 0 28px 64px -20px rgba(0, 0, 0, 0.55);
-  color: var(--go-text-1);
+  .go-modal-panel {
+    background-color: var(--go-surface-1);
+    border: 1px solid var(--go-line-strong);
+    box-shadow: 0 28px 64px -20px rgba(0, 0, 0, 0.55);
+    color: var(--go-text-1);
+  }
 }
 
 .go-segmented {
@@ -190,7 +196,8 @@ html[data-theme="day"] .go-segmented-active {
 .go-input:focus {
   border-color: var(--go-accent-border);
   background-color: var(--go-surface-1);
-  outline: none;
+  outline: 2px solid var(--go-accent-strong);
+  outline-offset: 1px;
 }
 
 .go-btn-primary {
@@ -429,49 +436,51 @@ html[data-theme="day"] .go-btn-warm {
 }
 
 /* 东方乌木暗漆器物面板：直方骨相 + 四面隐退微边 + 天际鎏金流光脊线 */
-.go-lacquer-frame {
-  background:
-    radial-gradient(80% 55% at 50% 0%, rgba(255, 182, 88, 0.075), transparent 70%),
-    linear-gradient(180deg, rgba(20, 23, 31, 0.94) 0%, rgba(11, 13, 19, 0.97) 100%);
-  border: 1px solid rgba(226, 194, 140, 0.17);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 232, 188, 0.14),
-    0 20px 46px -16px rgba(0, 0, 0, 0.88);
-}
+@layer components {
+  .go-lacquer-frame {
+    background:
+      radial-gradient(80% 55% at 50% 0%, rgba(255, 182, 88, 0.075), transparent 70%),
+      linear-gradient(180deg, rgba(20, 23, 31, 0.94) 0%, rgba(11, 13, 19, 0.97) 100%);
+    border: 1px solid rgba(226, 194, 140, 0.17);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 232, 188, 0.14),
+      0 20px 46px -16px rgba(0, 0, 0, 0.88);
+  }
 
-.go-lacquer-frame::before {
-  content: '';
-  pointer-events: none;
-  position: absolute;
-  top: 0;
-  right: 12%;
-  left: 12%;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 206, 126, 0.58) 50%,
-    transparent 100%
-  );
-}
+  .go-lacquer-frame::before {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    top: 0;
+    right: 12%;
+    left: 12%;
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 206, 126, 0.58) 50%,
+      transparent 100%
+    );
+  }
 
-html[data-theme="day"] .go-lacquer-frame {
-  background:
-    radial-gradient(80% 55% at 50% 0%, rgba(214, 158, 78, 0.11), transparent 70%),
-    linear-gradient(180deg, rgba(253, 250, 244, 0.97) 0%, rgba(244, 237, 224, 0.98) 100%);
-  border: 1px solid rgba(142, 96, 42, 0.22);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    0 18px 40px -18px rgba(64, 42, 16, 0.26);
-}
+  html[data-theme="day"] .go-lacquer-frame {
+    background:
+      radial-gradient(80% 55% at 50% 0%, rgba(214, 158, 78, 0.11), transparent 70%),
+      linear-gradient(180deg, rgba(253, 250, 244, 0.97) 0%, rgba(244, 237, 224, 0.98) 100%);
+    border: 1px solid rgba(142, 96, 42, 0.22);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.88),
+      0 18px 40px -18px rgba(64, 42, 16, 0.26);
+  }
 
-html[data-theme="day"] .go-lacquer-frame::before {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(176, 112, 36, 0.42) 50%,
-    transparent 100%
-  );
+  html[data-theme="day"] .go-lacquer-frame::before {
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(176, 112, 36, 0.42) 50%,
+      transparent 100%
+    );
+  }
 }
 
 /* 战牌棋格暗纹装饰 */

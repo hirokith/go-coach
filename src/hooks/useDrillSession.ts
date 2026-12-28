@@ -361,38 +361,41 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     ],
   );
 
-  const handleStartDrill = useCallback(() => {
-    if (!activeFact) return;
-    const tree = treeRef.current;
-    const targetNode =
-      [...factsMapRef.current.entries()].find(([, v]) => v.fact === activeFact)?.[0] ??
-      tree.current.id;
-    const nd = tree.findNodeById(targetNode);
-    if (!nd || !nd.parent) return;
+  const handleStartDrill = useCallback(
+    (override?: { nodeId?: string; fact: MoveFactSheet }) => {
+      const targetFact = override?.fact ?? activeFact;
+      if (!targetFact) return;
+      const tree = treeRef.current;
+      const targetNode =
+        override?.nodeId ??
+        [...factsMapRef.current.entries()].find(([, v]) => v.fact === targetFact)?.[0] ??
+        tree.current.id;
+      const nd = tree.findNodeById(targetNode);
+      if (!nd || !nd.parent) return;
 
-    const noteZh = activeFact.refutation?.consequenceZh
-      ? `实战走 ${activeFact.playedCoord} 后，对方可${activeFact.refutation.consequenceZh}`
-      : activeFact.tacticalNotesZh[0];
+      const noteZh = targetFact.refutation?.consequenceZh
+        ? `实战走 ${targetFact.playedCoord} 后，对方可${targetFact.refutation.consequenceZh}`
+        : targetFact.tacticalNotesZh[0];
 
-    enterDrillAtNode(
-      {
-        mistakeGameId: gameId,
-        mistakeMoveNum: activeFact.moveNum,
-        parentNodeId: nd.parent.id,
-        gameTitle: getCurrentGameTitle(studyMode, currentKyuRef.current),
-        mover: activeFact.mover,
-        expectedCoord: activeFact.bestCoord,
-        topCoords: [activeFact.bestCoord, ...activeFact.bestPv.slice(0, 1)],
-        playedCoord: activeFact.playedCoord !== 'PASS' ? activeFact.playedCoord : undefined,
-        bestPv: activeFact.bestPv,
-        playedPv: activeFact.playedPv,
-        ptLoss: activeFact.ptLoss,
-        gradeLabelZh: activeFact.gradeLabelZh,
-        tacticalTags: activeFact.tacticalTags,
-        ...(noteZh ? { noteZh } : {}),
-        status: 'trying',
-        hintLevel: 0,
-        attempts: [],
+      enterDrillAtNode(
+        {
+          mistakeGameId: gameId,
+          mistakeMoveNum: targetFact.moveNum,
+          parentNodeId: nd.parent.id,
+          gameTitle: getCurrentGameTitle(studyMode, currentKyuRef.current),
+          mover: targetFact.mover,
+          expectedCoord: targetFact.bestCoord,
+          topCoords: [targetFact.bestCoord, ...targetFact.bestPv.slice(0, 1)],
+          playedCoord: targetFact.playedCoord !== 'PASS' ? targetFact.playedCoord : undefined,
+          bestPv: targetFact.bestPv,
+          playedPv: targetFact.playedPv,
+          ptLoss: targetFact.ptLoss,
+          gradeLabelZh: targetFact.gradeLabelZh,
+          tacticalTags: targetFact.tacticalTags,
+          ...(noteZh ? { noteZh } : {}),
+          status: 'trying',
+          hintLevel: 0,
+          attempts: [],
         feedback: null,
       },
       nd.parent.id,

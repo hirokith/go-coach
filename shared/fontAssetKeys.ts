@@ -5,6 +5,7 @@
  * - `LXGW WenKai` 1.7.0（Regular / Bold）-> `cdn.jsdelivr.net`
  * - `Ma Shan Zheng` -> `fonts.gstatic.com`
  */
+import { ALLOWED_FONT_SUBKEYS } from './fontAssetManifest';
 import type { AllowedKokoroHfTarget } from './kokoroModelKeys';
 
 export interface AllowedFontTarget extends AllowedKokoroHfTarget {
@@ -15,7 +16,13 @@ const LXGW_RE = /^lxgw\/(lxgwwenkai-(?:regular|bold)-subset-\d+\.woff2)$/;
 const MASHANZHENG_RE = /^mashanzheng\/(v\d+\/[A-Za-z0-9._-]+\.woff2)$/;
 
 export function resolveAllowedFontPath(r2SubKey: string): AllowedFontTarget | null {
-  if (!r2SubKey || r2SubKey.includes('..') || r2SubKey.includes('\\') || r2SubKey.includes('\0')) {
+  if (
+    !r2SubKey ||
+    r2SubKey.includes('..') ||
+    r2SubKey.includes('\\') ||
+    r2SubKey.includes('\0') ||
+    !ALLOWED_FONT_SUBKEYS.has(r2SubKey)
+  ) {
     return null;
   }
 

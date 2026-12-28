@@ -4,7 +4,7 @@
  * 全部原生 `<input type="checkbox">` 替换为立体 `<GameSwitch>` 拨杆开关，
  * 外壳统一使用 `<GameModalShell>` 双层描金乌木漆匣。
  */
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Download,
   DownloadCloud,
@@ -98,11 +98,26 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 }) => {
   const mainFileRef = useRef<HTMLInputElement>(null);
   const humanFileRef = useRef<HTMLInputElement>(null);
+  const onStopPreviewVoiceRef = useRef(onStopPreviewVoice);
+  onStopPreviewVoiceRef.current = onStopPreviewVoice;
+
+  const handleClose = () => {
+    if (isPreviewingVoice) {
+      onStopPreviewVoiceRef.current?.();
+    }
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!open && isPreviewingVoice) {
+      onStopPreviewVoiceRef.current?.();
+    }
+  }, [isPreviewingVoice, open]);
 
   return (
     <GameModalShell
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       badgeZh="机关"
       title="棋境设置"
       icon={<Settings className="h-4 w-4" />}

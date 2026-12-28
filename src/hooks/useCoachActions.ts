@@ -133,10 +133,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       const hasSatisfiedLedger =
         !evalOpts.withBestBranch ||
         cached?.fact.ownershipLedger !== undefined ||
-        cached?.fact.grade === 'best';
+        cached?.fact.grade === 'best' ||
+        cached?.fact.bestCoord === 'PASS';
       if (cached && (!evalOpts.requireDeep || cached.isDeep) && hasSatisfiedLedger) {
         if (!evalOpts.silentActiveFact) {
           setActiveFact(cached.fact);
+          onMoveFactReady?.(nodeId, cached.fact, !cached.isDeep);
         }
         return cached.fact;
       }

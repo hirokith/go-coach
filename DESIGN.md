@@ -34,7 +34,7 @@ modes: night (default), day
 | `--go-surface-1` | `#fcfaf6` | 宣纸实底卡片与弹窗 |
 | `--go-surface-glass` | `rgba(252, 250, 246, 0.88)` | 悬浮毛玻璃坞站与战术舱 |
 | `--go-surface-2` | `#eee8dc` | 凹槽容器、分段底轨、输入框底 |
-| `--go-surface-3` | `#e4dccd` | 悬停态、次级激活态 |
+| `--go-surface-3` | `#e3dbcc` | 悬停态、次级激活态 |
 | `--go-text-1` | `#1c1917` | 松烟墨主正文 |
 | `--go-text-2` | `#57534e` | 次级文字 |
 | `--go-text-3` | `#78716c` | 弱化说明文字 |
@@ -45,9 +45,9 @@ modes: night (default), day
 
 ## 2. 空间与圆角层级（天圆地方 · 隐框金脊）
 
-- **天圆**：仅围棋云子、木质碁笥、弈灵呼吸光核保留正圆（`rounded-full`）；
+- **天圆**：围棋云子、木质碁笥、弈灵呼吸光核采用正圆（`rounded-full`）；语义性徽章、胶囊标签、开关轨道与进度条按需使用 `rounded-full`；
 - **地方**：乌木漆器面板、弹窗、顶栏、技能盘统一收紧为挺拔利落的直方微倒角（`rounded-lg` `8px`），内嵌凹槽/令牌/比分卡统一 `rounded-md`（`6px`）；
-- **隐框金脊**：拒绝满屏肥圆角双黄套框，`.go-lacquer-frame` 采用 `1px` 暗檀微边 + 顶边渐隐鎏金流光脊线（`::before`）+ 极简 L 型单线暗铜包角；
+- **隐框金脊**：拒绝满屏肥圆角双黄套框，`.go-lacquer-frame` 采用 `1px` 暗檀微边 + 顶边渐隐鎏金流光脊线（`::before`），并在主面板与弹窗上通过 `CornerFiligree` 叠加极简 L 型单线暗铜包角；
 - **无框轻叉**：方形面板与弹窗右上角关闭键统一使用无底无框的直方轻隐按钮（`rounded-md`），消除圆饼抢视线。
 
 ## 2.5 字体与东方器物体系（Typography & Oriental Artifacts）

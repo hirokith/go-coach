@@ -217,5 +217,42 @@ describe('Web Audio 物理声效合成器 (gameSound.ts)', () => {
     playSettlementChime('loss');
     playSettlementChime('neutral');
     expect(createdNodes.oscillators).toBeGreaterThan(oscBefore + 10);
+
+    // 验证 UI 按键触觉声效（tap / switch / open）各自调度 1 组噪音瞬态 + 1 个谐波振荡器
+    for (const kind of ['tap', 'switch', 'open'] as const) {
+      const before = { ...createdNodes };
+      playUiTick(kind);
+      expect(createdNodes.buffers).toBe(before.buffers + 1);
+      expect(createdNodes.filters).toBe(before.filters + 1);
+      expect(createdNodes.oscillators).toBe(before.oscillators + 1);
+    }
+  });
+
+  it('AudioContext 处于 suspended 且无用户激活手势时跳过调度避免堆积爆音，有激活手势时允许唤醒', () => {
+    const { FakeAudioContext, createdNodes } = createFakeAudioContextClass();
+    const instances: Array<InstanceType<typeof FakeAudioContext>> = [];
+    class SuspendedAudioContext extends FakeAudioContext {
+      constructor() {
+        super();
+        this.state = 'suspended';
+        instances.push(this);
+      }
+    }
+    vi.stubGlobal('window', { AudioContext: SuspendedAudioContext });
+
+    // 后台无用户手势（例如页面初载 AI 自动落子）：不调度节点也不调用 resume
+    vi.stubGlobal('navigator', { userActivation: { isActive: false, hasBeenActive: false } });
+    setSoundEnabled(true);
+    playStoneClack(BLACK, 0);
+    expect(createdNodes.oscillators).toBe(0);
+    expect(createdNodes.buffers).toBe(0);
+    expect(instances[0]?.resume).not.toHaveBeenCalled();
+
+    // 用户主动交互手势触发时：唤醒上下文并正常调度首声
+    vi.stubGlobal('navigator', { userActivation: { isActive: true, hasBeenActive: true } });
+    playUiTick('tap');
+    expect(instances[0]?.resume).toHaveBeenCalledTimes(1);
+    expect(createdNodes.oscillators).toBe(1);
+    expect(createdNodes.buffers).toBe(1);
   });
 });

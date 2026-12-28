@@ -38,11 +38,13 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
       prevCapturesRef.current = captures;
       return () => window.clearTimeout(timer);
     }
+    setBumping(false);
     prevCapturesRef.current = captures;
   }, [captures]);
 
   return (
     <div
+      aria-current={active ? 'step' : undefined}
       className={[
         'relative flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-2.5 py-1 transition-all duration-300',
         active
@@ -122,12 +124,15 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
         {passed ? (
           <span className="go-seal shrink-0 px-1 py-0.5 text-[9.5px] font-bold">停手</span>
         ) : thinking ? (
-          <span className="go-font-display shrink-0 text-[10.5px] text-sky-300">思索…</span>
+          <span className="go-font-display shrink-0 text-[10.5px] text-[var(--go-badge-sky-text)]">
+            思索…
+          </span>
         ) : subtitle ? (
           <span className="go-font-display truncate text-[10.5px] text-[var(--go-text-3)]">
             {subtitle}
           </span>
         ) : null}
+        {active && !passed && <span className="sr-only">当前轮走</span>}
       </div>
 
       <span

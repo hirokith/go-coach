@@ -593,8 +593,11 @@ export async function startOpenAiLocalProxyBridge(opts) {
           statusCode === 307 ||
           statusCode === 308;
 
-        if (isSafeRedirectMethod && isRedirect && typeof locationHeader === 'string' && hops < 5) {
+        if (isSafeRedirectMethod && isRedirect && typeof locationHeader === 'string') {
           resCandidate.resume();
+          if (hops >= 5) {
+            throw new Error('上游重定向次数超过限制');
+          }
           currentTargetUrl = new URL(locationHeader, currentTargetUrl);
           continue;
         }

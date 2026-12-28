@@ -69,6 +69,10 @@ describe('Kokoro-82M v1.1 中文同源白名单校验', () => {
     expect(
       resolveAllowedKokoroHfPath(`hf/${KOKORO_MODEL_ID}/resolve/main/voices/af_heart.bin`),
     ).toBeNull();
+    // 不在 KOKORO_VOICE_IDS 白名单中的中文编号音色也应拦截
+    expect(
+      resolveAllowedKokoroHfPath(`hf/${KOKORO_MODEL_ID}/resolve/main/voices/zf_002.bin`),
+    ).toBeNull();
     expect(
       resolveAllowedKokoroHfPath(`hf/${KOKORO_MODEL_ID}/resolve/main/README.md`),
     ).toBeNull();
@@ -125,14 +129,34 @@ describe('围棋语音文本规范化与流式分句', () => {
     expect(cleaned).not.toMatch(/[*#•【】]/);
   });
 
-  it('将长段落按句号与逗号合理切分为流式短句', () => {
+  it('剥离 Markdown 链接与图片 URL 且不误伤围棋记谱括号注释', () => {
+    const raw =
+      '参考 [野狐原谱](https://example.com/sgf?id=1) 与 ![棋形图](https://cdn.example.com/a.png)，对比 [黑32](-20.4目) 吃亏原因。';
+    const cleaned = normalizeGoSpeechText(raw);
+    expect(cleaned).toContain('野狐原谱');
+    expect(cleaned).toContain('棋形图');
+    expect(cleaned).not.toContain('https');
+    expect(cleaned).not.toContain('example.com');
+    expect(cleaned).toContain('黑32');
+    expect(cleaned).toContain('亏20.4目');
+  });
+
+  it('将长段落按句号与逗号合理切分为流式短句且严格不超出上限长度', () => {
     const longClause =
       '这步棋在中盘战斗中非常关键，如果不先补强下边的断点，对手就会趁机反击吃掉两颗要子，导致整块黑棋陷入被动局面';
     const clauses = splitGoSpeechClauses(`先看全局。${longClause}。`, 40);
     expect(clauses[0]).toBe('先看全局。');
     expect(clauses.length).toBeGreaterThanOrEqual(3);
     for (const c of clauses) {
-      expect(c.length).toBeLessThanOrEqual(41);
+      expect(c.length).toBeLessThanOrEqual(40);
+    }
+
+    // 无任何标点的超长文本也必须严格按 maxChars 切分不产生 off-by-one
+    const noPunct = '围棋布局讲究金角银边草肚皮每一手棋都要兼顾实地与外势均衡推进并且时刻留意双方厚薄与断点保护避免落入后手';
+    const hardChunks = splitGoSpeechClauses(noPunct, 20);
+    expect(hardChunks.length).toBeGreaterThanOrEqual(3);
+    for (const c of hardChunks) {
+      expect(c.length).toBeLessThanOrEqual(20);
     }
   });
 });

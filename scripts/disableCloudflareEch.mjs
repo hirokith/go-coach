@@ -5,27 +5,31 @@
  * 在国内部分运营商网络下会直接导致 iPadOS / iOS Safari TLS 握手失败。
  * 本脚本通过 curl `-K -` 标准输入传递鉴权头，避免密钥出现在进程命令行参数中。
  *
- * 用法：
- *   CLOUDFLARE_API_KEY="你的 Global API Key" pnpm run cf:disable-ech
- *   或：
+ * 用法（推荐 API Token）：
  *   CLOUDFLARE_API_TOKEN="具备 Zone Settings Edit 权限的 Token" pnpm run cf:disable-ech
+ * 或 Global API Key（必须同时提供对应 Cloudflare 登录邮箱）：
+ *   CLOUDFLARE_EMAIL="你的Cloudflare邮箱" CLOUDFLARE_API_KEY="你的Global_API_Key" pnpm run cf:disable-ech
  */
 import { execFileSync } from 'node:child_process';
 
 const DEFAULT_ZONE_ID = '34ba0c650b8e5a6833699292b0cd8d81';
-const DEFAULT_EMAIL = 'dickeylth@gmail.com';
 
 function resolveAuthHeaders() {
   const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (token) {
-    return [`Authorization: Bearer ${token}`];
+    return { headers: [`Authorization: Bearer ${token}`] };
   }
   const apiKey = process.env.CLOUDFLARE_API_KEY?.trim();
-  const email = process.env.CLOUDFLARE_EMAIL?.trim() || DEFAULT_EMAIL;
+  const email = process.env.CLOUDFLARE_EMAIL?.trim();
   if (apiKey) {
-    return [`X-Auth-Email: ${email}`, `X-Auth-Key: ${apiKey}`];
+    if (!email) {
+      return {
+        error: '使用 CLOUDFLARE_API_KEY (Global API Key) 时必须同时设置 CLOUDFLARE_EMAIL。',
+      };
+    }
+    return { headers: [`X-Auth-Email: ${email}`, `X-Auth-Key: ${apiKey}`] };
   }
-  return null;
+  return { error: '缺少 Cloudflare 鉴权环境变量。' };
 }
 
 function cfApiRequest(method, url, authHeaders, bodyObj) {
@@ -51,18 +55,22 @@ function cfApiRequest(method, url, authHeaders, bodyObj) {
 
 function main() {
   const zoneId = process.env.CLOUDFLARE_ZONE_ID?.trim() || DEFAULT_ZONE_ID;
-  const authHeaders = resolveAuthHeaders();
-  if (!authHeaders) {
-    console.error('缺少 Cloudflare 鉴权环境变量，请打开以下页面获取后重试：');
+  const auth = resolveAuthHeaders();
+  if (!auth.headers) {
+    console.error(auth.error);
+    console.error('请打开以下页面获取鉴权信息后重试：');
     console.error('  https://dash.cloudflare.com/profile/api-tokens');
     console.error('');
-    console.error('方式一（推荐 Global API Key，复制后在终端执行）：');
-    console.error(`  HTTPS_PROXY=http://127.0.0.1:10808 CLOUDFLARE_API_KEY="你的_Global_API_Key" pnpm run cf:disable-ech`);
+    console.error('方式一（推荐：带 Zone Settings -> Edit 权限的 API Token）：');
+    console.error('  HTTPS_PROXY=http://127.0.0.1:10808 CLOUDFLARE_API_TOKEN="你的_API_Token" pnpm run cf:disable-ech');
     console.error('');
-    console.error('方式二（Zone Settings Edit 权限的 API Token）：');
-    console.error(`  HTTPS_PROXY=http://127.0.0.1:10808 CLOUDFLARE_API_TOKEN="你的_API_Token" pnpm run cf:disable-ech`);
+    console.error('方式二（Global API Key，必须同时提供对应 Cloudflare 登录邮箱）：');
+    console.error(
+      '  HTTPS_PROXY=http://127.0.0.1:10808 CLOUDFLARE_EMAIL="你的Cloudflare邮箱" CLOUDFLARE_API_KEY="你的_Global_API_Key" pnpm run cf:disable-ech',
+    );
     process.exit(1);
   }
+  const authHeaders = auth.headers;
 
   let hasFailure = false;
   for (const setting of ['ech', 'http3']) {

@@ -137,7 +137,7 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                         className={[
                           'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold',
                           g.studyMode
-                            ? 'bg-sky-500/16 text-sky-400'
+                            ? 'bg-[var(--go-badge-sky-bg)] text-[var(--go-badge-sky-text)]'
                             : isOngoing
                               ? 'bg-[var(--go-badge-soft-bg)] text-[var(--go-badge-soft-text)]'
                               : 'bg-[var(--go-badge-emerald-bg)] text-[var(--go-badge-emerald-text)]',

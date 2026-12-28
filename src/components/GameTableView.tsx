@@ -78,11 +78,11 @@ import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 import { playUiTick } from '../core/gameSound';
 
 const RANK_GROUPS: ReadonlyArray<{ label: string; kyus: readonly number[] }> = [
-  { label: '启蒙', kyus: [25, 22, 20, 18] },
-  { label: '入门', kyus: [16, 15, 13, 11] },
-  { label: '围空', kyus: [9, 7, 5, 4] },
-  { label: '高阶', kyus: [3, 2, 1, 0] },
-  { label: '段位', kyus: [-1, -2, -3, -5] },
+  { label: '启蒙', kyus: [25, 24, 23, 22, 21, 20] },
+  { label: '入门', kyus: [19, 18, 17, 16, 15, 14, 13] },
+  { label: '进阶', kyus: [12, 11, 10, 9, 8, 7, 6] },
+  { label: '高阶', kyus: [5, 4, 3, 2, 1] },
+  { label: '段位', kyus: [0, -1, -2, -3, -4, -5] },
 ];
 
 const GO_COORD_TOKEN_RE = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/i;
@@ -113,10 +113,13 @@ export interface TacticalOverlayState {
   model: TacticalOverlayModel;
   activeOptionId: string;
   highlightedStep: number | null;
+  sourceNodeId?: string;
+  sourceFact?: MoveFactSheet;
 }
 
 export interface GameTableViewProps {
   activeView: AppRouteView;
+  gameId: string;
   gameTitle: string;
   currentKyu: number;
   onChangeKyu: (kyu: number) => void;
@@ -268,6 +271,7 @@ export interface GameTableViewProps {
 }
 
 export const GameTableView: React.FC<GameTableViewProps> = ({
+  gameId,
   gameTitle,
   currentKyu,
   onChangeKyu,
@@ -318,6 +322,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   presentationState,
   activePresentationBranch,
   activeSlideMoveNum,
+  onSelectSlide,
   onSelectStep,
   onToggleBranch,
   scoringState,
@@ -637,10 +642,14 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       : null;
 
   useEffect(() => {
+    autoFlashedKeysRef.current.clear();
+  }, [gameId]);
+
+  useEffect(() => {
     if (currentDepth === 0 || autoFlashedKeysRef.current.size > 200) {
       autoFlashedKeysRef.current.clear();
     }
-  }, [currentDepth, gameTitle]);
+  }, [currentDepth]);
 
   useEffect(() => {
     if (!activeWhisperCoordKey || !whisper?.coord) {
@@ -649,6 +658,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     }
     // 同一条提醒整盘仅自动呼吸闪烁 1 次，避免 AI 思考周期切换导致旧坐标反复闪烁
     if (autoFlashedKeysRef.current.has(activeWhisperCoordKey)) {
+      setTransientSpotlight(null);
       return;
     }
     autoFlashedKeysRef.current.add(activeWhisperCoordKey);
@@ -663,16 +673,19 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
   // 玩家继续落下一手棋或进入摆子/战术透视浮卡时，立即收起残留的临时高亮
   useEffect(() => {
-    if (!transientSpotlight) return;
-    if (
-      currentDepth !== transientSpotlight.depth ||
-      Boolean(tacticalOverlay) ||
-      Boolean(setupDraft) ||
-      isCountingConfirm
-    ) {
-      setTransientSpotlight(null);
-    }
-  }, [currentDepth, isCountingConfirm, setupDraft, tacticalOverlay, transientSpotlight]);
+    setTransientSpotlight((cur) => {
+      if (!cur) return null;
+      if (
+        currentDepth !== cur.depth ||
+        Boolean(tacticalOverlay) ||
+        Boolean(setupDraft) ||
+        isCountingConfirm
+      ) {
+        return null;
+      }
+      return cur;
+    });
+  }, [currentDepth, isCountingConfirm, setupDraft, tacticalOverlay]);
 
   const effectiveSpotlightCoord =
     spotlightCoord ??
@@ -686,6 +699,18 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         model={tacticalOverlay.model}
         activeOptionId={tacticalOverlay.activeOptionId}
         highlightedStep={tacticalOverlay.highlightedStep}
+        slideNav={
+          tacticalOverlay.model.source === 'demo' &&
+          presentationState &&
+          presentationState.slides.length > 1 &&
+          onSelectSlide
+            ? {
+                index: presentationState.slideIdx,
+                total: presentationState.slides.length,
+                onSelectSlide,
+              }
+            : null
+        }
         onSelectOption={onSelectTacticalOption}
         onHighlightStep={onHighlightTacticalStep}
         onCommitMove={onCommitTacticalMove}
@@ -821,7 +846,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 <div
                   role="menu"
                   aria-label="选择道场棋力"
-                  className="go-lacquer-frame go-modal-unfold absolute top-full left-0 z-40 mt-2 w-[268px] overflow-hidden rounded-lg p-3"
+                  className="go-lacquer-frame go-modal-unfold absolute top-full left-0 z-40 mt-2 max-h-[70dvh] w-[288px] overflow-y-auto rounded-lg p-3"
                 >
                   <CornerFiligree />
                   <div className="mb-2 flex items-center justify-between px-0.5">
@@ -832,10 +857,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                       {formatStandardRank(currentKyu)}
                     </span>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {RANK_GROUPS.map((grp) => (
-                      <div key={grp.label} className="flex items-center gap-1.5">
-                        <span className="go-font-display w-8 shrink-0 text-[10.5px] font-semibold text-[var(--go-text-3)]">
+                      <div key={grp.label} className="flex items-start gap-1.5">
+                        <span className="go-font-display w-8 shrink-0 pt-1 text-[10.5px] font-semibold text-[var(--go-text-3)]">
                           {grp.label}
                         </span>
                         <div className="grid flex-1 grid-cols-4 gap-1">
@@ -879,8 +904,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
         {/* 中区：对称黑白交锋选手铭牌（碁笥棋盒 + 提子 + 宋刻局数章） */}
         {!drillState && (
-          <div className="hidden items-center gap-2 md:flex">
-            <div className="min-w-[156px] shrink-0">
+          <div className="hidden items-center gap-2 lg:flex">
+            <div className="w-[144px] shrink-0 xl:w-[156px]">
               <GoBowlBadge
                 color={BLACK}
                 label={blackSeatLabel}
@@ -893,7 +918,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             <span className="go-seal-gold shrink-0 rounded px-2.5 py-1 text-xs font-bold tabular-nums">
               {setupDraft ? '摆子' : `第 ${currentDepth} 手`}
             </span>
-            <div className="min-w-[156px] shrink-0">
+            <div className="w-[144px] shrink-0 xl:w-[156px]">
               <GoBowlBadge
                 color={WHITE}
                 label={whiteSeatLabel}
@@ -1149,9 +1174,9 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         </div>
       </header>
 
-      {/* 手机端紧凑对峙条（md 以下展示） */}
+      {/* 窄屏/平板竖屏紧凑对峙条（lg 以下展示） */}
       {!drillState && (
-        <div className="flex shrink-0 items-center justify-center gap-1.5 md:hidden">
+        <div className="flex shrink-0 items-center justify-center gap-1.5 lg:hidden">
           <GoBowlBadge
             color={BLACK}
             label={isHumanVsHuman ? '黑方' : playerColor === 'black' ? '你' : 'AI'}
@@ -1594,7 +1619,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={aiThinking || isPlayFinished || isCountingConfirm}
+                  disabled={!canHumanPlayNow || isPlayFinished || isCountingConfirm}
                   onClick={onPass}
                   aria-label="停一手"
                   className="gap-1 px-2 sm:px-2.5 lg:w-full"

@@ -217,6 +217,8 @@ export function HomeView(props: HomeViewProps) {
               size="xs"
               disabled={props.installingPwa}
               onClick={props.onInstallPwa}
+              aria-label="安装应用"
+              title="安装应用"
               className="gap-1"
             >
               <Download className="h-3.5 w-3.5" />

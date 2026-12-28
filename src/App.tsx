@@ -306,20 +306,37 @@ export default function App() {
     setSelectedPoints([]);
     setAnnotateMode(false);
   }, []);
-  const showTacticalOverlay = useCallback((model: TacticalOverlayModel) => {
-    setHintCoord(null);
-    setSpotlightCoord(null);
-    setBoardDemo(null);
-    setAnnotateMode(false);
-    setTacticalOverlay({
-      model,
-      activeOptionId: model.defaultOptionId,
-      highlightedStep: null,
-    });
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      setCoachDrawerOpen(false);
-    }
-  }, []);
+  const showTacticalOverlay = useCallback(
+    (
+      model: TacticalOverlayModel,
+      meta?: { sourceNodeId?: string; sourceFact?: MoveFactSheet; keepPresentation?: boolean },
+    ) => {
+      if (!meta?.keepPresentation) {
+        clearPresentationRef.current();
+      }
+      setHintCoord(null);
+      setSpotlightCoord(null);
+      setBoardDemo(null);
+      setAnnotateMode(false);
+      setTacticalOverlay((prev) => {
+        const keepActiveOption =
+          prev &&
+          prev.model.id === model.id &&
+          model.options.some((o) => o.id === prev.activeOptionId);
+        return {
+          model,
+          activeOptionId: keepActiveOption ? prev.activeOptionId : model.defaultOptionId,
+          highlightedStep: null,
+          ...(meta?.sourceNodeId ? { sourceNodeId: meta.sourceNodeId } : {}),
+          ...(meta?.sourceFact ? { sourceFact: meta.sourceFact } : {}),
+        };
+      });
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setCoachDrawerOpen(false);
+      }
+    },
+    [],
+  );
   const handleSnapshotSaved = useCallback((id: string, sgf: string) => {
     lastSavedSgfRef.current.set(
       id,
@@ -772,7 +789,10 @@ export default function App() {
     [boardVersion, currentBoard, selectedPoints],
   );
 
-  // 将所有 PresentationSlide（教练评语第X手、工具演示、关键失误跳转）统一升级为棋盘静态数字透视
+  const { evaluateMoveNode } = coachActions;
+
+  // 将所有 PresentationSlide（教练评语第X手、工具演示、关键失误跳转）统一升级为棋盘静态数字透视，
+  // 保留 presentationState 以承接异步快评补全及多幕推演翻页，关闭浮层时一并清空。
   useEffect(() => {
     const ps = presentation.presentationState;
     if (!ps || ps.slides.length === 0) return;
@@ -780,10 +800,9 @@ export default function App() {
     if (!slide) return;
     const model = buildTacticalOverlayFromSlide19(slide);
     if (model) {
-      showTacticalOverlay(model);
-      presentation.setPresentationState(null);
+      showTacticalOverlay(model, { keepPresentation: true });
     }
-  }, [presentation.presentationState, presentation.setPresentationState, showTacticalOverlay]);
+  }, [presentation.presentationState, showTacticalOverlay]);
 
   // 对局中人类玩家走出明显失误且 AI 应手落定后，自动在棋盘闪烁刚才错过的推荐落点
   useEffect(() => {
@@ -823,7 +842,10 @@ export default function App() {
       fact: pending.fact,
     });
     if (model) {
-      showTacticalOverlay(model);
+      showTacticalOverlay(model, {
+        sourceNodeId: pending.nodeId,
+        sourceFact: pending.fact,
+      });
     }
   }, [
     aiThinking,
@@ -869,7 +891,10 @@ export default function App() {
           baseBoard: node.parent.board,
           fact,
         });
-        if (model) showTacticalOverlay(model);
+        if (model) {
+          setActiveFact(fact);
+          showTacticalOverlay(model, { sourceNodeId: node.id, sourceFact: fact });
+        }
       }
       return;
     }
@@ -877,8 +902,16 @@ export default function App() {
     if (!engineReady) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void coachActions.evaluateMoveNode(node.id, { fast: true }).then((fact) => {
-        if (cancelled || !fact || treeRef.current.current.id !== node.id || !node.parent) return;
+      void evaluateMoveNode(node.id, { fast: true }).then((fact) => {
+        if (
+          cancelled ||
+          !fact ||
+          treeRef.current !== tree ||
+          treeRef.current.current !== node ||
+          !node.parent
+        ) {
+          return;
+        }
         lastAutoReviewKeyRef.current = viewKey;
         if (fact.bestCoord !== 'PASS' && fact.bestCoord !== fact.playedCoord && fact.ptLoss >= 1.5) {
           const model = buildTacticalOverlayFromFact19({
@@ -887,7 +920,10 @@ export default function App() {
             baseBoard: node.parent.board,
             fact,
           });
-          if (model) showTacticalOverlay(model);
+          if (model) {
+            setActiveFact(fact);
+            showTacticalOverlay(model, { sourceNodeId: node.id, sourceFact: fact });
+          }
         }
       });
     }, 260);
@@ -898,9 +934,9 @@ export default function App() {
   }, [
     annotateMode,
     boardVersion,
-    coachActions,
     drill.drillState,
     engineReady,
+    evaluateMoveNode,
     gameId,
     isWorkbenchView,
     setupDraft,
@@ -925,7 +961,8 @@ export default function App() {
       const curNode = tree.current;
       const { promise } = engine.analyzePosition(tree.recipe(curNode), 36);
       const an = await promise;
-      if (treeRef.current.current.id !== curNode.id) return;
+      // 校验树对象与节点对象引用，防止异步分析期间切局后新局 root 误渲染旧局建议
+      if (treeRef.current !== tree || treeRef.current.current !== curNode) return;
       const model = buildTacticalOverlayFromAnalysis19({
         id: `hint_${curNode.id}_${Date.now()}`,
         moveNum: curNode.depth,
@@ -950,22 +987,42 @@ export default function App() {
     const tree = treeRef.current;
     const node = tree.current;
     if (node.depth > 0 && node.parent) {
-      const cached = factsMapRef.current.get(node.id)?.fact ?? activeFact;
-      if (cached && cached.moveNum === node.depth && cached.bestCoord !== 'PASS') {
+      const fromCache = factsMapRef.current.get(node.id)?.fact;
+      const matchedActive =
+        activeFact &&
+        activeFact.moveNum === node.depth &&
+        activeFact.beforeNodeId === node.parent.id
+          ? activeFact
+          : undefined;
+      let resolvedFact = fromCache ?? matchedActive;
+
+      if (!resolvedFact && engineReady) {
+        setHintLoading(true);
+        try {
+          const evaluated = await evaluateMoveNode(node.id, { fast: true });
+          if (treeRef.current !== tree || treeRef.current.current !== node) return;
+          resolvedFact = evaluated ?? undefined;
+        } finally {
+          setHintLoading(false);
+        }
+      }
+
+      if (resolvedFact && resolvedFact.bestCoord !== 'PASS') {
         const model = buildTacticalOverlayFromFact19({
           id: `rev_manual_${node.id}`,
           source: 'review_fact',
           baseBoard: node.parent.board,
-          fact: cached,
+          fact: resolvedFact,
         });
         if (model) {
-          showTacticalOverlay(model);
+          setActiveFact(resolvedFact);
+          showTacticalOverlay(model, { sourceNodeId: node.id, sourceFact: resolvedFact });
           return;
         }
       }
     }
     await handleSmartHint();
-  }, [activeFact, handleSmartHint, showTacticalOverlay]);
+  }, [activeFact, engineReady, evaluateMoveNode, handleSmartHint, showTacticalOverlay]);
 
   const handleCommitTacticalMove = useCallback(
     (pt: number) => {
@@ -1024,10 +1081,29 @@ export default function App() {
     }
   }, [drill, showTacticalOverlay]);
 
-  const handlePracticeActiveTacticalMove = useCallback(() => {
+  const handleDrillRetryWrapped = useCallback(() => {
     setTacticalOverlay(null);
-    drill.handleStartDrill();
-  }, [drill]);
+    presentation.setPresentationState(null);
+    drill.handleDrillRetry();
+  }, [drill, presentation]);
+
+  const handleReturnFromDrillWrapped = useCallback(() => {
+    setTacticalOverlay(null);
+    presentation.setPresentationState(null);
+    drill.handleReturnFromDrill();
+  }, [drill, presentation]);
+
+  const handlePracticeActiveTacticalMove = useCallback(() => {
+    const sourceFact = tacticalOverlay?.sourceFact;
+    const sourceNodeId = tacticalOverlay?.sourceNodeId;
+    setTacticalOverlay(null);
+    presentation.setPresentationState(null);
+    if (sourceFact) {
+      drill.handleStartDrill({ ...(sourceNodeId ? { nodeId: sourceNodeId } : {}), fact: sourceFact });
+    } else {
+      drill.handleStartDrill();
+    }
+  }, [drill, presentation, tacticalOverlay]);
 
   const renderVenueHeader = (title: string) => (
     <header className="mx-auto w-full max-w-6xl px-4 pt-[calc(0.875rem+var(--app-safe-top))] sm:px-7">
@@ -1230,6 +1306,7 @@ export default function App() {
         {isWorkbenchView && (
           <GameTableView
             activeView={activeView}
+            gameId={gameId}
             gameTitle={getCurrentGameTitle(studyMode, session.profile.currentKyu)}
             currentKyu={session.profile.currentKyu}
             onChangeKyu={gameActions.handleChangeCurrentKyu}
@@ -1285,11 +1362,15 @@ export default function App() {
             }
             onCommitTacticalMove={handleCommitTacticalMove}
             onUndoAndPlayBest={handleUndoAndPlayBest}
-            onCloseTacticalOverlay={() => setTacticalOverlay(null)}
+            onCloseTacticalOverlay={() => {
+              setTacticalOverlay(null);
+              presentation.setPresentationState(null);
+            }}
             onOpenCurrentReviewOverlay={() => void handleOpenCurrentReviewOverlay()}
             presentationState={presentation.presentationState}
             activePresentationBranch={presentation.activePresentationBranch}
             activeSlideMoveNum={presentation.activeSlideMoveNum}
+            onSelectSlide={presentation.selectSlide}
             onSelectStep={presentation.selectStep}
             onToggleBranch={presentation.toggleBranch}
             scoringState={scoring.scoringState}
@@ -1331,9 +1412,9 @@ export default function App() {
             onBackToDrillsBook={() => nav.openStandalonePage('drills')}
             onDrillHint={drill.handleDrillHint}
             onDrillReveal={handleDrillRevealOverlay}
-            onDrillRetry={drill.handleDrillRetry}
+            onDrillRetry={handleDrillRetryWrapped}
             onDrillPlaySolution={handleDrillPlaySolutionOverlay}
-            onReturnFromDrill={drill.handleReturnFromDrill}
+            onReturnFromDrill={handleReturnFromDrillWrapped}
             onStartDrill={drill.handleStartDrill}
             onPracticeActiveTacticalMove={handlePracticeActiveTacticalMove}
             onBackHome={() => nav.openStandalonePage('home')}
@@ -1545,12 +1626,15 @@ export default function App() {
         voiceId={speech.voiceId}
         ttsStatusLabel={speech.ttsStatusLabel}
         isPreviewingVoice={speech.speakingId === 'settings_preview'}
-        onChangeVoiceId={speech.setVoiceId}
-        onPreviewVoice={() =>
-          speech.speakText(
-            '你好，我是弈灵围棋老师。落子无悔，让我们一起复盘 Q16 与 D4 的精彩变化吧。',
-            'settings_preview',
-          )
+        onChangeVoiceId={speech.supported ? speech.setVoiceId : undefined}
+        onPreviewVoice={
+          speech.supported
+            ? () =>
+                speech.speakText(
+                  '你好，我是弈灵围棋老师。落子无悔，让我们一起复盘 Q16 与 D4 的精彩变化吧。',
+                  'settings_preview',
+                )
+            : undefined
         }
         onStopPreviewVoice={speech.stopSpeaking}
         onChangeTheme={handleChangeTheme}

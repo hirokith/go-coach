@@ -603,4 +603,106 @@ describe('双分支反事实归属权账本 (buildOwnershipLedger19)', () => {
     expect(reply.text).not.toContain('更能兼顾全局大局与局部效率');
     expect(reply.text).not.toMatch(/位置更紧凑关键|兼顾三线实地|面向中腹取势舒展/);
   });
+
+  it('单边复盘 (reviewTarget="black") 省略未扫描白方失误统计，避免本地与模型误读为 0 失误', () => {
+    const overview = buildGameReviewOverview19({
+      curve: [
+        { moveNum: 0, blackWinratePct: 50, blackScoreLead: 0 },
+        { moveNum: 50, blackWinratePct: 45, blackScoreLead: -1.5 },
+        { moveNum: 120, blackWinratePct: 30, blackScoreLead: -8.2 },
+      ],
+      cruxCandidates: [{ moveNum: 42, mover: BLACK, estimatedPtLoss: 4.5, wrLoss: 0.14 }],
+      keyMoments: [],
+      totalMoves: 120,
+      komi: 7.5,
+      blackName: '我',
+      whiteName: 'AI',
+      reviewTarget: 'black',
+    });
+
+    expect(overview.blackMistakeStats).toEqual({ inaccuracies: 0, mistakes: 1, blunders: 0 });
+    expect(overview.whiteMistakeStats).toBeUndefined();
+    for (const st of overview.stages) {
+      expect(st.blackMistakes).toBeDefined();
+      expect(st.whiteMistakes).toBeUndefined();
+    }
+
+    const reply = buildLocalFallbackCoachReply({
+      type: 'ask_coach',
+      requestId: 'req_single_side',
+      mode: 'game_summary',
+      nodeId: 'n_120',
+      moveNum: 120,
+      keyMoments: [],
+      gameOverview: overview,
+    });
+    expect(reply.text).toContain('黑方 缓手 0 / 失误 1 / 恶手 0');
+    expect(reply.text).not.toContain('白方 缓手');
+  });
+
+  it('第二级空地 BFS 严格限制在盘内空点，避免边缘哨兵越界折返或将原盘棋子混入空地片区', () => {
+    const before = new Board19();
+    // 在右缘旁 S19 放一颗小幅变化（0.35 目，低于 1.2 目棋块阈值）的白子，检验其不会混入邻近空地片区
+    before.toPlay = WHITE;
+    before.play(coordToPt('S19')!);
+    before.toPlay = BLACK;
+
+    const played = coordToPt('D4')!;
+    const best = coordToPt('Q16')!;
+
+    const ownBest = new Float32Array(AREA);
+    const ownPlayed = new Float32Array(AREA);
+
+    // 右上角边缘空点（T19, T18, S18）与相邻白子 S19 均有正向 Δown
+    for (const c of ['T19', 'T18', 'S18', 'R19', 'R18']) {
+      ownBest[toFlatIndex(coordToPt(c)!)] = 0.65;
+      ownPlayed[toFlatIndex(coordToPt(c)!)] = -0.15; // Δ = +0.8
+    }
+    // S19 上的白子变化 +0.35（未达棋块归属 1.2 目阈值，不应被吞并进空地片区）
+    ownBest[toFlatIndex(coordToPt('S19')!)] = 0.1;
+    ownPlayed[toFlatIndex(coordToPt('S19')!)] = -0.25;
+
+    // 另一侧左缘空点（A18, A17, B18, B17）也有正向 Δown，物理下标靠近 T19 的边框哨兵，不得跨行合并
+    for (const c of ['A18', 'A17', 'B18', 'B17']) {
+      ownBest[toFlatIndex(coordToPt(c)!)] = 0.65;
+      ownPlayed[toFlatIndex(coordToPt(c)!)] = -0.15; // Δ = +0.8
+    }
+
+    const playedAfter = makeEmptyAnalysis({
+      toPlay: WHITE,
+      blackWinrate: 0.35,
+      blackScoreLead: -5.0,
+      topMove: best,
+      blackOwnership: ownPlayed,
+    });
+    const bestAfter = makeEmptyAnalysis({
+      toPlay: WHITE,
+      blackWinrate: 0.62,
+      blackScoreLead: 2.6,
+      topMove: coordToPt('Q15')!,
+      blackOwnership: ownBest,
+    });
+
+    const ledger = buildOwnershipLedger19({
+      beforeBoard: before,
+      playedMove: played,
+      bestMove: best,
+      moverNum: BLACK,
+      ptLoss: 7.6,
+      playedAfter,
+      bestAfter,
+      topReplyMove: best,
+    });
+
+    const territoryItems = ledger.items.filter((it) => it.kind === 'territory_lost');
+    // 左右边缘两片空地必须独立成项（右上角 4.0 目与左上角 3.2 目），且不含 S19 棋子（若是 4.35 目即说明白子被吞并）
+    expect(territoryItems.length).toBe(2);
+    const regions = territoryItems.map((it) => it.region).sort();
+    expect(regions).toEqual(['top_left', 'top_right']);
+    const topRight = territoryItems.find((it) => it.region === 'top_right');
+    const topLeft = territoryItems.find((it) => it.region === 'top_left');
+    expect(topRight?.pts).toBeCloseTo(4.0, 1);
+    expect(topLeft?.pts).toBeCloseTo(3.2, 1);
+    expect(topRight?.repCoord).not.toBe('S19');
+  });
 });

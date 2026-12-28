@@ -9,6 +9,8 @@
 import React from 'react';
 import {
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   RotateCcw,
   Swords,
   X,
@@ -21,10 +23,17 @@ import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
+export interface BoardTacticalSlideNav {
+  index: number;
+  total: number;
+  onSelectSlide: (idx: number) => void;
+}
+
 export interface BoardTacticalCardProps {
   model: TacticalOverlayModel;
   activeOptionId: string;
   highlightedStep: number | null;
+  slideNav?: BoardTacticalSlideNav | null;
   onSelectOption: (optionId: string) => void;
   onHighlightStep: (step: number | null) => void;
   onCommitMove?: (pt: number) => void;
@@ -51,6 +60,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
   model,
   activeOptionId,
   highlightedStep,
+  slideNav,
   onSelectOption,
   onHighlightStep,
   onCommitMove,
@@ -77,7 +87,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
     >
       <CornerFiligree />
 
-      {/* 顶栏：方印 + 宋刻标题 + 关闭 */}
+      {/* 顶栏：方印 + 宋刻标题 + 多页切换 + 关闭 */}
       <div className="relative flex items-center justify-between gap-2 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`${seal.className} shrink-0 px-1.5 py-1 text-[10px] font-bold`}>
@@ -87,14 +97,41 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             {model.titleZh}
           </h3>
         </div>
-        <IconButton
-          size="sm"
-          onClick={onClose}
-          aria-label="关闭战术透视"
-          className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
-        >
-          <X className="h-3.5 w-3.5" />
-        </IconButton>
+        <div className="flex shrink-0 items-center gap-1">
+          {slideNav && slideNav.total > 1 && (
+            <div className="mr-1 flex items-center gap-0.5 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)] px-1 py-0.5 text-[11px] tabular-nums text-[var(--go-text-2)]">
+              <IconButton
+                size="sm"
+                disabled={slideNav.index <= 0}
+                onClick={() => slideNav.onSelectSlide(Math.max(0, slideNav.index - 1))}
+                aria-label="上一幕推演"
+                className="h-6 w-6 rounded text-[var(--go-text-2)] hover:text-[var(--go-text-1)] disabled:opacity-35"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </IconButton>
+              <span className="px-1 font-medium">
+                {slideNav.index + 1}/{slideNav.total}
+              </span>
+              <IconButton
+                size="sm"
+                disabled={slideNav.index >= slideNav.total - 1}
+                onClick={() => slideNav.onSelectSlide(Math.min(slideNav.total - 1, slideNav.index + 1))}
+                aria-label="下一幕推演"
+                className="h-6 w-6 rounded text-[var(--go-text-2)] hover:text-[var(--go-text-1)] disabled:opacity-35"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </IconButton>
+            </div>
+          )}
+          <IconButton
+            size="sm"
+            onClick={onClose}
+            aria-label="关闭战术透视"
+            className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </IconButton>
+        </div>
         <div
           aria-hidden="true"
           className="pointer-events-none absolute right-0 bottom-0 left-0 h-px"

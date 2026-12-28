@@ -459,8 +459,9 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
     if (
       msg.withBestBranch &&
       bestMove !== undefined &&
+      bestMove !== PASS &&
       bestMove !== msg.move &&
-      (bestMove === PASS || beforeBuilt.board.isLegal(bestMove, mover))
+      beforeBuilt.board.isLegal(bestMove, mover)
     ) {
       const bestAfterRecipe: PositionRecipe19 = {
         ...msg.beforeRecipe,

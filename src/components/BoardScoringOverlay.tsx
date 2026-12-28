@@ -74,8 +74,8 @@ function useCountUpNumber(target: number, enabled: boolean): number {
   return val;
 }
 
-function formatScoreValue(val: number): string {
-  return Number.isInteger(val) ? String(Math.round(val)) : val.toFixed(1);
+function formatScoreValue(val: number, target: number): string {
+  return Number.isInteger(target) ? String(Math.round(val)) : val.toFixed(1);
 }
 
 /** 立体云子徽章（用于点目领先态与人人手谈终局，点击死子时实时翻转黑白） */
@@ -423,7 +423,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                         : 'text-sm text-[var(--go-text-2)]',
                     ].join(' ')}
                   >
-                    {formatScoreValue(animatedBlack)}
+                    {formatScoreValue(animatedBlack, score.black)}
                   </span>
                 </div>
 
@@ -446,7 +446,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                         : 'text-sm text-[var(--go-text-2)]',
                     ].join(' ')}
                   >
-                    {formatScoreValue(animatedWhite)}
+                    {formatScoreValue(animatedWhite, score.white)}
                   </span>
                 </div>
               </div>

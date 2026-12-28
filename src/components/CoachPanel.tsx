@@ -92,7 +92,7 @@ export interface CoachPanelProps {
 
 const GRADE_PILL_STYLE: Record<MoveFactSheet['grade'], string> = {
   best: 'bg-emerald-500/18 text-[var(--go-badge-emerald-text)] ring-emerald-500/35',
-  good: 'bg-sky-500/18 text-sky-400 ring-sky-500/35',
+  good: 'bg-sky-500/18 text-[var(--go-badge-sky-text)] ring-sky-500/35',
   inaccuracy: 'bg-amber-500/18 text-[var(--go-badge-soft-text)] ring-amber-500/35',
   mistake: 'bg-orange-500/20 text-[var(--go-badge-soft-text)] ring-orange-500/35',
   blunder: 'bg-rose-500/20 text-[var(--go-badge-rose-text)] ring-rose-500/35',
@@ -472,7 +472,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           {authRequired && (
             <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-[11.5px] leading-snug text-[var(--go-accent-text)]">
               <span className="min-w-0 flex-1">
-                当前未填写访问口令，暂使用本地引擎复盘；填入后可启用云端 AI 深度讲评。
+                访问口令未填写或不正确，暂使用本地引擎复盘；填写正确口令后可启用云端 AI 深度讲评。
               </span>
               {onOpenSettings && (
                 <Button
@@ -481,7 +481,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   onClick={onOpenSettings}
                   className="shrink-0 whitespace-nowrap"
                 >
-                  填写口令
+                  设置口令
                 </Button>
               )}
             </div>
@@ -639,6 +639,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                       ) : !isUser && speechSupported && m.content ? (
                         <button
                           type="button"
+                          aria-label={isSpeaking ? '停止朗读' : '朗读该条讲解'}
                           onClick={(e) => {
                             e.stopPropagation();
                             if (isSpeaking) onStopSpeaking();
@@ -655,7 +656,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                           {isSpeaking ? (
                             ttsStatusLabel ? (
                               <>
-                                <Loader2 className="h-2.5 w-2.5 animate-spin" /> {ttsStatusLabel}
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" /> 停止 · {ttsStatusLabel}
                               </>
                             ) : (
                               <>
@@ -800,7 +801,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         <div className="shrink-0 border-t border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-semibold text-sky-400">
+              <span className="truncate text-xs font-semibold text-[var(--go-badge-sky-text)]">
                 已圈选：{selectionContext.summaryZh}
               </span>
               <div className="flex shrink-0 items-center gap-2">
@@ -808,7 +809,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   <button
                     type="button"
                     onClick={onToggleAnnotateMode}
-                    className="relative inline-flex min-h-8 items-center rounded-lg border border-sky-500/35 bg-[var(--go-surface-1)] px-2.5 text-[11px] font-medium text-sky-400 hover:bg-sky-500/15"
+                    className="relative inline-flex min-h-8 items-center rounded-lg border border-sky-500/35 bg-[var(--go-surface-1)] px-2.5 text-[11px] font-medium text-[var(--go-badge-sky-text)] hover:bg-sky-500/15"
                   >
                     <TouchTarget axis="vertical" />
                     调整
@@ -860,7 +861,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               annotateMode
                 ? 'bg-sky-500 font-semibold text-white shadow-xs hover:bg-sky-400'
                 : selectionContext
-                  ? 'border border-sky-500/35 bg-sky-500/14 font-semibold text-sky-400'
+                  ? 'border border-sky-500/35 bg-sky-500/14 font-semibold text-[var(--go-badge-sky-text)]'
                   : 'border border-[var(--go-line)] bg-[var(--go-surface-2)] text-[var(--go-text-2)] hover:border-[var(--go-line-strong)] hover:text-[var(--go-text-1)]',
             ].join(' ')}
             title="在棋盘上画圈或点选区域提问"

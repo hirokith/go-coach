@@ -165,9 +165,14 @@ export function simulateVariationFrames19(opts: {
 
   for (const rawCoord of coords) {
     if (frames.length >= maxSteps) break;
-    if (!rawCoord || rawCoord === 'PASS') continue;
+    if (!rawCoord || !rawCoord.trim()) continue;
     const p = coordToPt(rawCoord);
-    if (p === null || p === PASS) continue;
+    if (p === null) continue;
+    if (p === PASS) {
+      // KataGo PV 含停一手时必须同步翻转行棋方并清除劫争，确保后续手颜色正确
+      sim.play(PASS);
+      continue;
+    }
 
     const mover = sim.toPlay;
     if (sim.color[p] !== EMPTY || !sim.isLegal(p, mover)) {

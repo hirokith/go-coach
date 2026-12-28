@@ -163,11 +163,46 @@ export function useSpeechSynthesis(initialEnabled = false) {
     [stopAudioNodes, stopSystemSpeech, systemSpeechSupported],
   );
 
+  // 开启自动朗读时，在页面首次真实手势中提前解锁 AudioContext（适配 iPadOS / iOS 自动播放限制）
+  useEffect(() => {
+    if (!autoSpeak || !webAudioSupported) return;
+    const unlock = () => {
+      ensureAudioContextUnlocked();
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true, once: true });
+    window.addEventListener('keydown', unlock, { capture: true, passive: true, once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock, { capture: true });
+      window.removeEventListener('keydown', unlock, { capture: true });
+    };
+  }, [autoSpeak, ensureAudioContextUnlocked, webAudioSupported]);
+
   const enqueuePcmChunk = useCallback(
-    (requestId: number, pcm: Float32Array, sampleRate: number) => {
+    async (requestId: number, pcm: Float32Array, sampleRate: number) => {
       if (requestId !== requestIdRef.current) return;
       const ctx = ensureAudioContextUnlocked();
       if (!ctx) return;
+
+      if (ctx.state !== 'running') {
+        try {
+          await Promise.race([
+            ctx.resume(),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 400)),
+          ]);
+        } catch {
+          // ignore autoplay rejection
+        }
+        if (requestId !== requestIdRef.current) return;
+        if ((ctx.state as AudioContextState) !== 'running') {
+          // 浏览器策略仍拦截音频播放（如刷新后无手势自动播报），避免在 suspended 上下文永久卡死 speakingId
+          pendingFallbackTextRef.current = null;
+          activeMessageIdRef.current = null;
+          streamFinishedRef.current = true;
+          setSpeakingId(null);
+          setTtsStatusLabel(null);
+          return;
+        }
+      }
 
       const buffer = ctx.createBuffer(1, pcm.length, sampleRate);
       buffer.copyToChannel(pcm as Float32Array<ArrayBuffer>, 0);
@@ -229,12 +264,13 @@ export function useSpeechSynthesis(initialEnabled = false) {
         }
 
         if (msg.type === 'chunk') {
-          enqueuePcmChunk(msg.requestId, msg.pcm, msg.sampleRate);
+          void enqueuePcmChunk(msg.requestId, msg.pcm, msg.sampleRate);
           return;
         }
 
         if (msg.type === 'done') {
           if (msg.requestId !== requestIdRef.current) return;
+          pendingFallbackTextRef.current = null;
           streamFinishedRef.current = true;
           if (activeSourcesRef.current.size === 0) {
             activeMessageIdRef.current = null;

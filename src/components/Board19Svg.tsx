@@ -647,6 +647,21 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
           activeTactical.activeOption.canCommitMove &&
           clickedPt === activeTactical.activeOption.anchorPt
         ) {
+          if (confirmTap) {
+            const snap = lastScrubSnapshotRef.current;
+            lastScrubSnapshotRef.current = null;
+            const useSnap = snap !== null && performance.now() - snap.at < 500;
+            const prevPending = useSnap ? snap.initialPendingPt : pendingPt;
+            const movedToOtherPt = useSnap ? snap.movedToOtherPt : false;
+            if (!movedToOtherPt && prevPending === clickedPt) {
+              setPendingPt(null);
+              if (onCommitTacticalMove) onCommitTacticalMove(clickedPt);
+              else onPlayPoint(clickedPt);
+            } else {
+              setPendingPt(clickedPt);
+            }
+            return;
+          }
           setPendingPt(null);
           if (onCommitTacticalMove) onCommitTacticalMove(clickedPt);
           else onPlayPoint(clickedPt);
@@ -1506,8 +1521,14 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                       key={`tac-alt-${opt.id}`}
                       className="cursor-pointer"
                       pointerEvents="auto"
+                      onPointerDown={(ev) => {
+                        ev.stopPropagation();
+                        scrubRef.current = null;
+                        setPendingPt(null);
+                      }}
                       onClick={(ev) => {
                         ev.stopPropagation();
+                        setPendingPt(null);
                         onSelectTacticalOption?.(opt.id);
                       }}
                     >

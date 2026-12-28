@@ -105,10 +105,21 @@ export function buildLocalFallbackCoachReply(
       );
       const bStat = overview.blackMistakeStats;
       const wStat = overview.whiteMistakeStats;
-      const statLine =
-        `失误分布：黑方 缓手 ${bStat.inaccuracies} / 失误 ${bStat.mistakes} / 恶手 ${bStat.blunders}` +
-        `；白方 缓手 ${wStat.inaccuracies} / 失误 ${wStat.mistakes} / 恶手 ${wStat.blunders}。`;
-      sections.push([`【全局形势脉络】`, overview.headlineZh, ...stageLines, statLine].join('\n'));
+      const statParts: string[] = [];
+      if (bStat) {
+        statParts.push(
+          `黑方 缓手 ${bStat.inaccuracies} / 失误 ${bStat.mistakes} / 恶手 ${bStat.blunders}`,
+        );
+      }
+      if (wStat) {
+        statParts.push(
+          `白方 缓手 ${wStat.inaccuracies} / 失误 ${wStat.mistakes} / 恶手 ${wStat.blunders}`,
+        );
+      }
+      const statLine = statParts.length > 0 ? `失误分布：${statParts.join('；')}。` : '';
+      sections.push(
+        [`【全局形势脉络】`, overview.headlineZh, ...stageLines, ...(statLine ? [statLine] : [])].join('\n'),
+      );
     }
 
     if (kms.length === 0) {

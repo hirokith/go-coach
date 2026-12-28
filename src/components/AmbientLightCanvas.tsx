@@ -70,7 +70,7 @@ float dustLayer(vec2 q, float t, float scale, float speed, float soft, float see
   float d = length(f - pos);
   float twinkle = 0.45 + 0.55 * sin(t * (0.9 + rnd.x * 1.4) + rnd.y * 18.0);
   float active = smoothstep(0.62, 0.92, rnd.x);
-  return smoothstep(soft, soft * 0.12, d) * twinkle * active;
+  return (1.0 - smoothstep(soft * 0.12, soft, d)) * twinkle * active;
 }
 
 void main() {
@@ -257,9 +257,15 @@ export const AmbientLightCanvas: React.FC<AmbientLightCanvasProps> = ({ theme })
       draw(performance.now());
     };
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setFallbackCss(true);
+    };
+
     resize();
     draw(performance.now());
     window.addEventListener('resize', onResize);
+    canvas.addEventListener('webglcontextlost', onContextLost);
 
     let rafId = 0;
     let lastDraw = 0;
@@ -291,6 +297,7 @@ export const AmbientLightCanvas: React.FC<AmbientLightCanvasProps> = ({ theme })
       if (observer) observer.disconnect();
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
       if (buffer) gl?.deleteBuffer(buffer);
       gl?.deleteProgram(prog);
     };

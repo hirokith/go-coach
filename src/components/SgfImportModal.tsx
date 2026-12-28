@@ -41,15 +41,6 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
     }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   /** 先在弹窗内校验，解析失败时把具体原因留在弹窗里，而不是关窗后再弹 toast */

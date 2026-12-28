@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..');
 const outPath = path.join(projectRoot, 'src', 'fonts.css');
+const manifestPath = path.join(projectRoot, 'shared', 'fontAssetManifest.ts');
 
 const SAFARI_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
@@ -55,8 +56,23 @@ function main() {
   }
 
   fs.writeFileSync(outPath, combined, 'utf8');
-  const count = (combined.match(/\.woff2/g) ?? []).length;
-  console.info(`[fonts] 已写入 ${path.relative(projectRoot, outPath)}（共 ${count} 个 .woff2 分片声明）`);
+  const subkeys = Array.from(
+    new Set(Array.from(combined.matchAll(/url\('\/r2-fonts\/([^']+)'\)/g), (m) => m[1])),
+  ).sort();
+  const manifestContent = [
+    '/**',
+    ' * 本文件由 scripts/generateChineseFontsCss.mjs 自动生成，请勿手工修改。',
+    ' * 严格枚举 src/fonts.css 中实际声明的全部同源 .woff2 字体分片子键。',
+    ' */',
+    `export const ALLOWED_FONT_SUBKEYS: ReadonlySet<string> = new Set([`,
+    ...subkeys.map((k) => `  '${k}',`),
+    ']);',
+    '',
+  ].join('\n');
+  fs.writeFileSync(manifestPath, manifestContent, 'utf8');
+  console.info(
+    `[fonts] 已写入 ${path.relative(projectRoot, outPath)} 与 ${path.relative(projectRoot, manifestPath)}（共 ${subkeys.length} 个唯一 .woff2 分片声明）`,
+  );
 }
 
 main();

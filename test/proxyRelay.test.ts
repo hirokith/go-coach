@@ -1,6 +1,7 @@
+import http from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error -- ESM Node launcher helper
-import { buildHttpConnectRequest, maskProxyUrl, parseHttpConnectResponse, resolveProxyEnvConfig, shouldBypassProxy } from '../scripts/proxyRelayServer.mjs';
+import { buildHttpConnectRequest, maskProxyUrl, parseHttpConnectResponse, resolveProxyEnvConfig, shouldBypassProxy, startOpenAiLocalProxyBridge } from '../scripts/proxyRelayServer.mjs';
 import { streamOpenAiResponses } from '../worker/openaiResponses';
 
 function resolveLocalProxyBaseUrl(
@@ -105,5 +106,38 @@ describe('本地 http_proxy / https_proxy 环境变量识别与 OpenAI 代理桥
     expect(deltas).toEqual(['通过本地代理', '流式返回成功！']);
     expect(res.fullText).toBe('通过本地代理流式返回成功！');
     expect(res.responseId).toBe('resp_proxy_ok');
+  });
+
+  it('上游重定向超过 5 跳限制时中断循环并返回 502 错误响应', async () => {
+    let hitCount = 0;
+    const redirectServer = http.createServer((_req, res) => {
+      hitCount += 1;
+      res.writeHead(302, { Location: `/loop-${hitCount}` });
+      res.end();
+    });
+    await new Promise<void>((resolve) => redirectServer.listen(0, '127.0.0.1', resolve));
+    const redirectAddr = redirectServer.address();
+    const redirectPort = typeof redirectAddr === 'object' && redirectAddr ? redirectAddr.port : 0;
+
+    const bridge = await startOpenAiLocalProxyBridge({
+      upstreamBaseUrl: `http://127.0.0.1:${redirectPort}/v1`,
+      httpsProxy: '',
+      httpProxy: '',
+      noProxy: '127.0.0.1,localhost',
+    });
+
+    try {
+      const resp = await fetch(`http://localhost:${bridge.port}/loop-0`, {
+        method: 'GET',
+        redirect: 'manual',
+      });
+      expect(resp.status).toBe(502);
+      const body = (await resp.json()) as { error?: { message?: string } };
+      expect(body.error?.message).toContain('上游重定向次数超过限制');
+      expect(hitCount).toBe(6); // hops 0..5 共尝试 6 次，第 6 次仍为 302 时抛出超限
+    } finally {
+      await bridge.close();
+      await new Promise<void>((resolve) => redirectServer.close(() => resolve()));
+    }
   });
 });

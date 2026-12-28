@@ -38,7 +38,11 @@ const ALLOWED_ONNX_FILES = new Set([
   'onnx/model_quantized.onnx',
 ]);
 
-const ALLOWED_VOICE_RE = /^voices\/z[fm]_\d{3}\.bin$/;
+const ALLOWED_VOICE_FILES = new Set(
+  KOKORO_VOICE_IDS.filter(
+    (id): id is Exclude<KokoroVoiceId, 'system'> => id !== 'system',
+  ).map((id) => `voices/${id}.bin`),
+);
 
 const ALLOWED_ORT_FILES = new Set([
   'ort-wasm-simd-threaded.mjs',
@@ -75,7 +79,7 @@ export function resolveAllowedKokoroHfPath(r2SubKey: string): AllowedKokoroHfTar
   let contentType: string | null = null;
   if (ALLOWED_JSON_FILES.has(rel)) {
     contentType = 'application/json; charset=utf-8';
-  } else if (ALLOWED_ONNX_FILES.has(rel) || ALLOWED_VOICE_RE.test(rel)) {
+  } else if (ALLOWED_ONNX_FILES.has(rel) || ALLOWED_VOICE_FILES.has(rel)) {
     contentType = 'application/octet-stream';
   }
   if (!contentType) return null;
