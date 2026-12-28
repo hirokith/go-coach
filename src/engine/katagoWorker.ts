@@ -75,6 +75,7 @@ export type EngineWorkerRequest =
       visits: number;
       kyu: number;
       fast?: boolean;
+      withBestBranch?: boolean;
     }
   | {
       type: 'scan_game_crux';
@@ -451,13 +452,31 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
     const subVisits = Math.max(8, Math.round(msg.visits * 0.35));
     const before = await runSingleAnalysis(msg.beforeRecipe, msg.visits, msg.id);
     const after = await runSingleAnalysis(afterRecipe, msg.visits, msg.id);
+
+    // 仅在关键手深算 / 弈灵细讲时启用等 visits 正解分支搜索，用于双分支归属权反事实对账
+    let bestAfter: PositionAnalysis19 | null = null;
+    const bestMove = before.moves[0]?.move;
+    if (
+      msg.withBestBranch &&
+      bestMove !== undefined &&
+      bestMove !== msg.move &&
+      (bestMove === PASS || beforeBuilt.board.isLegal(bestMove, mover))
+    ) {
+      const bestAfterRecipe: PositionRecipe19 = {
+        ...msg.beforeRecipe,
+        moves: [...msg.beforeRecipe.moves, [bestMove, mover]],
+        resetPasses: bestMove === PASS && beforeBuilt.board.passes >= 1,
+      };
+      bestAfter = await runSingleAnalysis(bestAfterRecipe, msg.visits, msg.id);
+    }
+
     const threat = msg.move !== PASS ? await runSingleAnalysis(threatRecipe, subVisits, msg.id) : null;
     const baseline = msg.move !== PASS ? await runSingleAnalysis(baselineRecipe, subVisits, msg.id) : null;
 
     post({
       type: 'four_way_done',
       id: msg.id,
-      reads: { before, after, threat, baseline },
+      reads: { before, after, threat, baseline, bestAfter },
     });
   }
 }

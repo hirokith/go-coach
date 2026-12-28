@@ -141,13 +141,13 @@ export function buildLocalFallbackCoachReply(
           : '';
         const bestWhy =
           f.bestMoveNotesZh && f.bestMoveNotesZh.length > 0
-            ? f.bestMoveNotesZh.join('，')
-            : `更能兼顾全局大局与局部效率`;
+            ? `，${f.bestMoveNotesZh.join('；')}`
+            : '';
         const bestSeq = f.bestPv.length > 1 ? `，参考次序 ${f.bestPv.slice(0, 3).join(' → ')}` : '';
         detailLines.push(
           `• 第 ${km.moveNum} 手${tag}（${moverZh}）实战 ${km.playedCoord}（-${km.ptLoss}目${
             f.wrLossPct >= 5 ? `，胜率下滑约 ${f.wrLossPct}%` : ''
-          }）\n  病因：${cause}。${refutPart}\n  正解：宜改走 ${km.bestCoord}，${bestWhy}${bestSeq}。`,
+          }）\n  病因：${cause}。${refutPart}\n  正解：宜改走 ${km.bestCoord}${bestWhy}${bestSeq}。`,
         );
       }
       sections.push(detailLines.join('\n'));

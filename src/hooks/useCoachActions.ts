@@ -35,7 +35,13 @@ import type { useCoachSession } from './useCoachSession';
 
 export type EvaluateMoveNodeFn = (
   nodeId: string,
-  opts?: { silentActiveFact?: boolean; visits?: number; fast?: boolean; requireDeep?: boolean },
+  opts?: {
+    silentActiveFact?: boolean;
+    visits?: number;
+    fast?: boolean;
+    requireDeep?: boolean;
+    withBestBranch?: boolean;
+  },
 ) => Promise<MoveFactSheet | null>;
 
 type AskCoachFn = ReturnType<typeof useCoachSession>['askCoach'];
@@ -124,7 +130,11 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       const engine = engineRef.current;
       if (!engine || !engineReady) return null;
       const cached = factsMapRef.current.get(nodeId);
-      if (cached && (!evalOpts.requireDeep || cached.isDeep)) {
+      const hasSatisfiedLedger =
+        !evalOpts.withBestBranch ||
+        cached?.fact.ownershipLedger !== undefined ||
+        cached?.fact.grade === 'best';
+      if (cached && (!evalOpts.requireDeep || cached.isDeep) && hasSatisfiedLedger) {
         if (!evalOpts.silentActiveFact) {
           setActiveFact(cached.fact);
         }
@@ -147,6 +157,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           visits,
           kyu,
           useFast,
+          Boolean(!useFast && evalOpts.withBestBranch),
         );
         const reads = await promise;
         const fact = buildMoveFactSheet19({
@@ -347,7 +358,11 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
     try {
       const fact =
-        (await evaluateMoveNode(node.id, { requireDeep: true, visits: 32 })) ??
+        (await evaluateMoveNode(node.id, {
+          requireDeep: true,
+          visits: 32,
+          withBestBranch: true,
+        })) ??
         activeFact ??
         undefined;
       if (fact && node.parent && !drillStateRef.current) {
@@ -487,7 +502,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           percent: Math.round(48 + ((i + 0.5) / Math.max(1, suspectNodes.length)) * 34),
           startedAt,
         });
-        await evaluateMoveNode(nd.id, { silentActiveFact: true, requireDeep: true, visits: 32 });
+        await evaluateMoveNode(nd.id, {
+          silentActiveFact: true,
+          requireDeep: true,
+          visits: 32,
+          withBestBranch: true,
+        });
       }
 
       const playerNodes = line.filter((n) => reviewBothSides || n.color === playerNumColor);

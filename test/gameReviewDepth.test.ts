@@ -11,6 +11,7 @@ import {
 import {
   buildGameReviewOverview19,
   buildMoveFactSheet19,
+  buildOwnershipLedger19,
   type PositionAnalysis19,
 } from '../src/core/explain19';
 import { buildLocalFallbackCoachReply } from '../worker/localCoachFallback';
@@ -321,5 +322,285 @@ describe('深度复盘病因提取、全局三阶段走势与本地复盘报告'
         isHumanVsHuman: false,
       }),
     ).toBe(false);
+  });
+});
+
+describe('双分支反事实归属权账本 (buildOwnershipLedger19)', () => {
+  it('严格遵循中国规则数子公式：9 子由活变死直接算得约 16.2 目且残差守恒', () => {
+    const before = new Board19();
+    // 在下边摆出一块 9 子连通黑棋（M3/N3/O3/M4/N4/O4/M5/N5/O5）
+    const nineCoords = ['M3', 'N3', 'O3', 'M4', 'N4', 'O4', 'M5', 'N5', 'O5'];
+    for (const c of nineCoords) {
+      before.toPlay = BLACK;
+      before.play(coordToPt(c)!);
+    }
+    // 旁边摆一块 4 子连通白棋（P2/Q2/P3/Q3）
+    const whiteFourCoords = ['P2', 'Q2', 'P3', 'Q3'];
+    for (const c of whiteFourCoords) {
+      before.toPlay = WHITE;
+      before.play(coordToPt(c)!);
+    }
+    before.toPlay = BLACK;
+
+    const played = coordToPt('L2')!;
+    const best = coordToPt('N2')!;
+    const after = before.clone();
+    after.play(played);
+
+    const ownBest = new Float32Array(AREA);
+    const ownPlayed = new Float32Array(AREA);
+
+    // 9 颗黑子：正解存活 +0.82（存活率 91%），实战死亡 -0.88（存活率 6%） -> Δ = 1.7 * 9 = 15.3 目
+    for (const c of nineCoords) {
+      const idx = toFlatIndex(coordToPt(c)!);
+      ownBest[idx] = 0.82;
+      ownPlayed[idx] = -0.88;
+    }
+    // 4 颗白子：正解被杀 +0.76（白存活率 12%），实战做活 -0.76（白存活率 88%） -> Δ = 1.52 * 4 = 6.08 目
+    for (const c of whiteFourCoords) {
+      const idx = toFlatIndex(coordToPt(c)!);
+      ownBest[idx] = 0.76;
+      ownPlayed[idx] = -0.76;
+    }
+    // 再给 3 个零散点加 0.1 的微小噪声，检验 residualPts 守恒
+    ownBest[toFlatIndex(coordToPt('D16')!)] = 0.1;
+    ownBest[toFlatIndex(coordToPt('D15')!)] = 0.1;
+    ownBest[toFlatIndex(coordToPt('Q16')!)] = 0.1;
+
+    const playedAfter = makeEmptyAnalysis({
+      toPlay: WHITE,
+      blackWinrate: 0.09,
+      blackScoreLead: -16.2,
+      topMove: best,
+      topPv: [coordToPt('O2')!],
+      blackOwnership: ownPlayed,
+    });
+    const bestAfter = makeEmptyAnalysis({
+      toPlay: WHITE,
+      blackWinrate: 0.72,
+      blackScoreLead: 5.8,
+      topMove: coordToPt('O2')!,
+      topPv: [],
+      blackOwnership: ownBest,
+    });
+
+    const ledger = buildOwnershipLedger19({
+      beforeBoard: before,
+      playedMove: played,
+      bestMove: best,
+      moverNum: BLACK,
+      ptLoss: 22.0,
+      playedAfter,
+      bestAfter,
+      topReplyMove: best,
+    });
+
+    expect(ledger.confidence).toBe('high');
+    expect(ledger.isGote).toBe(false);
+    expect(ledger.items.length).toBe(2);
+    expect(ledger.items[0]?.kind).toBe('own_group_died');
+    expect(ledger.items[0]?.stoneCount).toBe(9);
+    expect(ledger.items[0]?.aliveBestPct).toBe(91);
+    expect(ledger.items[0]?.alivePlayedPct).toBe(6);
+    expect(ledger.items[0]?.pts).toBeCloseTo(15.3, 1);
+
+    expect(ledger.items[1]?.kind).toBe('enemy_group_lived');
+    expect(ledger.items[1]?.stoneCount).toBe(4);
+    expect(ledger.items[1]?.aliveBestPct).toBe(12);
+    expect(ledger.items[1]?.alivePlayedPct).toBe(88);
+    expect(ledger.items[1]?.pts).toBeCloseTo(6.1, 1);
+
+    // 严格守恒：sum(items.pts) + residualPts === totalDeltaPts
+    const sumItems = ledger.items.reduce((acc, it) => acc + it.pts, 0);
+    expect(+(sumItems + ledger.residualPts).toFixed(1)).toBeCloseTo(ledger.totalDeltaPts, 1);
+
+    // 端到端写入 MoveFactSheet：rootCauseZh 与 bestMoveNotesZh 直接引用账本数据且无二线套话
+    const fact = buildMoveFactSheet19({
+      moveNum: 203,
+      beforeNodeId: 'n_202',
+      beforeBoard: before,
+      afterBoard: after,
+      move: played,
+      kyu: 0,
+      reads: {
+        before: makeEmptyAnalysis({
+          toPlay: BLACK,
+          blackWinrate: 0.72,
+          blackScoreLead: 5.8,
+          topMove: best,
+          topPv: [coordToPt('O2')!],
+          blackOwnership: ownBest,
+        }),
+        after: playedAfter,
+        bestAfter,
+      },
+    });
+
+    expect(fact.ownershipLedger?.confidence).toBe('high');
+    expect(fact.rootCauseZh).toContain('9 颗己方棋子');
+    expect(fact.rootCauseZh).toContain('91%');
+    expect(fact.rootCauseZh).toContain('6%');
+    expect(fact.bestMoveNotesZh?.[0]).toContain('保住');
+    expect(fact.bestMoveNotesZh?.join('')).not.toMatch(/位置更紧凑关键|兼顾三线实地|面向中腹取势舒展/);
+  });
+
+  it('跨区落后手自然识别：实战在左下局部小赚，对侧右上角失空且对手反击落在右上角', () => {
+    const before = new Board19();
+    before.toPlay = BLACK;
+
+    const played = coordToPt('D3')!;
+    const best = coordToPt('Q16')!;
+    const after = before.clone();
+    after.play(played);
+
+    const ownBest = new Float32Array(AREA);
+    const ownPlayed = new Float32Array(AREA);
+
+    // 右上角 4x4 空地片区：正解比实战多赚 12.8 目（每点 +0.8）
+    for (let x = 14; x <= 17; x++) {
+      for (let y = 1; y <= 4; y++) {
+        const idx = toFlatIndex(pt(x, y));
+        ownBest[idx] = 0.6;
+        ownPlayed[idx] = -0.2;
+      }
+    }
+    // 左下角 2x2 局部补偿：实战多得 3.2 目（每点 -0.8）
+    for (let x = 1; x <= 2; x++) {
+      for (let y = 15; y <= 16; y++) {
+        const idx = toFlatIndex(pt(x, y));
+        ownBest[idx] = -0.2;
+        ownPlayed[idx] = 0.6;
+      }
+    }
+
+    const playedAfter = makeEmptyAnalysis({
+      toPlay: WHITE,
+      blackWinrate: 0.34,
+      blackScoreLead: -6.4,
+      topMove: best,
+      topPv: [coordToPt('R14')!],
+      blackOwnership: ownPlayed,
+    });
+    const bestAfter = makeEmptyAnalysis({
+      toPlay: WHITE,
+      blackWinrate: 0.61,
+      blackScoreLead: 3.2,
+      topMove: coordToPt('R14')!,
+      topPv: [],
+      blackOwnership: ownBest,
+    });
+
+    const fact = buildMoveFactSheet19({
+      moveNum: 51,
+      beforeNodeId: 'n_50',
+      beforeBoard: before,
+      afterBoard: after,
+      move: played,
+      kyu: 5,
+      reads: {
+        before: makeEmptyAnalysis({
+          toPlay: BLACK,
+          blackWinrate: 0.61,
+          blackScoreLead: 3.2,
+          topMove: best,
+          topPv: [coordToPt('R14')!],
+          blackOwnership: ownBest,
+        }),
+        after: playedAfter,
+        bestAfter,
+      },
+    });
+
+    expect(fact.ownershipLedger?.confidence).toBe('high');
+    expect(fact.ownershipLedger?.isGote).toBe(true);
+    expect(fact.ownershipLedger?.items[0]?.kind).toBe('territory_lost');
+    expect(fact.ownershipLedger?.items[0]?.region).toBe('top_right');
+    expect(fact.ownershipLedger?.items[1]?.kind).toBe('territory_gained');
+    expect(fact.ownershipLedger?.items[1]?.region).toBe('bottom_left');
+    expect(fact.rootCauseZh).toContain('落了后手');
+    expect(fact.rootCauseZh).toContain('右上角');
+    expect(fact.rootCauseZh).toContain('得不偿失');
+    expect(fact.bestMoveNotesZh?.join('')).toContain('避免落入后手');
+  });
+
+  it('低置信度对账检查与套话清零：ΣΔown 与 ptLoss 偏差超过 40% 时仅讲大方向、不硬点棋块死活且不输出万金油套话', () => {
+    const before = new Board19();
+    before.toPlay = BLACK;
+    before.play(coordToPt('F3')!);
+    before.toPlay = BLACK;
+
+    const played = coordToPt('G2')!;
+    const best = coordToPt('G4')!; // 同区二/四线无直接接触战
+    const after = before.clone();
+    after.play(played);
+
+    // 刻意制造 ΣΔown = 1.6 目，但引擎 ptLoss = 10.0 目（偏差 84% > 40%）
+    const ownBest = new Float32Array(AREA);
+    const ownPlayed = new Float32Array(AREA);
+    ownBest[toFlatIndex(coordToPt('F3')!)] = 0.8;
+    ownPlayed[toFlatIndex(coordToPt('F3')!)] = -0.8;
+
+    const playedAfter = makeEmptyAnalysis({
+      toPlay: WHITE,
+      blackWinrate: 0.25,
+      blackScoreLead: -8.0,
+      topMove: coordToPt('H4')!,
+      blackOwnership: ownPlayed,
+    });
+    const bestAfter = makeEmptyAnalysis({
+      toPlay: WHITE,
+      blackWinrate: 0.58,
+      blackScoreLead: 2.0,
+      topMove: coordToPt('H4')!,
+      blackOwnership: ownBest,
+    });
+
+    const fact = buildMoveFactSheet19({
+      moveNum: 59,
+      beforeNodeId: 'n_58',
+      beforeBoard: before,
+      afterBoard: after,
+      move: played,
+      kyu: 3,
+      reads: {
+        before: makeEmptyAnalysis({
+          toPlay: BLACK,
+          blackWinrate: 0.58,
+          blackScoreLead: 2.0,
+          topMove: best,
+          blackOwnership: ownBest,
+        }),
+        after: playedAfter,
+        bestAfter,
+      },
+    });
+
+    expect(fact.ownershipLedger?.confidence).toBe('low');
+    expect(fact.rootCauseZh).toContain('效率偏低');
+    expect(fact.rootCauseZh).not.toContain('由活变死');
+    expect(fact.rootCauseZh).not.toContain('存活率');
+    expect(fact.bestMoveNotesZh).toBeUndefined();
+
+    // 验证本地保底报告也不会硬凑“更能兼顾全局大局与局部效率”
+    const reply = buildLocalFallbackCoachReply({
+      type: 'ask_coach',
+      requestId: 'req_low_conf',
+      mode: 'game_summary',
+      nodeId: 'n_59',
+      moveNum: 59,
+      keyMoments: [
+        {
+          nodeId: 'n_59',
+          moveNum: 59,
+          playedCoord: fact.playedCoord,
+          bestCoord: fact.bestCoord,
+          ptLoss: fact.ptLoss,
+          isTurningPoint: true,
+          factSheet: fact,
+        },
+      ],
+    });
+    expect(reply.text).not.toContain('更能兼顾全局大局与局部效率');
+    expect(reply.text).not.toMatch(/位置更紧凑关键|兼顾三线实地|面向中腹取势舒展/);
   });
 });
