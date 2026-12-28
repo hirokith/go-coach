@@ -286,6 +286,12 @@ describe('PWA Service Worker 构建注入 (scripts/pwaSwBuild.mjs)', () => {
       writeFileRecursive(tmpDir, 'assets/index-abc123.js', 'console.log(1)');
       writeFileRecursive(tmpDir, 'assets/index-abc123.js.map', '{}');
       writeFileRecursive(tmpDir, 'assets/style-def456.css', 'body{}');
+      writeFileRecursive(tmpDir, 'assets/kokoroTtsWorker-xyz.js', 'console.log(2)');
+      writeFileRecursive(
+        tmpDir,
+        'assets/ort-wasm-simd-threaded.asyncify-abc.wasm',
+        new Uint8Array([0, 97, 115, 109]),
+      );
       writeFileRecursive(tmpDir, 'icons/icon-192.png', new Uint8Array([1, 2, 3]));
       writeFileRecursive(tmpDir, 'icons/icon-512.png', new Uint8Array([4, 5, 6]));
       writeFileRecursive(tmpDir, 'tfjs/tfjs-backend-wasm.wasm', new Uint8Array([7, 8, 9]));
@@ -550,6 +556,8 @@ describe('iPadOS PWA 顶部安全区与防玻璃模糊结构校验', () => {
 
     expect(html).toContain('class="pwa-safe-top-bar"');
     expect(html).toContain('class="pwa-top-edge-guard"');
+    expect(html).toContain('name="apple-mobile-web-app-status-bar-style" content="default"');
+    expect(html).not.toContain('black-translucent');
     expect(css).toContain('--app-safe-top: env(safe-area-inset-top, 0px);');
     expect(css).toContain('--app-safe-bottom: env(safe-area-inset-bottom, 0px);');
     expect(css).not.toContain('100vh');
@@ -559,5 +567,24 @@ describe('iPadOS PWA 顶部安全区与防玻璃模糊结构校验', () => {
     expect(css).not.toContain('padding-bottom: env(safe-area-inset-bottom);');
     expect(css).toContain('background-clip: text;');
     expect(css).toContain('height: max(12px, env(safe-area-inset-top, 0px));');
+  });
+
+  it('index.html 与 src/fonts.css 不含任何第三方海外字体或外部域名外链', () => {
+    const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    const fontsCss = fs.readFileSync(path.resolve(process.cwd(), 'src', 'fonts.css'), 'utf8');
+
+    for (const host of ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net']) {
+      expect(html).not.toContain(host);
+      expect(fontsCss).not.toContain(host);
+    }
+    expect(html).not.toMatch(/(?:https?:)?\/\//i);
+    expect(fontsCss).not.toMatch(/(?:https?:)?\/\//i);
+    const cssUrls = Array.from(fontsCss.matchAll(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/g), (m) => m[1]);
+    expect(cssUrls.length).toBeGreaterThan(0);
+    for (const u of cssUrls) {
+      expect(u.startsWith('/r2-fonts/')).toBe(true);
+    }
+    expect(fontsCss).toContain('/r2-fonts/lxgw/');
+    expect(fontsCss).toContain('/r2-fonts/mashanzheng/');
   });
 });

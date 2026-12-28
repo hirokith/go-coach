@@ -230,8 +230,8 @@ export function formatSidebarEngineState(
   if (engineReady) {
     return {
       status: 'ready',
-      headline: `${engineReady.backend.toUpperCase()} 本地引擎已就绪`,
-      subline: `KataGo 19 路 · ${engineReady.humanModelName ? 'b18 + humanv0' : 'b18 主干网'}`,
+      headline: '本地对弈引擎已就绪',
+      subline: engineReady.humanModelName ? '拟真棋风已启用' : '标准对弈模式',
     };
   }
   if (engineError) {
@@ -244,7 +244,7 @@ export function formatSidebarEngineState(
   return {
     status: 'loading',
     headline: bootStatus?.shortLabel ?? '正在准备引擎…',
-    subline: 'KataGo 19 路 · 本地加速',
+    subline: '正在加载本地棋力模型',
   };
 }
 

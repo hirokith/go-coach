@@ -10,9 +10,13 @@ import type {
 } from '../../shared/types';
 import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
-import type { DrillSessionState } from '../components/DrillPanel';
+import type { DrillSessionState } from '../core/drillSession';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
-import { buildMoveFactSheet19, selectKeyMoments19 } from '../core/explain19';
+import {
+  buildGameReviewOverview19,
+  buildMoveFactSheet19,
+  selectKeyMoments19,
+} from '../core/explain19';
 import { type MistakeDrillItem, recordMistakeFromFact } from '../core/mistakeBook';
 import {
   buildSlideFromFactSheet19,
@@ -31,7 +35,13 @@ import type { useCoachSession } from './useCoachSession';
 
 export type EvaluateMoveNodeFn = (
   nodeId: string,
-  opts?: { silentActiveFact?: boolean; visits?: number; fast?: boolean; requireDeep?: boolean },
+  opts?: {
+    silentActiveFact?: boolean;
+    visits?: number;
+    fast?: boolean;
+    requireDeep?: boolean;
+    withBestBranch?: boolean;
+  },
 ) => Promise<MoveFactSheet | null>;
 
 type AskCoachFn = ReturnType<typeof useCoachSession>['askCoach'];
@@ -68,6 +78,7 @@ export interface UseCoachActionsOptions {
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
   showToast: (msg: string) => void;
   bumpTree: () => void;
+  onMoveFactReady?: (nodeId: string, fact: MoveFactSheet, fastMode: boolean) => void;
   launchPresentationSlides: (
     slides: PresentationSlide[],
     initialIdx?: number,
@@ -109,6 +120,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     setScoringState,
     showToast,
     bumpTree,
+    onMoveFactReady,
     launchPresentationSlides,
     openDemoAsPresentation,
   } = opts;
@@ -118,9 +130,15 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       const engine = engineRef.current;
       if (!engine || !engineReady) return null;
       const cached = factsMapRef.current.get(nodeId);
-      if (cached && (!evalOpts.requireDeep || cached.isDeep)) {
+      const hasSatisfiedLedger =
+        !evalOpts.withBestBranch ||
+        cached?.fact.ownershipLedger !== undefined ||
+        cached?.fact.grade === 'best' ||
+        cached?.fact.bestCoord === 'PASS';
+      if (cached && (!evalOpts.requireDeep || cached.isDeep) && hasSatisfiedLedger) {
         if (!evalOpts.silentActiveFact) {
           setActiveFact(cached.fact);
+          onMoveFactReady?.(nodeId, cached.fact, !cached.isDeep);
         }
         return cached.fact;
       }
@@ -141,6 +159,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           visits,
           kyu,
           useFast,
+          Boolean(!useFast && evalOpts.withBestBranch),
         );
         const reads = await promise;
         const fact = buildMoveFactSheet19({
@@ -159,6 +178,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           (tree.current.id === nodeId || tree.current.parent?.id === nodeId)
         ) {
           setActiveFact(fact);
+        }
+
+        if (!evalOpts.silentActiveFact && onMoveFactReady) {
+          onMoveFactReady(nodeId, fact, useFast);
         }
 
         if (
@@ -191,6 +214,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       factsMapRef,
       gameId,
       getCurrentGameTitle,
+      onMoveFactReady,
       opponentModeRef,
       playerColorRef,
       setActiveFact,
@@ -205,7 +229,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     async (args: { fromNodeId: string; moves: string[]; reason?: string }) => {
       const engine = engineRef.current;
       if (!engine || !engineReady) {
-        return { error: '本地 KataGo b18 引擎尚未加载完成' };
+        return { error: '棋力引擎准备中，请稍候' };
       }
       const tree = treeRef.current;
       const startNode = tree.findNodeById(args.fromNodeId) ?? tree.current;
@@ -293,7 +317,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           nodeId: payload.nodeId,
           moveNum: payload.moveNum,
           role: 'assistant',
-          content: `${local.text}\n\n（注：当前未连接 Worker 后端服务，已由本地 KataGo b18 引擎直接生成解析）`,
+          content: local.text,
           status: 'done',
           ...(local.demo ? { demo: local.demo } : {}),
           createdAt: Date.now(),
@@ -336,7 +360,11 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
     try {
       const fact =
-        (await evaluateMoveNode(node.id, { requireDeep: true, visits: 32 })) ??
+        (await evaluateMoveNode(node.id, {
+          requireDeep: true,
+          visits: 32,
+          withBestBranch: true,
+        })) ??
         activeFact ??
         undefined;
       if (fact && node.parent && !drillStateRef.current) {
@@ -415,7 +443,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setReviewTask({
         kind: 'game_summary',
         stage: 'error',
-        detail: '本地 KataGo b18 引擎尚未准备就绪',
+        detail: '棋力引擎准备中，请稍候',
         percent: 100,
         startedAt: Date.now(),
         error: engineError ?? '请等待顶部引擎权重加载完成后再点击整盘复盘',
@@ -457,7 +485,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
       const pickedMoveNums: number[] = [];
       for (const c of cruxList) {
-        if (pickedMoveNums.length >= 4) break;
+        if (pickedMoveNums.length >= 5) break;
         if (pickedMoveNums.every((m) => Math.abs(m - c.moveNum) >= 6)) {
           pickedMoveNums.push(c.moveNum);
         }
@@ -476,7 +504,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           percent: Math.round(48 + ((i + 0.5) / Math.max(1, suspectNodes.length)) * 34),
           startedAt,
         });
-        await evaluateMoveNode(nd.id, { silentActiveFact: true, requireDeep: true, visits: 32 });
+        await evaluateMoveNode(nd.id, {
+          silentActiveFact: true,
+          requireDeep: true,
+          visits: 32,
+          withBestBranch: true,
+        });
       }
 
       const playerNodes = line.filter((n) => reviewBothSides || n.color === playerNumColor);
@@ -487,9 +520,21 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
-      const moments = selectKeyMoments19(candidates, currentKyuRef.current, { max: 3 });
+      const moments = selectKeyMoments19(candidates, currentKyuRef.current, { max: 4 });
       setKeyMoments(moments);
       keyMomentsRef.current = moments;
+
+      const gameOverview = buildGameReviewOverview19({
+        curve,
+        cruxCandidates: cruxList,
+        keyMoments: moments,
+        totalMoves: line.length,
+        komi: tree.komi,
+        ...(tree.info.PB ? { blackName: tree.info.PB } : {}),
+        ...(tree.info.PW ? { whiteName: tree.info.PW } : {}),
+        ...(tree.info.RE ? { resultText: tree.info.RE } : {}),
+        reviewTarget: reviewBothSides ? 'both' : playerNumColor === BLACK ? 'black' : 'white',
+      });
 
       // 整盘复盘完成不自动强弹推演黑卡，仅将棋盘安静定位到胜负手，保留右侧阅读空间
       if (moments.length > 0 && studyMode) {
@@ -516,6 +561,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         nodeId: tree.current.id,
         moveNum: tree.current.depth,
         keyMoments: moments,
+        gameOverview,
       });
 
       if (!sent) {
@@ -524,6 +570,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           nodeId: tree.current.id,
           moveNum: tree.current.depth,
           keyMoments: moments,
+          gameOverview,
         });
       }
     } catch (err) {

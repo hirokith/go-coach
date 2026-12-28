@@ -4,7 +4,9 @@ import {
   buildBoardSelectionContext19,
   getQuickQuestionsForSelection,
   type GridFloatPoint,
+  projectClientToUnitQuad19,
   resolveStrokeToPoints19,
+  snapGridFloatToBoardPoint19,
 } from '../src/core/selection19';
 
 describe('19×19 手指画圈套索与点选区域上下文解析', () => {
@@ -81,5 +83,51 @@ describe('19×19 手指画圈套索与点选区域上下文解析', () => {
     const chips = getQuickQuestionsForSelection(ctx!);
     expect(chips.length).toBeGreaterThanOrEqual(3);
     expect(chips[0]!.label).toContain('安全');
+  });
+
+  it('2.5D 透视下四角平面单应性逆矩阵应精确还原全部 361 个交叉点并合理吸附边线外沿', () => {
+    // 模拟 perspective(1280px) rotateX(6.5deg) rotateY(1.1deg) scale(0.985)
+    const rx = (6.5 * Math.PI) / 180;
+    const ry = (1.1 * Math.PI) / 180;
+    const persp = 1280;
+    const scale = 0.985;
+    const halfSpan = 350;
+    const cx = 640;
+    const cy = 430;
+    const project = (u: number, v: number) => {
+      const x0 = (u * 2 - 1) * halfSpan * scale;
+      const y0 = (v * 2 - 1) * halfSpan * scale;
+      const y1 = y0 * Math.cos(rx);
+      const z1 = y0 * Math.sin(rx);
+      const x2 = x0 * Math.cos(ry) + z1 * Math.sin(ry);
+      const z2 = -x0 * Math.sin(ry) + z1 * Math.cos(ry);
+      const w = 1 - z2 / persp;
+      return { x: cx + x2 / w, y: cy + y1 / w };
+    };
+
+    const p00 = project(0, 0);
+    const p10 = project(1, 0);
+    const p11 = project(1, 1);
+    const p01 = project(0, 1);
+
+    let maxErrGrid = 0;
+    for (let gy = 0; gy < 19; gy++) {
+      for (let gx = 0; gx < 19; gx++) {
+        const sp = project(gx / 18, gy / 18);
+        const uv = projectClientToUnitQuad19(sp.x, sp.y, p00, p10, p11, p01);
+        expect(uv).not.toBeNull();
+        const fx = uv!.u * 18;
+        const fy = uv!.v * 18;
+        maxErrGrid = Math.max(maxErrGrid, Math.hypot(fx - gx, fy - gy));
+        const snapped = snapGridFloatToBoardPoint19(fx, fy, 0.62);
+        expect(snapped).not.toBeNull();
+        expect(ptToCoord(snapped!)).toBe('ABCDEFGHJKLMNOPQRST'[gx]! + (19 - gy));
+      }
+    }
+    expect(maxErrGrid).toBeLessThan(1e-5);
+
+    // 验证 R1 外侧边缘（半颗棋子内）仍吸附至 R1，过远则返回 null
+    expect(ptToCoord(snapGridFloatToBoardPoint19(16, 18.48, 0.62)!)).toBe('R1');
+    expect(snapGridFloatToBoardPoint19(16, 18.8, 0.62)).toBeNull();
   });
 });

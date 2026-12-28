@@ -7,11 +7,20 @@
  * 2. `/api/session/:gameId/*`：家庭访问口令（FAMILY_PASSCODE）鉴权后路由至对应 `GameCoachDO`；
  * 3. 静态 PWA 资源转发并注入 `COOP/COEP` 隔离头，确保 WASM 多线程加速可用。
  */
+import { resolveAllowedFontPath } from '../shared/fontAssetKeys';
+import {
+  type AllowedKokoroHfTarget,
+  resolveAllowedKokoroHfPath,
+  resolveAllowedOrtPath,
+} from '../shared/kokoroModelKeys';
 import { resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 import { handleYikeSgfRequest } from './yikeHandler';
 
 export { GameCoachDO, resolveUpstreamModelStoreKey };
+
+// 仅对 ≤ 64 MiB 的资产在回源时通过 tee() 落盘 R2，避免超大权重双流缓冲突破 Worker 128 MB 内存限制
+const MAX_R2_TEE_CACHE_BYTES = 64 * 1024 * 1024;
 
 const UPSTREAM_MODEL_MIRRORS: Record<string, string> = {
   'kata1-b18c384nbt.f16.bin.gz':
@@ -36,9 +45,12 @@ function withIsolationHeaders(res: Response): Response {
   });
 }
 
-function buildModelStreamHeaders(size?: number | null): Headers {
+function buildModelStreamHeaders(
+  size?: number | null,
+  contentType = 'application/octet-stream',
+): Headers {
   const headers = new Headers();
-  headers.set('Content-Type', 'application/octet-stream');
+  headers.set('Content-Type', contentType);
   headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
   headers.set('Access-Control-Allow-Origin', '*');
@@ -46,6 +58,102 @@ function buildModelStreamHeaders(size?: number | null): Headers {
     headers.set('Content-Length', String(size));
   }
   return headers;
+}
+
+function buildProxyErrorHeaders(): Headers {
+  const headers = new Headers();
+  headers.set('Content-Type', 'text/plain; charset=utf-8');
+  headers.set('Cache-Control', 'no-store');
+  headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+  headers.set('Access-Control-Allow-Origin', '*');
+  return headers;
+}
+
+function safeDecodePath(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function readStreamWithLimit(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return null;
+  }
+  if (total === 0) return null;
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+function streamAndCacheTarget(
+  upstreamRes: Response,
+  target: AllowedKokoroHfTarget,
+  bucket: R2Bucket | undefined,
+  ctx: ExecutionContext,
+): Response {
+  const body = upstreamRes.body!;
+  const hasContentEncoding = Boolean(upstreamRes.headers.get('content-encoding'));
+  const rawLen = !hasContentEncoding ? Number(upstreamRes.headers.get('content-length') ?? 0) : 0;
+  const headers = buildModelStreamHeaders(rawLen, target.contentType);
+
+  if (
+    bucket &&
+    rawLen > 0 &&
+    rawLen <= MAX_R2_TEE_CACHE_BYTES &&
+    typeof FixedLengthStream !== 'undefined'
+  ) {
+    const [clientStream, storeStream] = body.tee();
+    const fixed = new FixedLengthStream(rawLen);
+    const pipePromise = storeStream.pipeTo(fixed.writable);
+    const putPromise = bucket.put(target.storeKey, fixed.readable, {
+      httpMetadata: { contentType: target.contentType },
+    });
+    ctx.waitUntil(Promise.all([pipePromise, putPromise]).catch(() => {}));
+    return new Response(clientStream, { status: 200, headers });
+  }
+
+  // 上游经透明解压或 chunked 传输未附带 Content-Length 时，仅对允许缓冲且未超 64 MiB 的中小资产流式限流回写 R2
+  if (bucket && target.allowBufferCacheWhenChunked && rawLen <= MAX_R2_TEE_CACHE_BYTES) {
+    const [clientStream, storeStream] = body.tee();
+    ctx.waitUntil(
+      (async () => {
+        const bytes = await readStreamWithLimit(storeStream, MAX_R2_TEE_CACHE_BYTES);
+        if (bytes && bytes.byteLength > 0) {
+          await bucket.put(target.storeKey, bytes, {
+            httpMetadata: { contentType: target.contentType },
+          });
+        }
+      })().catch(() => {}),
+    );
+    return new Response(clientStream, { status: 200, headers });
+  }
+
+  return new Response(body, { status: 200, headers });
 }
 
 function checkFamilyPasscode(request: Request, url: URL, env: WorkerEnv): boolean {
@@ -75,11 +183,142 @@ export default {
       });
     }
 
-    // 1. 同源 R2 模型权重下发（未命中时服务端免跨域流式回源，并自动落盘缓存至本地/云端 R2）
+    // 1. 同源 R2 字体分片白名单代理回源与边缘永久缓存（彻底消除首屏海外外链依赖）
+    if (url.pathname.startsWith('/r2-fonts/')) {
+      const subKey = safeDecodePath(url.pathname.slice('/r2-fonts/'.length));
+      const fontTarget = subKey ? resolveAllowedFontPath(subKey) : null;
+      if (!fontTarget) {
+        return new Response('Forbidden font path', {
+          status: 403,
+          headers: buildProxyErrorHeaders(),
+        });
+      }
+
+      if (env.MODEL_BUCKET) {
+        const obj = await env.MODEL_BUCKET.get(fontTarget.storeKey);
+        if (obj) {
+          return new Response(obj.body, {
+            status: 200,
+            headers: buildModelStreamHeaders(obj.size, fontTarget.contentType),
+          });
+        }
+      }
+
+      const origin =
+        fontTarget.upstreamOrigin === 'jsdelivr'
+          ? env.JSDELIVR_LOCAL_PROXY_PORT?.trim()
+            ? `http://127.0.0.1:${env.JSDELIVR_LOCAL_PROXY_PORT.trim()}`
+            : 'https://cdn.jsdelivr.net'
+          : env.GSTATIC_LOCAL_PROXY_PORT?.trim()
+            ? `http://127.0.0.1:${env.GSTATIC_LOCAL_PROXY_PORT.trim()}`
+            : 'https://fonts.gstatic.com';
+      const upstreamRes = await fetch(`${origin}/${fontTarget.upstreamPath}`, {
+        headers: {
+          'Accept-Encoding': 'identity',
+          'User-Agent': 'go-coach-worker/0.1',
+        },
+        redirect: 'follow',
+      });
+      if (!upstreamRes.ok || !upstreamRes.body) {
+        return new Response(
+          `Upstream font asset returned HTTP ${upstreamRes.status}`,
+          { status: upstreamRes.status === 404 ? 404 : 502, headers: buildProxyErrorHeaders() },
+        );
+      }
+
+      return streamAndCacheTarget(upstreamRes, fontTarget, env.MODEL_BUCKET, ctx);
+    }
+
+    // 2. 同源 R2 模型权重下发（支持 KataGo 与白名单 Kokoro v1.1-zh 语音模型免翻墙回源及 R2 自动落盘缓存）
     if (url.pathname.startsWith('/r2-models/')) {
-      const key = decodeURIComponent(url.pathname.slice('/r2-models/'.length));
+      const key = safeDecodePath(url.pathname.slice('/r2-models/'.length));
       if (!key) {
-        return new Response('Missing model key', { status: 400 });
+        return new Response('Invalid or missing model key', {
+          status: 400,
+          headers: buildProxyErrorHeaders(),
+        });
+      }
+
+      // 1a. Kokoro-82M v1.1-zh 白名单代理回源与 R2 自动落盘
+      if (key.startsWith('hf/')) {
+        const kokoroTarget = resolveAllowedKokoroHfPath(key);
+        if (!kokoroTarget) {
+          return new Response('Forbidden model path', {
+            status: 403,
+            headers: buildProxyErrorHeaders(),
+          });
+        }
+
+        if (env.MODEL_BUCKET) {
+          const obj = await env.MODEL_BUCKET.get(kokoroTarget.storeKey);
+          if (obj) {
+            return new Response(obj.body, {
+              status: 200,
+              headers: buildModelStreamHeaders(obj.size, kokoroTarget.contentType),
+            });
+          }
+        }
+
+        const hfOrigin = env.HF_LOCAL_PROXY_PORT?.trim()
+          ? `http://127.0.0.1:${env.HF_LOCAL_PROXY_PORT.trim()}`
+          : 'https://huggingface.co';
+        const upstreamUrl = `${hfOrigin}/${kokoroTarget.upstreamPath}`;
+        const upstreamRes = await fetch(upstreamUrl, {
+          headers: {
+            'Accept-Encoding': 'identity',
+            'User-Agent': 'go-coach-worker/0.1',
+          },
+          redirect: 'follow',
+        });
+        if (!upstreamRes.ok || !upstreamRes.body) {
+          return new Response(
+            `Upstream Kokoro asset returned HTTP ${upstreamRes.status}`,
+            { status: upstreamRes.status === 404 ? 404 : 502, headers: buildProxyErrorHeaders() },
+          );
+        }
+
+        return streamAndCacheTarget(upstreamRes, kokoroTarget, env.MODEL_BUCKET, ctx);
+      }
+
+      // 1b. ONNX Runtime Web WASM/MJS 白名单代理回源与 R2 自动落盘（规避 Static Assets 25 MiB 上限）
+      if (key.startsWith('ort/')) {
+        const ortTarget = resolveAllowedOrtPath(key);
+        if (!ortTarget) {
+          return new Response('Forbidden ort path', {
+            status: 403,
+            headers: buildProxyErrorHeaders(),
+          });
+        }
+
+        if (env.MODEL_BUCKET) {
+          const obj = await env.MODEL_BUCKET.get(ortTarget.storeKey);
+          if (obj) {
+            return new Response(obj.body, {
+              status: 200,
+              headers: buildModelStreamHeaders(obj.size, ortTarget.contentType),
+            });
+          }
+        }
+
+        const jsdelivrOrigin = env.JSDELIVR_LOCAL_PROXY_PORT?.trim()
+          ? `http://127.0.0.1:${env.JSDELIVR_LOCAL_PROXY_PORT.trim()}`
+          : 'https://cdn.jsdelivr.net';
+        const upstreamUrl = `${jsdelivrOrigin}/${ortTarget.upstreamPath}`;
+        const upstreamRes = await fetch(upstreamUrl, {
+          headers: {
+            'Accept-Encoding': 'identity',
+            'User-Agent': 'go-coach-worker/0.1',
+          },
+          redirect: 'follow',
+        });
+        if (!upstreamRes.ok || !upstreamRes.body) {
+          return new Response(
+            `Upstream ORT asset returned HTTP ${upstreamRes.status}`,
+            { status: upstreamRes.status === 404 ? 404 : 502, headers: buildProxyErrorHeaders() },
+          );
+        }
+
+        return streamAndCacheTarget(upstreamRes, ortTarget, env.MODEL_BUCKET, ctx);
       }
 
       if (env.MODEL_BUCKET) {
@@ -103,7 +342,7 @@ export default {
         if (!upstreamRes.ok || !upstreamRes.body) {
           return new Response(
             `Upstream model mirror returned HTTP ${upstreamRes.status}`,
-            { status: 502, headers: buildModelStreamHeaders(null) },
+            { status: 502, headers: buildProxyErrorHeaders() },
           );
         }
         const hasContentEncoding = Boolean(upstreamRes.headers.get('content-encoding'));
@@ -130,7 +369,7 @@ export default {
 
       return new Response(`Model ${key} not found in R2`, {
         status: 404,
-        headers: buildModelStreamHeaders(null),
+        headers: buildProxyErrorHeaders(),
       });
     }
 
@@ -147,13 +386,35 @@ export default {
     // 3. Durable Object 会话路由 (/api/session/:gameId/ws | /api/session/:gameId/state)
     const sessionMatch = /^\/api\/session\/([a-zA-Z0-9_-]+)\/(ws|state)$/.exec(url.pathname);
     if (sessionMatch) {
+      const originHeader = request.headers.get('Origin');
+      const withSessionCors = (res: Response): Response => {
+        if (!originHeader) return res;
+        const headers = new Headers(res.headers);
+        headers.set('Access-Control-Allow-Origin', originHeader);
+        headers.set('Access-Control-Allow-Credentials', 'true');
+        headers.set('Vary', 'Origin');
+        headers.set('Cache-Control', 'no-store');
+        return new Response(res.body, {
+          status: res.status,
+          statusText: res.statusText,
+          headers,
+        });
+      };
+
       if (!checkFamilyPasscode(request, url, env)) {
-        return Response.json({ error: '家庭访问口令不正确，请在设置中输入正确口令' }, { status: 401 });
+        return withSessionCors(
+          Response.json(
+            { error: '家庭访问口令不正确，请在设置中输入正确口令' },
+            { status: 401, headers: { 'Cache-Control': 'no-store' } },
+          ),
+        );
       }
       const gameId = sessionMatch[1]!;
+      const endpoint = sessionMatch[2]!;
       const doId = env.GAME_COACH_DO.idFromName(gameId);
       const stub = env.GAME_COACH_DO.get(doId);
-      return stub.fetch(request);
+      const res = await stub.fetch(request);
+      return endpoint === 'state' ? withSessionCors(res) : res;
     }
 
     // 3. 静态前端资源 + COOP/COEP 头

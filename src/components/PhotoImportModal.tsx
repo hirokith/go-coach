@@ -2,7 +2,7 @@
  * 拍照识谱转 SGF 校准台弹窗（支持实体棋盘静态局面 & 印刷带手数棋谱双模式）
  */
 import React, { useRef, useState } from 'react';
-import { Camera, Check, Eraser, Image as ImageIcon, Wand2, X } from 'lucide-react';
+import { Camera, Check, Eraser, Image as ImageIcon, Wand2 } from 'lucide-react';
 import type { PlayerColor } from '../../shared/types';
 import { COLS_19, N, STAR_POINTS_19 } from '../core/board19';
 import {
@@ -19,7 +19,8 @@ import {
   validateAndBuildNumberedKifuSgf19,
 } from '../kifu-ocr/ocrPipeline';
 import { classifyGridPatches19, type DetectedStoneKind } from '../kifu-ocr/stoneClassifier';
-import { Button, IconButton, TouchTarget } from './ui/TouchControls';
+import { GameModalShell, GameTokenPicker } from './ui/GameModalShell';
+import { Button, TouchTarget } from './ui/TouchControls';
 
 export interface PhotoImportModalProps {
   open: boolean;
@@ -205,71 +206,52 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs">
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        {/* 头部 */}
-        <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3">
-          <div className="flex items-center gap-3">
-            <h3 className="text-base font-semibold text-stone-900">拍照导入棋谱</h3>
-            <div className="inline-flex min-h-9 items-center rounded-xl bg-stone-100 p-0.5 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setMode('position')}
-                className={[
-                  'relative inline-flex min-h-8 items-center rounded-lg px-2.5 transition',
-                  mode === 'position' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500',
-                ].join(' ')}
-              >
-                <TouchTarget axis="vertical" />
-                棋盘摆子局面
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('numbered')}
-                className={[
-                  'relative inline-flex min-h-8 items-center rounded-lg px-2.5 transition',
-                  mode === 'numbered' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500',
-                ].join(' ')}
-              >
-                <TouchTarget axis="vertical" />
-                书本带手数棋谱
-              </button>
-            </div>
-          </div>
-
-          <IconButton size="md" onClick={onClose} aria-label="关闭弹窗">
-            <X className="h-5 w-5" />
-          </IconButton>
+    <GameModalShell
+      open={open}
+      onClose={onClose}
+      badgeZh="识谱"
+      title="拍照导入棋谱"
+      icon={<Camera className="h-4 w-4" />}
+      maxWidthClass="max-w-5xl"
+      ariaLabel="拍照导入棋谱"
+    >
+      {/* 模式切换 */}
+      <div className="shrink-0 px-6 pt-3">
+        <div className="max-w-xs">
+          <GameTokenPicker
+            ariaLabel="选择拍照识谱模式"
+            columnsClass="grid-cols-2"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'position', label: '棋盘摆子局面' },
+              { value: 'numbered', label: '书本带手数棋谱' },
+            ]}
+          />
         </div>
+      </div>
 
-        {/* 主体双栏 */}
-        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-5 lg:grid-cols-2">
+      {/* 主体双栏 */}
+      <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto px-6 py-4 lg:grid-cols-2">
           {/* 左：照片与四角对齐 */}
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => cameraInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50"
-              >
+              <Button variant="secondary" size="md" onClick={() => cameraInputRef.current?.click()}>
                 <Camera className="h-4 w-4" /> 拍照
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50"
-              >
+              </Button>
+              <Button variant="secondary" size="md" onClick={() => fileInputRef.current?.click()}>
                 <ImageIcon className="h-4 w-4" /> 选择相册图片
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
                 disabled={!imageUrl || recognizing}
                 onClick={() => void runRecognition()}
-                className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-40"
+                className="ml-auto"
               >
                 <Wand2 className="h-4 w-4" />
                 {recognizing ? '识别中...' : '自动识别'}
-              </button>
+              </Button>
               <input
                 ref={cameraInputRef}
                 type="file"
@@ -287,7 +269,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
               />
             </div>
 
-            <div className="relative flex min-h-[280px] items-center justify-center overflow-hidden rounded-xl border border-stone-200 bg-stone-950/5">
+            <div className="go-subcard relative flex min-h-[280px] items-center justify-center overflow-hidden rounded-xl">
               {imageUrl ? (
                 <div
                   className="relative inline-block"
@@ -339,13 +321,13 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                     ))}
                 </div>
               ) : (
-                <p className="text-xs text-stone-400">上传棋盘或棋书照片后在此对齐四个边角</p>
+                <p className="text-xs text-[var(--go-text-3)]">上传棋盘或棋书照片后在此对齐四个边角</p>
               )}
             </div>
 
             {mode === 'numbered' && (
               <div className="space-y-1">
-                <label className="text-xs font-medium text-stone-600">
+                <label className="text-xs font-medium text-[var(--go-text-2)]">
                   谱底同位附注（选填，如：112同45，153粘于87）
                 </label>
                 <input
@@ -353,12 +335,12 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                   value={captionNotes}
                   onChange={(e) => setCaptionNotes(e.target.value)}
                   placeholder="例如：112同45 153同87"
-                  className="w-full rounded-lg border border-stone-200 px-3 py-1.5 text-xs text-stone-800"
+                  className="go-input w-full rounded-lg px-3 py-1.5 text-xs"
                 />
               </div>
             )}
 
-            {statusText && <p className="text-xs text-stone-600">{statusText}</p>}
+            {statusText && <p className="text-xs text-[var(--go-text-2)]">{statusText}</p>}
           </div>
 
           {/* 右：19×19 校对棋盘 */}
@@ -391,8 +373,10 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                     type="button"
                     onClick={() => setTool('number')}
                     className={[
-                      'inline-flex min-h-9 items-center rounded-lg px-2.5 text-xs font-medium',
-                      tool === 'number' ? 'bg-sky-600 text-white' : 'bg-stone-100 text-stone-700',
+                      'inline-flex min-h-9 items-center rounded-lg px-2.5 text-xs font-medium transition',
+                      tool === 'number'
+                        ? 'bg-sky-500 text-white'
+                        : 'bg-[var(--go-surface-2)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                     ].join(' ')}
                   >
                     标手数 (#{nextNumberToAssign})
@@ -403,15 +387,15 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                     max={361}
                     value={nextNumberToAssign}
                     onChange={(e) => setNextNumberToAssign(Math.max(1, Number(e.target.value) || 1))}
-                    className="h-9 w-14 rounded-lg border border-stone-200 px-2 text-xs"
+                    className="go-input h-9 w-14 rounded-lg px-2 text-xs"
                   />
                 </div>
               ) : (
-                <div className="ml-auto inline-flex min-h-9 items-center rounded-xl bg-stone-100 p-0.5 text-xs">
+                <div className="go-segmented ml-auto inline-flex min-h-9 items-center rounded-xl p-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setNextPlayer('black')}
-                    className={`relative inline-flex min-h-8 items-center rounded-lg px-2.5 ${nextPlayer === 'black' ? 'bg-white font-semibold shadow-2xs' : 'text-stone-500'}`}
+                    className={`relative inline-flex min-h-8 items-center rounded-lg px-2.5 ${nextPlayer === 'black' ? 'go-segmented-active font-semibold' : 'text-[var(--go-text-2)]'}`}
                   >
                     <TouchTarget axis="vertical" />
                     轮黑下
@@ -419,7 +403,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setNextPlayer('white')}
-                    className={`relative inline-flex min-h-8 items-center rounded-lg px-2.5 ${nextPlayer === 'white' ? 'bg-white font-semibold shadow-2xs' : 'text-stone-500'}`}
+                    className={`relative inline-flex min-h-8 items-center rounded-lg px-2.5 ${nextPlayer === 'white' ? 'go-segmented-active font-semibold' : 'text-[var(--go-text-2)]'}`}
                   >
                     <TouchTarget axis="vertical" />
                     轮白下
@@ -474,24 +458,15 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
           </div>
         </div>
 
-        {/* 底部确认栏 */}
-        <div className="flex items-center justify-end gap-2 border-t border-stone-100 px-5 py-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            onClick={handleConfirmImport}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            <Check className="h-4 w-4" /> 导入棋盘并开始分析
-          </button>
-        </div>
+      {/* 底部确认栏 */}
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--go-line)] px-6 py-3.5">
+        <Button variant="secondary" size="md" onClick={onClose}>
+          取消
+        </Button>
+        <Button variant="emerald" size="md" onClick={handleConfirmImport}>
+          <Check className="h-4 w-4" /> 导入棋盘并开始分析
+        </Button>
       </div>
-    </div>
+    </GameModalShell>
   );
 };

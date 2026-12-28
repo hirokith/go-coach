@@ -8,8 +8,8 @@
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
-  "background_color": "#f6f4f0",
-  "theme_color": "#f6f4f0",
+  "background_color": "#07080b",
+  "theme_color": "#07080b",
   "orientation": "any",
   "categories": ["games", "education"],
   "icons": [

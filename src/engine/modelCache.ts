@@ -330,7 +330,11 @@ export async function clearCachedModels(): Promise<void> {
   }
   try {
     if (typeof caches !== 'undefined') {
-      await caches.delete(CACHE_API_NAME);
+      await Promise.all([
+        caches.delete(CACHE_API_NAME),
+        caches.delete('transformers-cache'),
+        caches.delete('kokoro-voices'),
+      ]);
     }
   } catch {
     // ignore

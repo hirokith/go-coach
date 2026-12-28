@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="night">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -7,14 +7,23 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="弈灵" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="theme-color" content="#f6f4f0" />
+    <meta name="theme-color" content="#07080b" />
+    <script>
+      try {
+        var t = localStorage.getItem('go-coach:theme') === 'day' ? 'day' : 'night';
+        document.documentElement.dataset.theme = t;
+        document.documentElement.style.colorScheme = t === 'night' ? 'dark' : 'light';
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.content = t === 'night' ? '#07080b' : '#f3efe8';
+      } catch (e) {}
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png" />
     <link rel="manifest" href="/manifest.json" />
     <title>弈灵</title>
   </head>
-  <body class="bg-[#f6f4f0] text-stone-900 antialiased selection:bg-amber-200/60">
+  <body class="bg-[var(--go-bg-0)] text-[var(--go-text-1)] antialiased selection:bg-amber-400/35">
     <div class="pwa-safe-top-bar" aria-hidden="true"></div>
     <div class="pwa-top-edge-guard" aria-hidden="true"></div>
     <div id="root"></div>

@@ -365,3 +365,76 @@ export function getQuickQuestionsForSelection(ctx: BoardSelectionContext): Quick
     { label: '这里急不急？', question: '现在应该先走我圈出来的这片区域，还是去别的大场？' },
   ];
 }
+
+export interface ScreenPoint2D {
+  x: number;
+  y: number;
+}
+
+/**
+ * 通过棋盘四角锚点的真实屏幕投影坐标，求解闭式 3×3 平面单应性逆矩阵（Planar Homography H^-1），
+ * 将屏幕指针 `(clientX, clientY)` 精确反投影至棋盘归一化平面 `(u, v) ∈ [0, 1]^2`
+ * （p00=A19 左上, p10=T19 右上, p11=T1 右下, p01=A1 左下）。
+ */
+export function projectClientToUnitQuad19(
+  clientX: number,
+  clientY: number,
+  p00: ScreenPoint2D,
+  p10: ScreenPoint2D,
+  p11: ScreenPoint2D,
+  p01: ScreenPoint2D,
+): { u: number; v: number } | null {
+  const dx1 = p10.x - p11.x;
+  const dy1 = p10.y - p11.y;
+  const dx2 = p01.x - p11.x;
+  const dy2 = p01.y - p11.y;
+  const det = dx1 * dy2 - dx2 * dy1;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-4) return null;
+
+  const sx = p00.x - p10.x + p11.x - p01.x;
+  const sy = p00.y - p10.y + p11.y - p01.y;
+  const g = (sx * dy2 - sy * dx2) / det;
+  const h = (dx1 * sy - dy1 * sx) / det;
+
+  const a = p10.x - p00.x + g * p10.x;
+  const b = p01.x - p00.x + h * p01.x;
+  const c = p00.x;
+  const d = p10.y - p00.y + g * p10.y;
+  const e = p01.y - p00.y + h * p01.y;
+  const f = p00.y;
+
+  const A = e - f * h;
+  const B = c * h - b;
+  const C = b * f - c * e;
+  const D = f * g - d;
+  const E = a - c * g;
+  const F = c * d - a * f;
+  const G = d * h - e * g;
+  const H2 = b * g - a * h;
+  const I = a * e - b * d;
+
+  const w = G * clientX + H2 * clientY + I;
+  if (!Number.isFinite(w) || Math.abs(w) < 1e-7) return null;
+
+  const u = (A * clientX + B * clientY + C) / w;
+  const v = (D * clientX + E * clientY + F) / w;
+  if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
+  return { u, v };
+}
+
+/**
+ * 将连续网格浮点坐标 `(fx, fy)`（0..18）吸附至最近交叉点。
+ * 先钳制 `[0, 18]` 再校验欧氏距离 `<= maxDist`，既保证内部交叉点严格按 0.5 中垂线分界不串格，
+ * 又保留四条边线（1 线 / 19 线 / A 列 / T 列）外侧半颗棋子边缘的自然点选热区。
+ */
+export function snapGridFloatToBoardPoint19(
+  fx: number,
+  fy: number,
+  maxDist = 0.62,
+): number | null {
+  if (!Number.isFinite(fx) || !Number.isFinite(fy)) return null;
+  const gx = Math.max(0, Math.min(N - 1, Math.round(fx)));
+  const gy = Math.max(0, Math.min(N - 1, Math.round(fy)));
+  if (Math.hypot(fx - gx, fy - gy) > maxDist) return null;
+  return pt(gx, gy);
+}

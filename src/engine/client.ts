@@ -128,6 +128,7 @@ export class KataGoClient19 {
     visits = 80,
     kyu = 15,
     fast = false,
+    withBestBranch = false,
   ): { id: string; promise: Promise<FourWayReads19> } {
     return this.sendRequest<FourWayReads19>({
       type: 'analyze_four_way',
@@ -136,6 +137,7 @@ export class KataGoClient19 {
       visits,
       kyu,
       fast,
+      withBestBranch,
     });
   }
 

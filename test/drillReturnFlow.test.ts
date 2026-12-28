@@ -2,13 +2,10 @@ import React, { useRef, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { BoardDemoInstruction, MoveFactSheet, PlayerColor } from '../shared/types';
-import {
-  buildDrillStateFromMistake,
-  DrillPanel,
-  type DrillSessionState,
-} from '../src/components/DrillPanel';
-import { WorkbenchHeader } from '../src/components/WorkbenchHeader';
-import { coordToPt } from '../src/core/board19';
+import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
+import { GameTableView } from '../src/components/GameTableView';
+import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
+import { buildDrillStateFromMistake, type DrillSessionState } from '../src/core/drillSession';
 import type { AppRouteView, RecentGameEntry } from '../src/core/gameRouter';
 import type { MistakeDrillItem } from '../src/core/mistakeBook';
 import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
@@ -67,108 +64,232 @@ function createSampleFact(beforeNodeId: string): MoveFactSheet {
   };
 }
 
-function renderDrillHeader(opts: {
-  returnLabelZh?: string;
-  onReturnFromDrill?: () => void;
-}): string {
+function renderDrillTableView(
+  drillState: DrillSessionState,
+  opts?: { hasPrev?: boolean; hasNext?: boolean },
+): string {
+  const board = new Board19();
+  const sampleItem = createSampleMistake();
+  const noop = () => {};
   return renderToStaticMarkup(
-    React.createElement(WorkbenchHeader, {
+    React.createElement(GameTableView, {
       activeView: 'review',
+      gameId: 'g_test',
       gameTitle: '人机对弈 (15级)',
-      drill: {
-        mistakeMoveNum: 3,
-        gameTitle: '人机对弈 (15级)',
-        hasPrev: true,
-        hasNext: true,
-        onBackToDrillsBook: () => {},
-        onPrev: () => {},
-        onNext: () => {},
-        onViewOriginalReview: () => {},
-        ...(opts.returnLabelZh ? { returnLabelZh: opts.returnLabelZh } : {}),
-        ...(opts.onReturnFromDrill ? { onReturnFromDrill: opts.onReturnFromDrill } : {}),
-      },
-      onSwitchPlay: () => {},
-      onSwitchReview: () => {},
-      onExportSgf: () => {},
-      onShareLink: () => {},
-      onOpenNewGame: () => {},
-    }),
-  );
-}
-
-function renderDrillFooter(drill: DrillSessionState, onReturnFromDrill?: () => void): string {
-  return renderToStaticMarkup(
-    React.createElement(DrillPanel, {
-      drill,
-      solvedCount: drill.status === 'solved' ? 1 : 0,
-      unsolvedTotal: 1,
-      masteredTotal: 0,
-      hasNextDrill: true,
-      onHint: () => {},
-      onReveal: () => {},
-      onRetry: () => {},
-      onPlaySolution: () => {},
-      onNextDrill: () => {},
-      onBackToDrillsBook: () => {},
-      ...(onReturnFromDrill ? { onReturnFromDrill } : {}),
+      currentKyu: 15,
+      onChangeKyu: noop,
+      studyMode: true,
+      opponentMode: 'ai',
+      setupDraft: null,
+      setupPreviewBoard: null,
+      setupStoneCounts: { black: 0, white: 0 },
+      onEnterSetupMode: noop,
+      onChangeSetupTool: noop,
+      onChangeSetupToPlay: noop,
+      onClearSetupStones: noop,
+      onCancelSetupMode: noop,
+      onCommitSetupMode: noop,
+      playerColor: 'black',
+      playerNumColor: BLACK,
+      currentBoard: board,
+      currentDepth: 2,
+      currentMove: PASS,
+      currentMoveIsPass: false,
+      currentMoveColor: 0,
+      hasChildren: true,
+      hasParent: true,
+      hasSetup: false,
+      totalMainLineMoves: 4,
+      isPlayFinished: false,
+      isCountingConfirm: false,
+      aiThinking: false,
+      engineReady: true,
+      canHumanPlayNow: true,
+      confirmTap: false,
+      showLiberties: false,
+      hintCoord: null,
+      hintLoading: false,
+      spotlightCoord: null,
+      boardDemo: null,
+      demoBaseBoard: null,
+      annotateMode: false,
+      selectedPoints: [],
+      liveSelectionContext: null,
+      tacticalOverlay: null,
+      onSelectTacticalOption: noop,
+      onHighlightTacticalStep: noop,
+      onCommitTacticalMove: noop,
+      onUndoAndPlayBest: noop,
+      onCloseTacticalOverlay: noop,
+      onOpenCurrentReviewOverlay: noop,
+      presentationState: null,
+      activePresentationBranch: null,
+      activeSlideMoveNum: null,
+      onSelectStep: noop,
+      onToggleBranch: noop,
+      scoringState: null,
+      judgmentOpen: false,
+      judgmentData: null,
+      judgmentLoading: false,
+      onToggleJudgment: noop,
+      onDismissJudgment: noop,
+      onEnterCountingFromJudgment: noop,
+      onToggleDeadStoneChain: noop,
+      onConfirmManualScore: noop,
+      onCancelConfirmScore: noop,
+      onCloseScoringOverlay: noop,
+      onToggleScoringOverlay: noop,
+      onRequestManualCounting: noop,
+      onRequestResign: noop,
+      drillState,
+      drillDisplayBoard: board,
+      drillDisplayLastMove: PASS,
+      unsolvedMistakeCount: 2,
+      prevDrillMistake: opts?.hasPrev ? sampleItem : null,
+      nextDrillMistake: opts?.hasNext ? sampleItem : null,
+      onOpenDrillMistake: noop,
+      onBackToDrillsBook: noop,
+      onDrillHint: noop,
+      onDrillReveal: noop,
+      onDrillRetry: noop,
+      onDrillPlaySolution: noop,
+      onReturnFromDrill: noop,
+      onStartDrill: noop,
+      onPracticeActiveTacticalMove: noop,
+      onBackHome: noop,
+      onSwitchPlay: noop,
+      onContinuePlay: noop,
+      onSwitchReview: noop,
+      onExportSgf: noop,
+      onImportSgfClick: noop,
+      onOpenPhotoImport: noop,
+      onShareLink: noop,
+      onOpenNewGame: noop,
+      onOpenSettings: noop,
+      onPlayPoint: noop,
+      onChangeSelectedPoints: noop,
+      onExitAnnotateMode: noop,
+      onExitDemoPreview: noop,
+      onJumpMoveNumber: noop,
+      onStepBy: noop,
+      onUndo: noop,
+      onHint: noop,
+      onPass: noop,
+      coachDrawerOpen: false,
+      onSetCoachDrawerOpen: noop,
+      connected: false,
+      llmConfigured: false,
+      messages: [],
+      activeFact: null,
+      keyMoments: [],
+      winrateCurve: [],
+      analyzingMove: false,
+      reviewTask: null,
+      runningToolLabel: null,
+      speechSupported: false,
+      autoSpeak: false,
+      speakingId: null,
+      onDismissReviewError: noop,
+      onToggleAnnotateMode: noop,
+      onClearSelection: noop,
+      onToggleAutoSpeak: noop,
+      onSpeakMessage: noop,
+      onStopSpeaking: noop,
+      onOpenLatestFactPresentation: noop,
+      onOpenMomentSlide: noop,
+      onOpenMovePresentation: noop,
+      onOpenMessagePresentation: noop,
+      onAskMoveWhy: noop,
+      onRequestGameSummary: noop,
+      onJumpToNode: noop,
+      onCoachJumpToMoveNumber: noop,
+      onSpotlightCoord: noop,
+      onSendQuestion: noop,
+      themeMode: 'night',
+      soundEnabled: true,
+      boardPerspective: 'pedestal',
+      onToggleTheme: noop,
+      onToggleSound: noop,
+      onToggleBoardPerspective: noop,
     }),
   );
 }
 
 describe('drill return flow', () => {
-  it('WorkbenchHeader 与 DrillPanel 按错题来源区分返回入口与翻题控件', () => {
-    const playHeader = renderDrillHeader({
-      returnLabelZh: '返回对局',
-      onReturnFromDrill: () => {},
-    });
-    expect(playHeader).toContain('返回对局');
-    expect(playHeader).not.toContain('错题本');
-    expect(playHeader).not.toContain('上一题');
-    expect(playHeader).not.toContain('下一题');
-    expect(playHeader).not.toContain('原局');
-
-    const reviewHeader = renderDrillHeader({
-      returnLabelZh: '返回复盘',
-      onReturnFromDrill: () => {},
-    });
-    expect(reviewHeader).toContain('返回复盘');
-    expect(reviewHeader).not.toContain('上一题');
-    expect(reviewHeader).not.toContain('下一题');
-
-    const bookHeader = renderDrillHeader({});
-    expect(bookHeader).toContain('错题本');
-    expect(bookHeader).toContain('上一题');
-    expect(bookHeader).toContain('下一题');
-    expect(bookHeader).toContain('原局');
-
+  it('GameTableView 按错题来源区分返回入口与闯关动作态', () => {
     const baseDrill = buildDrillStateFromMistake(createSampleMistake(), 'n_2');
-    const playSolvedHtml = renderDrillFooter(
-      {
-        ...baseDrill,
-        status: 'solved',
-        solvedCoord: 'Q16',
-        returnTo: { view: 'play', nodeId: 'n_4', moveNum: 4 },
-      },
-      () => {},
-    );
-    expect(playSolvedHtml).toContain('返回继续对弈');
-    expect(playSolvedHtml).not.toContain('下一题');
-    expect(playSolvedHtml).not.toContain('返回错题本');
 
-    const reviewRevealedHtml = renderDrillFooter(
-      {
-        ...baseDrill,
-        status: 'revealed',
-        returnTo: { view: 'review', nodeId: 'n_3', moveNum: 3 },
-      },
-      () => {},
-    );
-    expect(reviewRevealedHtml).toContain('返回复盘');
-    expect(reviewRevealedHtml).not.toContain('下一题');
+    const playTryingHtml = renderDrillTableView({
+      ...baseDrill,
+      returnTo: { view: 'play', nodeId: 'n_4', moveNum: 4 },
+    });
+    expect(playTryingHtml).toContain('破局');
+    expect(playTryingHtml).toContain('第 3 手');
+    expect(playTryingHtml).toContain('回对局');
+    expect(playTryingHtml).not.toContain('错题集');
+    expect(playTryingHtml).toContain('提示');
+    expect(playTryingHtml).toContain('揭晓变化');
 
-    const bookSolvedHtml = renderDrillFooter({ ...baseDrill, status: 'solved', solvedCoord: 'Q16' });
-    expect(bookSolvedHtml).toContain('下一题');
-    expect(bookSolvedHtml).not.toContain('返回继续对弈');
+    const reviewRevealedHtml = renderDrillTableView({
+      ...baseDrill,
+      status: 'revealed',
+      returnTo: { view: 'review', nodeId: 'n_3', moveNum: 3 },
+    });
+    expect(reviewRevealedHtml).toContain('回复盘');
+    expect(reviewRevealedHtml).toContain('正解 Q16');
+    expect(reviewRevealedHtml).toContain('正解 1–5');
+    expect(reviewRevealedHtml).toContain('重做');
+
+    const bookSolvedHtml = renderDrillTableView(
+      { ...baseDrill, status: 'solved', solvedCoord: 'Q16' },
+      { hasPrev: true, hasNext: true },
+    );
+    expect(bookSolvedHtml).toContain('错题集');
+    expect(bookSolvedHtml).toContain('✓ 破题成功！');
+    expect(bookSolvedHtml).toContain('下一关 (2)');
+  });
+
+  it('BoardScoringOverlay 在引擎未就绪走粗估兜底时展示「初估」，引擎就绪时展示胜率', () => {
+    const baseJudgment = {
+      moveNum: 24,
+      blackEst: 42,
+      whiteEst: 38,
+      firmBlackTerritory: 24,
+      firmWhiteTerritory: 20,
+      komi: 7.5,
+      bonus: 0,
+      boardDiff: 4,
+      netLead: -3.5,
+      leader: WHITE,
+      blackWinratePct: 46,
+      headlineZh: '白棋稍优约 3.5 目',
+      blackOwnership: new Float32Array(361),
+      deadStones: new Set<number>(),
+    };
+
+    const roughHtml = renderToStaticMarkup(
+      React.createElement(BoardScoringOverlay, {
+        mode: 'judgment',
+        playerNumColor: BLACK,
+        headlineZh: baseJudgment.headlineZh,
+        judgment: { ...baseJudgment, fromEngine: false },
+        onClose: () => {},
+      }),
+    );
+    expect(roughHtml).toContain('初估');
+    expect(roughHtml).not.toContain('黑 46%');
+
+    const engineHtml = renderToStaticMarkup(
+      React.createElement(BoardScoringOverlay, {
+        mode: 'judgment',
+        playerNumColor: BLACK,
+        headlineZh: baseJudgment.headlineZh,
+        judgment: { ...baseJudgment, fromEngine: true },
+        onClose: () => {},
+      }),
+    );
+    expect(engineHtml).toContain('黑 46%');
+    expect(engineHtml).not.toContain('初估');
   });
 
   it('串联对弈进错题、远端推演防清空、原位返回对局以及复盘续弈/切换对弈语义', () => {

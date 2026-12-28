@@ -10,9 +10,10 @@ import type {
 } from '../../shared/types';
 import { clampKyu, formatStandardRank } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
-import type { DrillSessionState } from '../components/DrillPanel';
+import type { DrillSessionState } from '../core/drillSession';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
-import { BLACK, PASS, ptToCoord, type StoneNumColor } from '../core/board19';
+import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
+import { playIllegalTap, playPassTone, playStoneClack } from '../core/gameSound';
 import {
   type AppRouteView,
   createGameId,
@@ -238,12 +239,19 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         return;
       }
 
+      const prevAiCaptures = tree.board.captures[expectedAiColor];
       const child = tree.play(move);
       aiInFlightNodeIdRef.current = null;
       setAiThinking(false);
       bumpTree();
 
       if (child) {
+        if (move === PASS) {
+          playPassTone();
+        } else {
+          const capturedDelta = Math.max(0, tree.board.captures[expectedAiColor] - prevAiCaptures);
+          playStoneClack(expectedAiColor, capturedDelta);
+        }
         if (tree.isOver()) {
           const dead = estimateDeadStones19(tree.board, analysis.blackOwnership);
           const sc = tree.scoreChinese(dead);
@@ -326,6 +334,13 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     (p: number) => {
       if (setupDraft !== null) {
         setSpotlightCoord(null);
+        if (setupDraft.tool === 'black' || setupDraft.tool === 'white') {
+          const prevStone = setupDraft.stones.get(p) ?? 0;
+          const placingColor = setupDraft.tool === 'black' ? BLACK : WHITE;
+          if (prevStone !== placingColor) {
+            playStoneClack(placingColor, 0);
+          }
+        }
         setSetupDraft((prev) => (prev ? applySetupToolAtPoint(prev, p) : null));
         return;
       }
@@ -346,12 +361,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
 
       const check = tree.checkMove(p);
       if (!check.ok) {
+        playIllegalTap();
         showToast(ILLEGAL_REASON_ZH[check.reason]);
         return;
       }
 
+      const moverColor = tree.toPlay;
+      const prevCaptures = tree.board.captures[moverColor];
       const node = tree.play(p);
       if (!node) return;
+      const capturedDelta = Math.max(0, tree.board.captures[moverColor] - prevCaptures);
+      playStoneClack(moverColor, capturedDelta);
       bumpTree();
 
       syncGame({
@@ -400,6 +420,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     const node = tree.pass();
     if (!node) return;
 
+    playPassTone();
     clearBoardOverlays();
     bumpTree();
 
@@ -559,6 +580,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       kyu: number;
       playerColor: PlayerColor;
       handicap: number;
+      enterSetup?: boolean;
     }) => {
       abortAiInFlight();
       const nextMode: OpponentMode = startOpts.opponentMode === 'human' ? 'human' : 'ai';
@@ -573,7 +595,6 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       resetJudgmentForGameSwitch();
       clearBoardOverlays();
       setDrillState(null);
-      setSetupDraft(null);
       setMobileNavOpen(false);
       setReviewTask(null);
       setOpponentMode(nextMode);
@@ -590,6 +611,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         handicap: startOpts.handicap,
       });
       treeRef.current = nextTree;
+      setSetupDraft(startOpts.enterSetup ? createSetupDraftFromTree(nextTree) : null);
       const sgf = nextTree.toSGF();
       const now = Date.now();
       saveLocalGameSnapshot(newId, {
@@ -869,11 +891,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         pushAppRoute({ view: targetView, gameId: newId, moveNum: asStudy ? endMoveNum : null });
         bumpTree();
 
-        showToast(
-          asStudy
-            ? `棋谱已导入独立复盘路由 /review/${newId}`
-            : `实拍局面已生成独立对弈路由 /g/${newId}`,
-        );
+        showToast(asStudy ? '棋谱已导入' : '实拍局面已导入');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'SGF 棋谱解析失败');
       }

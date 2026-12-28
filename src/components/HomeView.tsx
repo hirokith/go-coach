@@ -1,12 +1,33 @@
+/**
+ * 弈境游戏主大厅舞台（HomeView）
+ *
+ * - 大号行楷毛笔书法题匾「弈境」+ 朱砂「手谈」小方印；
+ * - 四大战牌全部采用双层描金乌木漆匣 `.go-lacquer-frame` + 四角古铜回纹 `<CornerFiligree />` + 暗刻棋格星位纹；
+ * - 零原生 `<select>`：段位采用毛笔行楷步进坛，排位开局默认分先；
+ * - 立体器物按键（鎏金主战键 / 碧玉键 / 乌木镶铜键）与宋刻字体体系。
+ */
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
-  ChevronDown,
+  Download,
   FileUp,
+  Flame,
+  LayoutGrid,
+  Minus,
+  Moon,
   Play,
-  RotateCcw,
+  Plus,
   ScanLine,
+  ScrollText,
+  Settings,
+  Sun,
+  Swords,
+  Target,
+  TrendingUp,
+  Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   clampKyu,
@@ -18,21 +39,34 @@ import {
   STRONGEST_KYU,
   WEAKEST_KYU,
 } from '../../shared/types';
+import { playUiTick } from '../core/gameSound';
 import type { RecentGameEntry } from '../core/gameRouter';
-import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import type { MistakeDrillItem } from '../core/mistakeBook';
+import type { GoThemeMode } from '../core/theme';
 import { formatGameRuleSummary } from '../core/workbenchHelpers';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
-import { TouchTarget } from './ui/TouchControls';
+import { SpiritOrb } from './SpiritOrb';
+import { CornerFiligree } from './ui/GameModalShell';
+import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface HomeViewProps {
   profile: PlayerProfileState;
   recentGames: RecentGameEntry[];
   mistakes: MistakeDrillItem[];
+  themeMode: GoThemeMode;
+  soundEnabled: boolean;
+  canInstallPwa?: boolean;
+  installingPwa?: boolean;
+  onInstallPwa?: () => void;
+  onToggleTheme: () => void;
+  onToggleSound: () => void;
+  onOpenSettings: () => void;
   onStartQuickGame: (opts: {
     opponentMode?: OpponentMode;
     kyu: number;
     playerColor: PlayerColor;
     handicap: number;
+    enterSetup?: boolean;
   }) => void;
   onOpenPlay: (gameId: string) => void;
   onOpenReview: (gameId: string) => void;
@@ -41,24 +75,19 @@ export interface HomeViewProps {
   onImportSgfClick: () => void;
   onOpenGamesLibrary: () => void;
   onOpenDrillsBook: () => void;
+  onOpenStats: () => void;
 }
-
-const ALL_KYUS: number[] = [];
-for (let k = WEAKEST_KYU; k >= STRONGEST_KYU; k--) ALL_KYUS.push(k);
 
 type ColorChoice = PlayerColor | 'random';
 
 export function HomeView(props: HomeViewProps) {
-  const [draftMode, setDraftMode] = useState<OpponentMode>('ai');
   const [draftKyu, setDraftKyu] = useState<number>(props.profile.currentKyu);
   const [draftColor, setDraftColor] = useState<ColorChoice>('black');
-  const [draftHandicap, setDraftHandicap] = useState<number>(0);
 
   useEffect(() => {
     setDraftKyu(props.profile.currentKyu);
   }, [props.profile.currentKyu]);
 
-  // 优先在对弈中心左卡展示未终局的进行中人机对局，否则展示最近一盘棋
   const featuredGame = useMemo(() => {
     return (
       props.recentGames.find((g) => !g.studyMode && !g.resultZh) ??
@@ -74,510 +103,489 @@ export function HomeView(props: HomeViewProps) {
   const masteredCount = props.mistakes.length - unsolvedMistakes.length;
   const nextDrill = unsolvedMistakes[0] ?? props.mistakes[0] ?? null;
 
-  const fallbackWeaknessTags = useMemo(() => {
-    const freq = new Map<string, number>();
-    for (const [t, c] of Object.entries(props.profile.mistakeTagCounts)) {
-      if (c > 0) freq.set(t, (freq.get(t) ?? 0) + c);
-    }
-    for (const m of props.mistakes) {
-      for (const t of m.tacticalTags) {
-        freq.set(t, (freq.get(t) ?? 0) + 1);
-      }
-    }
-    return [...freq.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([tag]) => formatTacticalTagZh(tag));
-  }, [props.mistakes, props.profile.mistakeTagCounts]);
+  const rankText = formatStandardRank(props.profile.currentKyu);
+  const nextTargetKyu = clampKyu(Math.max(STRONGEST_KYU, props.profile.currentKyu - 1));
+  const nextRankText =
+    props.profile.currentKyu <= STRONGEST_KYU ? '满段' : formatStandardRank(nextTargetKyu);
+  const totalPlayed = props.profile.wins + props.profile.losses;
+  const rankProgressPct =
+    props.profile.currentKyu <= STRONGEST_KYU
+      ? 100
+      : props.profile.streak > 0
+        ? Math.min(92, 48 + props.profile.streak * 22)
+        : totalPlayed > 0
+          ? Math.max(24, Math.min(78, Math.round((props.profile.wins / totalPlayed) * 85)))
+          : 30;
 
-  const activeDrillTags = useMemo(() => {
-    if (nextDrill && nextDrill.tacticalTags.length > 0) {
-      return nextDrill.tacticalTags.slice(0, 3).map(formatTacticalTagZh);
-    }
-    return fallbackWeaknessTags;
-  }, [fallbackWeaknessTags, nextDrill]);
-
-  const handleQuickStart = () => {
-    if (draftMode === 'human') {
-      props.onStartQuickGame({
-        opponentMode: 'human',
-        kyu: draftKyu,
-        playerColor: 'black',
-        handicap: draftHandicap,
-      });
-      return;
-    }
+  const handleStartRanked = () => {
     const resolvedColor: PlayerColor =
       draftColor === 'random' ? (Math.random() < 0.5 ? 'black' : 'white') : draftColor;
     props.onStartQuickGame({
       opponentMode: 'ai',
       kyu: draftKyu,
       playerColor: resolvedColor,
-      handicap: draftHandicap,
+      handicap: 0,
     });
   };
 
-  const rankText = formatStandardRank(props.profile.currentKyu);
-  const stageText = describeChineseRankStage(props.profile.currentKyu);
-
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-5 sm:px-7">
-      {/* 顶部状态栏 */}
-      <header>
-        <h1 className="text-xl font-bold tracking-tight text-stone-900 sm:text-[22px]">
-          你好，棋友
-        </h1>
-        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-500">
-          <span>
-            当前棋力：
-            <strong className="font-semibold text-[#9a5519]">
-              {rankText} · {stageText}
-            </strong>
-          </span>
-          <span className="text-stone-300">|</span>
-          <span className="tabular-nums">
-            待练错题 {unsolvedMistakes.length} · 棋谱 {props.recentGames.length}
-          </span>
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 pt-[calc(1rem+var(--app-safe-top))] pb-[calc(1.5rem+var(--app-safe-bottom))] sm:px-7">
+      {/* 一、山门顶栏：毛笔书法牌匾「弈境」+ 朱砂印章 + 场馆入口 */}
+      <header className="go-lacquer-frame relative flex flex-wrap items-center justify-between gap-3 rounded-lg px-5 py-3.5">
+        <CornerFiligree />
+
+        <div className="flex items-center gap-3.5">
+          <SpiritOrb mood="calm" size="lg" />
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="go-font-brush text-3xl leading-none tracking-wider text-[var(--go-text-1)] sm:text-[34px]">
+                弈境
+              </h1>
+              <span className="go-seal px-1.5 py-1 text-[10px] font-bold">手谈</span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--go-text-3)]">
+              <span className="go-font-display font-bold text-[var(--go-accent-text)] tabular-nums">
+                {rankText}
+              </span>
+              <div className="flex items-center gap-2">
+                <div className="h-1.5 w-24 overflow-hidden rounded-full border border-[var(--go-accent-border)]/40 bg-black/35 sm:w-28">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${rankProgressPct}%`,
+                      background: 'linear-gradient(90deg, #ff7a18 0%, #ffd07a 100%)',
+                    }}
+                  />
+                </div>
+                <span className="go-font-display tabular-nums">冲刺 {nextRankText}</span>
+              </div>
+              <span className="hidden sm:inline">·</span>
+              <span className="go-font-display hidden tabular-nums sm:inline">
+                {props.profile.wins}胜 {props.profile.losses}负
+              </span>
+            </div>
+          </div>
         </div>
+
+        {/* 游戏场馆入口 + 外观/声效/设置 */}
+        <nav aria-label="场馆导航" className="flex flex-wrap items-center gap-1.5">
+          <Button variant="ghost" size="sm" onClick={props.onOpenGamesLibrary} className="go-font-display gap-1.5">
+            <ScrollText className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+            <span>战谱馆</span>
+          </Button>
+          <Button variant="ghost" size="sm" onClick={props.onOpenDrillsBook} className="go-font-display gap-1.5">
+            <Target className="h-3.5 w-3.5 text-rose-400" />
+            <span>错题集</span>
+            {unsolvedMistakes.length > 0 && (
+              <span className="go-seal px-1.5 py-0.5 text-[10px] font-bold tabular-nums">
+                {unsolvedMistakes.length}
+              </span>
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={props.onOpenStats}
+            aria-label="修行战绩"
+            className="go-font-display gap-1.5"
+          >
+            <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="hidden sm:inline">战绩</span>
+          </Button>
+          <span className="hidden h-5 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
+          <IconButton
+            tone="outlined"
+            size="md"
+            onClick={props.onOpenPhotoImport}
+            title="拍照识谱"
+            aria-label="拍照识谱"
+          >
+            <ScanLine className="h-4 w-4" />
+          </IconButton>
+          <IconButton
+            tone="outlined"
+            size="md"
+            onClick={props.onImportSgfClick}
+            title="导入 SGF 棋谱"
+            aria-label="导入 SGF 棋谱"
+          >
+            <FileUp className="h-4 w-4" />
+          </IconButton>
+          {props.canInstallPwa && props.onInstallPwa && (
+            <Button
+              variant="warm"
+              size="xs"
+              disabled={props.installingPwa}
+              onClick={props.onInstallPwa}
+              aria-label="安装应用"
+              title="安装应用"
+              className="gap-1"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">安装应用</span>
+            </Button>
+          )}
+          <IconButton
+            tone="outlined"
+            size="md"
+            onClick={props.onToggleTheme}
+            title={props.themeMode === 'night' ? '切换昼弈茶室' : '切换夜弈暖灯'}
+            aria-label="切换昼夜主题"
+          >
+            {props.themeMode === 'night' ? (
+              <Sun className="h-4 w-4 text-[var(--go-accent)]" />
+            ) : (
+              <Moon className="h-4 w-4 text-[var(--go-accent)]" />
+            )}
+          </IconButton>
+          <IconButton
+            tone="outlined"
+            size="md"
+            onClick={props.onToggleSound}
+            title={props.soundEnabled ? '关闭落子音效' : '开启落子音效'}
+            aria-label="切换落子音效"
+          >
+            {props.soundEnabled ? (
+              <Volume2 className="h-4 w-4 text-[var(--go-accent)]" />
+            ) : (
+              <VolumeX className="h-4 w-4" />
+            )}
+          </IconButton>
+          <IconButton
+            tone="outlined"
+            size="md"
+            onClick={props.onOpenSettings}
+            title="系统设置"
+            aria-label="系统设置"
+          >
+            <Settings className="h-4 w-4" />
+          </IconButton>
+        </nav>
       </header>
 
-      {/* 一、对弈中心（lg 以上左右双栏一体白卡，宣纸 + 墨黑主按钮 + 暖榧木点缀） */}
-      <section className="space-y-2.5">
-        <h2 className="text-sm font-bold text-stone-800">对弈中心</h2>
+      {/* 二、中央主战舞台：左（排位道场）+ 右（继续战局） */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* 模式 1：排位道场（人机闯段） */}
+        <article className="go-lacquer-frame go-lattice-subtle relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-6">
+          <CornerFiligree />
 
-        <div className="grid grid-cols-1 gap-5 rounded-2xl border border-[#ebe7df] bg-white p-5 shadow-[0_1px_3px_rgba(28,25,23,0.03)] sm:p-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] lg:items-center lg:gap-7">
-          {/* 左半区：进行中/最近一局缩略续弈 */}
-          <div className="flex flex-col justify-center">
-            {featuredGame ? (
-              <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-                <MiniBoardThumbnail gameId={featuredGame.gameId} size={136} />
-
-                <div className="min-w-0 flex-1">
-                  <span
-                    className={[
-                      'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold',
-                      featuredGame.resultZh
-                        ? 'bg-stone-100 text-stone-600'
-                        : 'bg-[#f5eee3] text-[#9a5519]',
-                    ].join(' ')}
-                  >
-                    {featuredGame.resultZh
-                      ? '已完赛'
-                      : featuredGame.studyMode
-                        ? '打谱研究'
-                        : '进行中'}
-                  </span>
-
-                  <h3 className="mt-2 truncate text-lg font-bold tracking-tight text-stone-900">
-                    {featuredGame.title} · 第 {featuredGame.moveCount} 手
-                  </h3>
-
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                    <span>
-                      {featuredGame.opponentMode === 'human'
-                        ? '双人对弈'
-                        : `执${featuredGame.playerColor === 'black' ? '黑' : '白'}`}
-                    </span>
-                    <span className="text-stone-300">|</span>
-                    <span>{formatGameRuleSummary(featuredGame.handicap, featuredGame.komi)}</span>
-                    {featuredGame.resultZh && (
-                      <>
-                        <span className="text-stone-300">|</span>
-                        <span>{featuredGame.resultZh}</span>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                    {!featuredGame.studyMode && !featuredGame.resultZh ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenPlay(featuredGame.gameId)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1c1b1a] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-stone-800"
-                        >
-                          <Play className="h-3.5 w-3.5" />
-                          <span>继续对弈</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenReview(featuredGame.gameId)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
-                        >
-                          <BookOpen className="h-3.5 w-3.5 text-stone-500" />
-                          <span>复盘分析</span>
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenReview(featuredGame.gameId)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1c1b1a] px-4 text-xs font-semibold text-white shadow-2xs transition hover:bg-stone-800"
-                        >
-                          <BookOpen className="h-3.5 w-3.5" />
-                          <span>复盘分析</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => props.onOpenPlay(featuredGame.gameId)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
-                        >
-                          <Play className="h-3.5 w-3.5 text-stone-500" />
-                          <span>打开棋盘</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
+          <div>
+            <div className="flex items-center gap-2.5">
+              <span className="go-seal px-2 py-1.5 text-xs font-bold">排位</span>
+              <div>
+                <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
+                  道场试炼
+                </h2>
               </div>
-            ) : (
-              <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-                <MiniBoardThumbnail size={136} />
-
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-base font-bold tracking-tight text-stone-900">暂无对局记录</h3>
-                  <p className="mt-1 text-xs text-stone-500">
-                    在右侧选好棋力与先后手即可开局
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 右半区：新开一局配置（人机 / 人人） */}
-          <div className="border-t border-stone-100 pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-7">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-stone-900">新开一局</h3>
-              <span className="text-[11px] text-stone-400">19 路 · 中国规则</span>
             </div>
 
-            {/* 对弈模式分段切换 */}
+            {/* 级段位毛笔行楷步进坛 */}
+            <div className="mt-5 flex items-center justify-between gap-3 rounded-md border border-[var(--go-accent-border)] bg-[var(--go-surface-2)]/70 px-4 py-3 shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)]">
+              <IconButton
+                tone="outlined"
+                size="md"
+                disabled={draftKyu >= WEAKEST_KYU}
+                onClick={() => {
+                  playUiTick('switch');
+                  setDraftKyu((k) => clampKyu(k + 1));
+                }}
+                aria-label="降低对手强度"
+              >
+                <Minus className="h-4 w-4" />
+              </IconButton>
+
+              <div className="flex flex-col items-center text-center">
+                <span className="go-font-brush text-4xl leading-none tracking-wide text-[var(--go-accent-text)]">
+                  {formatStandardRank(draftKyu)}
+                </span>
+                <span className="go-font-display mt-1 text-[11px] text-[var(--go-text-3)]">
+                  {describeChineseRankStage(draftKyu)}
+                </span>
+              </div>
+
+              <IconButton
+                tone="outlined"
+                size="md"
+                disabled={draftKyu <= STRONGEST_KYU}
+                onClick={() => {
+                  playUiTick('switch');
+                  setDraftKyu((k) => clampKyu(k - 1));
+                }}
+                aria-label="提高对手强度"
+              >
+                <Plus className="h-4 w-4" />
+              </IconButton>
+            </div>
+
+            {/* 黑白执子棋牌 */}
             <div
-              role="tablist"
-              aria-label="选择对弈模式"
-              className="mt-3 grid grid-cols-2 rounded-xl border border-[#e8e2d7] bg-[#f3efe7] p-1"
+              role="radiogroup"
+              aria-label="选择执子颜色"
+              className="mt-3.5 grid grid-cols-3 gap-2"
             >
               {(
                 [
-                  { value: 'ai', label: '人机对弈' },
-                  { value: 'human', label: '人人对弈' },
+                  { value: 'black', label: '执黑先行', stone: 'black' as const },
+                  { value: 'white', label: '执白后行', stone: 'white' as const },
+                  { value: 'random', label: '猜先', stone: null },
                 ] as const
               ).map((item) => {
-                const selected = draftMode === item.value;
+                const selected = draftColor === item.value;
                 return (
                   <button
                     key={item.value}
                     type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setDraftMode(item.value)}
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => {
+                      playUiTick('switch');
+                      setDraftColor(item.value);
+                    }}
                     className={[
-                      'relative inline-flex min-h-8 items-center justify-center rounded-lg text-xs transition',
+                      'go-font-display relative flex min-h-9 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150',
                       selected
-                        ? 'bg-white font-semibold text-stone-900 shadow-2xs'
-                        : 'font-medium text-stone-600 hover:text-stone-900',
+                        ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68)]'
+                        : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)]',
                     ].join(' ')}
                   >
                     <TouchTarget axis="vertical" />
-                    {item.label}
+                    {item.stone && (
+                      <span
+                        className={[
+                          'h-3 w-3 rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.5)]',
+                          item.stone === 'black'
+                            ? 'bg-[radial-gradient(circle_at_35%_30%,#6b7280,#18181b_55%,#050507)] ring-1 ring-white/25'
+                            : 'bg-[radial-gradient(circle_at_35%_30%,#ffffff,#f3efe6_62%,#beb6a6)] ring-1 ring-stone-400/50',
+                        ].join(' ')}
+                      />
+                    )}
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
             </div>
-
-            {draftMode === 'human' ? (
-              <div className="mt-2.5 space-y-2.5">
-                <div className="relative">
-                  <select
-                    value={draftHandicap}
-                    onChange={(e) => setDraftHandicap(Number(e.target.value))}
-                    aria-label="选择分先或让子"
-                    className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
-                  >
-                    <option value={0}>分先（黑贴 7.5 目）</option>
-                    {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
-                      <option key={h} value={h}>
-                        让 {h} 子（黑贴 0.5 目）
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
-                    aria-hidden="true"
-                  />
-                </div>
-                <p className="rounded-xl bg-[#faf8f4] px-3 py-2 text-[11px] leading-relaxed text-stone-500">
-                  支持面对面轮流落子与「自由摆子」摆死活题试下，不计入排位与错题本。
-                </p>
-              </div>
-            ) : (
-              <>
-                {/* 级段位与贴目/让子双下拉 */}
-                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div className="relative">
-                    <select
-                      value={draftKyu}
-                      onChange={(e) => setDraftKyu(clampKyu(Number(e.target.value)))}
-                      aria-label="选择陪练级段位"
-                      className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
-                    >
-                      {ALL_KYUS.map((k) => (
-                        <option key={k} value={k}>
-                          {formatStandardRank(k)} · {describeChineseRankStage(k)}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
-                      aria-hidden="true"
-                    />
-                  </div>
-
-                  <div className="relative">
-                    <select
-                      value={draftHandicap}
-                      onChange={(e) => setDraftHandicap(Number(e.target.value))}
-                      aria-label="选择分先或让子"
-                      className="h-9 w-full appearance-none rounded-xl border border-[#e5dfd4] bg-[#faf8f4] pr-8 pl-3 text-xs font-medium text-stone-800 transition focus:border-stone-400 focus:bg-white focus:outline-none"
-                    >
-                      <option value={0}>分先（黑贴 7.5 目）</option>
-                      {[2, 3, 4, 5, 6, 7, 8, 9].map((h) => (
-                        <option key={h} value={h}>
-                          让 {h} 子（黑贴 0.5 目）
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
-                      aria-hidden="true"
-                    />
-                  </div>
-                </div>
-
-                {/* 先后手统一分段控件 */}
-                <div
-                  role="radiogroup"
-                  aria-label="选择先后手"
-                  className="mt-2.5 grid grid-cols-3 rounded-xl border border-[#e8e2d7] bg-[#f3efe7] p-1"
-                >
-                  {(
-                    [
-                      { value: 'black', label: draftHandicap >= 2 ? '执黑受让' : '执黑先行' },
-                      { value: 'white', label: draftHandicap >= 2 ? '执白让子' : '执白后行' },
-                      { value: 'random', label: '随机猜先' },
-                    ] as const
-                  ).map((item) => {
-                    const selected = draftColor === item.value;
-                    return (
-                      <button
-                        key={item.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => setDraftColor(item.value)}
-                        className={[
-                          'relative inline-flex min-h-8 items-center justify-center rounded-lg text-xs transition',
-                          selected
-                            ? 'bg-white font-semibold text-stone-900 shadow-2xs'
-                            : 'font-medium text-stone-600 hover:text-stone-900',
-                        ].join(' ')}
-                      >
-                        <TouchTarget axis="vertical" />
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={handleQuickStart}
-              className={[
-                'mt-3.5 flex h-9.5 w-full items-center justify-center rounded-xl px-4 text-xs font-semibold transition',
-                featuredGame
-                  ? 'border border-[#dcd5c9] bg-[#f7f4ee] text-stone-900 hover:border-stone-400 hover:bg-[#efeae0]'
-                  : 'bg-[#1c1b1a] text-white shadow-xs hover:bg-stone-800',
-              ].join(' ')}
-            >
-              {draftMode === 'human' ? '开始人人对弈' : '开启新对弈'}
-            </button>
           </div>
-        </div>
-      </section>
 
-      {/* 二、中排双栏：错题训练 + 棋谱工具 */}
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        {/* 左栏：错题训练 */}
-        <div className="flex flex-col space-y-2.5">
-          <h2 className="text-sm font-bold text-stone-800">错题训练</h2>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={handleStartRanked}
+            className="h-12 w-full justify-center gap-2 rounded-md text-base tracking-widest"
+          >
+            <Swords className="h-4.5 w-4.5" />
+            <span>开始对弈</span>
+          </Button>
+        </article>
 
-          <div className="flex flex-1 flex-col justify-between rounded-2xl border border-[#ebe7df] bg-white p-5 shadow-[0_1px_3px_rgba(28,25,23,0.03)]">
-            <div>
-              <span
-                className={[
-                  'inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums',
-                  unsolvedMistakes.length > 0
-                    ? 'bg-[#f5eee3] text-[#9a5519]'
-                    : 'bg-stone-100 text-stone-500',
-                ].join(' ')}
-              >
-                {unsolvedMistakes.length} 待练 · {masteredCount} 已掌握
-              </span>
+        {/* 模式 2：继续战局（立体迷你棋盘预览） */}
+        <article className="go-lacquer-frame go-lattice-subtle relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-6">
+          <CornerFiligree />
 
-              <div className="mt-3.5 flex items-start gap-4">
-                <MiniBoardThumbnail
-                  gameId={nextDrill?.gameId}
-                  upToMoveNum={nextDrill?.moveNum}
-                  cropAroundCoord={nextDrill?.playedCoord ?? 'Q14'}
-                  size={104}
-                />
+          {featuredGame ? (
+            <div className="flex flex-1 flex-col items-start gap-5 sm:flex-row sm:items-center">
+              <div className="go-board-slab shrink-0 p-1 pb-2.5">
+                <MiniBoardThumbnail gameId={featuredGame.gameId} size={150} />
+              </div>
 
-                <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-sm font-bold text-stone-900">
-                    {nextDrill
-                      ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手`
-                      : '暂无待练错题'}
-                  </h3>
-
-                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-stone-500">
-                    {nextDrill ? nextDrill.noteZh : '对局与复盘中的关键失误会自动收录至此。'}
+              <div className="min-w-0 flex-1">
+                <h2 className="go-font-display truncate text-xl font-bold tracking-wide text-[var(--go-text-1)]">
+                  {featuredGame.title}
+                </h2>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--go-text-2)]">
+                  <span className="go-font-display tabular-nums">第 {featuredGame.moveCount} 手</span>
+                  <span className="text-[var(--go-line-strong)]">|</span>
+                  <span>
+                    {featuredGame.opponentMode === 'human'
+                      ? '双人博弈'
+                      : `执${featuredGame.playerColor === 'black' ? '黑' : '白'}`}
+                  </span>
+                  <span className="text-[var(--go-line-strong)]">|</span>
+                  <span>{formatGameRuleSummary(featuredGame.handicap, featuredGame.komi)}</span>
+                </div>
+                {featuredGame.resultZh && (
+                  <p className="go-font-display mt-1.5 text-sm font-bold text-[var(--go-badge-emerald-text)]">
+                    {featuredGame.resultZh}
                   </p>
+                )}
 
-                  {activeDrillTags.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {activeDrillTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-[#f6f3ec] px-2 py-0.5 text-[11px] font-medium text-stone-600"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="mt-3.5 flex flex-wrap items-center gap-3">
-                    {nextDrill ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => props.onPracticeMistake(nextDrill)}
-                          className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-[#dcd5c9] bg-[#f7f4ee] px-3.5 py-1.5 text-xs font-semibold text-stone-900 transition hover:bg-[#efeae0]"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          <span>练这一题</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={props.onOpenDrillsBook}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-stone-500 transition hover:text-stone-900"
-                        >
-                          <span>全部 ({props.mistakes.length})</span>
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={props.onOpenDrillsBook}
-                        className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
+                <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                  {!featuredGame.studyMode && !featuredGame.resultZh ? (
+                    <>
+                      <Button
+                        variant="emerald"
+                        size="md"
+                        onClick={() => props.onOpenPlay(featuredGame.gameId)}
+                        className="gap-1.5"
                       >
-                        <span>查看错题本</span>
-                      </button>
-                    )}
-                  </div>
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>重返棋桌</span>
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        onClick={() => props.onOpenReview(featuredGame.gameId)}
+                        className="gap-1.5"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                        <span>复盘透视</span>
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        variant="emerald"
+                        size="md"
+                        onClick={() => props.onOpenReview(featuredGame.gameId)}
+                        className="gap-1.5"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                        <span>复盘透视</span>
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        onClick={() => props.onOpenPlay(featuredGame.gameId)}
+                        className="gap-1.5"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        <span>打开棋盘</span>
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* 右栏：棋谱导入 */}
-        <div className="flex flex-col space-y-2.5">
-          <h2 className="text-sm font-bold text-stone-800">棋谱导入</h2>
-
-          <div className="grid flex-1 grid-cols-2 gap-3.5 rounded-2xl border border-[#ebe7df] bg-white p-4 shadow-[0_1px_3px_rgba(28,25,23,0.03)]">
-            <button
-              type="button"
-              onClick={props.onOpenPhotoImport}
-              className="group flex flex-col items-center justify-center rounded-xl border border-[#ece7de] bg-[#f7f5f0] px-3 py-6 text-center transition hover:border-[#dcd4c6] hover:bg-[#f1eee6]"
-            >
-              <ScanLine className="h-6 w-6 text-stone-600 transition group-hover:text-stone-900" />
-              <div className="mt-2.5 text-sm font-bold text-stone-900">拍照识谱</div>
-              <p className="mt-1 text-[11px] text-stone-500">识别实体棋盘或棋书</p>
-            </button>
-
-            <button
-              type="button"
-              onClick={props.onImportSgfClick}
-              className="group flex flex-col items-center justify-center rounded-xl border border-[#ece7de] bg-[#f7f5f0] px-3 py-6 text-center transition hover:border-[#dcd4c6] hover:bg-[#f1eee6]"
-            >
-              <FileUp className="h-6 w-6 text-stone-600 transition group-hover:text-stone-900" />
-              <div className="mt-2.5 text-sm font-bold text-stone-900">导入棋谱</div>
-              <p className="mt-1 text-[11px] text-stone-500">野狐 / 弈客链接或 SGF</p>
-            </button>
-          </div>
-        </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-start gap-5 sm:flex-row sm:items-center">
+              <div className="go-board-slab shrink-0 p-1 pb-2.5">
+                <MiniBoardThumbnail size={150} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="go-font-display text-xl font-bold text-[var(--go-text-1)]">
+                  榧木棋案已备好
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--go-text-2)]">
+                  从左侧开始你的第一局对弈。
+                </p>
+              </div>
+            </div>
+          )}
+        </article>
       </section>
 
-      {/* 三、最近棋局 */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-stone-800">最近棋局</h2>
-          <button
-            type="button"
-            onClick={props.onOpenGamesLibrary}
-            className="inline-flex items-center gap-1 text-xs font-medium text-stone-500 transition hover:text-stone-900"
-          >
-            <span>全部 ({props.recentGames.length})</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
+      {/* 三、双副模式战牌：双人博弈 & 摆题沙盒 / 残局错题闯关 */}
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {/* 模式 3：双人博弈 & 摆题沙盒 */}
+        <article className="go-lacquer-frame relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-5">
+          <CornerFiligree />
 
-        {props.recentGames.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[#ded8cd] bg-white/70 px-5 py-8 text-center text-xs text-stone-400">
-            暂无对局记录
+          <div className="flex items-start gap-3">
+            <span className="go-seal-gold shrink-0 px-2 py-1.5 text-xs font-bold">雅集</span>
+            <div>
+              <h3 className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
+                双人博弈与摆题沙盒
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
+                同屏面对面手谈，或自由摆设死活与定式局面。
+              </p>
+            </div>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
-            {props.recentGames.slice(0, 3).map((g) => {
-              const isOngoing = !g.studyMode && !g.resultZh;
-              return (
-                <button
-                  key={g.gameId}
-                  type="button"
-                  onClick={() =>
-                    isOngoing ? props.onOpenPlay(g.gameId) : props.onOpenReview(g.gameId)
-                  }
-                  className="flex items-center gap-3.5 rounded-2xl border border-[#ebe7df] bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(28,25,23,0.03)] transition hover:border-stone-300 hover:bg-[#fcfbf9]"
-                >
-                  <MiniBoardThumbnail gameId={g.gameId} size={58} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-bold text-stone-900">{g.title}</div>
-                    <div className="mt-1 truncate text-[11px] text-stone-500 tabular-nums">
-                      第 {g.moveCount} 手 ·{' '}
-                      {g.opponentMode === 'human'
-                        ? '双人对弈'
-                        : `玩家执${g.playerColor === 'black' ? '黑' : '白'} · ${formatStandardRank(g.kyu)}`}
-                    </div>
-                    {isOngoing ? (
-                      <span className="mt-1 inline-flex rounded-md bg-[#f5eee3] px-2 py-0.5 text-[10px] font-semibold text-[#9a5519]">
-                        进行中 · 续弈
-                      </span>
-                    ) : (
-                      <div className="mt-1 truncate text-[11px] text-stone-400">
-                        {g.resultZh ?? formatGameRuleSummary(g.handicap, g.komi)}
-                      </div>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() =>
+                props.onStartQuickGame({
+                  opponentMode: 'human',
+                  kyu: draftKyu,
+                  playerColor: 'black',
+                  handicap: 0,
+                })
+              }
+              className="gap-1.5"
+            >
+              <Users className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+              <span>双人对弈</span>
+            </Button>
+            <Button
+              variant="warm"
+              size="md"
+              onClick={() =>
+                props.onStartQuickGame({
+                  opponentMode: 'human',
+                  kyu: draftKyu,
+                  playerColor: 'black',
+                  handicap: 0,
+                  enterSetup: true,
+                })
+              }
+              className="gap-1.5"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span>自由摆子沙盒</span>
+            </Button>
           </div>
-        )}
+        </article>
+
+        {/* 模式 4：残局错题闯关 */}
+        <article className="go-lacquer-frame relative flex flex-col justify-between gap-4 overflow-hidden rounded-lg p-5">
+          <CornerFiligree />
+
+          <div className="flex items-start gap-3">
+            <span className="go-seal shrink-0 px-2 py-1.5 text-xs font-bold">破局</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <h3 className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
+                  残局错题闯关
+                </h3>
+                {props.mistakes.length > 0 && (
+                  <span className="go-font-display text-xs text-[var(--go-text-3)] tabular-nums">
+                    待破 {unsolvedMistakes.length} · 已悟 {masteredCount}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
+                {nextDrill
+                  ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手（失 ${nextDrill.ptLoss} 目）`
+                  : '实战中的关键失误会自动收录于此，供随时重练。'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {nextDrill ? (
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => props.onPracticeMistake(nextDrill)}
+                className="gap-1.5"
+              >
+                <Flame className="h-3.5 w-3.5" />
+                <span>挑战下一关</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={props.onOpenDrillsBook}
+                className="gap-1.5"
+              >
+                <Target className="h-3.5 w-3.5 text-rose-400" />
+                <span>浏览错题集</span>
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="md"
+              onClick={props.onOpenDrillsBook}
+              className="go-font-display"
+            >
+              全部关卡 ({props.mistakes.length})
+            </Button>
+          </div>
+        </article>
       </section>
     </div>
   );

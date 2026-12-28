@@ -1,0 +1,368 @@
+/**
+ * 棋理秘籍悬牌（BoardTacticalCard）
+ *
+ * 与棋盘上的闪烁信标和 1..5 静态数字模拟一一联动：
+ * - 双层描金乌木漆匣外框 + 四角古铜回纹榫卯；
+ * - 顶部朱砂/翠玉方印 + 宋刻标题；
+ * - 1..5 手顺列表采用带纵向细金脉络连线的棋谱卷轴与逼真黑白微缩云子序号章。
+ */
+import React from 'react';
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Swords,
+  X,
+  Zap,
+} from 'lucide-react';
+import { BLACK } from '../core/board19';
+import { playUiTick } from '../core/gameSound';
+import type { TacticalOverlayModel } from '../core/tacticalOverlay19';
+import { CornerFiligree } from './ui/GameModalShell';
+import { YiLingSigilIcon } from './ui/GoIcons';
+import { Button, IconButton, TouchTarget } from './ui/TouchControls';
+
+export interface BoardTacticalSlideNav {
+  index: number;
+  total: number;
+  onSelectSlide: (idx: number) => void;
+}
+
+export interface BoardTacticalCardProps {
+  model: TacticalOverlayModel;
+  activeOptionId: string;
+  highlightedStep: number | null;
+  slideNav?: BoardTacticalSlideNav | null;
+  onSelectOption: (optionId: string) => void;
+  onHighlightStep: (step: number | null) => void;
+  onCommitMove?: (pt: number) => void;
+  onUndoAndPlayBest?: (bestPt: number) => void;
+  onAskCoachDetail?: () => void;
+  onPracticeDrill?: () => void;
+  onRetryDrill?: () => void;
+  onNextDrill?: () => void;
+  onClose: () => void;
+}
+
+const SOURCE_SEAL: Record<
+  TacticalOverlayModel['source'],
+  { label: string; className: string }
+> = {
+  hint: { label: '支招', className: 'go-seal-jade' },
+  mistake_alert: { label: '警策', className: 'go-seal' },
+  review_fact: { label: '透视', className: 'go-seal-gold' },
+  drill_solution: { label: '正解', className: 'go-seal-jade' },
+  demo: { label: '推演', className: 'go-seal-gold' },
+};
+
+export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
+  model,
+  activeOptionId,
+  highlightedStep,
+  slideNav,
+  onSelectOption,
+  onHighlightStep,
+  onCommitMove,
+  onUndoAndPlayBest,
+  onAskCoachDetail,
+  onPracticeDrill,
+  onRetryDrill,
+  onNextDrill,
+  onClose,
+}) => {
+  const activeOption =
+    model.options.find((o) => o.id === activeOptionId) ?? model.options[0];
+  if (!activeOption) return null;
+
+  const seal = SOURCE_SEAL[model.source];
+  const bestOption = model.options.find((o) => o.id === 'best') ?? model.options[0]!;
+  const isBadBranch = activeOption.tone === 'bad';
+
+  return (
+    <aside
+      role="region"
+      aria-label={model.titleZh}
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none"
+    >
+      <CornerFiligree />
+
+      {/* 顶栏：方印 + 宋刻标题 + 多页切换 + 关闭 */}
+      <div className="relative flex items-center justify-between gap-2 pb-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={`${seal.className} shrink-0 px-1.5 py-1 text-[10px] font-bold`}>
+            {seal.label}
+          </span>
+          <h3 className="go-font-display truncate text-sm font-bold text-[var(--go-text-1)]">
+            {model.titleZh}
+          </h3>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {slideNav && slideNav.total > 1 && (
+            <div className="mr-1 flex items-center gap-0.5 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)] px-1 py-0.5 text-[11px] tabular-nums text-[var(--go-text-2)]">
+              <IconButton
+                size="sm"
+                disabled={slideNav.index <= 0}
+                onClick={() => slideNav.onSelectSlide(Math.max(0, slideNav.index - 1))}
+                aria-label="上一幕推演"
+                className="h-6 w-6 rounded text-[var(--go-text-2)] hover:text-[var(--go-text-1)] disabled:opacity-35"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </IconButton>
+              <span className="px-1 font-medium">
+                {slideNav.index + 1}/{slideNav.total}
+              </span>
+              <IconButton
+                size="sm"
+                disabled={slideNav.index >= slideNav.total - 1}
+                onClick={() => slideNav.onSelectSlide(Math.min(slideNav.total - 1, slideNav.index + 1))}
+                aria-label="下一幕推演"
+                className="h-6 w-6 rounded text-[var(--go-text-2)] hover:text-[var(--go-text-1)] disabled:opacity-35"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </IconButton>
+            </div>
+          )}
+          <IconButton
+            size="sm"
+            onClick={onClose}
+            aria-label="关闭战术透视"
+            className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </IconButton>
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute right-0 bottom-0 left-0 h-px"
+          style={{
+            background:
+              'linear-gradient(90deg, var(--go-accent-border) 0%, transparent 100%)',
+          }}
+        />
+      </div>
+
+      {/* 一键切换令牌：候选推荐 / 正解与实战 */}
+      {model.options.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="切换推荐分支"
+          className={[
+            'grid gap-1.5',
+            model.options.length === 2 ? 'grid-cols-2' : 'grid-cols-3',
+          ].join(' ')}
+        >
+          {model.options.map((opt) => {
+            const selected = opt.id === activeOption.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => {
+                  playUiTick('switch');
+                  onHighlightStep(null);
+                  onSelectOption(opt.id);
+                }}
+                className={[
+                  'go-font-display relative flex min-h-10 flex-col items-center justify-center rounded-md border px-1.5 py-1 text-center transition-all duration-150',
+                  selected
+                    ? opt.tone === 'bad'
+                      ? 'border-rose-500/55 bg-[linear-gradient(180deg,rgba(225,29,72,0.28),rgba(136,19,55,0.22))] font-bold text-[var(--go-badge-rose-text)] shadow-[0_2px_0_rgba(108,12,42,0.65)]'
+                      : 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.65)]'
+                    : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)] hover:text-[var(--go-text-1)]',
+                ].join(' ')}
+              >
+                <TouchTarget axis="vertical" />
+                <span className="max-w-full truncate text-[11.5px] leading-tight font-bold">
+                  {opt.tabLabelZh}
+                </span>
+                {opt.metaBadgeZh && (
+                  <span
+                    className={[
+                      'mt-0.5 text-[10.5px] leading-tight font-normal tabular-nums',
+                      opt.tone === 'bad'
+                        ? 'text-[var(--go-badge-rose-text)]'
+                        : opt.tone === 'good'
+                          ? 'text-[var(--go-badge-emerald-text)]'
+                          : 'text-[var(--go-text-3)]',
+                    ].join(' ')}
+                  >
+                    {opt.metaBadgeZh}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 核心棋理一言 */}
+      <div
+        className={[
+          'rounded-md border px-3 py-2 text-xs leading-relaxed',
+          isBadBranch
+            ? 'border-rose-500/30 bg-rose-500/12 text-[var(--go-text-1)]'
+            : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-1)]',
+        ].join(' ')}
+      >
+        {activeOption.headlineZh}
+      </div>
+
+      {/* 1..5 纵向细金脉络手顺卷轴 */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between px-0.5 text-[10.5px] text-[var(--go-text-3)]">
+          <span className="go-font-display">变化手顺</span>
+          {activeOption.allCapturedPoints.length > 0 && (
+            <span className="go-seal px-1.5 py-0.5 text-[9.5px] font-bold">
+              提 {activeOption.allCapturedPoints.length} 子
+            </span>
+          )}
+        </div>
+        <div className="flex max-h-[196px] flex-col gap-1 overflow-y-auto pr-0.5 lg:max-h-[264px]">
+          {activeOption.steps.map((s, idx) => {
+            const isActive = highlightedStep === s.step;
+            const isBlack = s.color === BLACK;
+            const totalSteps = activeOption.steps.length;
+            const isFirst = idx === 0;
+            const isLast = idx === totalSteps - 1;
+            return (
+              <button
+                key={`${activeOption.id}-${s.step}-${s.pt}`}
+                type="button"
+                onMouseEnter={() => onHighlightStep(s.step)}
+                onMouseLeave={() => onHighlightStep(null)}
+                onClick={() => onHighlightStep(isActive ? null : s.step)}
+                className={[
+                  'relative flex min-h-8 w-full items-start gap-2.5 rounded-lg border px-2 py-[5px] text-left text-[11px] transition-all',
+                  isActive
+                    ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-text-1)]'
+                    : 'border-transparent bg-transparent text-[var(--go-text-2)] hover:border-[var(--go-line)] hover:bg-[var(--go-surface-2)]/55 hover:text-[var(--go-text-1)]',
+                ].join(' ')}
+              >
+                <TouchTarget axis="vertical" />
+                <span className="relative flex w-5 shrink-0 justify-center self-stretch">
+                  {totalSteps > 1 && (
+                    <span
+                      aria-hidden="true"
+                      className={[
+                        'pointer-events-none absolute left-1/2 w-px -translate-x-1/2 bg-[var(--go-accent-border)]/55',
+                        isFirst
+                          ? 'top-[10px] bottom-[-8px]'
+                          : isLast
+                            ? 'top-[-8px] h-[18px]'
+                            : 'top-[-8px] bottom-[-8px]',
+                      ].join(' ')}
+                    />
+                  )}
+                  <span
+                    className={[
+                      'relative z-10 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] leading-none font-extrabold tabular-nums shadow-[0_2px_4px_rgba(0,0,0,0.45)]',
+                      isBlack
+                        ? 'bg-[radial-gradient(circle_at_35%_30%,#6b7280,#18181b_55%,#050507)] text-white ring-1 ring-white/25'
+                        : 'bg-[radial-gradient(circle_at_35%_30%,#ffffff,#f3efe6_62%,#c2baaa)] text-stone-950 ring-1 ring-stone-400/50',
+                    ].join(' ')}
+                  >
+                    {s.step}
+                  </span>
+                </span>
+                <span className="min-w-0 flex-1 leading-5">
+                  <span className="go-font-display mr-1.5 font-bold text-[var(--go-text-1)] tabular-nums">
+                    {s.coord}
+                  </span>
+                  {s.badgeZh && (
+                    <span className="go-seal-gold mr-1.5 inline-flex h-4 items-center rounded px-1 py-0 align-middle text-[9.5px] font-bold -translate-y-[1px]">
+                      {s.badgeZh}
+                    </span>
+                  )}
+                  <span>{s.summaryZh}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 底部场景化立体器物动作键 */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
+        {model.source === 'hint' && activeOption.canCommitMove && onCommitMove && (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => onCommitMove(activeOption.anchorPt)}
+            className="flex-1 gap-1 whitespace-nowrap"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            <span>落子 {activeOption.anchorCoord}</span>
+          </Button>
+        )}
+
+        {model.source === 'mistake_alert' && onUndoAndPlayBest && (
+          <Button
+            variant="emerald"
+            size="sm"
+            onClick={() => onUndoAndPlayBest(bestOption.anchorPt)}
+            className="flex-1 gap-1 whitespace-nowrap"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>悔棋改下 {bestOption.anchorCoord}</span>
+          </Button>
+        )}
+
+        {(model.source === 'mistake_alert' || model.source === 'review_fact') &&
+          onPracticeDrill && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onPracticeDrill}
+              className="gap-1 whitespace-nowrap"
+            >
+              <Swords className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+              <span>{model.source === 'mistake_alert' ? '收入闯关' : '练这一手'}</span>
+            </Button>
+          )}
+
+        {model.source === 'drill_solution' && (
+          <>
+            {onRetryDrill && (
+              <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1">
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>重做</span>
+              </Button>
+            )}
+            {onNextDrill && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={onNextDrill}
+                className="flex-1 gap-1"
+              >
+                <span>下一关</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </>
+        )}
+
+        {onAskCoachDetail && model.source !== 'drill_solution' && (
+          <Button
+            variant="warm"
+            size="sm"
+            onClick={onAskCoachDetail}
+            className="gap-1 whitespace-nowrap"
+          >
+            <YiLingSigilIcon className="h-4 w-4 shrink-0" />
+            <span>弈灵细讲</span>
+          </Button>
+        )}
+
+        {model.source === 'mistake_alert' && (
+          <Button variant="ghost" size="sm" onClick={onClose} className="ml-auto">
+            继续
+          </Button>
+        )}
+      </div>
+    </aside>
+  );
+};

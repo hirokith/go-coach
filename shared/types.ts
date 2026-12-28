@@ -112,6 +112,44 @@ export interface RefutationFact {
   pv: string[];
 }
 
+export type OwnershipLedgerItemKind =
+  | 'own_group_died'
+  | 'own_group_weakened'
+  | 'own_group_saved'
+  | 'enemy_group_lived'
+  | 'enemy_group_strengthened'
+  | 'enemy_group_captured'
+  | 'territory_lost'
+  | 'territory_gained';
+
+export interface OwnershipLedgerItem {
+  kind: OwnershipLedgerItemKind;
+  region: BoardRegion19;
+  regionZh: string;
+  repCoord: string;
+  stoneCount?: number;
+  /** 正值表示正解比实战多赚（即实战亏损），负值表示实战局部补偿 */
+  pts: number;
+  /** 0–100，从该棋块所属方视角的正解存活率 */
+  aliveBestPct?: number;
+  /** 0–100，从该棋块所属方视角的实战存活率 */
+  alivePlayedPct?: number;
+  summaryZh: string;
+}
+
+export interface OwnershipLedgerFact {
+  /** 361 点归属权总差值（中国规则数子单位，严格与各条目+残差守恒） */
+  totalDeltaPts: number;
+  /** KataGo 引擎报告的目数损失 */
+  ptLoss: number;
+  /** 当 ptLoss >= 2.0 且（totalDeltaPts <= 0 或 ΣΔown 与 ptLoss 偏差超过 40%）时标记为 low，提示老师仅讲大方向；小于 2 目不做比例偏差降级 */
+  confidence: 'high' | 'low';
+  /** 主亏损区与对手反击区重合且远离实战落子时，自然判定为落后手 */
+  isGote: boolean;
+  items: OwnershipLedgerItem[];
+  residualPts: number;
+}
+
 export interface MoveFactSheet {
   moveNum: number;
   beforeNodeId?: string;
@@ -131,9 +169,45 @@ export interface MoveFactSheet {
   bestPv: string[];
   tacticalTags: string[];
   tacticalNotesZh: string[];
+  rootCauseZh?: string;
+  bestMoveNotesZh?: string[];
+  ownershipLedger?: OwnershipLedgerFact;
   senteThreat?: SenteThreatFact;
   areaPurpose?: AreaPurposeFact;
   refutation?: RefutationFact;
+}
+
+export interface GameStageSummary {
+  key: 'opening' | 'middlegame' | 'endgame';
+  labelZh: '布局' | '中盘' | '官子与收束';
+  rangeLabelZh: string;
+  startMove: number;
+  endMove: number;
+  startBlackWinratePct: number;
+  endBlackWinratePct: number;
+  startBlackScoreLead: number;
+  endBlackScoreLead: number;
+  /** 仅当该方被纳入扫描时填充；单边复盘省略未扫描一方避免误报 0 失误 */
+  blackMistakes?: number;
+  whiteMistakes?: number;
+  peakSwingMove?: number;
+  peakSwingPtLoss?: number;
+  narrativeZh: string;
+}
+
+export interface GameReviewOverview {
+  blackName: string;
+  whiteName: string;
+  komi: number;
+  totalMoves: number;
+  resultText?: string;
+  reviewTarget: 'black' | 'white' | 'both';
+  headlineZh: string;
+  stages: GameStageSummary[];
+  /** 仅当该方被纳入扫描时填充；单边复盘省略未扫描一方 */
+  blackMistakeStats?: { inaccuracies: number; mistakes: number; blunders: number };
+  whiteMistakeStats?: { inaccuracies: number; mistakes: number; blunders: number };
+  habitSummaryZh: string;
 }
 
 export interface KeyMomentItem {

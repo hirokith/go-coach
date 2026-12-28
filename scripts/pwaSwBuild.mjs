@@ -32,6 +32,12 @@ function shouldPrecacheUrl(urlPath) {
     return true;
   }
   if (urlPath.startsWith('/icons/') && urlPath.endsWith('.png')) return true;
+  if (
+    urlPath.startsWith('/assets/kokoroTtsWorker-') ||
+    urlPath.startsWith('/assets/ort-wasm-')
+  ) {
+    return false;
+  }
   if (urlPath.startsWith('/assets/')) return true;
   if (urlPath.startsWith('/tfjs/') && urlPath.endsWith('.wasm')) return true;
   return false;

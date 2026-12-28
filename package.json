@@ -9,7 +9,9 @@
   },
   "scripts": {
     "copy:tfjs-wasm": "node scripts/copyTfjsWasm.mjs",
+    "generate:fonts-css": "node scripts/generateChineseFontsCss.mjs",
     "generate:pwa-icons": "node scripts/generatePwaIcons.mjs",
+    "cf:disable-ech": "node scripts/disableCloudflareEch.mjs",
     "build:css": "tailwindcss -i ./src/styles.css -o ./src/tailwind.generated.css --minify",
     "pack:f16": "node --experimental-strip-types scripts/packModelFp16.ts",
     "predev": "pnpm run copy:tfjs-wasm && pnpm run build:css",
@@ -23,9 +25,11 @@
     "deploy": "pnpm run build && wrangler deploy --keep-vars"
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
     "@tensorflow/tfjs": "^4.22.0",
     "@tensorflow/tfjs-backend-wasm": "^4.22.0",
     "@tensorflow/tfjs-backend-webgpu": "^4.22.0",
+    "@uzen/kokoro-js": "^1.2.4",
     "lucide-react": "^0.544.0",
     "pako": "^2.1.0",
     "react": "^19.2.0",

@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest';
+import type { MoveFactSheet } from '../shared/types';
+import { BLACK, Board19, coordToPt, WHITE } from '../src/core/board19';
+import type { PositionAnalysis19 } from '../src/core/explain19';
+import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
+import {
+  buildTacticalOverlayFromAnalysis19,
+  buildTacticalOverlayFromDrill19,
+  buildTacticalOverlayFromFact19,
+} from '../src/core/tacticalOverlay19';
+
+function createEmptyAnalysis(coords: Array<{ c: string; pv: string[]; wr: number; lead: number; visits: number; prior: number }>): PositionAnalysis19 {
+  return {
+    toPlay: BLACK,
+    visits: 100,
+    blackWinrate: coords[0]?.wr ?? 0.5,
+    blackScoreLead: coords[0]?.lead ?? 0,
+    blackOwnership: new Float32Array(361),
+    policy: new Float32Array(362),
+    moves: coords.map((item) => ({
+      move: coordToPt(item.c)!,
+      visits: item.visits,
+      winrate: item.wr,
+      blackWinrate: item.wr,
+      blackScoreLead: item.lead,
+      prior: item.prior,
+      pv: item.pv.map((p) => coordToPt(p)!),
+    })),
+  };
+}
+
+describe('tacticalOverlay19 静态数字战术透视构建器', () => {
+  it('由 PositionAnalysis19 构建 A/B/C 多候选与 1..5 静态数字步骤并自动选择避让侧', () => {
+    const board = new Board19();
+    const analysis = createEmptyAnalysis([
+      { c: 'Q16', pv: ['D4', 'Q4', 'D16', 'R14'], wr: 0.56, lead: 1.4, visits: 60, prior: 0.42 },
+      { c: 'D4', pv: ['Q16', 'Q4', 'D16'], wr: 0.54, lead: 0.8, visits: 28, prior: 0.25 },
+      { c: 'Q4', pv: ['D16', 'Q16'], wr: 0.52, lead: 0.2, visits: 12, prior: 0.14 },
+    ]);
+
+    const model = buildTacticalOverlayFromAnalysis19({
+      id: 'hint_0',
+      moveNum: 0,
+      baseBoard: board,
+      analysis,
+      canCommitMove: true,
+    });
+
+    expect(model).not.toBeNull();
+    if (!model) return;
+    expect(model.source).toBe('hint');
+    expect(model.options).toHaveLength(3);
+    expect(model.options.map((o) => o.tag)).toEqual(['A', 'B', 'C']);
+    expect(model.options[0]!.metaBadgeZh).toBe('胜率 56%');
+    expect(model.options[1]!.metaBadgeZh).toBe('-0.6目');
+    expect(model.options[0]!.steps).toHaveLength(5);
+    expect(model.options[0]!.steps.map((s) => s.step)).toEqual([1, 2, 3, 4, 5]);
+    expect(model.options[0]!.steps[0]!.coord).toBe('Q16');
+    expect(model.options[0]!.steps[0]!.color).toBe(BLACK);
+    expect(model.options[0]!.steps[1]!.color).toBe(WHITE);
+    expect(model.options[0]!.canCommitMove).toBe(true);
+    // Q16/Q4/R14 偏右侧，卡片应自动避让至左侧
+    expect(model.preferredSide).toBe('left');
+  });
+
+  it('能够精确追踪 1..5 步静态变化中的原盘面被提棋子', () => {
+    const board = new Board19();
+    // 黑子 A2 与 B1 围住白子 A1（仅剩 0? 不，留出 B1 给黑棋最后一手提掉）
+    board.toPlay = WHITE;
+    board.play(coordToPt('A1')!);
+    board.toPlay = BLACK;
+    board.play(coordToPt('A2')!);
+    board.toPlay = BLACK;
+
+    const b1 = coordToPt('B1')!;
+    const analysis = createEmptyAnalysis([
+      { c: 'B1', pv: ['D4', 'Q16'], wr: 0.72, lead: 5.0, visits: 80, prior: 0.8 },
+    ]);
+
+    const model = buildTacticalOverlayFromAnalysis19({
+      id: 'cap_test',
+      moveNum: 2,
+      baseBoard: board,
+      analysis,
+      canCommitMove: true,
+    });
+
+    expect(model).not.toBeNull();
+    if (!model) return;
+    expect(model.options[0]!.anchorPt).toBe(b1);
+    expect(model.options[0]!.allCapturedPoints).toContain(coordToPt('A1')!);
+    expect(model.options[0]!.steps[0]!.badgeZh).toBe('推荐');
+    // 左下/左上偏左侧时，卡片应避让到右侧
+    expect(model.preferredSide).toBe('right');
+  });
+
+  it('由 MoveFactSheet 与 DrillOverlayInput 构建「推荐正解 ⇄ 实战变化」双分支', () => {
+    const board = new Board19();
+    const fact: MoveFactSheet = {
+      moveNum: 1,
+      mover: 'black',
+      playerRankLabel: '15级',
+      coachTier: 'beginner',
+      phase: 'opening',
+      playedCoord: 'A1',
+      bestCoord: 'Q16',
+      grade: 'blunder',
+      gradeLabelZh: '严重失误',
+      ptLoss: 8.5,
+      wrLossPct: 24,
+      blackWinrateAfter: 28,
+      blackScoreLeadAfter: -8.5,
+      playedPv: ['Q16', 'D4', 'Q4'],
+      bestPv: ['Q16', 'D16', 'Q4', 'D4'],
+      tacticalTags: ['early_first_line'],
+      tacticalNotesZh: ['过早落在死亡线'],
+      refutation: {
+        replyCoord: 'Q16',
+        consequenceZh: '抢占右上角大场',
+        pv: ['Q16', 'D4', 'Q4'],
+      },
+    };
+
+    const factModel = buildTacticalOverlayFromFact19({
+      id: 'alert_1',
+      source: 'mistake_alert',
+      baseBoard: board,
+      fact,
+    });
+
+    expect(factModel).not.toBeNull();
+    if (!factModel) return;
+    expect(factModel.options.map((o) => o.id)).toEqual(['best', 'actual']);
+    expect(factModel.options[0]!.tag).toBe('正');
+    expect(factModel.options[0]!.metaBadgeZh).toBe('挽回 +8.5目');
+    expect(factModel.options[1]!.tag).toBe('实');
+    expect(factModel.options[1]!.metaBadgeZh).toBe('亏 -8.5目');
+    expect(factModel.options[1]!.steps[1]!.badgeZh).toBe('反击');
+
+    const drillModel = buildTacticalOverlayFromDrill19({
+      baseBoard: board,
+      drill: {
+        mistakeGameId: 'g1',
+        mistakeMoveNum: 1,
+        mover: 'black',
+        expectedCoord: 'Q16',
+        playedCoord: 'A1',
+        bestPv: ['Q16', 'D16', 'Q4'],
+        playedPv: ['Q16', 'D4'],
+        ptLoss: 8.5,
+        noteZh: 'A1 效率过低',
+      },
+    });
+    expect(drillModel).not.toBeNull();
+    expect(drillModel?.options).toHaveLength(2);
+    expect(drillModel?.source).toBe('drill_solution');
+  });
+
+  it('前 3 位中的低访问且低先验候选会被真实过滤，不生成伪推荐项', () => {
+    const board = new Board19();
+    const analysis = createEmptyAnalysis([
+      { c: 'Q16', pv: ['D4', 'Q4'], wr: 0.56, lead: 1.4, visits: 60, prior: 0.42 },
+      // 放在前 3 位内测试过滤条件（visits < 2 且 prior < 0.04）
+      { c: 'A1', pv: [], wr: 0.2, lead: -9.5, visits: 1, prior: 0.002 },
+      { c: 'D4', pv: ['Q16', 'Q4'], wr: 0.54, lead: 0.8, visits: 28, prior: 0.25 },
+    ]);
+
+    const model = buildTacticalOverlayFromAnalysis19({
+      id: 'filter_test',
+      moveNum: 0,
+      baseBoard: board,
+      analysis,
+      canCommitMove: true,
+    });
+
+    expect(model).not.toBeNull();
+    expect(model?.options.map((o) => o.anchorCoord)).toEqual(['Q16', 'D4']);
+    expect(model?.options.map((o) => o.tag)).toEqual(['A', 'B']);
+  });
+
+  it('推演分支遇到 PASS 时正确推进回合翻转，不导致后续手棋色错乱', () => {
+    const board = new Board19();
+    const fact: MoveFactSheet = {
+      moveNum: 1,
+      mover: 'black',
+      playerRankLabel: '1段',
+      coachTier: 'strong',
+      phase: 'endgame',
+      playedCoord: 'A1',
+      bestCoord: 'Q16',
+      grade: 'mistake',
+      gradeLabelZh: '失误',
+      ptLoss: 3.5,
+      wrLossPct: 12,
+      blackWinrateAfter: 45,
+      blackScoreLeadAfter: -2,
+      playedPv: [],
+      // 黑 Q16 -> 白 PASS -> 黑 D4 -> 白 Q4
+      bestPv: ['Q16', 'PASS', 'D4', 'Q4'],
+      tacticalTags: [],
+      tacticalNotesZh: [],
+    };
+
+    const slide = buildSlideFromFactSheet19({
+      id: 'pass_flip_test',
+      baseBoard: board,
+      fact,
+    });
+    expect(slide).not.toBeNull();
+    const bestBranch = slide?.branches.find((b) => b.key === 'best');
+    expect(bestBranch?.frames.map((f) => [f.coord, f.color])).toEqual([
+      ['Q16', BLACK],
+      ['D4', BLACK],
+      ['Q4', WHITE],
+    ]);
+  });
+});

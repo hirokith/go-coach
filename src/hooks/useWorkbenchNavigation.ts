@@ -8,7 +8,7 @@ import type {
   PlayerColor,
 } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
-import { buildDrillStateFromMistake, type DrillSessionState } from '../components/DrillPanel';
+import { buildDrillStateFromMistake, type DrillSessionState } from '../core/drillSession';
 import {
   type AppRouteView,
   loadRecentGames,
@@ -76,6 +76,7 @@ export interface UseWorkbenchNavigationOptions {
   activePresentationFrameCount: number;
   setPresentationState: Dispatch<SetStateAction<PresentationPlaybackState | null>>;
   selectPresentationStep: (step: number) => void;
+  selectPresentationSlide?: (idx: number) => void;
   scoringState: ActiveScoringState | null;
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
   judgmentOpen: boolean;
@@ -134,6 +135,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     activePresentationFrameCount,
     setPresentationState,
     selectPresentationStep,
+    selectPresentationSlide,
     scoringState,
     setScoringState,
     judgmentOpen,
@@ -527,18 +529,22 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       if (presentationState && activePresentationFrameCount > 0) {
         if (e.key === 'Escape') {
           e.preventDefault();
-          setPresentationState(null);
+          clearBoardOverlays();
           return;
         }
-        if (e.key === ' ' || e.key === 'ArrowRight') {
-          e.preventDefault();
-          selectPresentationStep(Math.min(activePresentationFrameCount, presentationState.step + 1));
-          return;
-        }
-        if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          selectPresentationStep(Math.max(1, presentationState.step - 1));
-          return;
+        if (presentationState.slides.length > 1 && selectPresentationSlide) {
+          if (e.key === 'ArrowRight' || e.key === ' ') {
+            e.preventDefault();
+            selectPresentationSlide(
+              Math.min(presentationState.slides.length - 1, presentationState.slideIdx + 1),
+            );
+            return;
+          }
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            selectPresentationSlide(Math.max(0, presentationState.slideIdx - 1));
+            return;
+          }
         }
       }
 
@@ -561,6 +567,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       if (activeView !== 'review' || drillState) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
+        clearBoardOverlays();
         treeRef.current.undo();
         setBoardDemo(null);
         setSelectedPoints([]);
@@ -568,6 +575,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
         bumpTree();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
+        clearBoardOverlays();
         treeRef.current.redo();
         setBoardDemo(null);
         setSelectedPoints([]);
@@ -581,6 +589,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     activePresentationFrameCount,
     activeView,
     bumpTree,
+    clearBoardOverlays,
     drillState,
     factsMapRef,
     isWorkbenchView,
@@ -590,6 +599,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     presentationState,
     scoringState?.mode,
     scoringState?.overlayVisible,
+    selectPresentationSlide,
     selectPresentationStep,
     setActiveFact,
     setBoardDemo,

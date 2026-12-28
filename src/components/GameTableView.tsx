@@ -1,0 +1,1850 @@
+/**
+ * 全屏棋桌剧场（GameTableView）
+ *
+ * 彻底取代「左后台栏 + 中棋盘 + 右长条聊天框」三栏 SaaS 工作台：
+ * - 顶栏：悬浮对峙 HUD（返回大厅 · 黑白对称席位铭牌与碁笥提子 · 视角/日夜/声效/菜单）
+ * - 中区：最大化 1:1 榧木棋盘剧场 + 按战斗重心自动避让的侧翼战术说明浮卡（零遮挡）
+ * - 底栏：单行紧凑游戏技能动作坞（支一招 / 悔棋 / 形势领地 / 停一手 / 摆子 / 终局 / 复盘火焰时间轴 / 闯关条）
+ * - 角落：弈灵精灵呼吸光核 + 单句棋理气泡，点击或画圈提问后才滑出半透明战术对话抽屉
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Calculator,
+  Check,
+  ChevronDown,
+  ChevronFirst,
+  ChevronLast,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Eraser,
+  Eye,
+  FileUp,
+  Flag,
+  Flame,
+  Lasso,
+  LayoutGrid,
+  Lightbulb,
+  Link2,
+  Moon,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  ScanLine,
+  Scale,
+  Settings,
+  Sun,
+  Swords,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { ChatMessageRecord } from '../../shared/protocol';
+import {
+  clampKyu,
+  formatStandardRank,
+  type BoardDemoInstruction,
+  type BoardSelectionContext,
+  type KeyMomentItem,
+  type MoveFactSheet,
+  type OpponentMode,
+  type PlayerColor,
+} from '../../shared/types';
+import { BLACK, type Board19, PASS, type StoneNumColor, WHITE } from '../core/board19';
+import type { AppRouteView } from '../core/gameRouter';
+import type { MistakeDrillItem } from '../core/mistakeBook';
+import type { PresentationBranch, PresentationBranchKey } from '../core/presentation19';
+import type { BoardSetupDraft, SetupTool } from '../core/setup19';
+import type { TacticalOverlayModel } from '../core/tacticalOverlay19';
+import type { BoardPerspective, GoThemeMode } from '../core/theme';
+import type { ActiveScoringState } from '../core/workbenchHelpers';
+import type { TerritoryJudgment19, WinratePoint19 } from '../engine/mcts19';
+import type { PresentationPlaybackState } from '../hooks/usePresentationSlides';
+import { Board19Svg } from './Board19Svg';
+import { BoardScoringOverlay } from './BoardScoringOverlay';
+import { BoardTacticalCard } from './BoardTacticalCard';
+import { CoachPanel, type ReviewTaskProgress } from './CoachPanel';
+import type { DrillSessionState } from '../core/drillSession';
+import { GoBowlBadge } from './GoBowlBadge';
+import { SpiritOrb, type SpiritOrbMood } from './SpiritOrb';
+import { CornerFiligree } from './ui/GameModalShell';
+import { BoardPerspectiveIcon, YiLingSigilIcon } from './ui/GoIcons';
+import { Button, IconButton, TouchTarget } from './ui/TouchControls';
+import { playUiTick } from '../core/gameSound';
+
+const RANK_GROUPS: ReadonlyArray<{ label: string; kyus: readonly number[] }> = [
+  { label: '启蒙', kyus: [25, 24, 23, 22, 21, 20] },
+  { label: '入门', kyus: [19, 18, 17, 16, 15, 14, 13] },
+  { label: '进阶', kyus: [12, 11, 10, 9, 8, 7, 6] },
+  { label: '高阶', kyus: [5, 4, 3, 2, 1] },
+  { label: '段位', kyus: [0, -1, -2, -3, -4, -5] },
+];
+
+const GO_COORD_TOKEN_RE = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/i;
+const GO_COORD_SPLIT_RE = /(\b[A-HJ-T](?:1[0-9]|[1-9])\b)/gi;
+
+function extractFirstGoCoord(text: string): string | null {
+  const m = GO_COORD_TOKEN_RE.exec(text);
+  return m?.[1] ? m[1].toUpperCase() : null;
+}
+
+/** 判定历史点评或棋理事实相对于当前手数是否仍具有坐镇条提醒时效 */
+export function isMoveFreshForTableWhisper(args: {
+  moveNum: number;
+  currentDepth: number;
+  studyMode: boolean;
+  isHumanVsHuman: boolean;
+}): boolean {
+  const { moveNum, currentDepth, studyMode, isHumanVsHuman } = args;
+  if (currentDepth <= 0 || moveNum <= 0) return false;
+  if (studyMode || isHumanVsHuman) {
+    return moveNum === currentDepth;
+  }
+  // 人机对弈中，仅当前刚落下的手或 AI 刚应完的上一手（玩家刚下的那一手）有效；玩家继续落下一手即翻篇过期
+  return moveNum === currentDepth || moveNum === currentDepth - 1;
+}
+
+export interface TacticalOverlayState {
+  model: TacticalOverlayModel;
+  activeOptionId: string;
+  highlightedStep: number | null;
+  sourceNodeId?: string;
+  sourceFact?: MoveFactSheet;
+}
+
+export interface GameTableViewProps {
+  activeView: AppRouteView;
+  gameId: string;
+  gameTitle: string;
+  currentKyu: number;
+  onChangeKyu: (kyu: number) => void;
+  studyMode: boolean;
+  opponentMode: OpponentMode;
+  setupDraft: BoardSetupDraft | null;
+  setupPreviewBoard: Board19 | null;
+  setupStoneCounts: { black: number; white: number };
+  onEnterSetupMode: () => void;
+  onChangeSetupTool: (tool: SetupTool) => void;
+  onChangeSetupToPlay: (toPlay: PlayerColor) => void;
+  onClearSetupStones: () => void;
+  onCancelSetupMode: () => void;
+  onCommitSetupMode: () => void;
+  playerColor: PlayerColor;
+  playerNumColor: StoneNumColor;
+  currentBoard: Board19;
+  currentDepth: number;
+  currentMove: number;
+  currentMoveIsPass: boolean;
+  currentMoveColor: StoneNumColor | 0;
+  hasChildren: boolean;
+  hasParent: boolean;
+  hasSetup: boolean;
+  totalMainLineMoves: number;
+  isPlayFinished: boolean;
+  isCountingConfirm: boolean;
+  aiThinking: boolean;
+  engineReady: boolean;
+  canHumanPlayNow: boolean;
+  confirmTap: boolean;
+  showLiberties: boolean;
+  hintCoord: string | null;
+  hintLoading: boolean;
+  spotlightCoord: string | null;
+  boardDemo: BoardDemoInstruction | null;
+  demoBaseBoard: Board19 | null;
+  annotateMode: boolean;
+  selectedPoints: readonly number[];
+  liveSelectionContext: BoardSelectionContext | null;
+  // 棋盘内生战术透视
+  tacticalOverlay: TacticalOverlayState | null;
+  onSelectTacticalOption: (optionId: string) => void;
+  onHighlightTacticalStep: (step: number | null) => void;
+  onCommitTacticalMove: (pt: number) => void;
+  onUndoAndPlayBest: (bestPt: number) => void;
+  onCloseTacticalOverlay: () => void;
+  onOpenCurrentReviewOverlay: () => void;
+  // 兼容旧式逐帧推演状态
+  presentationState: PresentationPlaybackState | null;
+  activePresentationBranch: PresentationBranch | null;
+  activeSlideMoveNum: number | null;
+  onSelectStep: (step: number) => void;
+  onToggleBranch: () => void;
+  // 形势判断与结算
+  scoringState: ActiveScoringState | null;
+  judgmentOpen: boolean;
+  judgmentData: TerritoryJudgment19 | null;
+  judgmentLoading: boolean;
+  onToggleJudgment: () => void;
+  onDismissJudgment: () => void;
+  onEnterCountingFromJudgment: () => void;
+  onToggleDeadStoneChain: (p: number) => void;
+  onConfirmManualScore: () => void;
+  onCancelConfirmScore: () => void;
+  onCloseScoringOverlay: () => void;
+  onToggleScoringOverlay: () => void;
+  onRequestManualCounting: () => void;
+  onRequestResign: () => void;
+  // 错题闯关
+  drillState: DrillSessionState | null;
+  drillDisplayBoard: Board19 | null;
+  drillDisplayLastMove: number;
+  unsolvedMistakeCount: number;
+  prevDrillMistake: MistakeDrillItem | null;
+  nextDrillMistake: MistakeDrillItem | null;
+  onOpenDrillMistake: (item: MistakeDrillItem) => void;
+  onBackToDrillsBook: () => void;
+  onDrillHint: () => void;
+  onDrillReveal: () => void;
+  onDrillRetry: () => void;
+  onDrillPlaySolution: () => void;
+  onReturnFromDrill: () => void;
+  onStartDrill: () => void;
+  onPracticeActiveTacticalMove: () => void;
+  // 导航与操作
+  onBackHome: () => void;
+  onSwitchPlay: () => void;
+  onContinuePlay: () => void;
+  onSwitchReview: () => void;
+  onExportSgf: () => void;
+  onImportSgfClick: () => void;
+  onOpenPhotoImport: () => void;
+  onShareLink: () => void;
+  onOpenNewGame: () => void;
+  onOpenSettings: () => void;
+  onPlayPoint: (p: number) => void;
+  onChangeSelectedPoints: (pts: number[]) => void;
+  onExitAnnotateMode: () => void;
+  onExitDemoPreview: () => void;
+  onJumpMoveNumber: (moveNum: number) => void;
+  onStepBy: (delta: number) => void;
+  onUndo: () => void;
+  onHint: () => void;
+  onPass: () => void;
+  // 弈灵抽屉与教练面板
+  coachDrawerOpen: boolean;
+  onSetCoachDrawerOpen: (open: boolean) => void;
+  connected: boolean;
+  llmConfigured: boolean;
+  authRequired?: boolean;
+  messages: ChatMessageRecord[];
+  activeFact: MoveFactSheet | null;
+  keyMoments: KeyMomentItem[];
+  winrateCurve: WinratePoint19[];
+  analyzingMove: boolean;
+  reviewTask: ReviewTaskProgress | null;
+  runningToolLabel: string | null;
+  speechSupported: boolean;
+  autoSpeak: boolean;
+  speakingId: string | null;
+  ttsStatusLabel?: string | null;
+  onDismissReviewError: () => void;
+  onToggleAnnotateMode: () => void;
+  onClearSelection: () => void;
+  onToggleAutoSpeak: () => void;
+  onSpeakMessage: (msg: ChatMessageRecord) => void;
+  onStopSpeaking: () => void;
+  onOpenLatestFactPresentation: () => void;
+  onOpenMomentSlide: (idx: number) => void;
+  onOpenMovePresentation: (moveNum: number, msg?: ChatMessageRecord) => void;
+  onOpenMessagePresentation: (msg: ChatMessageRecord) => void;
+  onAskMoveWhy: () => void;
+  onRequestGameSummary: () => void;
+  onJumpToNode: (nodeId: string, demo?: BoardDemoInstruction) => void;
+  onCoachJumpToMoveNumber: (targetMove: number) => void;
+  onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
+  onSendQuestion: (q: string, label?: string) => void;
+  // 外观与声效
+  themeMode: GoThemeMode;
+  soundEnabled: boolean;
+  boardPerspective: BoardPerspective;
+  onToggleTheme: () => void;
+  onToggleSound: () => void;
+  onToggleBoardPerspective: () => void;
+  // 保持兼容类型签名（由 App 层管理）
+  onSelectSlide?: (idx: number) => void;
+  onSelectBranch?: (key: PresentationBranchKey) => void;
+}
+
+export const GameTableView: React.FC<GameTableViewProps> = ({
+  gameId,
+  gameTitle,
+  currentKyu,
+  onChangeKyu,
+  studyMode,
+  opponentMode,
+  setupDraft,
+  setupPreviewBoard,
+  setupStoneCounts,
+  onEnterSetupMode,
+  onChangeSetupTool,
+  onChangeSetupToPlay,
+  onClearSetupStones,
+  onCancelSetupMode,
+  onCommitSetupMode,
+  playerColor,
+  playerNumColor,
+  currentBoard,
+  currentDepth,
+  currentMove,
+  currentMoveIsPass,
+  currentMoveColor,
+  hasChildren,
+  hasParent,
+  hasSetup,
+  totalMainLineMoves,
+  isPlayFinished,
+  isCountingConfirm,
+  aiThinking,
+  engineReady,
+  canHumanPlayNow,
+  confirmTap,
+  showLiberties,
+  hintCoord,
+  hintLoading,
+  spotlightCoord,
+  boardDemo,
+  demoBaseBoard,
+  annotateMode,
+  selectedPoints,
+  liveSelectionContext,
+  tacticalOverlay,
+  onSelectTacticalOption,
+  onHighlightTacticalStep,
+  onCommitTacticalMove,
+  onUndoAndPlayBest,
+  onCloseTacticalOverlay,
+  onOpenCurrentReviewOverlay,
+  presentationState,
+  activePresentationBranch,
+  activeSlideMoveNum,
+  onSelectSlide,
+  onSelectStep,
+  onToggleBranch,
+  scoringState,
+  judgmentOpen,
+  judgmentData,
+  judgmentLoading,
+  onToggleJudgment,
+  onDismissJudgment,
+  onEnterCountingFromJudgment,
+  onToggleDeadStoneChain,
+  onConfirmManualScore,
+  onCancelConfirmScore,
+  onCloseScoringOverlay,
+  onToggleScoringOverlay,
+  onRequestManualCounting,
+  onRequestResign,
+  drillState,
+  drillDisplayBoard,
+  drillDisplayLastMove,
+  unsolvedMistakeCount,
+  prevDrillMistake,
+  nextDrillMistake,
+  onOpenDrillMistake,
+  onBackToDrillsBook,
+  onDrillHint,
+  onDrillReveal,
+  onDrillRetry,
+  onDrillPlaySolution,
+  onReturnFromDrill,
+  onStartDrill,
+  onPracticeActiveTacticalMove,
+  onBackHome,
+  onSwitchPlay,
+  onContinuePlay,
+  onSwitchReview,
+  onExportSgf,
+  onImportSgfClick,
+  onOpenPhotoImport,
+  onShareLink,
+  onOpenNewGame,
+  onOpenSettings,
+  onPlayPoint,
+  onChangeSelectedPoints,
+  onExitAnnotateMode,
+  onExitDemoPreview,
+  onJumpMoveNumber,
+  onStepBy,
+  onUndo,
+  onHint,
+  onPass,
+  coachDrawerOpen,
+  onSetCoachDrawerOpen,
+  connected,
+  llmConfigured,
+  authRequired = false,
+  messages,
+  activeFact,
+  keyMoments,
+  winrateCurve,
+  analyzingMove,
+  reviewTask,
+  runningToolLabel,
+  speechSupported,
+  autoSpeak,
+  speakingId,
+  ttsStatusLabel = null,
+  onDismissReviewError,
+  onToggleAnnotateMode,
+  onClearSelection,
+  onToggleAutoSpeak,
+  onSpeakMessage,
+  onStopSpeaking,
+  onOpenLatestFactPresentation,
+  onOpenMomentSlide,
+  onOpenMovePresentation,
+  onOpenMessagePresentation,
+  onAskMoveWhy,
+  onRequestGameSummary,
+  onJumpToNode,
+  onCoachJumpToMoveNumber,
+  onSpotlightCoord,
+  onSendQuestion,
+  themeMode,
+  soundEnabled,
+  boardPerspective,
+  onToggleTheme,
+  onToggleSound,
+  onToggleBoardPerspective,
+}) => {
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [endMenuOpen, setEndMenuOpen] = useState(false);
+  const [rankMenuOpen, setRankMenuOpen] = useState(false);
+  const [dismissedWhisperId, setDismissedWhisperId] = useState<string | null>(null);
+  const [transientSpotlight, setTransientSpotlight] = useState<{
+    coord: string;
+    depth: number;
+  } | null>(null);
+  const [whisperHovered, setWhisperHovered] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const rankRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const autoFlashedKeysRef = useRef<Set<string>>(new Set());
+
+  // VR 第一人称视线微视差（仅更新 CSS 变量 --vr-rx / --vr-ry，零 React state 渲染开销）
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const lockFlat = Boolean(
+      boardPerspective !== 'tilt' ||
+        annotateMode ||
+        setupDraft ||
+        scoringState?.mode === 'confirming' ||
+        judgmentOpen,
+    );
+    if (lockFlat) {
+      el.style.setProperty('--vr-rx', '0deg');
+      el.style.setProperty('--vr-ry', '0deg');
+      return;
+    }
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    if (still) return;
+
+    let rafId = 0;
+    let targetRx = 0;
+    let targetRy = 0;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      const nx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
+      const ny = e.clientY / Math.max(1, window.innerHeight) - 0.5;
+      targetRy = nx * 0.75;
+      targetRx = -ny * 0.55;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          el.style.setProperty('--vr-rx', `${targetRx.toFixed(2)}deg`);
+          el.style.setProperty('--vr-ry', `${targetRy.toFixed(2)}deg`);
+        });
+      }
+    };
+    const onLeave = () => {
+      el.style.setProperty('--vr-rx', '0deg');
+      el.style.setProperty('--vr-ry', '0deg');
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    document.addEventListener('mouseleave', onLeave);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', onMove);
+      document.removeEventListener('mouseleave', onLeave);
+    };
+  }, [annotateMode, boardPerspective, judgmentOpen, scoringState?.mode, setupDraft]);
+
+  useEffect(() => {
+    if (!moreMenuOpen && !endMenuOpen && !rankMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (moreMenuOpen && moreRef.current && !moreRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+      }
+      if (endMenuOpen && endRef.current && !endRef.current.contains(target)) {
+        setEndMenuOpen(false);
+      }
+      if (rankMenuOpen && rankRef.current && !rankRef.current.contains(target)) {
+        setRankMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoreMenuOpen(false);
+        setEndMenuOpen(false);
+        setRankMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen, endMenuOpen, rankMenuOpen]);
+
+  const isHumanVsHuman = opponentMode === 'human';
+  const blackSeatLabel = isHumanVsHuman
+    ? '黑方'
+    : playerColor === 'black'
+      ? '黑棋 · 你'
+      : `黑 · ${formatStandardRank(currentKyu)}`;
+  const whiteSeatLabel = isHumanVsHuman
+    ? '白方'
+    : playerColor === 'white'
+      ? '白棋 · 你'
+      : `白 · ${formatStandardRank(currentKyu)}`;
+  const blackActive = !setupDraft && !isCountingConfirm && !isPlayFinished && currentBoard.toPlay === BLACK;
+  const whiteActive = !setupDraft && !isCountingConfirm && !isPlayFinished && currentBoard.toPlay === WHITE;
+  const blackPassed = !isCountingConfirm && currentMoveIsPass && currentMoveColor === BLACK;
+  const whitePassed = !isCountingConfirm && currentMoveIsPass && currentMoveColor === WHITE;
+
+  const lastMessage = messages[messages.length - 1];
+  const isCoachBusy = Boolean(
+    (reviewTask && reviewTask.stage !== 'error') ||
+      runningToolLabel ||
+      (lastMessage &&
+        lastMessage.role === 'assistant' &&
+        (lastMessage.status === 'streaming' || lastMessage.status === 'waiting_client_tool')),
+  );
+
+  const freshActiveFact = useMemo(() => {
+    if (!activeFact) return null;
+    return isMoveFreshForTableWhisper({
+      moveNum: activeFact.moveNum,
+      currentDepth,
+      studyMode,
+      isHumanVsHuman,
+    })
+      ? activeFact
+      : null;
+  }, [activeFact, currentDepth, isHumanVsHuman, studyMode]);
+
+  const freshLastMessage = useMemo(() => {
+    if (
+      !lastMessage ||
+      lastMessage.role !== 'assistant' ||
+      !lastMessage.content ||
+      lastMessage.status === 'error'
+    ) {
+      return null;
+    }
+    return isMoveFreshForTableWhisper({
+      moveNum: lastMessage.moveNum,
+      currentDepth,
+      studyMode,
+      isHumanVsHuman,
+    })
+      ? lastMessage
+      : null;
+  }, [currentDepth, isHumanVsHuman, lastMessage, studyMode]);
+
+  const spiritMood: SpiritOrbMood = useMemo(() => {
+    if (aiThinking || analyzingMove || isCoachBusy) return 'thinking';
+    if (tacticalOverlay?.model.source === 'mistake_alert') return 'warning';
+    if (freshActiveFact && (freshActiveFact.grade === 'mistake' || freshActiveFact.grade === 'blunder')) {
+      return 'warning';
+    }
+    if (freshActiveFact && (freshActiveFact.grade === 'best' || freshActiveFact.grade === 'good')) {
+      return 'brilliant';
+    }
+    if (speakingId) return 'speaking';
+    return 'calm';
+  }, [aiThinking, analyzingMove, freshActiveFact, isCoachBusy, speakingId, tacticalOverlay]);
+
+  // 弈灵角落精炼单句气泡（只在非抽屉打开且没有占用侧翼浮卡时展示，且严格过滤过期手数）
+  const whisper = useMemo<{
+    id: string;
+    text: string;
+    tone: 'normal' | 'warn';
+    coord: string | null;
+  } | null>(() => {
+    if (coachDrawerOpen || setupDraft || drillState || tacticalOverlay) return null;
+    if (reviewTask && reviewTask.stage !== 'error') {
+      return { id: `task_${reviewTask.stage}`, text: reviewTask.detail, tone: 'normal', coord: null };
+    }
+    if (aiThinking) {
+      return { id: 'ai_think', text: '弈灵正在推敲落点…', tone: 'normal', coord: null };
+    }
+    if (freshLastMessage) {
+      const firstSentence =
+        freshLastMessage.content.replace(/\*\*/g, '').split(/[。\n！!]/)[0]?.trim() ?? '';
+      if (firstSentence.length >= 4) {
+        return {
+          id: `msg_${freshLastMessage.id}`,
+          text: firstSentence.length > 34 ? `${firstSentence.slice(0, 34)}…` : firstSentence,
+          tone: 'normal',
+          coord:
+            extractFirstGoCoord(firstSentence) ??
+            extractFirstGoCoord(freshLastMessage.content.slice(0, 120)),
+        };
+      }
+    }
+    const briefReason = freshActiveFact?.rootCauseZh ?? freshActiveFact?.tacticalNotesZh[0];
+    if (freshActiveFact && briefReason) {
+      const isBad =
+        freshActiveFact.grade === 'mistake' || freshActiveFact.grade === 'blunder';
+      const txt = `第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}：${briefReason}`;
+      const textCoord = extractFirstGoCoord(txt);
+      const fallbackCoord =
+        freshActiveFact.grade !== 'best' &&
+        freshActiveFact.grade !== 'good' &&
+        freshActiveFact.bestCoord !== 'PASS' &&
+        freshActiveFact.bestCoord !== freshActiveFact.playedCoord
+          ? freshActiveFact.bestCoord
+          : null;
+      return {
+        id: `fact_${freshActiveFact.moveNum}_${freshActiveFact.playedCoord}`,
+        text: txt.length > 34 ? `${txt.slice(0, 34)}…` : txt,
+        tone: isBad ? 'warn' : 'normal',
+        coord: textCoord ?? fallbackCoord,
+      };
+    }
+    return null;
+  }, [
+    aiThinking,
+    coachDrawerOpen,
+    drillState,
+    freshActiveFact,
+    freshLastMessage,
+    reviewTask,
+    setupDraft,
+    tacticalOverlay,
+  ]);
+
+  const showWhisper = Boolean(whisper && whisper.id !== dismissedWhisperId);
+
+  const activeWhisperCoordKey =
+    showWhisper && whisper?.coord && !tacticalOverlay && !setupDraft && !isCountingConfirm
+      ? `${whisper.id}:${whisper.coord}`
+      : null;
+
+  useEffect(() => {
+    autoFlashedKeysRef.current.clear();
+  }, [gameId]);
+
+  useEffect(() => {
+    if (currentDepth === 0 || autoFlashedKeysRef.current.size > 200) {
+      autoFlashedKeysRef.current.clear();
+    }
+  }, [currentDepth]);
+
+  useEffect(() => {
+    if (!activeWhisperCoordKey || !whisper?.coord) {
+      setTransientSpotlight(null);
+      return;
+    }
+    // 同一条提醒整盘仅自动呼吸闪烁 1 次，避免 AI 思考周期切换导致旧坐标反复闪烁
+    if (autoFlashedKeysRef.current.has(activeWhisperCoordKey)) {
+      setTransientSpotlight(null);
+      return;
+    }
+    autoFlashedKeysRef.current.add(activeWhisperCoordKey);
+    setTransientSpotlight({ coord: whisper.coord, depth: currentDepth });
+    const timer = window.setTimeout(() => {
+      setTransientSpotlight(null);
+    }, 5200);
+    return () => window.clearTimeout(timer);
+    // 仅在气泡坐标标识切换时重新触发 5.2s 呼吸，避免其它无关渲染重置计时
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWhisperCoordKey]);
+
+  // 玩家继续落下一手棋或进入摆子/战术透视浮卡时，立即收起残留的临时高亮
+  useEffect(() => {
+    setTransientSpotlight((cur) => {
+      if (!cur) return null;
+      if (
+        currentDepth !== cur.depth ||
+        Boolean(tacticalOverlay) ||
+        Boolean(setupDraft) ||
+        isCountingConfirm
+      ) {
+        return null;
+      }
+      return cur;
+    });
+  }, [currentDepth, isCountingConfirm, setupDraft, tacticalOverlay]);
+
+  const effectiveSpotlightCoord =
+    spotlightCoord ??
+    (showWhisper && whisperHovered && whisper?.coord
+      ? whisper.coord
+      : transientSpotlight?.coord ?? null);
+
+  const sidePanelContent =
+    !annotateMode && tacticalOverlay ? (
+      <BoardTacticalCard
+        model={tacticalOverlay.model}
+        activeOptionId={tacticalOverlay.activeOptionId}
+        highlightedStep={tacticalOverlay.highlightedStep}
+        slideNav={
+          tacticalOverlay.model.source === 'demo' &&
+          presentationState &&
+          presentationState.slides.length > 1 &&
+          onSelectSlide
+            ? {
+                index: presentationState.slideIdx,
+                total: presentationState.slides.length,
+                onSelectSlide,
+              }
+            : null
+        }
+        onSelectOption={onSelectTacticalOption}
+        onHighlightStep={onHighlightTacticalStep}
+        onCommitMove={onCommitTacticalMove}
+        onUndoAndPlayBest={onUndoAndPlayBest}
+        onAskCoachDetail={() => {
+          onSetCoachDrawerOpen(true);
+          if (tacticalOverlay.model.source === 'hint') {
+            onSendQuestion(
+              `请简要解释一下刚才推荐的 ${tacticalOverlay.model.options[0]?.anchorCoord ?? ''} 为什么是好点，并对比一下备选方向。`,
+              '解释推荐选点',
+            );
+          } else {
+            onAskMoveWhy();
+          }
+        }}
+        onPracticeDrill={
+          tacticalOverlay.model.source === 'mistake_alert' ||
+          tacticalOverlay.model.source === 'review_fact'
+            ? onPracticeActiveTacticalMove
+            : undefined
+        }
+        onRetryDrill={drillState ? onDrillRetry : undefined}
+        onNextDrill={
+          drillState && nextDrillMistake
+            ? () => onOpenDrillMistake(nextDrillMistake)
+            : undefined
+        }
+        onClose={onCloseTacticalOverlay}
+      />
+    ) : !annotateMode && !studyMode && scoringState?.overlayVisible ? (
+      <div className="w-full max-w-[440px] lg:w-full lg:max-w-none">
+        <BoardScoringOverlay
+          mode={scoringState.mode}
+          opponentMode={opponentMode}
+          playerNumColor={playerNumColor}
+          headlineZh={scoringState.headlineZh}
+          sublineZh={scoringState.sublineZh}
+          score={scoringState.score}
+          onConfirmScore={onConfirmManualScore}
+          onCancelConfirm={onCancelConfirmScore}
+          onRequestGameSummary={() => {
+            onSetCoachDrawerOpen(true);
+            onRequestGameSummary();
+          }}
+          onClose={onCloseScoringOverlay}
+        />
+      </div>
+    ) : !annotateMode && judgmentOpen && judgmentData ? (
+      <div className="w-full max-w-[440px] lg:w-full lg:max-w-none">
+        <BoardScoringOverlay
+          mode="judgment"
+          opponentMode={opponentMode}
+          playerNumColor={playerNumColor}
+          headlineZh={judgmentData.headlineZh}
+          judgment={judgmentData}
+          judgmentLoading={judgmentLoading}
+          canEnterCounting={!studyMode && !isPlayFinished && currentDepth >= 20}
+          onEnterCounting={onEnterCountingFromJudgment}
+          onClose={onDismissJudgment}
+        />
+      </div>
+    ) : null;
+
+  const isUnstartedPlay = !studyMode && !isPlayFinished && !isCountingConfirm && !hasParent && !hasSetup;
+  const showSetupBtn = (isHumanVsHuman || isUnstartedPlay) && !isPlayFinished;
+
+  const renderWhisperText = (text: string) =>
+    text.split(GO_COORD_SPLIT_RE).map((part, i) =>
+      GO_COORD_TOKEN_RE.test(part) ? (
+        <span
+          key={i}
+          className="mx-0.5 rounded bg-[var(--go-accent-soft)] px-1 py-0.5 font-bold text-[var(--go-accent-text)]"
+        >
+          {part}
+        </span>
+      ) : (
+        <React.Fragment key={i}>{part}</React.Fragment>
+      ),
+    );
+
+  return (
+    <div
+      ref={stageRef}
+      className="relative flex min-h-0 w-full flex-1 flex-col gap-2 px-2.5 pt-[max(0.5rem,var(--app-safe-top))] pb-[max(0.5rem,var(--app-safe-bottom))] sm:px-4 lg:h-full lg:overflow-hidden lg:px-6 lg:py-2.5"
+    >
+      {/* 一、顶部悬浮交锋 HUD（乌木描金漆框 + 自定义段位玉牌） */}
+      <header className="go-lacquer-frame relative z-30 flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
+        <CornerFiligree />
+
+        {/* 左区：返回大厅 + 自定义段位腰牌弹出匣 */}
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onBackHome}
+            className="go-font-display gap-1 rounded-xl px-2 whitespace-nowrap text-[var(--go-text-2)] hover:text-[var(--go-accent-text)]"
+            aria-label="返回游戏大厅"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span className="hidden sm:inline">大厅</span>
+          </Button>
+
+          <span className="hidden h-4 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
+
+          {drillState ? (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="go-seal shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
+                破局
+              </span>
+              <span className="go-font-display truncate text-xs font-bold text-[var(--go-text-1)]">
+                第 {drillState.mistakeMoveNum} 手
+              </span>
+            </div>
+          ) : !studyMode && !isHumanVsHuman ? (
+            <div ref={rankRef} className="relative flex min-w-0 items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  playUiTick('open');
+                  setRankMenuOpen((v) => !v);
+                }}
+                aria-haspopup="menu"
+                aria-expanded={rankMenuOpen}
+                aria-label="切换陪练级段位"
+                className="go-btn-warm go-font-display relative inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold whitespace-nowrap transition-all"
+              >
+                <TouchTarget axis="vertical" />
+                <span>道场 · {formatStandardRank(currentKyu)}</span>
+                <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+              </button>
+
+              {rankMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="选择道场棋力"
+                  className="go-lacquer-frame go-modal-unfold absolute top-full left-0 z-40 mt-2 max-h-[70dvh] w-[288px] overflow-y-auto rounded-lg p-3"
+                >
+                  <CornerFiligree />
+                  <div className="mb-2 flex items-center justify-between px-0.5">
+                    <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">
+                      切换道场对手棋力
+                    </span>
+                    <span className="go-seal-gold rounded px-1.5 py-0.5 text-[10px] font-bold">
+                      {formatStandardRank(currentKyu)}
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {RANK_GROUPS.map((grp) => (
+                      <div key={grp.label} className="flex items-start gap-1.5">
+                        <span className="go-font-display w-8 shrink-0 pt-1 text-[10.5px] font-semibold text-[var(--go-text-3)]">
+                          {grp.label}
+                        </span>
+                        <div className="grid flex-1 grid-cols-4 gap-1">
+                          {grp.kyus.map((k) => {
+                            const selected = k === currentKyu;
+                            return (
+                              <button
+                                key={k}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  playUiTick('switch');
+                                  onChangeKyu(clampKyu(k));
+                                  setRankMenuOpen(false);
+                                }}
+                                className={[
+                                  'go-font-display relative min-h-7 rounded-lg border px-1 text-[10.5px] font-semibold transition',
+                                  selected
+                                    ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                                    : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-2)] hover:border-[var(--go-accent-border)] hover:text-[var(--go-text-1)]',
+                                ].join(' ')}
+                              >
+                                <TouchTarget axis="vertical" />
+                                {formatStandardRank(k)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <span className="go-font-display truncate text-xs font-bold text-[var(--go-text-1)]">
+              {gameTitle}
+            </span>
+          )}
+        </div>
+
+        {/* 中区：对称黑白交锋选手铭牌（碁笥棋盒 + 提子 + 宋刻局数章） */}
+        {!drillState && (
+          <div className="hidden items-center gap-2 lg:flex">
+            <div className="w-[144px] shrink-0 xl:w-[156px]">
+              <GoBowlBadge
+                color={BLACK}
+                label={blackSeatLabel}
+                captures={currentBoard.captures[BLACK]}
+                active={blackActive}
+                thinking={blackActive && aiThinking}
+                passed={blackPassed}
+              />
+            </div>
+            <span className="go-seal-gold shrink-0 rounded px-2.5 py-1 text-xs font-bold tabular-nums">
+              {setupDraft ? '摆子' : `第 ${currentDepth} 手`}
+            </span>
+            <div className="w-[144px] shrink-0 xl:w-[156px]">
+              <GoBowlBadge
+                color={WHITE}
+                label={whiteSeatLabel}
+                captures={currentBoard.captures[WHITE]}
+                active={whiteActive}
+                thinking={whiteActive && aiThinking}
+                passed={whitePassed}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* 右区：模式切换 + 视角/日夜/声效 + 棋局菜单 */}
+        <div className="flex shrink-0 items-center gap-1">
+          {drillState ? (
+            <>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!prevDrillMistake}
+                onClick={() => prevDrillMistake && onOpenDrillMistake(prevDrillMistake)}
+                aria-label="上一关"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">上一关</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!nextDrillMistake}
+                onClick={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
+                aria-label="下一关"
+              >
+                <span className="hidden sm:inline">下一关</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={drillState.returnTo ? onReturnFromDrill : onBackToDrillsBook}
+              >
+                {drillState.returnTo
+                  ? drillState.returnTo.view === 'play'
+                    ? '回对局'
+                    : '回复盘'
+                  : '错题集'}
+              </Button>
+            </>
+          ) : (
+            <div className="go-segmented hidden items-center rounded-md p-0.5 sm:flex">
+              <button
+                type="button"
+                onClick={onSwitchPlay}
+                className={[
+                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
+                  !studyMode
+                    ? 'go-segmented-active'
+                    : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
+                ].join(' ')}
+              >
+                <TouchTarget axis="vertical" />
+                <Swords className="h-3 w-3" />
+                <span>对弈</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSwitchReview}
+                className={[
+                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
+                  studyMode
+                    ? 'go-segmented-active'
+                    : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
+                ].join(' ')}
+              >
+                <TouchTarget axis="vertical" />
+                <BookOpen className="h-3 w-3" />
+                <span>复盘</span>
+              </button>
+            </div>
+          )}
+
+          <IconButton
+            size="md"
+            onClick={onToggleBoardPerspective}
+            aria-pressed={boardPerspective === 'tilt'}
+            title={boardPerspective === 'tilt' ? '当前：2.5D 微倾棋桌（切换正俯视）' : '当前：正俯视棋盘（切换 2.5D 微倾）'}
+            aria-label="切换棋盘视角"
+            className="hidden sm:inline-flex"
+          >
+            <BoardPerspectiveIcon
+              tilted={boardPerspective === 'tilt'}
+              className={[
+                'h-4 w-4',
+                boardPerspective === 'tilt' ? 'text-[var(--go-accent)]' : '',
+              ].join(' ')}
+            />
+          </IconButton>
+          <IconButton
+            size="md"
+            onClick={onToggleTheme}
+            title={themeMode === 'night' ? '切换为昼弈茶室' : '切换为夜弈暖灯'}
+            aria-label="切换昼夜主题"
+          >
+            {themeMode === 'night' ? (
+              <Sun className="h-4 w-4 text-[var(--go-accent)]" />
+            ) : (
+              <Moon className="h-4 w-4 text-[var(--go-accent)]" />
+            )}
+          </IconButton>
+          <IconButton
+            size="md"
+            onClick={onToggleSound}
+            title={soundEnabled ? '关闭落子音效' : '开启落子音效'}
+            aria-label={soundEnabled ? '关闭落子音效' : '开启落子音效'}
+          >
+            {soundEnabled ? (
+              <Volume2 className="h-4 w-4 text-[var(--go-accent)]" />
+            ) : (
+              <VolumeX className="h-4 w-4" />
+            )}
+          </IconButton>
+
+          {/* 更多棋局操作菜单 */}
+          <div ref={moreRef} className="relative">
+            <IconButton
+              size="md"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              aria-label="更多棋局操作"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </IconButton>
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                className="go-lacquer-frame go-font-display go-modal-unfold absolute top-full right-0 z-40 mt-2 w-48 overflow-hidden rounded-lg p-1.5 text-xs"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenNewGame();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+                  <span>新开一局</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onEnterSetupMode();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>自由摆子沙盒</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onToggleBoardPerspective();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)] sm:hidden"
+                >
+                  <BoardPerspectiveIcon tilted={boardPerspective !== 'tilt'} className="h-3.5 w-3.5" />
+                  <span>{boardPerspective === 'tilt' ? '切回正俯视' : '开启 2.5D 微倾'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    if (studyMode) onSwitchPlay();
+                    else onSwitchReview();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)] sm:hidden"
+                >
+                  {studyMode ? <Swords className="h-3.5 w-3.5" /> : <BookOpen className="h-3.5 w-3.5" />}
+                  <span>{studyMode ? '切回对弈模式' : '切至复盘模式'}</span>
+                </button>
+                <div className="my-1 border-t border-[var(--go-line)]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenPhotoImport();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                >
+                  <ScanLine className="h-3.5 w-3.5" />
+                  <span>拍照识谱</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onImportSgfClick();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                >
+                  <FileUp className="h-3.5 w-3.5" />
+                  <span>导入 SGF</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onExportSgf();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>导出 SGF</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onShareLink();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>复制棋局链接</span>
+                </button>
+                <div className="my-1 border-t border-[var(--go-line)]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenSettings();
+                  }}
+                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                  <span>系统设置</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* 窄屏/平板竖屏紧凑对峙条（lg 以下展示） */}
+      {!drillState && (
+        <div className="flex shrink-0 items-center justify-center gap-1.5 lg:hidden">
+          <GoBowlBadge
+            color={BLACK}
+            label={isHumanVsHuman ? '黑方' : playerColor === 'black' ? '你' : 'AI'}
+            captures={currentBoard.captures[BLACK]}
+            active={blackActive}
+            thinking={blackActive && aiThinking}
+            passed={blackPassed}
+          />
+          <span className="go-seal-gold shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums">
+            {setupDraft ? '摆子' : `${currentDepth}手`}
+          </span>
+          <GoBowlBadge
+            color={WHITE}
+            label={isHumanVsHuman ? '白方' : playerColor === 'white' ? '你' : 'AI'}
+            captures={currentBoard.captures[WHITE]}
+            active={whiteActive}
+            thinking={whiteActive && aiThinking}
+            passed={whitePassed}
+          />
+        </div>
+      )}
+
+      {/* 二、中央固定棋盘剧场 + 右侧恒定战术指挥栏（棋盘零位移） */}
+      <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 lg:flex-row lg:items-stretch lg:justify-center lg:gap-5">
+        <section className="flex min-h-0 w-full flex-1 flex-col items-center justify-center lg:h-full lg:min-w-0">
+          <Board19Svg
+            board={setupPreviewBoard ?? drillDisplayBoard ?? currentBoard}
+            demoBaseBoard={setupPreviewBoard ? null : demoBaseBoard}
+            lastMove={
+              setupPreviewBoard
+                ? PASS
+                : drillDisplayBoard
+                  ? drillDisplayLastMove
+                  : currentMoveIsPass
+                    ? PASS
+                    : currentMove
+            }
+            interactive={setupDraft ? true : canHumanPlayNow}
+            confirmTap={setupDraft ? false : confirmTap}
+            showLiberties={showLiberties}
+            hintCoord={setupDraft ? null : hintCoord}
+            spotlightCoord={effectiveSpotlightCoord}
+            demo={setupDraft ? null : boardDemo}
+            tacticalOverlay={setupDraft || annotateMode ? null : tacticalOverlay}
+            onSelectTacticalOption={onSelectTacticalOption}
+            onCommitTacticalMove={onCommitTacticalMove}
+            onDismissTacticalOverlay={onCloseTacticalOverlay}
+            presentation={
+              !setupDraft && !tacticalOverlay && presentationState && activePresentationBranch
+                ? {
+                    branch: activePresentationBranch,
+                    step: presentationState.step,
+                  }
+                : null
+            }
+            onSelectPresentationStep={onSelectStep}
+            onTogglePresentationBranch={onToggleBranch}
+            scoringView={
+              !setupDraft &&
+              !studyMode &&
+              !tacticalOverlay &&
+              !presentationState &&
+              !boardDemo &&
+              scoringState?.score &&
+              (scoringState.mode === 'confirming' || scoringState.overlayVisible)
+                ? {
+                    deadStones: scoringState.deadStones,
+                    owner: scoringState.score.owner,
+                    interactiveDeadToggle: scoringState.mode === 'confirming',
+                  }
+                : null
+            }
+            territoryView={
+              !setupDraft &&
+              !tacticalOverlay &&
+              !presentationState &&
+              !boardDemo &&
+              !isCountingConfirm &&
+              !scoringState?.overlayVisible &&
+              judgmentOpen &&
+              judgmentData
+                ? {
+                    blackOwnership: judgmentData.blackOwnership,
+                    deadStones: judgmentData.deadStones,
+                  }
+                : null
+            }
+            onDismissTerritoryView={onDismissJudgment}
+            onToggleDeadStoneChain={onToggleDeadStoneChain}
+            drillPlayedCoord={
+              !setupDraft && drillState && drillState.status === 'trying'
+                ? (drillState.playedCoord ?? null)
+                : null
+            }
+            setupTool={setupDraft?.tool ?? null}
+            annotateMode={setupDraft ? false : annotateMode}
+            selectedPoints={setupDraft ? [] : selectedPoints}
+            onChangeSelectedPoints={onChangeSelectedPoints}
+            onExitAnnotateMode={onExitAnnotateMode}
+            onExitDemoPreview={onExitDemoPreview}
+            onPlayPoint={onPlayPoint}
+            perspectiveMode={boardPerspective}
+            themeMode={themeMode}
+          />
+        </section>
+
+        {/* 三、右侧常驻战术指挥栏（移动端顺排于棋盘下方） */}
+        <div
+          data-tactical-rail="true"
+          className="relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[336px] lg:items-stretch lg:justify-end lg:gap-2.5 lg:pr-1.5 lg:pb-3.5 xl:w-[352px] xl:pr-2.5 xl:pb-4"
+        >
+          {/* 层 A：动态战术 / 形势 / 战报卡槽 */}
+          {sidePanelContent && (
+            <div className="flex w-full justify-center lg:min-h-0 lg:flex-col lg:overflow-y-auto">
+              {sidePanelContent}
+            </div>
+          )}
+
+          {/* 层 B：桌面端弈灵坐镇条（取代右下角悬浮球避免遮挡右栏技能盘） */}
+          {!coachDrawerOpen && (
+            <div
+              onMouseEnter={() => setWhisperHovered(true)}
+              onMouseLeave={() => setWhisperHovered(false)}
+              className={[
+                'go-lacquer-frame go-font-display relative hidden items-center gap-2.5 rounded-lg px-3 py-2 text-xs lg:flex',
+                showWhisper && whisper?.tone === 'warn'
+                  ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
+                  : 'text-[var(--go-text-1)]',
+              ].join(' ')}
+            >
+              <SpiritOrb mood={spiritMood} size="sm" />
+              <button
+                type="button"
+                onClick={() => onSetCoachDrawerOpen(true)}
+                className="relative min-h-7 min-w-0 flex-1 text-left leading-snug hover:underline"
+              >
+                <TouchTarget axis="vertical" />
+                {showWhisper && whisper ? (
+                  renderWhisperText(whisper.text)
+                ) : (
+                  <span className="text-[var(--go-text-2)]">
+                    {aiThinking
+                      ? '弈灵正在推敲落点…'
+                      : studyMode
+                        ? '弈灵坐镇 · 点击拆解复盘变化'
+                        : '弈灵坐镇 · 点击展开棋理问答'}
+                  </span>
+                )}
+              </button>
+              {showWhisper && whisper && (
+                <IconButton
+                  size="sm"
+                  onClick={() => setDismissedWhisperId(whisper.id)}
+                  aria-label="收起提示气泡"
+                >
+                  <X className="h-3 w-3" />
+                </IconButton>
+              )}
+            </div>
+          )}
+
+          {/* 层 C：常驻战术技能盘（移动端单行紧凑，桌面端等宽满格矩阵） */}
+          {studyMode && !drillState && !setupDraft && keyMoments.length > 0 && (
+            <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5 lg:justify-start">
+              {keyMoments.map((km, idx) => {
+                const isActive = currentDepth === km.moveNum;
+                return (
+                  <button
+                    key={`${km.nodeId}-${km.moveNum}`}
+                    type="button"
+                    onClick={() => onOpenMomentSlide(idx)}
+                    className={[
+                      'go-font-display relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums transition',
+                      isActive
+                        ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                        : 'border-[var(--go-line)] bg-[var(--go-surface-glass)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
+                    ].join(' ')}
+                  >
+                    <TouchTarget axis="vertical" />
+                    <Flame className="h-3 w-3 text-rose-400" />
+                    <span>第{km.moveNum}手</span>
+                    {km.factSheet.ptLoss >= 1 && (
+                      <span className="text-[var(--go-badge-rose-text)]">
+                        -{km.factSheet.ptLoss}目
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="go-lacquer-frame relative flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-lg px-2.5 py-2 sm:gap-1.5 sm:px-3 lg:w-full lg:flex-col lg:items-stretch lg:gap-1.5 lg:p-2.5">
+            <CornerFiligree />
+            {setupDraft ? (
+              <>
+                <div className="flex items-center gap-1 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
+                  <Button
+                    variant={setupDraft.tool === 'black' ? 'primary' : 'subtle'}
+                    size="sm"
+                    onClick={() => onChangeSetupTool('black')}
+                    aria-pressed={setupDraft.tool === 'black'}
+                    className="gap-1.5 px-2.5 lg:w-full"
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full bg-stone-950 ring-1 ring-white/50" />
+                    <span>黑子</span>
+                  </Button>
+                  <Button
+                    variant={setupDraft.tool === 'white' ? 'primary' : 'subtle'}
+                    size="sm"
+                    onClick={() => onChangeSetupTool('white')}
+                    aria-pressed={setupDraft.tool === 'white'}
+                    className="gap-1.5 px-2.5 lg:w-full"
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full bg-white ring-1 ring-stone-400" />
+                    <span>白子</span>
+                  </Button>
+                  <Button
+                    variant={setupDraft.tool === 'erase' ? 'primary' : 'subtle'}
+                    size="sm"
+                    onClick={() => onChangeSetupTool('erase')}
+                    aria-pressed={setupDraft.tool === 'erase'}
+                    className="gap-1 px-2.5 lg:w-full"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    <span>擦除</span>
+                  </Button>
+                </div>
+                <span className="h-5 w-px bg-[var(--go-line)] lg:hidden" aria-hidden="true" />
+                <div className="flex items-center gap-1 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
+                  <Button
+                    variant={setupDraft.toPlay === 'black' ? 'warm' : 'secondary'}
+                    size="sm"
+                    onClick={() => onChangeSetupToPlay('black')}
+                    className="lg:w-full"
+                  >
+                    黑先
+                  </Button>
+                  <Button
+                    variant={setupDraft.toPlay === 'white' ? 'warm' : 'secondary'}
+                    size="sm"
+                    onClick={() => onChangeSetupToPlay('white')}
+                    className="lg:w-full"
+                  >
+                    白先
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={setupStoneCounts.black + setupStoneCounts.white === 0}
+                    onClick={onClearSetupStones}
+                    className="gap-1 lg:w-full"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">清空</span>
+                  </Button>
+                </div>
+                <span className="h-5 w-px bg-[var(--go-line)] lg:hidden" aria-hidden="true" />
+                <div className="flex items-center gap-1 lg:grid lg:w-full lg:grid-cols-2 lg:gap-1.5">
+                  <Button variant="secondary" size="sm" onClick={onCancelSetupMode} className="gap-1 lg:w-full">
+                    <X className="h-3.5 w-3.5" />
+                    <span>取消</span>
+                  </Button>
+                  <Button variant="emerald" size="sm" onClick={onCommitSetupMode} className="gap-1 px-3 lg:w-full">
+                    <Check className="h-3.5 w-3.5" />
+                    <span>完成摆子</span>
+                  </Button>
+                </div>
+              </>
+            ) : drillState ? (
+              <>
+                <span className="go-font-display max-w-[180px] truncate px-1 text-xs font-semibold text-[var(--go-text-1)] sm:max-w-xs lg:w-full lg:max-w-none lg:py-0.5 lg:text-center">
+                  {drillState.status === 'solved'
+                    ? '✓ 破题成功！'
+                    : drillState.status === 'revealed'
+                      ? `正解 ${drillState.expectedCoord}`
+                      : drillState.feedback ?? `轮到${drillState.mover === 'black' ? '黑' : '白'}棋寻最佳一手`}
+                </span>
+                <div className="flex items-center gap-1 sm:gap-1.5 lg:flex lg:w-full lg:gap-1.5 [&>button]:lg:flex-1">
+                  {drillState.status === 'trying' && (
+                    <>
+                      <Button variant="warm" size="sm" onClick={onDrillHint} className="gap-1">
+                        <Lightbulb className="h-3.5 w-3.5" />
+                        <span>提示</span>
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={onDrillReveal} className="gap-1">
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>揭晓变化</span>
+                      </Button>
+                    </>
+                  )}
+                  {drillState.status !== 'trying' && (
+                    <>
+                      <Button variant="primary" size="sm" onClick={onDrillPlaySolution} className="gap-1">
+                        <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
+                        <span>正解 1–5</span>
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={onDrillRetry} className="gap-1">
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>重做</span>
+                      </Button>
+                      {nextDrillMistake && (
+                        <Button
+                          variant="emerald"
+                          size="sm"
+                          onClick={() => onOpenDrillMistake(nextDrillMistake)}
+                        >
+                          下一关 ({unsolvedMistakeCount})
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
+            ) : studyMode ? (
+              <>
+                <div className="flex items-center gap-1 lg:w-full lg:justify-between">
+                  <IconButton
+                    size="md"
+                    onClick={() => onJumpMoveNumber(0)}
+                    disabled={currentDepth === 0}
+                    aria-label="回到开局"
+                  >
+                    <ChevronFirst className="h-4 w-4" />
+                  </IconButton>
+                  <IconButton
+                    size="md"
+                    onClick={() => onStepBy(-1)}
+                    disabled={currentDepth === 0}
+                    aria-label="上一手"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </IconButton>
+                  <div className="flex w-32 items-center gap-2 px-1 sm:w-44 lg:w-auto lg:min-w-0 lg:flex-1">
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(1, totalMainLineMoves)}
+                      disabled={totalMainLineMoves === 0}
+                      value={Math.min(currentDepth, totalMainLineMoves)}
+                      onChange={(e) => onJumpMoveNumber(Number(e.target.value))}
+                      className="h-2 w-full cursor-pointer accent-[var(--go-accent)] disabled:opacity-30"
+                      aria-label="复盘手数进度条"
+                    />
+                    <span className="go-font-display shrink-0 text-[11px] font-semibold text-[var(--go-text-2)] tabular-nums">
+                      {currentDepth}/{totalMainLineMoves}
+                    </span>
+                  </div>
+                  <IconButton
+                    size="md"
+                    onClick={() => onStepBy(1)}
+                    disabled={currentDepth >= totalMainLineMoves && !hasChildren}
+                    aria-label="下一手"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </IconButton>
+                  <IconButton
+                    size="md"
+                    onClick={() => onJumpMoveNumber(totalMainLineMoves)}
+                    disabled={currentDepth >= totalMainLineMoves}
+                    aria-label="跳至末手"
+                  >
+                    <ChevronLast className="h-4 w-4" />
+                  </IconButton>
+                </div>
+                <span className="h-5 w-px bg-[var(--go-line)] lg:hidden" aria-hidden="true" />
+                <div className="flex items-center gap-1 sm:gap-1.5 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
+                  <Button
+                    variant={tacticalOverlay ? 'primary' : 'warm'}
+                    size="sm"
+                    disabled={!engineReady || hintLoading}
+                    onClick={tacticalOverlay ? onCloseTacticalOverlay : onOpenCurrentReviewOverlay}
+                    className="gap-1 lg:w-full"
+                  >
+                    <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tacticalOverlay ? '收起变化' : '推荐变化'}</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!engineReady || isCoachBusy || totalMainLineMoves < 4}
+                    onClick={() => {
+                      onSetCoachDrawerOpen(true);
+                      onRequestGameSummary();
+                    }}
+                    className="gap-1 lg:w-full"
+                  >
+                    <Scale className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">全谱扫描</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onContinuePlay}
+                    className="gap-1 lg:w-full"
+                  >
+                    <Play className="h-3 w-3" />
+                    <span className="hidden sm:inline">续弈</span>
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
+                <Button
+                  variant={tacticalOverlay?.model.source === 'hint' ? 'primary' : 'warm'}
+                  size="sm"
+                  disabled={aiThinking || !engineReady || isPlayFinished || hintLoading}
+                  onClick={onHint}
+                  className={[
+                    'gap-1 px-2 sm:gap-1.5 sm:px-3 lg:w-full',
+                    showSetupBtn ? 'lg:col-span-3' : '',
+                  ].join(' ')}
+                >
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  <span>{hintLoading ? '推算中' : '支一招'}</span>
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!hasParent || isCountingConfirm}
+                  onClick={onUndo}
+                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>悔棋</span>
+                </Button>
+
+                <Button
+                  variant={judgmentOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  disabled={!engineReady && currentDepth < 8}
+                  onClick={onToggleJudgment}
+                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  <span>形势</span>
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!canHumanPlayNow || isPlayFinished || isCountingConfirm}
+                  onClick={onPass}
+                  aria-label="停一手"
+                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">停一手</span>
+                </Button>
+
+                {showSetupBtn && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onEnterSetupMode}
+                    aria-label="自由摆子"
+                    className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">摆子</span>
+                  </Button>
+                )}
+
+                <Button
+                  variant={annotateMode ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={onToggleAnnotateMode}
+                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                  aria-label="圈选提问"
+                  title="画圈框选棋盘区域向弈灵提问"
+                >
+                  <Lasso className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">圈选</span>
+                </Button>
+
+                {isPlayFinished ? (
+                  <Button
+                    variant="emerald"
+                    size="sm"
+                    onClick={onToggleScoringOverlay}
+                    className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                  >
+                    <Calculator className="h-3.5 w-3.5" />
+                    <span>结算单</span>
+                  </Button>
+                ) : (
+                  <div ref={endRef} className="relative lg:flex">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={isCountingConfirm}
+                      onClick={() => setEndMenuOpen((v) => !v)}
+                      aria-label="终局结算"
+                      className="gap-1 px-2 hover:text-[var(--go-badge-rose-text)] sm:px-2.5 lg:w-full"
+                    >
+                      <Flag className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">终局</span>
+                    </Button>
+                    {endMenuOpen && (
+                      <div
+                        role="menu"
+                        className="go-lacquer-frame go-font-display go-modal-unfold absolute right-0 bottom-full z-40 mb-2 w-44 overflow-hidden rounded-lg p-1.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setEndMenuOpen(false);
+                            onRequestManualCounting();
+                          }}
+                          className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                        >
+                          <Calculator className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>点目结算</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setEndMenuOpen(false);
+                            onRequestResign();
+                          }}
+                          className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[var(--go-badge-rose-text)] hover:bg-[var(--go-badge-rose-bg)]"
+                        >
+                          <Flag className="h-3.5 w-3.5" />
+                          <span>认输结算</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </main>
+
+      {/* 四、移动端/窄屏右下角悬浮弈灵精灵 + 单句棋理气泡 */}
+      {!coachDrawerOpen && (
+        <div className="fixed right-[calc(0.875rem+env(safe-area-inset-right))] bottom-[calc(4.75rem+var(--app-safe-bottom))] z-30 flex items-end gap-2 sm:bottom-[calc(1rem+var(--app-safe-bottom))] lg:hidden">
+          {showWhisper && whisper && (
+            <div
+              onMouseEnter={() => setWhisperHovered(true)}
+              onMouseLeave={() => setWhisperHovered(false)}
+              className={[
+                'go-lacquer-frame go-font-display relative hidden max-w-[290px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs shadow-lg sm:flex',
+                whisper.tone === 'warn'
+                  ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
+                  : 'text-[var(--go-text-1)]',
+              ].join(' ')}
+            >
+              <button
+                type="button"
+                onClick={() => onSetCoachDrawerOpen(true)}
+                className="relative min-h-7 min-w-0 flex-1 text-left leading-snug hover:underline"
+              >
+                <TouchTarget axis="vertical" />
+                {renderWhisperText(whisper.text)}
+              </button>
+              <IconButton
+                size="sm"
+                onClick={() => setDismissedWhisperId(whisper.id)}
+                aria-label="收起提示气泡"
+              >
+                <X className="h-3 w-3" />
+              </IconButton>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onSetCoachDrawerOpen(true)}
+            aria-label="召唤弈灵围棋老师"
+            title="点击展开弈灵围棋老师抽屉"
+            className="go-glass-panel relative grid h-12 w-12 place-items-center rounded-full border-[var(--go-accent-border)] transition hover:scale-105 active:scale-95"
+          >
+            <SpiritOrb mood={spiritMood} size="md" />
+          </button>
+        </div>
+      )}
+
+      {/* 五、按需滑出的毛玻璃弈灵老师战术对话抽屉 */}
+      {coachDrawerOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] lg:hidden"
+            onClick={() => onSetCoachDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <aside
+            role="dialog"
+            aria-label="弈灵围棋老师"
+            className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[356px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3 py-2">
+              <div className="flex items-center gap-2">
+                <SpiritOrb mood={spiritMood} size="sm" />
+                <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">弈灵围棋老师</span>
+              </div>
+              <IconButton
+                size="sm"
+                onClick={() => onSetCoachDrawerOpen(false)}
+                aria-label="收起弈灵抽屉"
+              >
+                <X className="h-4 w-4" />
+              </IconButton>
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col">
+              <CoachPanel
+                embedded
+                hideHeader
+                connected={connected}
+                llmConfigured={llmConfigured}
+                authRequired={authRequired}
+                onOpenSettings={() => {
+                  onSetCoachDrawerOpen(false);
+                  onOpenSettings();
+                }}
+                messages={messages}
+                latestFact={activeFact}
+                keyMoments={keyMoments}
+                winrateCurve={winrateCurve}
+                currentMoveNum={currentDepth}
+                totalMoves={totalMainLineMoves}
+                playerColor={playerColor}
+                activeSpotlightCoord={spotlightCoord}
+                presentationOpen={Boolean(tacticalOverlay || presentationState)}
+                activeSlideMoveNum={tacticalOverlay?.model.moveNum ?? activeSlideMoveNum}
+                analyzingMove={analyzingMove}
+                reviewTask={reviewTask}
+                runningToolLabel={runningToolLabel}
+                speechSupported={speechSupported}
+                autoSpeak={autoSpeak}
+                speakingId={speakingId}
+                ttsStatusLabel={ttsStatusLabel}
+                annotateMode={annotateMode}
+                selectionContext={liveSelectionContext}
+                onDismissReviewError={onDismissReviewError}
+                onToggleAnnotateMode={() => {
+                  onSetCoachDrawerOpen(false);
+                  onToggleAnnotateMode();
+                }}
+                onClearSelection={onClearSelection}
+                onToggleAutoSpeak={onToggleAutoSpeak}
+                onSpeakMessage={onSpeakMessage}
+                onStopSpeaking={onStopSpeaking}
+                onStartDrill={() => {
+                  onSetCoachDrawerOpen(false);
+                  onStartDrill();
+                }}
+                onOpenLatestFactPresentation={onOpenLatestFactPresentation}
+                onOpenMomentSlide={onOpenMomentSlide}
+                onOpenMovePresentation={onOpenMovePresentation}
+                onOpenMessagePresentation={onOpenMessagePresentation}
+                onAskMoveWhy={onAskMoveWhy}
+                onRequestGameSummary={onRequestGameSummary}
+                onJumpToNode={onJumpToNode}
+                onJumpToMoveNumber={onCoachJumpToMoveNumber}
+                onSpotlightCoord={onSpotlightCoord}
+                onSendQuestion={onSendQuestion}
+                aiThinking={aiThinking}
+              />
+            </div>
+          </aside>
+        </>
+      )}
+    </div>
+  );
+};

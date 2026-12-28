@@ -30,8 +30,15 @@ import {
   WHITE,
 } from '../core/board19';
 import type { PresentationBranch } from '../core/presentation19';
-import { type GridFloatPoint, resolveStrokeToPoints19 } from '../core/selection19';
+import type { TacticalOptionBranch, TacticalOverlayModel } from '../core/tacticalOverlay19';
+import {
+  type GridFloatPoint,
+  projectClientToUnitQuad19,
+  resolveStrokeToPoints19,
+  snapGridFloatToBoardPoint19,
+} from '../core/selection19';
 import type { SetupTool } from '../core/setup19';
+import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import { TouchTarget } from './ui/TouchControls';
 
 const CELL = 52;
@@ -64,6 +71,14 @@ export interface Board19SvgProps {
   } | null;
   onSelectPresentationStep?: (step: number) => void;
   onTogglePresentationBranch?: () => void;
+  tacticalOverlay?: {
+    model: TacticalOverlayModel;
+    activeOptionId: string;
+    highlightedStep: number | null;
+  } | null;
+  onSelectTacticalOption?: (optionId: string) => void;
+  onCommitTacticalMove?: (pt: number) => void;
+  onDismissTacticalOverlay?: () => void;
   scoringView?: {
     deadStones: ReadonlySet<number>;
     owner: Int8Array;
@@ -83,6 +98,19 @@ export interface Board19SvgProps {
   onExitAnnotateMode?: () => void;
   onExitDemoPreview?: () => void;
   onPlayPoint: (p: number) => void;
+  perspectiveMode?: BoardPerspective;
+  themeMode?: GoThemeMode;
+}
+
+interface RippleFx {
+  id: number;
+  pt: number;
+}
+
+interface VanishStoneFx {
+  id: number;
+  pt: number;
+  color: StoneNumColor;
 }
 
 export const Board19Svg: React.FC<Board19SvgProps> = ({
@@ -98,6 +126,10 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   presentation = null,
   onSelectPresentationStep,
   onTogglePresentationBranch,
+  tacticalOverlay = null,
+  onSelectTacticalOption,
+  onCommitTacticalMove,
+  onDismissTacticalOverlay,
   scoringView = null,
   territoryView = null,
   onDismissTerritoryView,
@@ -110,11 +142,22 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   onExitAnnotateMode,
   onExitDemoPreview,
   onPlayPoint,
+  perspectiveMode = 'pedestal',
+  themeMode = 'night',
 }) => {
   const [hoverPt, setHoverPt] = useState<number | null>(null);
   const [pendingPt, setPendingPt] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [liveStroke, setLiveStroke] = useState<StrokeSample[]>([]);
+  const [ripples, setRipples] = useState<RippleFx[]>([]);
+  const [vanishStones, setVanishStones] = useState<VanishStoneFx[]>([]);
+  const [poppedStonePt, setPoppedStonePt] = useState<number | null>(null);
+  const prevBoardSnapshotRef = useRef<{ board: Board19; colors: Int8Array } | null>(null);
+  const fxIdRef = useRef(0);
+  const corner00Ref = useRef<SVGCircleElement | null>(null);
+  const corner10Ref = useRef<SVGCircleElement | null>(null);
+  const corner11Ref = useRef<SVGCircleElement | null>(null);
+  const corner01Ref = useRef<SVGCircleElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const strokeRef = useRef<StrokeSample[]>([]);
   const scrubRef = useRef<{
@@ -142,22 +185,53 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     };
   }, [presentation]);
 
-  // 优先渲染逐帧真实推演盘面（含真实提子后的棋形），其次为静态历史预演盘面，最后为当前实战盘面
+  const activeTactical = useMemo<{
+    model: TacticalOverlayModel;
+    activeOption: TacticalOptionBranch;
+    inactiveOptions: TacticalOptionBranch[];
+    capturedSet: Set<number>;
+    atariSet: Set<number>;
+    highlightedStep: number | null;
+  } | null>(() => {
+    if (!tacticalOverlay || tacticalOverlay.model.options.length === 0) return null;
+    const activeOption =
+      tacticalOverlay.model.options.find((o) => o.id === tacticalOverlay.activeOptionId) ??
+      tacticalOverlay.model.options[0]!;
+    const inactiveOptions = tacticalOverlay.model.options.filter((o) => o.id !== activeOption.id);
+    return {
+      model: tacticalOverlay.model,
+      activeOption,
+      inactiveOptions,
+      capturedSet: new Set(activeOption.allCapturedPoints),
+      atariSet: new Set(activeOption.allAtariPoints),
+      highlightedStep: tacticalOverlay.highlightedStep,
+    };
+  }, [tacticalOverlay]);
+
+  // 优先渲染战术透视静态数字基准盘面，其次逐帧推演盘面、静态历史预演盘面，最后为当前实战盘面
   const isLegacyHistoricalPreview = Boolean(
-    !activePresentation && demoBaseBoard && demoBaseBoard !== board,
+    !activeTactical && !activePresentation && demoBaseBoard && demoBaseBoard !== board,
   );
-  const renderBoard = activePresentation
-    ? activePresentation.activeFrame.boardAfter
-    : (demoBaseBoard ?? board);
-  const effectiveLastMove = activePresentation || scoringView || territoryView
-    ? PASS
-    : isLegacyHistoricalPreview
-      ? renderBoard.lastMove
-      : lastMove;
+  const renderBoard = activeTactical
+    ? activeTactical.activeOption.baseBoard
+    : activePresentation
+      ? activePresentation.activeFrame.boardAfter
+      : (demoBaseBoard ?? board);
+  const effectiveLastMove =
+    activeTactical || activePresentation || scoringView || territoryView
+      ? PASS
+      : isLegacyHistoricalPreview
+        ? renderBoard.lastMove
+        : lastMove;
   const isSetupMode = setupTool !== null;
+  const isTacticalHint = activeTactical?.model.source === 'hint';
   const isPreviewLocked = Boolean(
     !isSetupMode &&
-      (activePresentation || scoringView || territoryView || isLegacyHistoricalPreview),
+      ((activeTactical && !isTacticalHint) ||
+        activePresentation ||
+        scoringView ||
+        territoryView ||
+        isLegacyHistoricalPreview),
   );
 
   useEffect(() => {
@@ -166,6 +240,61 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     scrubRef.current = null;
     lastScrubSnapshotRef.current = null;
   }, [board, interactive, annotateMode, isPreviewLocked]);
+
+  // 监测常规单手落子与提子，驱动 60fps 落子弹簧微弹、钨丝金扩散波纹与提子消散残影
+  useEffect(() => {
+    const prev = prevBoardSnapshotRef.current;
+    const nextColors = new Int8Array(renderBoard.color);
+    prevBoardSnapshotRef.current = { board: renderBoard, colors: nextColors };
+
+    if (!prev || activeTactical || activePresentation || isSetupMode || isLegacyHistoricalPreview) return;
+
+    const added: number[] = [];
+    const removed: Array<{ pt: number; color: StoneNumColor }> = [];
+    for (const p of POINTS) {
+      const oldC = prev.colors[p] ?? 0;
+      const newC = nextColors[p] ?? 0;
+      if (oldC === EMPTY && (newC === BLACK || newC === WHITE)) {
+        added.push(p);
+      } else if ((oldC === BLACK || oldC === WHITE) && newC === EMPTY) {
+        removed.push({ pt: p, color: oldC as StoneNumColor });
+      }
+    }
+
+    if (added.length !== 1) return;
+    const placedPt = added[0]!;
+    const rippleId = ++fxIdRef.current;
+    setPoppedStonePt(placedPt);
+    setRipples((cur) => [...cur.slice(-3), { id: rippleId, pt: placedPt }]);
+
+    const rippleTimer = window.setTimeout(() => {
+      setRipples((cur) => cur.filter((r) => r.id !== rippleId));
+    }, 600);
+    const popTimer = window.setTimeout(() => {
+      setPoppedStonePt((cur) => (cur === placedPt ? null : cur));
+    }, 280);
+
+    let vanishTimer: number | null = null;
+    if (removed.length > 0 && removed.length <= 24) {
+      const batchId = ++fxIdRef.current;
+      const batch = removed.map((r, i) => ({
+        id: batchId * 100 + i,
+        pt: r.pt,
+        color: r.color,
+      }));
+      const batchIds = new Set(batch.map((b) => b.id));
+      setVanishStones((cur) => [...cur, ...batch]);
+      vanishTimer = window.setTimeout(() => {
+        setVanishStones((cur) => cur.filter((v) => !batchIds.has(v.id)));
+      }, 360);
+    }
+
+    return () => {
+      window.clearTimeout(rippleTimer);
+      window.clearTimeout(popTimer);
+      if (vanishTimer !== null) window.clearTimeout(vanishTimer);
+    };
+  }, [renderBoard, activeTactical, activePresentation, isSetupMode, isLegacyHistoricalPreview]);
 
   useEffect(() => {
     if (annotateMode || isPreviewLocked || !interactive || pendingPt === null) return;
@@ -227,7 +356,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   }, [renderBoard, showLiberties]);
 
   const demoOverlay = useMemo(() => {
-    if (activePresentation || !demo) return { stones: [], highlights: [] };
+    if (activeTactical || activePresentation || !demo) return { stones: [], highlights: [] };
     const bClone = renderBoard.clone();
     const stones: Array<{ p: number; color: StoneNumColor; step: number }> = [];
     const seen = new Set<number>();
@@ -254,7 +383,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
     return { stones, highlights };
-  }, [activePresentation, demo, renderBoard]);
+  }, [activeTactical, activePresentation, demo, renderBoard]);
 
   const hintPoint = useMemo(() => {
     if (!hintCoord) return null;
@@ -296,15 +425,71 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     };
   }, [selectedPoints]);
 
-  const pointerToSample = (e: React.PointerEvent<SVGSVGElement>): StrokeSample => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / rect.width) * VIEW_SIZE;
-    const svgY = ((e.clientY - rect.top) / rect.height) * VIEW_SIZE;
+  const clientToSvgCoords = (
+    clientX: number,
+    clientY: number,
+    svgEl: SVGSVGElement,
+  ): { svgX: number; svgY: number } | null => {
+    // 优先使用四角锚点的真实屏幕投影求解 3×3 平面单应性逆矩阵，确保 2.5D 透视下全盘 361 点零偏移
+    const c00 = corner00Ref.current;
+    const c10 = corner10Ref.current;
+    const c11 = corner11Ref.current;
+    const c01 = corner01Ref.current;
+    if (c00 && c10 && c11 && c01) {
+      const r00 = c00.getBoundingClientRect();
+      const r10 = c10.getBoundingClientRect();
+      const r11 = c11.getBoundingClientRect();
+      const r01 = c01.getBoundingClientRect();
+      const uv = projectClientToUnitQuad19(
+        clientX,
+        clientY,
+        { x: r00.left + r00.width / 2, y: r00.top + r00.height / 2 },
+        { x: r10.left + r10.width / 2, y: r10.top + r10.height / 2 },
+        { x: r11.left + r11.width / 2, y: r11.top + r11.height / 2 },
+        { x: r01.left + r01.width / 2, y: r01.top + r01.height / 2 },
+      );
+      if (uv) {
+        return {
+          svgX: MARGIN + uv.u * (VIEW_SIZE - 2 * MARGIN),
+          svgY: MARGIN + uv.v * (VIEW_SIZE - 2 * MARGIN),
+        };
+      }
+    }
+    // 无真实布局（如测试环境退化）时回退至 SVG 逆矩阵 / bounding rect
+    if (typeof svgEl.createSVGPoint === 'function' && typeof svgEl.getScreenCTM === 'function') {
+      const ctm = svgEl.getScreenCTM();
+      if (ctm) {
+        try {
+          const svgPt = svgEl.createSVGPoint();
+          svgPt.x = clientX;
+          svgPt.y = clientY;
+          const local = svgPt.matrixTransform(ctm.inverse());
+          if (Number.isFinite(local.x) && Number.isFinite(local.y)) {
+            return { svgX: local.x, svgY: local.y };
+          }
+        } catch {
+          // 矩阵不可逆时回退 bounding rect
+        }
+      }
+    }
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
     return {
-      svgX,
-      svgY,
-      gx: (svgX - MARGIN) / CELL,
-      gy: (svgY - MARGIN) / CELL,
+      svgX: ((clientX - rect.left) / rect.width) * VIEW_SIZE,
+      svgY: ((clientY - rect.top) / rect.height) * VIEW_SIZE,
+    };
+  };
+
+  const pointerToSample = (e: React.PointerEvent<SVGSVGElement>): StrokeSample => {
+    const coords = clientToSvgCoords(e.clientX, e.clientY, e.currentTarget) ?? {
+      svgX: VIEW_SIZE / 2,
+      svgY: VIEW_SIZE / 2,
+    };
+    return {
+      svgX: coords.svgX,
+      svgY: coords.svgY,
+      gx: (coords.svgX - MARGIN) / CELL,
+      gy: (coords.svgY - MARGIN) / CELL,
     };
   };
 
@@ -312,21 +497,19 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     clientX: number,
     clientY: number,
     svgEl: SVGSVGElement,
-    maxDist = 0.56,
+    maxDist = 0.62,
   ): number | null => {
-    const rect = svgEl.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const svgX = ((clientX - rect.left) / rect.width) * VIEW_SIZE;
-    const svgY = ((clientY - rect.top) / rect.height) * VIEW_SIZE;
-    const gx = Math.round((svgX - MARGIN) / CELL);
-    const gy = Math.round((svgY - MARGIN) / CELL);
-    if (gx < 0 || gx >= N || gy < 0 || gy >= N) return null;
-    if (Math.hypot((svgX - MARGIN) / CELL - gx, (svgY - MARGIN) / CELL - gy) > maxDist) return null;
-    return pt(gx, gy);
+    const coords = clientToSvgCoords(clientX, clientY, svgEl);
+    if (!coords) return null;
+    return snapGridFloatToBoardPoint19(
+      (coords.svgX - MARGIN) / CELL,
+      (coords.svgY - MARGIN) / CELL,
+      maxDist,
+    );
   };
 
   const eventToBoardPoint = (e: React.MouseEvent<SVGSVGElement>): number | null => {
-    return clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.56);
+    return clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.62);
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -448,6 +631,50 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       onDismissTerritoryView?.();
       return;
     }
+    if (activeTactical) {
+      const clickedPt = eventToBoardPoint(e);
+      if (clickedPt !== null) {
+        const hitInactive = activeTactical.inactiveOptions.find(
+          (opt) => opt.anchorPt === clickedPt,
+        );
+        if (hitInactive && onSelectTacticalOption) {
+          setPendingPt(null);
+          onSelectTacticalOption(hitInactive.id);
+          return;
+        }
+        if (
+          activeTactical.model.source === 'hint' &&
+          activeTactical.activeOption.canCommitMove &&
+          clickedPt === activeTactical.activeOption.anchorPt
+        ) {
+          if (confirmTap) {
+            const snap = lastScrubSnapshotRef.current;
+            lastScrubSnapshotRef.current = null;
+            const useSnap = snap !== null && performance.now() - snap.at < 500;
+            const prevPending = useSnap ? snap.initialPendingPt : pendingPt;
+            const movedToOtherPt = useSnap ? snap.movedToOtherPt : false;
+            if (!movedToOtherPt && prevPending === clickedPt) {
+              setPendingPt(null);
+              if (onCommitTacticalMove) onCommitTacticalMove(clickedPt);
+              else onPlayPoint(clickedPt);
+            } else {
+              setPendingPt(clickedPt);
+            }
+            return;
+          }
+          setPendingPt(null);
+          if (onCommitTacticalMove) onCommitTacticalMove(clickedPt);
+          else onPlayPoint(clickedPt);
+          return;
+        }
+      }
+      if (activeTactical.model.source !== 'hint') {
+        if (activeTactical.model.source === 'mistake_alert') {
+          onDismissTacticalOverlay?.();
+        }
+        return;
+      }
+    }
     if (activePresentation) {
       const clickedPt = eventToBoardPoint(e);
       if (clickedPt !== null) {
@@ -505,13 +732,29 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   const activePreviewPt = annotateMode || isPreviewLocked ? null : (pendingPt ?? hoverPt);
   const axisHighlightPt =
     spotlightPoint ??
-    (activePresentation ? activePresentation.activeFrame.pt : activePreviewPt);
+    (activeTactical
+      ? activeTactical.activeOption.anchorPt
+      : activePresentation
+        ? activePresentation.activeFrame.pt
+        : activePreviewPt);
   const livePointsAttr = liveStroke.map((s) => `${s.svgX.toFixed(1)},${s.svgY.toFixed(1)}`).join(' ');
+
+  const isNight = themeMode === 'night';
+  const tiltActive =
+    perspectiveMode === 'tilt' && !annotateMode && !isSetupMode && !scoringView && !territoryView;
 
   return (
     <div className="relative flex min-h-0 w-full flex-1 items-center justify-center select-none lg:[container-type:size]">
-      {/* 棋盘叠加式视频 / PPT 幻灯播放器与点目结算浮层 */}
-      <div className="relative flex aspect-square w-full max-w-[min(82dvh,740px)] items-center justify-center lg:h-[min(100cqw,100cqh,960px)] lg:w-[min(100cqw,100cqh,960px)] lg:max-w-none">
+      {/* 2.5D 高拟物厚榧木棋桌底座（进入圈选/摆子/点目时平滑回归正俯视） */}
+      <div
+        data-tilt={tiltActive ? 'true' : 'false'}
+        className={[
+          'go-board-pedestal relative flex w-full max-w-[min(82dvh,740px)] items-center justify-center lg:max-w-none',
+          tiltActive
+            ? 'lg:w-[min(calc(100cqw-12px),calc(100cqh-20px),920px)]'
+            : 'lg:w-[min(calc(100cqw-12px),calc(100cqh-14px),920px)]',
+        ].join(' ')}
+      >
         {/* 旧式无播放器静态历史回放提示浮条 */}
         {!annotateMode && !activePresentation && isLegacyHistoricalPreview && onExitDemoPreview && (
           <button
@@ -529,7 +772,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
         {/* 自由摆子模式顶部轻浮条 */}
         {!annotateMode && isSetupMode && (
-          <div className="pointer-events-none absolute top-3 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/88 px-3.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur">
+          <div className="pointer-events-none absolute top-3 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/88 px-3.5 py-1 text-xs font-medium text-amber-100 shadow-lg ring-1 ring-amber-400/30 backdrop-blur">
             <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
             <span className="truncate">自由摆子中 · 点击交叉点放置或移除棋子</span>
           </div>
@@ -537,7 +780,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
         {/* 圈选模式顶部轻浮条（iPad 单手友好） */}
         {annotateMode && (
-          <div className="absolute top-3 left-1/2 z-20 flex min-h-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/88 px-3.5 py-1 text-xs font-medium text-white shadow-lg backdrop-blur">
+          <div className="absolute top-3 left-1/2 z-20 flex min-h-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/90 px-3.5 py-1 text-xs font-medium text-white shadow-lg ring-1 ring-sky-400/35 backdrop-blur">
             <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />
             <span className="truncate">画圈框住区域，或轻点标出选点</span>
             {selectedPoints.length > 0 && onChangeSelectedPoints && (
@@ -569,12 +812,13 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
           </div>
         )}
 
+        <div className="go-board-slab w-full">
         <svg
           viewBox={`0 0 ${VIEW_SIZE} ${VIEW_SIZE}`}
           style={annotateMode ? { touchAction: 'none' } : undefined}
           className={[
-            'h-full w-full rounded-2xl shadow-[0_12px_36px_rgba(68,45,18,0.16)] ring-1 ring-amber-950/15 transition-shadow',
-            annotateMode ? 'cursor-crosshair ring-2 ring-sky-500' : '',
+            'block aspect-square w-full rounded-2xl ring-1 transition-shadow',
+            annotateMode ? 'cursor-crosshair ring-2 ring-sky-400' : 'ring-amber-950/25',
           ].join(' ')}
           onMouseMove={(e) => {
             if (annotateMode || !interactive || isPreviewLocked) return;
@@ -591,22 +835,43 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
         >
           <defs>
             <linearGradient id="kayaWood" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#e7c382" />
-              <stop offset="52%" stopColor="#ddb46e" />
-              <stop offset="100%" stopColor="#cfa35a" />
+              {isNight ? (
+                <>
+                  <stop offset="0%" stopColor="#eec884" />
+                  <stop offset="48%" stopColor="#d9a659" />
+                  <stop offset="100%" stopColor="#b8833b" />
+                </>
+              ) : (
+                <>
+                  <stop offset="0%" stopColor="#e8c78a" />
+                  <stop offset="52%" stopColor="#ddb46e" />
+                  <stop offset="100%" stopColor="#cfa35a" />
+                </>
+              )}
             </linearGradient>
+            <radialGradient id="overheadLampGlow" cx="48%" cy="28%" r="72%">
+              <stop offset="0%" stopColor="#fff3d6" stopOpacity={isNight ? 0.25 : 0.08} />
+              <stop offset="54%" stopColor="#ffb454" stopOpacity={isNight ? 0.06 : 0} />
+              <stop offset="100%" stopColor="#140b02" stopOpacity={isNight ? 0.2 : 0.03} />
+            </radialGradient>
             <radialGradient id="blackStoneGrad" cx="34%" cy="30%" r="72%">
-              <stop offset="0%" stopColor="#5c5c5c" />
-              <stop offset="32%" stopColor="#262626" />
-              <stop offset="100%" stopColor="#090909" />
+              <stop offset="0%" stopColor="#6c7078" />
+              <stop offset="32%" stopColor="#25262a" />
+              <stop offset="100%" stopColor="#070709" />
             </radialGradient>
             <radialGradient id="whiteStoneGrad" cx="34%" cy="30%" r="76%">
               <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="58%" stopColor="#f2f0eb" />
-              <stop offset="100%" stopColor="#c9c4b8" />
+              <stop offset="58%" stopColor="#f3efe7" />
+              <stop offset="100%" stopColor="#c1baa9" />
             </radialGradient>
-            <filter id="stoneShadow" x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="1.5" dy="2.8" stdDeviation="2.1" floodColor="#2b1905" floodOpacity="0.34" />
+            <filter id="stoneShadow" x="-28%" y="-28%" width="156%" height="156%">
+              <feDropShadow
+                dx="1.8"
+                dy="3.4"
+                stdDeviation={isNight ? '2.8' : '2.0'}
+                floodColor="#1e0e02"
+                floodOpacity={isNight ? 0.46 : 0.3}
+              />
             </filter>
           </defs>
 
@@ -646,6 +911,14 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             stroke="#35220d"
             strokeWidth="2.8"
           />
+
+          {/* 四角常驻几何锚点（用于 2.5D 透视下求解平面单应性逆矩阵，零视觉干扰） */}
+          <g pointerEvents="none" aria-hidden="true">
+            <circle ref={corner00Ref} cx={MARGIN} cy={MARGIN} r="0.25" fill="transparent" />
+            <circle ref={corner10Ref} cx={VIEW_SIZE - MARGIN} cy={MARGIN} r="0.25" fill="transparent" />
+            <circle ref={corner11Ref} cx={VIEW_SIZE - MARGIN} cy={VIEW_SIZE - MARGIN} r="0.25" fill="transparent" />
+            <circle ref={corner01Ref} cx={MARGIN} cy={VIEW_SIZE - MARGIN} r="0.25" fill="transparent" />
+          </g>
 
           {/* 九星位 */}
           <g fill="#35220d">
@@ -778,6 +1051,38 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             </g>
           )}
 
+          {/* 顶部暖灯聚光柔和蒙版 */}
+          <rect
+            width={VIEW_SIZE}
+            height={VIEW_SIZE}
+            rx="18"
+            fill="url(#overheadLampGlow)"
+            pointerEvents="none"
+          />
+
+          {/* 落子冲击扩散波纹 */}
+          {ripples.map((r) => (
+            <circle
+              key={`rip-${r.id}`}
+              cx={posX(ptX(r.pt))}
+              cy={posY(ptY(r.pt))}
+              r="20"
+              className="go-impact-ripple"
+            />
+          ))}
+
+          {/* 提子收缩消散残影 */}
+          {vanishStones.map((vs) => (
+            <circle
+              key={`van-${vs.id}`}
+              cx={posX(ptX(vs.pt))}
+              cy={posY(ptY(vs.pt))}
+              r={STONE_R}
+              fill={vs.color === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
+              className="go-stone-vanish"
+            />
+          ))}
+
           {/* 盘面棋子（点目或形势判断下被判定为死子的棋子自动半透明化，方便直观核对领地归属） */}
           <g filter="url(#stoneShadow)">
             {POINTS.map((p) => {
@@ -785,18 +1090,34 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               if (c !== BLACK && c !== WHITE) return null;
               const isDead = Boolean(
                 scoringView?.deadStones.has(p) ||
-                  (!scoringView && territoryView?.deadStones.has(p)),
+                  (!scoringView && territoryView?.deadStones.has(p)) ||
+                  activeTactical?.capturedSet.has(p),
               );
+              const cx = posX(ptX(p));
+              const cy = posY(ptY(p));
+              const isPop = poppedStonePt === p;
               return (
-                <circle
-                  key={p}
-                  cx={posX(ptX(p))}
-                  cy={posY(ptY(p))}
-                  r={STONE_R}
-                  opacity={isDead ? 0.34 : 1}
-                  className={scoringView?.interactiveDeadToggle ? 'cursor-pointer' : undefined}
-                  fill={c === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
-                />
+                <g key={p} className={isPop ? 'go-stone-pop' : undefined}>
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={STONE_R}
+                    opacity={isDead ? 0.34 : 1}
+                    className={scoringView?.interactiveDeadToggle ? 'cursor-pointer' : undefined}
+                    fill={c === BLACK ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
+                  />
+                  {isNight && c === BLACK && !isDead && (
+                    <ellipse
+                      cx={cx - STONE_R * 0.28}
+                      cy={cy - STONE_R * 0.33}
+                      rx={STONE_R * 0.26}
+                      ry={STONE_R * 0.13}
+                      fill="#ffebc4"
+                      opacity="0.2"
+                      pointerEvents="none"
+                    />
+                  )}
+                </g>
               );
             })}
           </g>
@@ -893,10 +1214,11 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                     <circle
                       cx={cx}
                       cy={cy}
-                      r="8.5"
+                      r="9.2"
                       fill="none"
-                      stroke={c === BLACK ? '#f5f5f4' : '#1c1917'}
-                      strokeWidth="2.8"
+                      stroke={isNight ? '#ffb454' : c === BLACK ? '#f5f5f4' : '#1c1917'}
+                      strokeWidth={isNight ? '3' : '2.8'}
+                      className={isNight ? 'go-last-halo' : undefined}
                     />
                   )}
                   {libs !== undefined && libs <= 3 && (
@@ -928,8 +1250,319 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             })}
           </g>
 
+          {/* 棋盘内生闪烁推荐与 1..5 静态数字变化模拟层（免动画一眼看清局部定型、提子与分支切换） */}
+          {activeTactical && (() => {
+            const { activeOption, inactiveOptions, capturedSet, atariSet, highlightedStep } =
+              activeTactical;
+            const steps = activeOption.steps;
+            const firstStep = steps[0];
+            const accentColor =
+              activeOption.tone === 'good'
+                ? '#10b981'
+                : activeOption.tone === 'bad'
+                  ? '#f43f5e'
+                  : '#f59e0b';
+            const badgeBg =
+              activeOption.tone === 'good'
+                ? '#047857'
+                : activeOption.tone === 'bad'
+                  ? '#be123c'
+                  : '#b45309';
+
+            // 聚合同一交叉点的多步手顺（如劫争或填补复落显示 1/4）
+            const groupedByPt = new Map<
+              number,
+              {
+                pt: number;
+                color: StoneNumColor;
+                stepNums: number[];
+                isFirst: boolean;
+                isHighlighted: boolean;
+              }
+            >();
+            for (const s of steps) {
+              const prevGroup = groupedByPt.get(s.pt);
+              if (prevGroup) {
+                prevGroup.stepNums.push(s.step);
+                if (highlightedStep === s.step) prevGroup.isHighlighted = true;
+              } else {
+                groupedByPt.set(s.pt, {
+                  pt: s.pt,
+                  color: s.color,
+                  stepNums: [s.step],
+                  isFirst: s.step === 1,
+                  isHighlighted: highlightedStep === s.step,
+                });
+              }
+            }
+
+            const inactiveAnchorPts = new Set(inactiveOptions.map((o) => o.anchorPt));
+            const isOccupiedAt = (gx: number, gy: number) => {
+              if (gx < 0 || gx >= N || gy < 0 || gy >= N) return true;
+              const q = pt(gx, gy);
+              return (
+                renderBoard.color[q] !== EMPTY ||
+                groupedByPt.has(q) ||
+                inactiveAnchorPts.has(q)
+              );
+            };
+
+            return (
+              <g pointerEvents="none">
+                {/* 1. 静态变化 1..5 内被提掉的原盘面棋子红叉标记 */}
+                {[...capturedSet].map((capPt) => {
+                  const cx = posX(ptX(capPt));
+                  const cy = posY(ptY(capPt));
+                  return (
+                    <g key={`tac-cap-${capPt}`}>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R * 0.72}
+                        fill="#f43f5e"
+                        fillOpacity="0.22"
+                        stroke="#e11d48"
+                        strokeWidth="2.4"
+                        strokeDasharray="5 3"
+                      />
+                      <path
+                        d={`M ${cx - 6.5} ${cy - 6.5} L ${cx + 6.5} ${cy + 6.5} M ${cx + 6.5} ${cy - 6.5} L ${cx - 6.5} ${cy + 6.5}`}
+                        stroke="#e11d48"
+                        strokeWidth="2.8"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                })}
+
+                {/* 2. 模拟结束时处于打吃（1口气）的敌子虚线警报环 */}
+                {[...atariSet].map((atPt) => (
+                  <circle
+                    key={`tac-at-${atPt}`}
+                    cx={posX(ptX(atPt))}
+                    cy={posY(ptY(atPt))}
+                    r={STONE_R + 2.5}
+                    fill="none"
+                    stroke="#f43f5e"
+                    strokeWidth="3"
+                    strokeDasharray="6 4"
+                  />
+                ))}
+
+                {/* 3. 相邻大跨度脱先步之间的轻盈视线牵引虚线 */}
+                {steps.slice(1).map((s, idx) => {
+                  const prevStep = steps[idx]!;
+                  const sx = posX(ptX(prevStep.pt));
+                  const sy = posY(ptY(prevStep.pt));
+                  const tx = posX(ptX(s.pt));
+                  const ty = posY(ptY(s.pt));
+                  const dist = Math.hypot(tx - sx, ty - sy);
+                  if (dist <= CELL * 2.2) return null;
+                  const ux = (tx - sx) / dist;
+                  const uy = (ty - sy) / dist;
+                  return (
+                    <line
+                      key={`tac-line-${s.step}`}
+                      x1={sx + ux * (STONE_R + 3)}
+                      y1={sy + uy * (STONE_R + 3)}
+                      x2={tx - ux * (STONE_R + 3)}
+                      y2={ty - uy * (STONE_R + 3)}
+                      stroke={accentColor}
+                      strokeOpacity="0.48"
+                      strokeWidth="2.2"
+                      strokeDasharray="6 5"
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+
+                {/* 4. 静态铺开的 1..5 编号模拟棋子（半透明立体云子） */}
+                {[...groupedByPt.values()].map((g) => {
+                  const cx = posX(ptX(g.pt));
+                  const cy = posY(ptY(g.pt));
+                  const isBlack = g.color === BLACK;
+                  const label = g.stepNums.join('/');
+                  const isMulti = g.stepNums.length > 1;
+                  return (
+                    <g key={`tac-stone-${g.pt}`}>
+                      {g.isFirst && (
+                        <>
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={STONE_R + 7}
+                            fill="none"
+                            stroke={accentColor}
+                            strokeWidth="3.8"
+                            className="go-beacon-pulse"
+                          />
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={STONE_R + 3.2}
+                            fill="none"
+                            stroke={accentColor}
+                            strokeWidth="4.2"
+                            className="go-beacon-core"
+                          />
+                        </>
+                      )}
+                      {g.isHighlighted && (
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={STONE_R + 6}
+                          fill="#ffb454"
+                          fillOpacity="0.18"
+                          stroke="#ffb454"
+                          strokeWidth="4"
+                        />
+                      )}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R}
+                        fill={isBlack ? 'url(#blackStoneGrad)' : 'url(#whiteStoneGrad)'}
+                        fillOpacity={g.isFirst ? 0.96 : 0.88}
+                        stroke={g.isFirst ? accentColor : isBlack ? 'rgba(255,255,255,0.28)' : 'rgba(28,25,23,0.24)'}
+                        strokeWidth={g.isFirst ? 2.6 : 1.5}
+                        filter="url(#stoneShadow)"
+                      />
+                      <text
+                        x={cx}
+                        y={cy + 0.8}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize={isMulti ? '14.5' : g.isFirst ? '21' : '19'}
+                        fontWeight="800"
+                        fontFamily="ui-sans-serif, system-ui, sans-serif"
+                        fill={isBlack ? '#ffffff' : '#111827'}
+                      >
+                        {label}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* 5. 当前激活第 1 手的战术胶囊角标 */}
+                {firstStep && (() => {
+                  const gx = ptX(firstStep.pt);
+                  const gy = ptY(firstStep.pt);
+                  const cx = posX(gx);
+                  const cy = posY(gy);
+                  const badgeText =
+                    activeOption.tag === 'A'
+                      ? '首选'
+                      : activeOption.tag === 'B' || activeOption.tag === 'C'
+                        ? `候选${activeOption.tag}`
+                        : activeOption.tag === '正'
+                          ? '正解'
+                          : '实战';
+                  const pillW = badgeText.length >= 3 ? 62 : 48;
+                  const pillH = 22;
+                  const topFree = gy > 0 && !isOccupiedAt(gx, gy - 1);
+                  const bottomFree = gy < N - 1 && !isOccupiedAt(gx, gy + 1);
+                  const placeBelow = !topFree && (bottomFree || gy === 0);
+                  const badgeCy = placeBelow
+                    ? cy + STONE_R + 14.5
+                    : cy - STONE_R - 14.5;
+                  const badgeCx = Math.max(
+                    pillW / 2 + 6,
+                    Math.min(VIEW_SIZE - pillW / 2 - 6, cx),
+                  );
+                  return (
+                    <g filter="url(#stoneShadow)">
+                      <rect
+                        x={badgeCx - pillW / 2}
+                        y={badgeCy - pillH / 2}
+                        width={pillW}
+                        height={pillH}
+                        rx={pillH / 2}
+                        fill={badgeBg}
+                        stroke="#ffffff"
+                        strokeWidth="2"
+                      />
+                      <text
+                        x={badgeCx}
+                        y={badgeCy + 0.5}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="13.5"
+                        fontWeight="800"
+                        fontFamily="ui-sans-serif, system-ui, sans-serif"
+                        fill="#ffffff"
+                      >
+                        {badgeText}
+                      </text>
+                    </g>
+                  );
+                })()}
+
+                {/* 6. 未激活的候选点 B/C 或 实/正 对比信标（可直接点击一键切换） */}
+                {inactiveOptions.map((opt) => {
+                  const ptOccupiedByStep = groupedByPt.has(opt.anchorPt);
+                  if (ptOccupiedByStep) return null;
+                  const cx = posX(ptX(opt.anchorPt));
+                  const cy = posY(ptY(opt.anchorPt));
+                  const optStroke =
+                    opt.tone === 'good'
+                      ? '#10b981'
+                      : opt.tone === 'bad'
+                        ? '#f43f5e'
+                        : '#f59e0b';
+                  const optBg =
+                    opt.tone === 'good'
+                      ? 'rgba(4,120,87,0.88)'
+                      : opt.tone === 'bad'
+                        ? 'rgba(190,18,60,0.88)'
+                        : 'rgba(180,83,9,0.88)';
+                  return (
+                    <g
+                      key={`tac-alt-${opt.id}`}
+                      className="cursor-pointer"
+                      pointerEvents="auto"
+                      onPointerDown={(ev) => {
+                        ev.stopPropagation();
+                        scrubRef.current = null;
+                        setPendingPt(null);
+                      }}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setPendingPt(null);
+                        onSelectTacticalOption?.(opt.id);
+                      }}
+                    >
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R + 2}
+                        fill={optStroke}
+                        fillOpacity="0.16"
+                        stroke={optStroke}
+                        strokeWidth="2.8"
+                        strokeDasharray="6 4"
+                      />
+                      <circle cx={cx} cy={cy} r={STONE_R * 0.62} fill={optBg} stroke="#ffffff" strokeWidth="2" />
+                      <text
+                        x={cx}
+                        y={cy + 0.8}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="16"
+                        fontWeight="800"
+                        fill="#ffffff"
+                      >
+                        {opt.tag}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })()}
+
           {/* 棋盘叠加式视频 / PPT 推演逐帧视觉层（含手顺编号、跨区轨迹箭头、提子残影、打吃预警与分叉对比标记） */}
-          {activePresentation && (() => {
+          {!activeTactical && activePresentation && (() => {
             const { branch, step, activeFrame, prevFrame, playedFrames } = activePresentation;
             const accentColor =
               activeFrame.tone === 'good'
@@ -1247,8 +1880,8 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             </g>
           )}
 
-          {/* 提示选点（绿圈） */}
-          {hintPoint !== null && (
+          {/* 提示选点（绿圈，仅在未开启战术透视时兜底） */}
+          {!activeTactical && hintPoint !== null && (
             <g pointerEvents="none">
               <circle
                 cx={posX(ptX(hintPoint))}
@@ -1262,8 +1895,8 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             </g>
           )}
 
-          {/* 旧式静态摆图后备层（仅在未开启逐帧播放器时使用） */}
-          {!activePresentation && (demoOverlay.stones.length > 0 || demoOverlay.highlights.length > 0) && (() => {
+          {/* 旧式静态摆图后备层（仅在未开启逐帧播放器与战术透视时使用） */}
+          {!activeTactical && !activePresentation && (demoOverlay.stones.length > 0 || demoOverlay.highlights.length > 0) && (() => {
             const demoStonePts = new Set(demoOverlay.stones.map((s) => s.p));
             const highlightPts = new Set(demoOverlay.highlights.map((h) => h.p));
             const isOccupied = (gx: number, gy: number) => {
@@ -1398,7 +2031,8 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             const cx = posX(gx);
             const cy = posY(gy);
             const label = ptToCoord(spotlightPoint);
-            const pillW = 52;
+            const hasStoneHere = renderBoard.color[spotlightPoint] !== EMPTY;
+            const pillW = 54;
             const pillH = 24;
             const placeBelow = gy <= 1;
             const badgeCy = placeBelow ? cy + STONE_R + 17 : cy - STONE_R - 17;
@@ -1409,38 +2043,61 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                 <circle
                   cx={cx}
                   cy={cy}
-                  r={STONE_R + 9}
-                  fill="#f59e0b"
-                  fillOpacity="0.16"
-                  stroke="#f59e0b"
-                  strokeOpacity="0.55"
-                  strokeWidth="2.5"
-                />
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={STONE_R + 3}
+                  r={hasStoneHere ? STONE_R + 5 : STONE_R + 3}
                   fill="none"
-                  stroke="#ffffff"
-                  strokeWidth="6.5"
+                  stroke="#ffb454"
+                  strokeWidth="3.4"
+                  className="go-beacon-pulse"
                 />
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={STONE_R + 3}
-                  fill="none"
-                  stroke="#d97706"
-                  strokeWidth="4"
-                />
+                <g className="go-beacon-core">
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={STONE_R + 8}
+                    fill="#ffb454"
+                    fillOpacity={hasStoneHere ? 0.12 : 0.2}
+                  />
+                  {!hasStoneHere && (
+                    <>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R * 0.76}
+                        fill="#ffb454"
+                        fillOpacity="0.22"
+                        stroke="#ffe4a8"
+                        strokeWidth="2.6"
+                      />
+                      <circle cx={cx} cy={cy} r="5.2" fill="#ffe7ba" />
+                    </>
+                  )}
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={hasStoneHere ? STONE_R + 2.6 : STONE_R + 1.5}
+                    fill="none"
+                    stroke="#1a1208"
+                    strokeOpacity="0.55"
+                    strokeWidth="5.2"
+                  />
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={hasStoneHere ? STONE_R + 2.6 : STONE_R + 1.5}
+                    fill="none"
+                    stroke="#ffd27d"
+                    strokeWidth="3.2"
+                  />
+                </g>
                 <rect
                   x={badgeCx - pillW / 2}
                   y={badgeCy - pillH / 2}
                   width={pillW}
                   height={pillH}
                   rx={pillH / 2}
-                  fill="#b45309"
-                  stroke="#ffffff"
-                  strokeWidth="2.2"
+                  fill="#1a130c"
+                  stroke="#ffb454"
+                  strokeWidth="1.8"
                 />
                 <text
                   x={badgeCx}
@@ -1449,8 +2106,9 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   dominantBaseline="central"
                   fontSize="14.5"
                   fontWeight="800"
-                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                  fill="#ffffff"
+                  fontFamily="var(--go-font-display), serif"
+                  letterSpacing="0.04em"
+                  fill="#ffe8be"
                 >
                   {label}
                 </text>
@@ -1598,6 +2256,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               </g>
             )}
         </svg>
+        </div>
 
         {!annotateMode &&
           !isPreviewLocked &&

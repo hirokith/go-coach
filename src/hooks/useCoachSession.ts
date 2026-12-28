@@ -12,6 +12,7 @@ import type {
 import type {
   BoardDemoInstruction,
   BoardSelectionContext,
+  GameReviewOverview,
   KeyMomentItem,
   MoveFactSheet,
   OpponentMode,
@@ -53,9 +54,27 @@ function resolveWsEndpoint(gameId: string, passcode: string): string {
   return `${wsOrigin}/api/session/${encodeURIComponent(gameId)}/ws${qs}`;
 }
 
+function resolveStateEndpoint(gameId: string, passcode: string): string {
+  const explicitBase = (import.meta as { env?: { VITE_WORKER_ORIGIN?: string } }).env
+    ?.VITE_WORKER_ORIGIN;
+  let httpOrigin: string;
+  if (explicitBase) {
+    httpOrigin = explicitBase.replace(/\/+$/, '');
+  } else if (typeof window !== 'undefined' && window.location.port === '5173') {
+    httpOrigin = `http://${window.location.hostname}:8787`;
+  } else if (typeof window !== 'undefined') {
+    httpOrigin = window.location.origin;
+  } else {
+    httpOrigin = 'http://localhost:8787';
+  }
+  const qs = passcode.trim() ? `?passcode=${encodeURIComponent(passcode.trim())}` : '';
+  return `${httpOrigin}/api/session/${encodeURIComponent(gameId)}/state${qs}`;
+}
+
 export function useCoachSession(opts: UseCoachSessionOptions) {
   const [connected, setConnected] = useState(false);
   const [llmConfigured, setLlmConfigured] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
   const [profile, setProfileState] = useState<PlayerProfileState>(() => loadLocalPlayerProfile(15));
   const [levelBanner, setLevelBanner] = useState<'up' | 'down' | null>(null);
@@ -90,14 +109,17 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   useEffect(() => {
     let disposed = false;
     let attempt = 0;
+    let authBlocked = false;
     const boundGameId = opts.gameId;
     setConnected(false);
+    setAuthRequired(false);
     setRunningToolLabel(null);
     setMessages([]);
     lastAskModeRef.current = null;
 
     const connect = () => {
-      if (disposed) return;
+      if (disposed || authBlocked) return;
+      let opened = false;
       let ws: WebSocket;
       try {
         ws = new WebSocket(resolveWsEndpoint(boundGameId, opts.passcode));
@@ -108,7 +130,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
 
       ws.onopen = () => {
         if (disposed || activeGameIdRef.current !== boundGameId) return;
+        opened = true;
         attempt = 0;
+        authBlocked = false;
+        setAuthRequired(false);
         setConnected(true);
         callbacksRef.current.onSocketReadyForGame?.(boundGameId);
       };
@@ -217,6 +242,35 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
           setConnected(false);
         }
         if (disposed || activeGameIdRef.current !== boundGameId) return;
+
+        // 握手前即断开时探测一次 /state 是否为 401 口令鉴权拦截，避免静默重试与无声降级
+        if (!opened && !authBlocked) {
+          void fetch(resolveStateEndpoint(boundGameId, opts.passcode), {
+            credentials: 'same-origin',
+          })
+            .then((res) => {
+              if (disposed || activeGameIdRef.current !== boundGameId) return;
+              if (res.status === 401) {
+                authBlocked = true;
+                setAuthRequired(true);
+                if (reconnectTimerRef.current) {
+                  window.clearTimeout(reconnectTimerRef.current);
+                  reconnectTimerRef.current = null;
+                }
+                return;
+              }
+              const delay = Math.min(8000, 800 * 2 ** Math.min(attempt++, 4));
+              reconnectTimerRef.current = window.setTimeout(connect, delay);
+            })
+            .catch(() => {
+              if (disposed || activeGameIdRef.current !== boundGameId || authBlocked) return;
+              const delay = Math.min(8000, 800 * 2 ** Math.min(attempt++, 4));
+              reconnectTimerRef.current = window.setTimeout(connect, delay);
+            });
+          return;
+        }
+
+        if (authBlocked) return;
         const delay = Math.min(8000, 800 * 2 ** Math.min(attempt++, 4));
         reconnectTimerRef.current = window.setTimeout(connect, delay);
       };
@@ -252,7 +306,11 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
 
     // iPad 锁屏唤醒（visibilitychange）时立即重连同步后台已跑完的讲解消息
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && wsRef.current?.readyState !== WebSocket.OPEN) {
+      if (
+        !authBlocked &&
+        document.visibilityState === 'visible' &&
+        wsRef.current?.readyState !== WebSocket.OPEN
+      ) {
         if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
         connect();
       }
@@ -293,6 +351,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       switchedBranch?: boolean;
       factSheet?: MoveFactSheet;
       keyMoments?: KeyMomentItem[];
+      gameOverview?: GameReviewOverview;
       question?: string;
       displayQuestion?: string;
       boardSelection?: BoardSelectionContext;
@@ -319,6 +378,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     () => ({
       connected,
       llmConfigured,
+      authRequired,
       messages,
       setMessages,
       profile,
@@ -332,6 +392,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     [
       connected,
       llmConfigured,
+      authRequired,
       messages,
       profile,
       setProfile,
