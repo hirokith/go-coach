@@ -20,7 +20,6 @@ import {
   ChevronRight,
   Download,
   Eraser,
-  Eye,
   FileUp,
   Flag,
   Flame,
@@ -69,7 +68,12 @@ import { Board19Svg } from './Board19Svg';
 import { BoardScoringOverlay } from './BoardScoringOverlay';
 import { BoardTacticalCard } from './BoardTacticalCard';
 import { CoachPanel, type ReviewTaskProgress } from './CoachPanel';
+import { MistakeRetryCard } from './MistakeRetryCard';
 import type { DrillSessionState } from '../core/drillSession';
+import {
+  DIRECTION_HINT_THRESHOLD,
+  REVEAL_ANSWER_THRESHOLD,
+} from '../core/progressiveHint19';
 import { GoBowlBadge } from './GoBowlBadge';
 import { SpiritOrb, type SpiritOrbMood } from './SpiritOrb';
 import { CornerFiligree } from './ui/GameModalShell';
@@ -203,6 +207,8 @@ export interface GameTableViewProps {
   onDrillRetry: () => void;
   onDrillPlaySolution: () => void;
   onReturnFromDrill: () => void;
+  onAdoptLiveMove?: (coord?: string) => void;
+  onKeepOriginalLiveMove?: () => void;
   onStartDrill: () => void;
   onPracticeActiveTacticalMove: () => void;
   // 导航与操作
@@ -347,11 +353,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   nextDrillMistake,
   onOpenDrillMistake,
   onBackToDrillsBook,
-  onDrillHint,
-  onDrillReveal,
   onDrillRetry,
   onDrillPlaySolution,
   onReturnFromDrill,
+  onAdoptLiveMove,
+  onKeepOriginalLiveMove,
   onStartDrill,
   onPracticeActiveTacticalMove,
   onBackHome,
@@ -606,6 +612,15 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     if (freshActiveFact && briefReason) {
       const isBad =
         freshActiveFact.grade === 'mistake' || freshActiveFact.grade === 'blunder';
+      // 避免在对弈刚下出明显错手尚未进入/跳过试改前直接剧透答案坐标与病因
+      if (!studyMode && !isHumanVsHuman && isBad && freshActiveFact.ptLoss >= 3.5) {
+        return {
+          id: `fact_guard_${freshActiveFact.moveNum}_${freshActiveFact.playedCoord}`,
+          text: `第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}，先想想有没有更好的下法`,
+          tone: 'warn',
+          coord: null,
+        };
+      }
       const txt = `第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}：${briefReason}`;
       const textCoord = extractFirstGoCoord(txt);
       const fallbackCoord =
@@ -629,8 +644,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     drillState,
     freshActiveFact,
     freshLastMessage,
+    isHumanVsHuman,
     reviewTask,
     setupDraft,
+    studyMode,
     tacticalOverlay,
   ]);
 
@@ -693,12 +710,17 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       ? whisper.coord
       : transientSpotlight?.coord ?? null);
 
+  const isLiveMistakeReveal = Boolean(
+    drillState?.mode === 'live_mistake' && drillState.status === 'revealed',
+  );
+
   const sidePanelContent =
     !annotateMode && tacticalOverlay ? (
       <BoardTacticalCard
         model={tacticalOverlay.model}
         activeOptionId={tacticalOverlay.activeOptionId}
         highlightedStep={tacticalOverlay.highlightedStep}
+        isLiveMistakeReveal={isLiveMistakeReveal}
         slideNav={
           tacticalOverlay.model.source === 'demo' &&
           presentationState &&
@@ -739,6 +761,19 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             : undefined
         }
         onClose={onCloseTacticalOverlay}
+      />
+    ) : !annotateMode && drillState ? (
+      <MistakeRetryCard
+        drillState={drillState}
+        unsolvedMistakeCount={unsolvedMistakeCount}
+        hasNextDrill={Boolean(nextDrillMistake)}
+        onAdoptLiveMove={onAdoptLiveMove}
+        onKeepOriginalLiveMove={onKeepOriginalLiveMove}
+        onViewSolution={onDrillPlaySolution}
+        onRetryDrill={onDrillRetry}
+        onNextDrill={
+          nextDrillMistake ? () => onOpenDrillMistake(nextDrillMistake) : undefined
+        }
       />
     ) : !annotateMode && !studyMode && scoringState?.overlayVisible ? (
       <div className="w-full max-w-[440px] lg:w-full lg:max-w-none">
@@ -818,10 +853,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           {drillState ? (
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="go-seal shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
-                破局
+                {drillState.mode === 'live_mistake' ? '警策' : '破局'}
               </span>
               <span className="go-font-display truncate text-xs font-bold text-[var(--go-text-1)]">
                 第 {drillState.mistakeMoveNum} 手
+                {drillState.mode === 'live_mistake' ? '试改' : ''}
               </span>
             </div>
           ) : !studyMode && !isHumanVsHuman ? (
@@ -934,39 +970,41 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         {/* 右区：模式切换 + 视角/日夜/声效 + 棋局菜单 */}
         <div className="flex shrink-0 items-center gap-1">
           {drillState ? (
-            <>
-              <Button
-                variant="secondary"
-                size="xs"
-                disabled={!prevDrillMistake}
-                onClick={() => prevDrillMistake && onOpenDrillMistake(prevDrillMistake)}
-                aria-label="上一关"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">上一关</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="xs"
-                disabled={!nextDrillMistake}
-                onClick={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
-                aria-label="下一关"
-              >
-                <span className="hidden sm:inline">下一关</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={drillState.returnTo ? onReturnFromDrill : onBackToDrillsBook}
-              >
-                {drillState.returnTo
-                  ? drillState.returnTo.view === 'play'
-                    ? '回对局'
-                    : '回复盘'
-                  : '错题集'}
-              </Button>
-            </>
+            drillState.mode === 'live_mistake' ? null : (
+              <>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={!prevDrillMistake}
+                  onClick={() => prevDrillMistake && onOpenDrillMistake(prevDrillMistake)}
+                  aria-label="上一关"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">上一关</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={!nextDrillMistake}
+                  onClick={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
+                  aria-label="下一关"
+                >
+                  <span className="hidden sm:inline">下一关</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={drillState.returnTo ? onReturnFromDrill : onBackToDrillsBook}
+                >
+                  {drillState.returnTo
+                    ? drillState.returnTo.view === 'play'
+                      ? '回对局'
+                      : '回复盘'
+                    : '错题集'}
+                </Button>
+              </>
+            )
           ) : (
             <div className="go-segmented hidden items-center rounded-md p-0.5 sm:flex">
               <button
@@ -1271,6 +1309,19 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 ? (drillState.playedCoord ?? null)
                 : null
             }
+            drillTriedCoords={
+              !setupDraft && !tacticalOverlay && drillState?.status === 'trying'
+                ? drillState.triedCoords
+                : undefined
+            }
+            directionZone={
+              !setupDraft &&
+              !tacticalOverlay &&
+              drillState?.status === 'trying' &&
+              drillState.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
+                ? (drillState.directionHint?.zoneBounds ?? null)
+                : null
+            }
             setupTool={setupDraft?.tool ?? null}
             annotateMode={setupDraft ? false : annotateMode}
             selectedPoints={setupDraft ? [] : selectedPoints}
@@ -1369,7 +1420,12 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             </div>
           )}
 
-          <div className="go-lacquer-frame relative flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-lg px-2.5 py-2 sm:gap-1.5 sm:px-3 lg:w-full lg:flex-col lg:items-stretch lg:gap-1.5 lg:p-2.5">
+          <div
+            className={[
+              'go-lacquer-frame relative flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-lg px-2.5 py-2 sm:gap-1.5 sm:px-3 lg:w-full lg:flex-col lg:items-stretch lg:gap-1.5 lg:p-2.5',
+              drillState && !annotateMode ? 'hidden' : '',
+            ].join(' ')}
+          >
             <CornerFiligree />
             {setupDraft ? (
               <>
@@ -1448,27 +1504,66 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               </>
             ) : drillState ? (
               <>
-                <span className="go-font-display max-w-[180px] truncate px-1 text-xs font-semibold text-[var(--go-text-1)] sm:max-w-xs lg:w-full lg:max-w-none lg:py-0.5 lg:text-center">
+                <span className="go-font-display max-w-[210px] truncate px-1 text-xs font-semibold text-[var(--go-text-1)] sm:max-w-xs lg:w-full lg:max-w-none lg:py-0.5 lg:text-center">
                   {drillState.status === 'solved'
-                    ? '✓ 破题成功！'
+                    ? drillState.solvedQuality === 'best'
+                      ? '✓ 正中最佳一选！'
+                      : '✓ 找到稳健好手！'
                     : drillState.status === 'revealed'
                       ? `正解 ${drillState.expectedCoord}`
-                      : drillState.feedback ?? `轮到${drillState.mover === 'black' ? '黑' : '白'}棋寻最佳一手`}
+                      : drillState.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
+                        ? `方向提示已开启 (${drillState.wrongAttemptCount}/${REVEAL_ANSWER_THRESHOLD})`
+                        : `自主思考中 (${drillState.wrongAttemptCount}/${REVEAL_ANSWER_THRESHOLD})`}
                 </span>
                 <div className="flex items-center gap-1 sm:gap-1.5 lg:flex lg:w-full lg:gap-1.5 [&>button]:lg:flex-1">
-                  {drillState.status === 'trying' && (
-                    <>
-                      <Button variant="warm" size="sm" onClick={onDrillHint} className="gap-1">
-                        <Lightbulb className="h-3.5 w-3.5" />
-                        <span>提示</span>
+                  {drillState.status === 'trying' &&
+                    (drillState.mode === 'live_mistake' ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={onKeepOriginalLiveMove}
+                      >
+                        保留原手继续
                       </Button>
-                      <Button variant="secondary" size="sm" onClick={onDrillReveal} className="gap-1">
-                        <Eye className="h-3.5 w-3.5" />
-                        <span>揭晓变化</span>
+                    ) : (
+                      <span className="go-font-display px-2 text-[11px] text-[var(--go-text-2)] lg:w-full lg:text-center">
+                        点击棋盘落子试改
+                      </span>
+                    ))}
+                  {drillState.status === 'solved' && drillState.mode === 'live_mistake' && (
+                    <>
+                      <Button
+                        variant="emerald"
+                        size="sm"
+                        onClick={() => onAdoptLiveMove?.(drillState.solvedCoord)}
+                      >
+                        采用 {drillState.solvedCoord} 继续
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={onKeepOriginalLiveMove}
+                      >
+                        保留原手
                       </Button>
                     </>
                   )}
-                  {drillState.status !== 'trying' && (
+                  {drillState.status === 'revealed' && drillState.mode === 'live_mistake' && (
+                    <>
+                      <Button variant="secondary" size="sm" onClick={onDrillRetry} className="gap-1">
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>重做</span>
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={onKeepOriginalLiveMove}
+                      >
+                        保留原手
+                      </Button>
+                    </>
+                  )}
+                  {drillState.status !== 'trying' && drillState.mode !== 'live_mistake' && (
                     <>
                       <Button variant="primary" size="sm" onClick={onDrillPlaySolution} className="gap-1">
                         <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
@@ -1816,6 +1911,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 ttsStatusLabel={ttsStatusLabel}
                 annotateMode={annotateMode}
                 selectionContext={liveSelectionContext}
+                hideLatestFactSolution={Boolean(
+                  drillState?.status === 'trying' &&
+                    activeFact?.moveNum === drillState.mistakeMoveNum,
+                )}
                 onDismissReviewError={onDismissReviewError}
                 onToggleAnnotateMode={() => {
                   onSetCoachDrawerOpen(false);

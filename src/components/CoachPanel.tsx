@@ -70,6 +70,7 @@ export interface CoachPanelProps {
   ttsStatusLabel?: string | null;
   annotateMode: boolean;
   selectionContext: BoardSelectionContext | null;
+  hideLatestFactSolution?: boolean;
   onDismissReviewError: () => void;
   onToggleAnnotateMode: () => void;
   onClearSelection: () => void;
@@ -198,6 +199,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   ttsStatusLabel = null,
   annotateMode,
   selectionContext,
+  hideLatestFactSolution = false,
   onDismissReviewError,
   onToggleAnnotateMode,
   onClearSelection,
@@ -518,7 +520,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    {latestFactHasVariation && (
+                    {latestFactHasVariation && !hideLatestFactSolution && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -530,7 +532,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         <span>推演</span>
                       </Button>
                     )}
-                    {isMistake && (
+                    {isMistake && !hideLatestFactSolution && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -541,25 +543,33 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         <span>重练</span>
                       </Button>
                     )}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={isCoachBusy}
-                      onClick={() => {
-                        isGameSummaryFlowRef.current = false;
-                        stickToBottomRef.current = true;
-                        onAskMoveWhy();
-                      }}
-                    >
-                      讲这手
-                    </Button>
+                    {!hideLatestFactSolution && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={isCoachBusy}
+                        onClick={() => {
+                          isGameSummaryFlowRef.current = false;
+                          stickToBottomRef.current = true;
+                          onAskMoveWhy();
+                        }}
+                      >
+                        讲这手
+                      </Button>
+                    )}
                   </div>
                 </div>
 
-                {latestFact.tacticalNotesZh.length > 0 && (
+                {hideLatestFactSolution ? (
                   <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
-                    {latestFact.tacticalNotesZh.slice(0, 2).join('；')}。
+                    当前正在自主试改这一手，完成尝试或跳过后可查看详细棋理。
                   </p>
+                ) : (
+                  latestFact.tacticalNotesZh.length > 0 && (
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
+                      {latestFact.tacticalNotesZh.slice(0, 2).join('；')}。
+                    </p>
+                  )
                 )}
               </div>
             )

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type {
@@ -185,6 +185,13 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     setMistakes,
   } = opts;
 
+  const [awaitingMistakeGate, setAwaitingMistakeGate] = useState(false);
+  const awaitingMistakeGateNodeIdRef = useRef<string | null>(null);
+  const clearMistakeGate = useCallback(() => {
+    awaitingMistakeGateNodeIdRef.current = null;
+    setAwaitingMistakeGate(false);
+  }, []);
+
   const triggerAiReplyIfNeeded = useCallback(async () => {
     const engine = engineRef.current;
     const tree = treeRef.current;
@@ -194,7 +201,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       activeView !== 'play' ||
       opponentModeRef.current === 'human' ||
       setupDraft !== null ||
-      drillState
+      drillState ||
+      awaitingMistakeGateNodeIdRef.current !== null
     ) {
       return;
     }
@@ -311,6 +319,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       opponentMode !== 'human' &&
       setupDraft === null &&
       !drillState &&
+      !awaitingMistakeGate &&
       !scoringState &&
       !treeRef.current.isOver() &&
       treeRef.current.toPlay !== playerNumColor
@@ -319,6 +328,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     }
   }, [
     activeView,
+    awaitingMistakeGate,
     boardVersion,
     drillState,
     engineReady,
@@ -355,7 +365,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       clearBoardOverlays();
 
       if (drillState) {
-        handleDrillPlayPoint(p);
+        void handleDrillPlayPoint(p);
         return;
       }
 
@@ -372,6 +382,15 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (!node) return;
       const capturedDelta = Math.max(0, tree.board.captures[moverColor] - prevCaptures);
       playStoneClack(moverColor, capturedDelta);
+
+      // 人机对弈中等待约 50ms 快评完成再决定是否放行 AI 应手，避免 AI 先落子剧透反击点
+      const shouldGateAiForMistakeCheck =
+        !studyMode && !isHumanVsHuman && node.color === playerNumColor && Boolean(engineReady);
+      if (shouldGateAiForMistakeCheck) {
+        awaitingMistakeGateNodeIdRef.current = node.id;
+        setAwaitingMistakeGate(true);
+      }
+
       bumpTree();
 
       syncGame({
@@ -380,7 +399,15 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         opponentMode: opponentModeRef.current,
         currentKyu: currentKyuRef.current,
       });
-      if (node.color === playerNumColor || studyMode || isHumanVsHuman) {
+      if (shouldGateAiForMistakeCheck) {
+        const gatedNodeId = node.id;
+        void evaluateMoveNode(gatedNodeId, { fast: true }).finally(() => {
+          if (awaitingMistakeGateNodeIdRef.current === gatedNodeId) {
+            awaitingMistakeGateNodeIdRef.current = null;
+            setAwaitingMistakeGate(false);
+          }
+        });
+      } else if (node.color === playerNumColor || studyMode || isHumanVsHuman) {
         void evaluateMoveNode(node.id, { fast: true });
       }
     },
@@ -391,6 +418,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       clearBoardOverlays,
       currentKyuRef,
       drillState,
+      engineReady,
       evaluateMoveNode,
       handleDrillPlayPoint,
       opponentModeRef,
@@ -420,6 +448,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     const node = tree.pass();
     if (!node) return;
 
+    clearMistakeGate();
     playPassTone();
     clearBoardOverlays();
     bumpTree();
@@ -483,6 +512,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
 
   const handleUndo = useCallback(() => {
     if (setupDraft !== null) return;
+    clearMistakeGate();
     abortAiInFlight();
     const tree = treeRef.current;
     clearBoardOverlays();
@@ -530,6 +560,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const handleStepBy = useCallback(
     (delta: number) => {
       const tree = treeRef.current;
+      clearMistakeGate();
       clearBoardOverlays();
       setDrillState(null);
       if (delta < 0) {
@@ -546,6 +577,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const handleJumpMoveNumber = useCallback(
     (targetMove: number) => {
       const tree = treeRef.current;
+      clearMistakeGate();
       clearBoardOverlays();
       setDrillState(null);
       goToMainLineMove(tree, targetMove);
@@ -582,6 +614,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       handicap: number;
       enterSetup?: boolean;
     }) => {
+      clearMistakeGate();
       abortAiInFlight();
       const nextMode: OpponentMode = startOpts.opponentMode === 'human' ? 'human' : 'ai';
       const newId = createGameId();
@@ -666,6 +699,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   const handleEnterSetupMode = useCallback(() => {
+    clearMistakeGate();
     abortAiInFlight();
     clearBoardOverlays();
     setDrillState(null);
@@ -817,6 +851,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const handleImportSgfText = useCallback(
     (sgfText: string, asStudy = true) => {
       try {
+        clearMistakeGate();
         abortAiInFlight();
         const loaded = GameTree19.fromSGF(sgfText);
         if (!loaded.info.EV && !loaded.info.GN && loaded.info.PB && loaded.info.PW) {

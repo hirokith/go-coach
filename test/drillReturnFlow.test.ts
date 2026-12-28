@@ -5,7 +5,12 @@ import type { BoardDemoInstruction, MoveFactSheet, PlayerColor } from '../shared
 import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
 import { GameTableView } from '../src/components/GameTableView';
 import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
-import { buildDrillStateFromMistake, type DrillSessionState } from '../src/core/drillSession';
+import {
+  buildDrillStateFromMistake,
+  buildLiveMistakeSession,
+  type DrillSessionState,
+} from '../src/core/drillSession';
+import { buildDirectionHint19 } from '../src/core/progressiveHint19';
 import type { AppRouteView, RecentGameEntry } from '../src/core/gameRouter';
 import type { MistakeDrillItem } from '../src/core/mistakeBook';
 import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
@@ -216,7 +221,7 @@ function renderDrillTableView(
 }
 
 describe('drill return flow', () => {
-  it('GameTableView 按错题来源区分返回入口与闯关动作态', () => {
+  it('GameTableView 按错题来源区分返回入口与渐进式试改阶段（无提前揭晓按钮）', () => {
     const baseDrill = buildDrillStateFromMistake(createSampleMistake(), 'n_2');
 
     const playTryingHtml = renderDrillTableView({
@@ -227,8 +232,40 @@ describe('drill return flow', () => {
     expect(playTryingHtml).toContain('第 3 手');
     expect(playTryingHtml).toContain('回对局');
     expect(playTryingHtml).not.toContain('错题集');
-    expect(playTryingHtml).toContain('提示');
-    expect(playTryingHtml).toContain('揭晓变化');
+    expect(playTryingHtml).toContain('自主思考');
+    expect(playTryingHtml).not.toContain('揭晓变化');
+    expect(playTryingHtml).not.toContain('>提示<');
+    expect(playTryingHtml).not.toContain('Q16');
+
+    const hintHint = buildDirectionHint19({
+      beforeBoard: new Board19(),
+      expectedCoord: 'Q16',
+      playedCoord: 'D4',
+    });
+    const directionTryingHtml = renderDrillTableView({
+      ...baseDrill,
+      wrongAttemptCount: 3,
+      hintLevel: 1,
+      triedCoords: ['E4', 'F4', 'G4'],
+      directionHint: hintHint,
+      returnTo: { view: 'play', nodeId: 'n_4', moveNum: 4 },
+    });
+    expect(directionTryingHtml).toContain('方向提示已开启');
+    expect(directionTryingHtml).toContain('右上角');
+    expect(directionTryingHtml).not.toContain('Q16');
+
+    const liveTryingHtml = renderDrillTableView(
+      buildLiveMistakeSession({
+        gameId: 'g_test',
+        gameTitle: '人机对弈 (15级)',
+        mistakeNodeId: 'n_3',
+        parentNodeId: 'n_2',
+        fact: createSampleFact('n_2'),
+      }),
+    );
+    expect(liveTryingHtml).toContain('警策');
+    expect(liveTryingHtml).toContain('保留原手继续');
+    expect(liveTryingHtml).not.toContain('R4');
 
     const reviewRevealedHtml = renderDrillTableView({
       ...baseDrill,
@@ -241,11 +278,11 @@ describe('drill return flow', () => {
     expect(reviewRevealedHtml).toContain('重做');
 
     const bookSolvedHtml = renderDrillTableView(
-      { ...baseDrill, status: 'solved', solvedCoord: 'Q16' },
+      { ...baseDrill, status: 'solved', solvedCoord: 'Q16', solvedQuality: 'best' },
       { hasPrev: true, hasNext: true },
     );
     expect(bookSolvedHtml).toContain('错题集');
-    expect(bookSolvedHtml).toContain('✓ 破题成功！');
+    expect(bookSolvedHtml).toContain('正中最佳一选');
     expect(bookSolvedHtml).toContain('下一关 (2)');
   });
 
@@ -292,6 +329,164 @@ describe('drill return flow', () => {
     expect(engineHtml).not.toContain('初估');
   });
 
+  it('验证 0→3 方向提示→7 揭晓完整原因状态机（重复点与原错手不计次）', async () => {
+    const tree = new GameTree19({ komi: 7.5 });
+    tree.play(coordToPt('D4')!); // n_1
+    tree.play(coordToPt('Q16')!); // n_2
+    const move3 = tree.play(coordToPt('D16')!)!; // n_3 (错手)
+    const move2 = move3.parent!;
+
+    const fact = { ...createSampleFact(move2.id), playedCoord: 'D16' };
+    const noop = () => {};
+    let revealedCount = 0;
+    let lastRevealed: DrillSessionState | null = null;
+    let drillHolder: ReturnType<typeof useDrillSession> | null = null;
+    let currentDrillState: DrillSessionState | null = null;
+
+    const hookSlots: unknown[] = [];
+    let slotCursor = 0;
+    const render = () => {
+      slotCursor = 0;
+      const origInternals = (
+        React as unknown as {
+          __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {
+            H: Record<string, unknown> | null;
+          };
+        }
+      ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      const prevDispatcher = origInternals.H;
+      origInternals.H = {
+        useState: <T,>(init: T | (() => T)) => {
+          const idx = slotCursor++;
+          if (!(idx in hookSlots)) {
+            hookSlots[idx] = typeof init === 'function' ? (init as () => T)() : init;
+          }
+          const setState = (next: T | ((prev: T) => T)) => {
+            hookSlots[idx] =
+              typeof next === 'function'
+                ? (next as (prev: T) => T)(hookSlots[idx] as T)
+                : next;
+          };
+          return [hookSlots[idx] as T, setState];
+        },
+        useCallback: <T,>(cb: T) => {
+          slotCursor++;
+          return cb;
+        },
+        useMemo: <T,>(factory: () => T) => {
+          slotCursor++;
+          return factory();
+        },
+        useRef: <T,>(init: T) => {
+          const idx = slotCursor++;
+          if (!(idx in hookSlots)) hookSlots[idx] = { current: init };
+          return hookSlots[idx] as { current: T };
+        },
+        useEffect: () => {
+          slotCursor++;
+        },
+      };
+      try {
+        drillHolder = useDrillSession({
+          initialDrillState: buildLiveMistakeSession({
+            gameId: 'g_prog',
+            gameTitle: '人机对弈 (15级)',
+            mistakeNodeId: move3.id,
+            parentNodeId: move2.id,
+            fact,
+          }),
+          mistakes: [],
+          setMistakes: noop,
+          treeRef: { current: tree },
+          gameId: 'g_prog',
+          activeView: 'play',
+          studyMode: false,
+          activeFact: fact,
+          factsMapRef: { current: new Map() },
+          presentationState: null,
+          currentKyuRef: { current: 15 },
+          abortAiInFlight: noop,
+          bumpTree: noop,
+          showToast: noop,
+          getCurrentGameTitle: () => '人机对弈 (15级)',
+          setActiveView: noop,
+          setActiveFact: noop,
+          setPresentationState: noop,
+          setBoardDemo: noop,
+          setHintCoord: noop,
+          setSpotlightCoord: noop,
+          setSelectedPoints: noop,
+          setAnnotateMode: noop,
+          launchPresentationSlides: noop,
+          onRevealOverlay: (ds) => {
+            revealedCount += 1;
+            lastRevealed = ds;
+          },
+        });
+        currentDrillState = drillHolder.drillState;
+      } finally {
+        origInternals.H = prevDispatcher;
+      }
+    };
+
+    render();
+    expect(currentDrillState!.wrongAttemptCount).toBe(0);
+    expect(currentDrillState!.directionHint).toBeUndefined();
+
+    // 点回原错手 D16：不计次
+    await drillHolder!.handleDrillPlayPoint(coordToPt('D16')!);
+    render();
+    expect(currentDrillState!.wrongAttemptCount).toBe(0);
+
+    // 错试 1 遍：C3
+    await drillHolder!.handleDrillPlayPoint(coordToPt('C3')!);
+    render();
+    expect(currentDrillState!.wrongAttemptCount).toBe(1);
+    expect(currentDrillState!.hintLevel).toBe(0);
+    expect(currentDrillState!.directionHint).toBeUndefined();
+
+    // 重复点 C3：不计次
+    await drillHolder!.handleDrillPlayPoint(coordToPt('C3')!);
+    render();
+    expect(currentDrillState!.wrongAttemptCount).toBe(1);
+
+    // 错试 2 遍：C4
+    await drillHolder!.handleDrillPlayPoint(coordToPt('C4')!);
+    render();
+    expect(currentDrillState!.wrongAttemptCount).toBe(2);
+    expect(currentDrillState!.hintLevel).toBe(0);
+
+    // 错试 3 遍：C5 -> 自动解锁方向提示（右下角），不揭晓答案
+    await drillHolder!.handleDrillPlayPoint(coordToPt('C5')!);
+    render();
+    expect(currentDrillState!.wrongAttemptCount).toBe(3);
+    expect(currentDrillState!.hintLevel).toBe(1);
+    expect(currentDrillState!.status).toBe('trying');
+    expect(currentDrillState!.directionHint).toBeDefined();
+    expect(currentDrillState!.directionHint!.regionZh).toBe('右下角');
+    expect(revealedCount).toBe(0);
+
+    // 错试 4~6 遍
+    for (const c of ['C6', 'C7', 'C8']) {
+      await drillHolder!.handleDrillPlayPoint(coordToPt(c)!);
+      render();
+    }
+    expect(currentDrillState!.wrongAttemptCount).toBe(6);
+    expect(currentDrillState!.status).toBe('trying');
+    expect(revealedCount).toBe(0);
+
+    // 错试 7 遍：C9 -> 自动揭晓正解与完整原因说明并触发 overlay
+    await drillHolder!.handleDrillPlayPoint(coordToPt('C9')!);
+    render();
+    expect(currentDrillState!.wrongAttemptCount).toBe(7);
+    expect(currentDrillState!.hintLevel).toBe(2);
+    expect(currentDrillState!.status).toBe('revealed');
+    expect(currentDrillState!.explanation).toBeDefined();
+    expect(currentDrillState!.explanation!.summaryZh).toContain('R4');
+    expect(revealedCount).toBe(1);
+    expect(lastRevealed!.status).toBe('revealed');
+  });
+
   it('串联对弈进错题、远端推演防清空、原位返回对局以及复盘续弈/切换对弈语义', () => {
     const tree = new GameTree19({ komi: 7.5 });
     tree.play(coordToPt('D4')!); // n_1 (black)
@@ -300,7 +495,7 @@ describe('drill return flow', () => {
     const move4 = tree.play(coordToPt('Q4')!)!; // n_4 (white, AI reply)
     const move2 = move3.parent!;
 
-    const fact = createSampleFact(move2.id);
+    const fact = { ...createSampleFact(move2.id), playedCoord: 'D16' };
     const localSlide = buildSlideFromFactSheet19({
       id: move3.id,
       baseBoard: move2.board,

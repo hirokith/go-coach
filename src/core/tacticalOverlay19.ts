@@ -26,6 +26,7 @@ import {
   type PresentationStepFrame,
   simulateVariationFrames19,
 } from './presentation19';
+import type { FullMistakeExplanation } from './progressiveHint19';
 
 export type TacticalOverlaySource =
   | 'hint'
@@ -72,6 +73,7 @@ export interface TacticalOverlayModel {
   options: TacticalOptionBranch[];
   defaultOptionId: string;
   preferredSide: 'left' | 'right';
+  explanation?: FullMistakeExplanation;
 }
 
 export interface DrillOverlayInput {
@@ -84,6 +86,7 @@ export interface DrillOverlayInput {
   playedPv: readonly string[];
   ptLoss?: number;
   noteZh?: string;
+  explanation?: FullMistakeExplanation;
 }
 
 const CANDIDATE_TAGS: readonly TacticalOptionTag[] = ['A', 'B', 'C'];
@@ -241,8 +244,9 @@ export function buildTacticalOverlayFromFact19(opts: {
   baseBoard: Board19;
   fact: MoveFactSheet;
   isTurningPoint?: boolean;
+  explanation?: FullMistakeExplanation;
 }): TacticalOverlayModel | null {
-  const { id, source, baseBoard, fact, isTurningPoint = false } = opts;
+  const { id, source, baseBoard, fact, isTurningPoint = false, explanation } = opts;
   const options: TacticalOptionBranch[] = [];
 
   const playedPt = coordToPt(fact.playedCoord);
@@ -381,6 +385,7 @@ export function buildTacticalOverlayFromFact19(opts: {
     options,
     defaultOptionId: options[0]!.id,
     preferredSide: computePreferredSide(options[0]!.steps),
+    ...(explanation ? { explanation } : {}),
   };
 }
 
@@ -493,6 +498,7 @@ export function buildTacticalOverlayFromDrill19(opts: {
     options,
     defaultOptionId: options[0]!.id,
     preferredSide: computePreferredSide(options[0]!.steps),
+    ...(drill.explanation ? { explanation: drill.explanation } : {}),
   };
 }
 

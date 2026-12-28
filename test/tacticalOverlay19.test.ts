@@ -4,6 +4,10 @@ import { BLACK, Board19, coordToPt, WHITE } from '../src/core/board19';
 import type { PositionAnalysis19 } from '../src/core/explain19';
 import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
 import {
+  buildDirectionHint19,
+  buildFullExplanation19,
+} from '../src/core/progressiveHint19';
+import {
   buildTacticalOverlayFromAnalysis19,
   buildTacticalOverlayFromDrill19,
   buildTacticalOverlayFromFact19,
@@ -121,21 +125,37 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
       },
     };
 
+    const explanation = buildFullExplanation19({
+      moveNum: 1,
+      playedCoord: 'A1',
+      expectedCoord: 'Q16',
+      fact,
+    });
     const factModel = buildTacticalOverlayFromFact19({
       id: 'alert_1',
       source: 'mistake_alert',
       baseBoard: board,
       fact,
+      explanation,
     });
 
     expect(factModel).not.toBeNull();
     if (!factModel) return;
+    expect(factModel.explanation).toEqual(explanation);
     expect(factModel.options.map((o) => o.id)).toEqual(['best', 'actual']);
     expect(factModel.options[0]!.tag).toBe('正');
     expect(factModel.options[0]!.metaBadgeZh).toBe('挽回 +8.5目');
     expect(factModel.options[1]!.tag).toBe('实');
     expect(factModel.options[1]!.metaBadgeZh).toBe('亏 -8.5目');
     expect(factModel.options[1]!.steps[1]!.badgeZh).toBe('反击');
+
+    const hint = buildDirectionHint19({
+      beforeBoard: board,
+      expectedCoord: 'Q16',
+      playedCoord: 'A1',
+      fact,
+    });
+    expect(hint.region).toBe('top_right');
 
     const drillModel = buildTacticalOverlayFromDrill19({
       baseBoard: board,
@@ -149,11 +169,13 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
         playedPv: ['Q16', 'D4'],
         ptLoss: 8.5,
         noteZh: 'A1 效率过低',
+        explanation,
       },
     });
     expect(drillModel).not.toBeNull();
     expect(drillModel?.options).toHaveLength(2);
     expect(drillModel?.source).toBe('drill_solution');
+    expect(drillModel?.explanation).toEqual(explanation);
   });
 
   it('前 3 位中的低访问且低先验候选会被真实过滤，不生成伪推荐项', () => {
