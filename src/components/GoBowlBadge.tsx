@@ -44,7 +44,7 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
 
   return (
     <div
-      aria-current={active ? 'step' : undefined}
+      aria-current={active ? 'true' : undefined}
       className={[
         'relative flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-2.5 py-1 transition-all duration-300',
         active

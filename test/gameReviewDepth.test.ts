@@ -642,7 +642,7 @@ describe('双分支反事实归属权账本 (buildOwnershipLedger19)', () => {
 
   it('第二级空地 BFS 严格限制在盘内空点，避免边缘哨兵越界折返或将原盘棋子混入空地片区', () => {
     const before = new Board19();
-    // 在右缘旁 S19 放一颗小幅变化（0.35 目，低于 1.2 目棋块阈值）的白子，检验其不会混入邻近空地片区
+    // 在右缘旁 S19 放一颗小幅变化（0.35 目，不满足棋块归属 >= 1.8 目且存活率变化 >= 25% 阈值）的白子，检验其不会混入邻近空地片区
     before.toPlay = WHITE;
     before.play(coordToPt('S19')!);
     before.toPlay = BLACK;
@@ -658,7 +658,7 @@ describe('双分支反事实归属权账本 (buildOwnershipLedger19)', () => {
       ownBest[toFlatIndex(coordToPt(c)!)] = 0.65;
       ownPlayed[toFlatIndex(coordToPt(c)!)] = -0.15; // Δ = +0.8
     }
-    // S19 上的白子变化 +0.35（未达棋块归属 1.2 目阈值，不应被吞并进空地片区）
+    // S19 上的白子变化 +0.35（未达棋块归属 >= 1.8 目且存活率变化 >= 25% 阈值，不应被吞并进空地片区）
     ownBest[toFlatIndex(coordToPt('S19')!)] = 0.1;
     ownPlayed[toFlatIndex(coordToPt('S19')!)] = -0.25;
 

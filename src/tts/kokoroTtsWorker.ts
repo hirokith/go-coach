@@ -10,6 +10,8 @@ import { KokoroTTS, env as kokoroEnv } from '@uzen/kokoro-js';
 import { KOKORO_MODEL_ID, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
 import {
   createKokoroProgressAggregator,
+  ESTIMATED_FP16_ONNX_BYTES,
+  ESTIMATED_Q8_ONNX_BYTES,
   type KokoroProgressEventInfo,
 } from './kokoroProgress';
 
@@ -159,9 +161,15 @@ async function ensureKokoroReady(baseOrigin: string): Promise<KokoroTTS> {
     let lastError: unknown = null;
     for (const attempt of attempts) {
       try {
-        const onProgress = createKokoroProgressAggregator((snap) => {
-          post({ type: 'progress', percent: snap.percent, label: snap.label });
-        });
+        const estimatedBytes =
+          attempt.dtype === 'q8' ? ESTIMATED_Q8_ONNX_BYTES : ESTIMATED_FP16_ONNX_BYTES;
+        const onProgress = createKokoroProgressAggregator(
+          (snap) => {
+            post({ type: 'progress', percent: snap.percent, label: snap.label });
+          },
+          undefined,
+          estimatedBytes,
+        );
         post({
           type: 'progress',
           percent: 0,

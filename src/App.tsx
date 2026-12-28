@@ -738,6 +738,7 @@ export default function App() {
     activePresentationFrameCount: presentation.activePresentationBranch?.frames.length ?? 0,
     setPresentationState: presentation.setPresentationState,
     selectPresentationStep: presentation.selectStep,
+    selectPresentationSlide: presentation.selectSlide,
     scoringState: scoring.scoringState,
     setScoringState: scoring.setScoringState,
     judgmentOpen: scoring.judgmentOpen,

@@ -72,6 +72,7 @@ export function useSpeechSynthesis(initialEnabled = false) {
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const nextPlayTimeRef = useRef(0);
   const streamFinishedRef = useRef(true);
+  const enqueueChainRef = useRef<Promise<void>>(Promise.resolve());
   const requestIdRef = useRef(0);
   const activeMessageIdRef = useRef<string | null>(null);
   const utterRef = useRef<SpeechSynthesisUtterance | null>(null);
@@ -264,19 +265,27 @@ export function useSpeechSynthesis(initialEnabled = false) {
         }
 
         if (msg.type === 'chunk') {
-          void enqueuePcmChunk(msg.requestId, msg.pcm, msg.sampleRate);
+          const { requestId, pcm, sampleRate } = msg;
+          enqueueChainRef.current = enqueueChainRef.current
+            .catch(() => {})
+            .then(() => enqueuePcmChunk(requestId, pcm, sampleRate));
           return;
         }
 
         if (msg.type === 'done') {
-          if (msg.requestId !== requestIdRef.current) return;
-          pendingFallbackTextRef.current = null;
-          streamFinishedRef.current = true;
-          if (activeSourcesRef.current.size === 0) {
-            activeMessageIdRef.current = null;
-            setSpeakingId(null);
-            setTtsStatusLabel(null);
-          }
+          const doneRequestId = msg.requestId;
+          enqueueChainRef.current = enqueueChainRef.current
+            .catch(() => {})
+            .then(() => {
+              if (doneRequestId !== requestIdRef.current) return;
+              pendingFallbackTextRef.current = null;
+              streamFinishedRef.current = true;
+              if (activeSourcesRef.current.size === 0) {
+                activeMessageIdRef.current = null;
+                setSpeakingId(null);
+                setTtsStatusLabel(null);
+              }
+            });
           return;
         }
 

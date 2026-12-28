@@ -57,7 +57,12 @@ function main() {
 
   fs.writeFileSync(outPath, combined, 'utf8');
   const subkeys = Array.from(
-    new Set(Array.from(combined.matchAll(/url\('\/r2-fonts\/([^']+)'\)/g), (m) => m[1])),
+    new Set(
+      Array.from(
+        combined.matchAll(/url\(\s*(?:'|")?\/r2-fonts\/([^'")\s]+)(?:'|")?\s*\)/g),
+        (m) => m[1],
+      ),
+    ),
   ).sort();
   const manifestContent = [
     '/**',

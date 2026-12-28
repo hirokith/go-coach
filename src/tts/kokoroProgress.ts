@@ -30,7 +30,8 @@ interface TrackedFileProgress {
   done: boolean;
 }
 
-const ESTIMATED_FP16_ONNX_BYTES = 163_630_554;
+export const ESTIMATED_FP16_ONNX_BYTES = 163_630_554;
+export const ESTIMATED_Q8_ONNX_BYTES = 127_356_597;
 const EMIT_THROTTLE_MS = 120;
 
 function isOnnxFile(file: string): boolean {
@@ -41,6 +42,7 @@ export function createKokoroProgressAggregator(
   onEmit: (snap: KokoroProgressSnapshot) => void,
   nowFn: () => number = () =>
     typeof performance !== 'undefined' ? performance.now() : Date.now(),
+  estimatedOnnxBytes = ESTIMATED_FP16_ONNX_BYTES,
 ): (info: KokoroProgressEventInfo) => void {
   const files = new Map<string, TrackedFileProgress>();
   let emittedMeta = false;
@@ -62,7 +64,7 @@ export function createKokoroProgressAggregator(
       if (!prev) {
         files.set(file, {
           loaded: 0,
-          total: incomingTotal > 0 ? incomingTotal : onnx ? ESTIMATED_FP16_ONNX_BYTES : 0,
+          total: incomingTotal > 0 ? incomingTotal : onnx ? estimatedOnnxBytes : 0,
           done: false,
         });
       }
@@ -74,7 +76,7 @@ export function createKokoroProgressAggregator(
           : prev && prev.total > 0
             ? prev.total
             : onnx
-              ? Math.max(nextLoaded + 1, ESTIMATED_FP16_ONNX_BYTES)
+              ? Math.max(nextLoaded + 1, estimatedOnnxBytes)
               : 0;
       files.set(file, {
         loaded: nextLoaded,
@@ -86,7 +88,7 @@ export function createKokoroProgressAggregator(
       const resolvedTotal =
         incomingTotal > 0
           ? incomingTotal
-          : prev && prev.total > 0 && prev.total !== ESTIMATED_FP16_ONNX_BYTES
+          : prev && prev.total > 0 && prev.total !== estimatedOnnxBytes
             ? Math.max(prev.total, actualLoaded)
             : actualLoaded;
       files.set(file, {
@@ -97,7 +99,7 @@ export function createKokoroProgressAggregator(
     } else if (!prev && onnx) {
       files.set(file, {
         loaded: 0,
-        total: incomingTotal > 0 ? incomingTotal : ESTIMATED_FP16_ONNX_BYTES,
+        total: incomingTotal > 0 ? incomingTotal : estimatedOnnxBytes,
         done: false,
       });
     }
