@@ -68,6 +68,11 @@ export interface UseDrillSessionOptions {
   onKeepOriginalLiveMistake?: (mistakeNodeId: string) => void;
 }
 
+export function getDrillSessionKey(ds: DrillSessionState | null): string | null {
+  if (!ds) return null;
+  return `${ds.mode}:${ds.mistakeGameId}:${ds.mistakeMoveNum}:${ds.parentNodeId}:${ds.mistakeNodeId ?? ''}`;
+}
+
 export function useDrillSession(opts: UseDrillSessionOptions) {
   const {
     initialDrillState,
@@ -151,20 +156,29 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
   const masteredMistakeCount = mistakes.length - unsolvedMistakeCount;
 
   // 进入试改或错题闯关时后台静默深算（含双分支归属权对账与反击手段），为 3 遍方向提示与 7 遍完整原因提供确定性事实
-  const activeSessionKey = drillState
-    ? `${drillState.mode}:${drillState.mistakeGameId}:${drillState.mistakeMoveNum}:${drillState.parentNodeId}`
-    : null;
+  const activeSessionKey = getDrillSessionKey(drillState);
   const activeSessionStatus = drillState?.status ?? null;
+  const prevSessionKeyRef = useRef<string | null>(activeSessionKey);
+
+  // 外部（如 useWorkbenchNavigation.openBoardRoute）直接替换 drillState 时也立即失效旧异步试手评估
+  useEffect(() => {
+    if (prevSessionKeyRef.current !== activeSessionKey) {
+      prevSessionKeyRef.current = activeSessionKey;
+      attemptEpochRef.current += 1;
+      evaluatingRef.current = false;
+    }
+  }, [activeSessionKey]);
 
   useEffect(() => {
-    if (!drillState || !activeSessionKey || activeSessionStatus !== 'trying') return;
+    const ds = drillStateRef.current;
+    if (!ds || !activeSessionKey || activeSessionStatus !== 'trying') return;
     if (!engineReady || !evaluateMoveNodeRef?.current) return;
     if (deepFetchedKeysRef.current.has(activeSessionKey)) return;
 
     const tree = treeRef.current;
     const targetNode =
-      (drillState.mistakeNodeId ? tree.findNodeById(drillState.mistakeNodeId) : null) ??
-      tree.mainLine(tree.root)[drillState.mistakeMoveNum] ??
+      (ds.mistakeNodeId ? tree.findNodeById(ds.mistakeNodeId) : null) ??
+      tree.mainLine(tree.root)[ds.mistakeMoveNum] ??
       null;
     if (!targetNode || !targetNode.parent) return;
 
@@ -177,12 +191,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         cached.fact.bestCoord === 'PASS')
     ) {
       deepFetchedKeysRef.current.add(activeSessionKey);
-      if (!drillState.factSheet) {
+      if (!ds.factSheet) {
         const parentNd = targetNode.parent;
         setDrillState((prev) => {
-          if (!prev) return null;
-          const prevKey = `${prev.mode}:${prev.mistakeGameId}:${prev.mistakeMoveNum}:${prev.parentNodeId}`;
-          if (prevKey !== activeSessionKey) return prev;
+          if (!prev || getDrillSessionKey(prev) !== activeSessionKey) return prev;
           const nextExpected =
             cached.fact.bestCoord !== 'PASS' ? cached.fact.bestCoord : prev.expectedCoord;
           const nextDirectionHint =
@@ -214,6 +226,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
 
     deepFetchedKeysRef.current.add(activeSessionKey);
     let cancelled = false;
+    let settled = false;
     void evaluateMoveNodeRef
       .current(targetNode.id, {
         silentActiveFact: true,
@@ -222,12 +235,11 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         withBestBranch: true,
       })
       .then((deepFact) => {
+        settled = true;
         if (cancelled || !deepFact || !targetNode.parent) return;
         const parentNd = targetNode.parent;
         setDrillState((prev) => {
-          if (!prev) return null;
-          const prevKey = `${prev.mode}:${prev.mistakeGameId}:${prev.mistakeMoveNum}:${prev.parentNodeId}`;
-          if (prevKey !== activeSessionKey) return prev;
+          if (!prev || getDrillSessionKey(prev) !== activeSessionKey) return prev;
           const nextExpected =
             deepFact.bestCoord !== 'PASS' ? deepFact.bestCoord : prev.expectedCoord;
           const noteZh = deepFact.refutation?.consequenceZh
@@ -271,15 +283,21 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
             ...(nextExplanation ? { explanation: nextExplanation } : {}),
           };
         });
+      })
+      .catch(() => {
+        settled = true;
+        deepFetchedKeysRef.current.delete(activeSessionKey);
       });
 
     return () => {
       cancelled = true;
+      if (!settled) {
+        deepFetchedKeysRef.current.delete(activeSessionKey);
+      }
     };
   }, [
     activeSessionKey,
     activeSessionStatus,
-    drillState,
     engineReady,
     evaluateMoveNodeRef,
     factsMapRef,
@@ -371,6 +389,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         return;
       }
 
+      const originSessionKey = getDrillSessionKey(current);
       const myEpoch = ++attemptEpochRef.current;
       const kyu = currentKyuRef.current;
       let tryFact: MoveFactSheet | null = null;
@@ -383,8 +402,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           const beforeRecipe = treeRef.current.recipe(parentNd);
           const { promise } = engineRef.current.analyzeFourWay(beforeRecipe, p, 1, kyu, true);
           const reads = await promise;
-          if (attemptEpochRef.current !== myEpoch) {
-            evaluatingRef.current = false;
+          if (
+            attemptEpochRef.current !== myEpoch ||
+            getDrillSessionKey(drillStateRef.current) !== originSessionKey
+          ) {
             return;
           }
           const afterBoard = parentNd.board.clone();
@@ -401,13 +422,21 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         } catch {
           tryFact = null;
         } finally {
-          evaluatingRef.current = false;
+          if (attemptEpochRef.current === myEpoch) {
+            evaluatingRef.current = false;
+          }
         }
       }
 
-      if (attemptEpochRef.current !== myEpoch) return;
       const latest = drillStateRef.current;
-      if (!latest || latest.status !== 'trying') return;
+      if (
+        attemptEpochRef.current !== myEpoch ||
+        !latest ||
+        latest.status !== 'trying' ||
+        getDrillSessionKey(latest) !== originSessionKey
+      ) {
+        return;
+      }
 
       const evalRes = evaluateRetryAttempt19({
         triedCoord: coord,

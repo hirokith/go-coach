@@ -195,7 +195,14 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                     </div>
 
                     <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--go-text-2)]">
-                      {solved ? item.noteZh : sanitizeNoCoords(item.noteZh, [item.playedCoord])}
+                      {item.noteZh
+                        ? solved
+                          ? item.noteZh
+                          : sanitizeNoCoords(
+                              item.noteZh,
+                              item.playedCoord ? [item.playedCoord] : undefined,
+                            )
+                        : ''}
                     </p>
 
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">

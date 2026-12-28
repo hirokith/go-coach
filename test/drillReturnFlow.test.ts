@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { BoardDemoInstruction, MoveFactSheet, PlayerColor } from '../shared/types';
 import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
+import { CoachPanel } from '../src/components/CoachPanel';
 import { GameTableView } from '../src/components/GameTableView';
+import { MistakeRetryCard } from '../src/components/MistakeRetryCard';
 import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
 import {
   buildDrillStateFromMistake,
@@ -284,6 +286,80 @@ describe('drill return flow', () => {
     expect(bookSolvedHtml).toContain('错题集');
     expect(bookSolvedHtml).toContain('正中最佳一选');
     expect(bookSolvedHtml).toContain('下一关 (2)');
+
+    // 回归：错题闯关 revealed 态关闭 overlay 后，MistakeRetryCard 仍保留正解/重做/下一关按钮
+    const revealedCardHtml = renderToStaticMarkup(
+      React.createElement(MistakeRetryCard, {
+        drillState: { ...baseDrill, status: 'revealed', wrongAttemptCount: 7, hintLevel: 2 },
+        unsolvedMistakeCount: 2,
+        hasNextDrill: true,
+        onViewSolution: () => {},
+        onRetryDrill: () => {},
+        onNextDrill: () => {},
+      }),
+    );
+    expect(revealedCardHtml).toContain('已揭晓正解 Q16');
+    expect(revealedCardHtml).toContain('正解 1–5');
+    expect(revealedCardHtml).toContain('重做');
+    expect(revealedCardHtml).toContain('下一关 (2)');
+
+    // 回归：CoachPanel 在 hideLatestFactSolution=true 且传入 hideSolutionMoveNum 时遮蔽同手历史讲评
+    const maskedCoachHtml = renderToStaticMarkup(
+      React.createElement(CoachPanel, {
+        connected: false,
+        llmConfigured: false,
+        messages: [
+          {
+            id: 'm1',
+            gameId: 'g_test',
+            nodeId: 'n_3',
+            moveNum: 3,
+            role: 'assistant',
+            content: '第 3 手应当改下 Q16 抢占右上角大场',
+            status: 'done',
+            createdAt: 1,
+          },
+        ],
+        latestFact: createSampleFact('n_2'),
+        keyMoments: [],
+        winrateCurve: [],
+        currentMoveNum: 3,
+        totalMoves: 4,
+        playerColor: 'black',
+        activeSpotlightCoord: null,
+        presentationOpen: false,
+        activeSlideMoveNum: null,
+        analyzingMove: false,
+        reviewTask: null,
+        runningToolLabel: null,
+        speechSupported: false,
+        autoSpeak: false,
+        speakingId: null,
+        annotateMode: false,
+        selectionContext: null,
+        hideLatestFactSolution: true,
+        hideSolutionMoveNum: 3,
+        onDismissReviewError: () => {},
+        onToggleAnnotateMode: () => {},
+        onClearSelection: () => {},
+        onToggleAutoSpeak: () => {},
+        onSpeakMessage: () => {},
+        onStopSpeaking: () => {},
+        onStartDrill: () => {},
+        onOpenLatestFactPresentation: () => {},
+        onOpenMomentSlide: () => {},
+        onOpenMovePresentation: () => {},
+        onOpenMessagePresentation: () => {},
+        onAskMoveWhy: () => {},
+        onRequestGameSummary: () => {},
+        onJumpToNode: () => {},
+        onJumpToMoveNumber: () => {},
+        onSpotlightCoord: () => {},
+        onSendQuestion: () => {},
+      }),
+    );
+    expect(maskedCoachHtml).not.toContain('Q16');
+    expect(maskedCoachHtml).toContain('该手正在自主试改中');
   });
 
   it('BoardScoringOverlay 在引擎未就绪走粗估兜底时展示「初估」，引擎就绪时展示胜率', () => {

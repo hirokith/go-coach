@@ -56,7 +56,10 @@ export function sanitizeNoCoords(
   text: string,
   allowedCoords?: readonly string[],
 ): string {
-  const allowSet = new Set((allowedCoords ?? []).map((c) => c.toUpperCase()));
+  if (!text) return '';
+  const allowSet = new Set(
+    (allowedCoords ?? []).filter((c): c is string => typeof c === 'string').map((c) => c.toUpperCase()),
+  );
   const replaced = text.replace(GO_COORD_REGEX, (matched) =>
     allowSet.has(matched.toUpperCase()) ? matched : '__COORD__',
   );
@@ -131,7 +134,8 @@ export function evaluateRetryAttempt19(args: {
       fatalTags.has('self_atari') ||
       fatalTags.has('ladder_escape_fails') ||
       fatalTags.has('fills_own_eye');
-    const isStandardGood = tryFact.grade === 'best' || tryFact.grade === 'good';
+    const isStandardGood =
+      tryFact.grade === 'best' || (tryFact.grade === 'good' && !hasFatalTag);
     // 在 50% 胜率陡峭区或 1-visit 快评下，1.2~1.5 目常伴随 8%~10% 胜率波动；以目数为主避免误杀好手
     const isCloseAlternative =
       !hasFatalTag &&

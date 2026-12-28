@@ -1915,6 +1915,9 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   drillState?.status === 'trying' &&
                     activeFact?.moveNum === drillState.mistakeMoveNum,
                 )}
+                hideSolutionMoveNum={
+                  drillState?.status === 'trying' ? drillState.mistakeMoveNum : null
+                }
                 onDismissReviewError={onDismissReviewError}
                 onToggleAnnotateMode={() => {
                   onSetCoachDrawerOpen(false);

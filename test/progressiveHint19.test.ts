@@ -123,6 +123,25 @@ describe('progressiveHint19 渐进式思考试改核心逻辑', () => {
     expect(closeAltRes.accepted).toBe(true);
     expect(closeAltRes.quality).toBe('good');
 
+    // 3c. grade 为 good 但存在致命战术标签（self_atari）时仍应拦截
+    const fatalGoodRes = evaluateRetryAttempt19({
+      triedCoord: 'A2',
+      expectedCoord: 'R17',
+      originalPtLoss: 13.7,
+      kyu: 15,
+      tryFact: createFact({
+        playedCoord: 'A2',
+        bestCoord: 'R17',
+        grade: 'good',
+        gradeLabelZh: '好手',
+        ptLoss: 1.0,
+        wrLossPct: 2,
+        tacticalTags: ['self_atari'],
+      }),
+    });
+    expect(fatalGoodRes.accepted).toBe(false);
+    expect(fatalGoodRes.quality).toBe('wrong');
+
     // 高段位（1段，kyu=0）不放宽至 2.2 目
     const strictWrong = evaluateRetryAttempt19({
       triedCoord: 'P16',
@@ -204,7 +223,7 @@ describe('progressiveHint19 渐进式思考试改核心逻辑', () => {
     expect(crossHint.detailZh.match(GO_COORD_REGEX)).toBeNull();
     expect(crossHint.zoneBounds).toEqual({ x0: 13, y0: 0, x1: 18, y1: 5 });
 
-    // 同区 + 正解打吃战术
+    // 同区 + 正解打吃战术（Q16 白棋剩 2 口气，黑在 Q15 落子打吃白棋）
     const b2 = new Board19();
     b2.toPlay = WHITE;
     b2.play(coordToPt('Q16')!);
@@ -213,9 +232,7 @@ describe('progressiveHint19 渐进式思考试改核心逻辑', () => {
     b2.toPlay = BLACK;
     b2.play(coordToPt('P16')!);
     b2.toPlay = BLACK;
-    b2.play(coordToPt('R16')!);
-    b2.toPlay = BLACK;
-    // 现在 Q15 为打吃/提子点（且与 R15 同在右上角）
+    // 现在 Q15 为打吃点（白 Q16 从 2 气变成 1 气，且与 R15 同在右上角）
     const sameHint = buildDirectionHint19({
       beforeBoard: b2,
       expectedCoord: 'Q15',
@@ -224,6 +241,7 @@ describe('progressiveHint19 渐进式思考试改核心逻辑', () => {
     });
     expect(sameHint.region).toBe('top_right');
     expect(sameHint.headlineZh).toContain('附近');
+    expect(sameHint.detailZh).toContain('打吃');
     expect(sameHint.headlineZh.match(GO_COORD_REGEX)).toBeNull();
     expect(sameHint.detailZh.match(GO_COORD_REGEX)).toBeNull();
 
@@ -273,7 +291,7 @@ describe('progressiveHint19 渐进式思考试改核心逻辑', () => {
 
     expect(exp.summaryZh).toContain('第 12 手 D4');
     expect(exp.summaryZh).toContain('Q16');
-    expect(exp.whyPlayedBadZh.length).toBeGreaterThanOrEqual(2);
+    expect(exp.whyPlayedBadZh).toHaveLength(3);
     expect(exp.whyPlayedBadZh.some((s) => s.includes('R16'))).toBe(true);
     expect(exp.whyBestGoodZh[0]).toContain('右上角');
     expect(exp.takeawayZh).toContain('先手');

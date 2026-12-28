@@ -271,6 +271,8 @@ export default function App() {
   playerColorRef.current = playerColor;
   const opponentModeRef = useRef<OpponentMode>(initialHydration.opponentMode);
   opponentModeRef.current = opponentMode;
+  const setupDraftRef = useRef<BoardSetupDraft | null>(setupDraft);
+  setupDraftRef.current = setupDraft;
 
   // 解耦 Hook 间单向回调的 ref 桥
   const evaluateMoveNodeRef = useRef<EvaluateMoveNodeFn | null>(null);
@@ -566,8 +568,11 @@ export default function App() {
   const handleMoveFactReady = useCallback(
     (nodeId: string, fact: MoveFactSheet) => {
       if (
+        activeViewRef.current !== 'play' ||
         studyModeRef.current ||
         opponentModeRef.current === 'human' ||
+        setupDraftRef.current !== null ||
+        scoring.scoringStateRef.current !== null ||
         drillStateRef.current ||
         dismissedMistakeNodeIdsRef.current.has(nodeId)
       ) {

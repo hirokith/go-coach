@@ -71,6 +71,7 @@ export interface CoachPanelProps {
   annotateMode: boolean;
   selectionContext: BoardSelectionContext | null;
   hideLatestFactSolution?: boolean;
+  hideSolutionMoveNum?: number | null;
   onDismissReviewError: () => void;
   onToggleAnnotateMode: () => void;
   onClearSelection: () => void;
@@ -200,6 +201,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   annotateMode,
   selectionContext,
   hideLatestFactSolution = false,
+  hideSolutionMoveNum = null,
   onDismissReviewError,
   onToggleAnnotateMode,
   onClearSelection,
@@ -609,13 +611,23 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 !isUser && !isError && !isLastPending && m.content
                   ? extractProseMoveNumbers19(m.content).filter((n) => n >= 1 && n <= totalMoves)
                   : [];
-              const hasDemoMoves = Boolean(
+              const isSpoilerMasked = Boolean(
                 !isUser &&
+                  !isError &&
+                  hideLatestFactSolution &&
+                  hideSolutionMoveNum !== null &&
+                  (m.moveNum === hideSolutionMoveNum ||
+                    mentionedMoves.includes(hideSolutionMoveNum)),
+              );
+              const hasDemoMoves = Boolean(
+                !isSpoilerMasked &&
+                  !isUser &&
                   !isLastPending &&
                   m.demo &&
                   (m.demo.moves.length > 0 || (m.demo.highlights && m.demo.highlights.length > 0)),
               );
-              const showPlayableFooter = mentionedMoves.length > 0 || hasDemoMoves;
+              const showPlayableFooter =
+                !isSpoilerMasked && (mentionedMoves.length > 0 || hasDemoMoves);
               const playableLabelZh =
                 mentionedMoves.length >= 2
                   ? `在棋盘上播放幻灯推演（共 ${mentionedMoves.length} 幕）`
@@ -627,9 +639,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    onClick={() => m.nodeId && onJumpToNode(m.nodeId, m.demo)}
+                    onClick={() => !isSpoilerMasked && m.nodeId && onJumpToNode(m.nodeId, m.demo)}
                     className={[
-                      'group max-w-[94%] cursor-pointer rounded-2xl border px-3.5 py-2.5 text-sm leading-relaxed transition',
+                      'group max-w-[94%] rounded-2xl border px-3.5 py-2.5 text-sm leading-relaxed transition',
+                      isSpoilerMasked ? 'cursor-default' : 'cursor-pointer',
                       isUser
                         ? 'border-[var(--go-bubble-user-border)] bg-[var(--go-bubble-user-bg)] text-white'
                         : isError
@@ -646,7 +659,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                       </span>
                       {isLastPending && !m.content && elapsedSec >= 1 ? (
                         <span className="font-mono text-[11px] text-[var(--go-text-3)]">{elapsedSec}s</span>
-                      ) : !isUser && speechSupported && m.content ? (
+                      ) : !isSpoilerMasked && !isUser && speechSupported && m.content ? (
                         <button
                           type="button"
                           aria-label={isSpeaking ? '停止朗读' : '朗读该条讲解'}
@@ -683,7 +696,11 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     </div>
 
                     <div className="whitespace-pre-wrap">
-                      {m.content ? (
+                      {isSpoilerMasked ? (
+                        <span className="text-xs text-[var(--go-text-3)]">
+                          该手正在自主试改中，完成尝试或跳过后恢复展示历史讲评。
+                        </span>
+                      ) : m.content ? (
                         <>
                           {isUser
                             ? m.content

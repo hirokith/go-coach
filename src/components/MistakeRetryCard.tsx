@@ -47,8 +47,9 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
 }) => {
   const isLive = drillState.mode === 'live_mistake';
   const isSolved = drillState.status === 'solved';
+  const isRevealed = drillState.status === 'revealed';
   const wrongCount = drillState.wrongAttemptCount;
-  const hintUnlocked = !isSolved && wrongCount >= DIRECTION_HINT_THRESHOLD;
+  const hintUnlocked = !isSolved && !isRevealed && wrongCount >= DIRECTION_HINT_THRESHOLD;
   const remainForHint = Math.max(0, DIRECTION_HINT_THRESHOLD - wrongCount);
   const remainForReveal = Math.max(0, REVEAL_ANSWER_THRESHOLD - wrongCount);
   const moverZh = drillState.mover === 'black' ? '黑' : '白';
@@ -57,9 +58,11 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
     ? drillState.solvedQuality === 'best'
       ? '已找到最佳一选'
       : '已找到稳健好手'
-    : hintUnlocked
-      ? `方向提示已开启 · 再试 ${remainForReveal} 遍揭晓解析`
-      : `自主思考 · 再试 ${remainForHint} 遍解锁方向提示`;
+    : isRevealed
+      ? `已揭晓正解 ${drillState.expectedCoord}`
+      : hintUnlocked
+        ? `方向提示已开启 · 再试 ${remainForReveal} 遍揭晓解析`
+        : `自主思考 · 再试 ${remainForHint} 遍解锁方向提示`;
 
   return (
     <aside
@@ -73,15 +76,15 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
       <div className="relative flex items-center justify-between gap-2 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <span
-            className={`${isSolved ? 'go-seal-jade' : isLive ? 'go-seal' : 'go-seal-gold'} shrink-0 px-1.5 py-1 text-[10px] font-bold`}
+            className={`${isSolved ? 'go-seal-jade' : isRevealed ? 'go-seal-gold' : isLive ? 'go-seal' : 'go-seal-gold'} shrink-0 px-1.5 py-1 text-[10px] font-bold`}
           >
-            {isSolved ? '破题' : isLive ? '警策' : '破局'}
+            {isSolved ? '破题' : isRevealed ? '揭晓' : isLive ? '警策' : '破局'}
           </span>
           <h3 className="go-font-display truncate text-sm font-bold text-[var(--go-text-1)]">
             第 {drillState.mistakeMoveNum} 手 · {isLive ? '失误反思' : '错题闯关'}
           </h3>
         </div>
-        {!isSolved && (drillState.gradeLabelZh || (drillState.ptLoss && drillState.ptLoss >= 1)) && (
+        {!isSolved && !isRevealed && (drillState.gradeLabelZh || (drillState.ptLoss && drillState.ptLoss >= 1)) && (
           <span className="shrink-0 rounded-full bg-rose-500/18 px-2 py-0.5 text-[10.5px] font-semibold text-[var(--go-badge-rose-text)] ring-1 ring-rose-500/35 tabular-nums">
             {drillState.gradeLabelZh ?? '失误'}
             {drillState.ptLoss && drillState.ptLoss >= 1 ? ` -${drillState.ptLoss.toFixed(1)}目` : ''}
@@ -102,7 +105,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           <span className="go-font-display font-semibold text-[var(--go-text-2)]">
             {stageLabel}
           </span>
-          {!isSolved && (
+          {!isSolved && !isRevealed && (
             <span className="shrink-0 font-mono text-[10.5px] text-[var(--go-text-3)] tabular-nums">
               {wrongCount}/{REVEAL_ANSWER_THRESHOLD}
             </span>
@@ -190,7 +193,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
       )}
 
       {/* 已试错点位紧凑胶囊记录 */}
-      {!isSolved && drillState.triedCoords.length > 0 && (
+      {!isSolved && !isRevealed && drillState.triedCoords.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 px-0.5">
           <span className="text-[10.5px] text-[var(--go-text-3)]">已试：</span>
           {drillState.triedCoords.map((c) => (
@@ -205,7 +208,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
       )}
 
       {/* 底部动作栏（思考期严格不放提前偷看提示或答案的按钮） */}
-      {(isSolved || isLive) && (
+      {(isSolved || isRevealed || isLive) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
           {isSolved ? (
             isLive ? (
@@ -259,6 +262,34 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
                 )}
               </>
             )
+          ) : isRevealed ? (
+            <>
+              {onViewSolution && (
+                <Button variant="primary" size="sm" onClick={onViewSolution} className="gap-1">
+                  <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>正解 1–5</span>
+                </Button>
+              )}
+              {onRetryDrill && (
+                <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1">
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>重做</span>
+                </Button>
+              )}
+              {isLive
+                ? onKeepOriginalLiveMove && (
+                    <Button variant="ghost" size="sm" onClick={onKeepOriginalLiveMove} className="ml-auto">
+                      保留原手继续
+                    </Button>
+                  )
+                : hasNextDrill &&
+                  onNextDrill && (
+                    <Button variant="emerald" size="sm" onClick={onNextDrill} className="ml-auto gap-1">
+                      <span>下一关 ({unsolvedMistakeCount})</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+            </>
           ) : (
             onKeepOriginalLiveMove && (
               <Button
