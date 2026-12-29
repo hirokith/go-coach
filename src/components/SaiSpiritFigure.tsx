@@ -8,9 +8,20 @@
  */
 import React from 'react';
 import { SAI_CHARACTER, SAI_SPIRIT_URL } from '../core/characters';
+import type { TacticalOverlayModel } from '../core/tacticalOverlay19';
 
 export type SaiSpiritVariant = 'rail_backdrop' | 'mobile_banner' | 'empty_stage';
 export type SaiSpiritTone = 'hint' | 'reveal' | 'praise' | 'calm';
+
+export function resolveTacticalSaiTone(
+  source: TacticalOverlayModel['source'],
+  isLiveMistakeReveal = false,
+): SaiSpiritTone {
+  if (source === 'hint') return 'hint';
+  if (source === 'drill_solution' || isLiveMistakeReveal) return 'reveal';
+  if (source === 'mistake_alert') return 'hint';
+  return 'calm';
+}
 
 export interface SaiSpiritFigureProps {
   variant: SaiSpiritVariant;

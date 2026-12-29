@@ -77,7 +77,11 @@ import {
 import { getSeatCharacterMeta, SAI_CHARACTER } from '../core/characters';
 import { CharacterAvatar } from './CharacterAvatar';
 import { GoBowlBadge } from './GoBowlBadge';
-import { SaiSpiritFigure, type SaiSpiritTone } from './SaiSpiritFigure';
+import {
+  resolveTacticalSaiTone,
+  SaiSpiritFigure,
+  type SaiSpiritTone,
+} from './SaiSpiritFigure';
 import { type SpiritOrbMood } from './SpiritOrb';
 import { CornerFiligree } from './ui/GameModalShell';
 import { BoardPerspectiveIcon, YiLingSigilIcon } from './ui/GoIcons';
@@ -517,13 +521,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     color: BLACK,
     opponentMode,
     playerColor,
-    currentKyu,
   });
   const whiteSeat = getSeatCharacterMeta({
     color: WHITE,
     opponentMode,
     playerColor,
-    currentKyu,
   });
   const blackSeatLabel = blackSeat.label;
   const whiteSeatLabel = whiteSeat.label;
@@ -723,15 +725,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const saiBackdropTone: SaiSpiritTone | null = useMemo(() => {
     if (setupDraft || annotateMode || coachDrawerOpen) return null;
     if (tacticalOverlay) {
-      if (tacticalOverlay.model.source === 'hint') return 'hint';
-      if (
-        tacticalOverlay.model.source === 'drill_solution' ||
-        isLiveMistakeReveal
-      ) {
-        return 'reveal';
-      }
-      if (tacticalOverlay.model.source === 'mistake_alert') return 'hint';
-      return 'calm';
+      return resolveTacticalSaiTone(tacticalOverlay.model.source, isLiveMistakeReveal);
     }
     if (drillState) {
       if (drillState.status === 'solved') return 'praise';
@@ -1386,7 +1380,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         <div
           data-tactical-rail="true"
           data-sai-backdrop-active={saiBackdropTone ? 'true' : undefined}
-          className="relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[336px] lg:items-stretch lg:justify-end lg:gap-2.5 lg:pr-1.5 lg:pb-3.5 xl:w-[356px] xl:pr-2.5 xl:pb-4"
+          className={[
+            'relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[336px] lg:items-stretch lg:justify-end lg:gap-2.5 lg:pr-1.5 lg:pb-3.5 xl:w-[356px] xl:pr-2.5 xl:pb-4',
+            saiBackdropTone ? 'lg:pt-[clamp(150px,25vh,236px)]' : '',
+          ].join(' ')}
         >
           {/* 层 A：动态战术 / 形势 / 战报卡槽 */}
           {sidePanelContent && (

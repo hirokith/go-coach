@@ -131,7 +131,7 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
             {/* 立体段位步进坛 + 五阶境界直达 */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="go-font-display font-semibold text-[var(--go-text-2)]">佐为让力棋力</span>
+                <span className="go-font-display font-semibold text-[var(--go-text-2)]">佐为指导棋力</span>
                 <span className="text-[11px] text-[var(--go-text-3)]">
                   {describeChineseRankStage(draftKyu)}
                 </span>

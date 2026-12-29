@@ -27,7 +27,6 @@ export interface SeatCharacterMeta {
   character?: CharacterId;
   label: string;
   compactLabel: string;
-  subtitle?: string;
 }
 
 export const HIKARU_CHARACTER: CharacterMeta = {
@@ -58,9 +57,8 @@ export function getSeatCharacterMeta(args: {
   color: StoneNumColor;
   opponentMode: OpponentMode;
   playerColor: PlayerColor;
-  currentKyu: number;
 }): SeatCharacterMeta {
-  const { color, opponentMode, playerColor, currentKyu } = args;
+  const { color, opponentMode, playerColor } = args;
   const isBlack = color === BLACK;
 
   if (opponentMode === 'human') {
@@ -76,7 +74,6 @@ export function getSeatCharacterMeta(args: {
       character: 'hikaru',
       label: HIKARU_CHARACTER.nameZh,
       compactLabel: HIKARU_CHARACTER.nameZh,
-      subtitle: isBlack ? '执黑' : '执白',
     };
   }
 
@@ -84,7 +81,6 @@ export function getSeatCharacterMeta(args: {
     character: 'sai',
     label: SAI_CHARACTER.nameZh,
     compactLabel: SAI_CHARACTER.shortNameZh,
-    subtitle: formatStandardRank(currentKyu),
   };
 }
 

@@ -64,7 +64,7 @@ export interface UseDrillSessionOptions {
     opts?: { keepDrill?: boolean },
   ) => void;
   onRevealOverlay?: (state: DrillSessionState) => void;
-  onAdoptLiveMistakeMove?: (parentNodeId: string, chosenPt: number, isFromReveal: boolean) => void;
+  onAdoptLiveMistakeMove?: (parentNodeId: string, chosenPt: number, isFromReveal: boolean) => boolean;
   onKeepOriginalLiveMistake?: (mistakeNodeId: string) => void;
 }
 
@@ -430,17 +430,21 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       });
 
       if (evalRes.accepted) {
-        playDrillFeedback(true);
-        const solvedMistakes = markMistakeSolved(latest.mistakeGameId, latest.mistakeMoveNum);
-        setMistakes(solvedMistakes);
-        setHintCoord(null);
         if (latest.mode === 'live_mistake' && onAdoptLiveMistakeMove) {
+          const adopted = onAdoptLiveMistakeMove(latest.parentNodeId, p, false);
+          if (!adopted) {
+            setDrillState((prev) => (prev ? { ...prev, evaluatingAttempt: false } : null));
+            return;
+          }
+          playDrillFeedback(true);
+          const solvedMistakes = markMistakeSolved(latest.mistakeGameId, latest.mistakeMoveNum);
+          setMistakes(solvedMistakes);
+          setHintCoord(null);
           attemptEpochRef.current += 1;
           evaluatingRef.current = false;
           setDrillState(null);
           setPresentationState(null);
           setBoardDemo(null);
-          onAdoptLiveMistakeMove(latest.parentNodeId, p, false);
           showToast(
             evalRes.quality === 'best'
               ? `漂亮，小光！${coord} 正是最佳一选，已落子继续`
@@ -450,6 +454,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           );
           return;
         }
+        playDrillFeedback(true);
+        const solvedMistakes = markMistakeSolved(latest.mistakeGameId, latest.mistakeMoveNum);
+        setMistakes(solvedMistakes);
+        setHintCoord(null);
         const explanation = buildFullExplanation19({
           moveNum: latest.mistakeMoveNum,
           playedCoord: latest.playedCoord,

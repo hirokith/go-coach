@@ -12,6 +12,8 @@ import {
   buildLiveMistakeSession,
   type DrillSessionState,
 } from '../src/core/drillSession';
+import type { FourWayReads19, PositionAnalysis19 } from '../src/core/explain19';
+import type { EngineReadyStatus, KataGoClient19 } from '../src/engine/client';
 import { buildDirectionHint19 } from '../src/core/progressiveHint19';
 import type { AppRouteView, RecentGameEntry } from '../src/core/gameRouter';
 import type { MistakeDrillItem } from '../src/core/mistakeBook';
@@ -950,6 +952,10 @@ describe('drill return flow', () => {
     const runCase = async (options: {
       tryCoord: string;
       topCoords: string[];
+      withEngineStub?: boolean;
+      adoptResult?: boolean;
+      expectedAnalyzeCalls: number;
+      expectedAccepted: boolean;
       expectedToastIncludes: string[];
     }) => {
       const tree = new GameTree19({ komi: 7.5 });
@@ -962,8 +968,59 @@ describe('drill return flow', () => {
       const noop = () => {};
       const adopted: Array<{ parentNodeId: string; pt: number; isFromReveal: boolean }> = [];
       const toasts: string[] = [];
+      let setMistakesCalls = 0;
+      let analyzeFourWayCalls = 0;
       let drillHolder: ReturnType<typeof useDrillSession> | null = null;
       let currentDrillState: DrillSessionState | null = null;
+
+      const engineReadyStub: EngineReadyStatus | null = options.withEngineStub
+        ? { backend: 'wasm', mainModelName: 'stub', humanModelName: null }
+        : null;
+      const engineStub: Pick<KataGoClient19, 'analyzeFourWay'> = {
+        analyzeFourWay: (_recipe, tryMove) => {
+          analyzeFourWayCalls += 1;
+          const r4Pt = coordToPt('R4')!;
+          const before: PositionAnalysis19 = {
+            toPlay: BLACK,
+            visits: 16,
+            blackWinrate: 0.5,
+            blackScoreLead: 0,
+            blackOwnership: new Float32Array(361),
+            policy: new Float32Array(362),
+            moves: [
+              {
+                move: r4Pt,
+                visits: 10,
+                winrate: 0.5,
+                blackWinrate: 0.5,
+                blackScoreLead: 0,
+                prior: 0.4,
+                pv: [r4Pt],
+              },
+              {
+                move: tryMove,
+                visits: 6,
+                winrate: 0.49,
+                blackWinrate: 0.49,
+                blackScoreLead: -0.6,
+                prior: 0.3,
+                pv: [tryMove],
+              },
+            ],
+          };
+          const after: PositionAnalysis19 = {
+            toPlay: WHITE,
+            visits: 8,
+            blackWinrate: 0.49,
+            blackScoreLead: -0.6,
+            blackOwnership: new Float32Array(361),
+            policy: new Float32Array(362),
+            moves: [],
+          };
+          const reads: FourWayReads19 = { before, after };
+          return { id: 'stub_4way', promise: Promise.resolve(reads) };
+        },
+      };
 
       const hookSlots: unknown[] = [];
       let slotCursor = 0;
@@ -1021,8 +1078,14 @@ describe('drill return flow', () => {
               topCoords: options.topCoords,
             },
             mistakes: [],
-            setMistakes: noop,
+            setMistakes: () => {
+              setMistakesCalls += 1;
+            },
             treeRef: { current: tree },
+            engineRef: options.withEngineStub
+              ? { current: engineStub as unknown as KataGoClient19 }
+              : undefined,
+            engineReady: engineReadyStub,
             gameId: 'g_direct',
             activeView: 'play',
             studyMode: false,
@@ -1045,6 +1108,7 @@ describe('drill return flow', () => {
             launchPresentationSlides: noop,
             onAdoptLiveMistakeMove: (parentNodeId, chosenPt, isFromReveal) => {
               adopted.push({ parentNodeId, pt: chosenPt, isFromReveal });
+              return options.adoptResult ?? true;
             },
           });
           currentDrillState = drillHolder.drillState;
@@ -1057,7 +1121,7 @@ describe('drill return flow', () => {
       await drillHolder!.handleDrillPlayPoint(coordToPt(options.tryCoord)!);
       render();
 
-      expect(currentDrillState).toBeNull();
+      expect(analyzeFourWayCalls).toBe(options.expectedAnalyzeCalls);
       expect(adopted).toEqual([
         {
           parentNodeId: move2.id,
@@ -1065,21 +1129,44 @@ describe('drill return flow', () => {
           isFromReveal: false,
         },
       ]);
-      expect(toasts).toHaveLength(1);
-      for (const kw of options.expectedToastIncludes) {
-        expect(toasts[0]).toContain(kw);
+      if (options.expectedAccepted) {
+        expect(currentDrillState).toBeNull();
+        expect(setMistakesCalls).toBe(1);
+        expect(toasts).toHaveLength(1);
+        for (const kw of options.expectedToastIncludes) {
+          expect(toasts[0]).toContain(kw);
+        }
+      } else {
+        expect(currentDrillState).not.toBeNull();
+        expect(currentDrillState!.status).toBe('trying');
+        expect(currentDrillState!.evaluatingAttempt).toBe(false);
+        expect(setMistakesCalls).toBe(0);
+        expect(toasts).toHaveLength(0);
       }
     };
 
     await runCase({
       tryCoord: 'R4',
-      topCoords: ['R4', 'R14'],
+      topCoords: ['R4'],
+      expectedAnalyzeCalls: 0,
+      expectedAccepted: true,
       expectedToastIncludes: ['R4', '最佳一选', '继续'],
     });
     await runCase({
       tryCoord: 'R14',
-      topCoords: ['R4', 'R14'],
+      topCoords: ['R4'],
+      withEngineStub: true,
+      expectedAnalyzeCalls: 1,
+      expectedAccepted: true,
       expectedToastIncludes: ['R14', '一选 R4', '继续'],
+    });
+    await runCase({
+      tryCoord: 'R4',
+      topCoords: ['R4'],
+      adoptResult: false,
+      expectedAnalyzeCalls: 0,
+      expectedAccepted: false,
+      expectedToastIncludes: [],
     });
   });
 });

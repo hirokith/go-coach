@@ -26,7 +26,7 @@ const SIZE_CLASSES: Record<NonNullable<CharacterAvatarProps['size']>, {
   ringOffset: string;
 }> = {
   xs: { wrap: 'h-5 w-5', stone: 'h-2 w-2 -right-0.5 -bottom-0.5', ringOffset: 'ring-1' },
-  sm: { wrap: 'h-8 w-8', stone: 'h-2.5 w-2.5 -right-0.5 -bottom-0.5', ringOffset: 'ring-1.5' },
+  sm: { wrap: 'h-8 w-8', stone: 'h-2.5 w-2.5 -right-0.5 -bottom-0.5', ringOffset: 'ring-[1.5px]' },
   md: { wrap: 'h-10 w-10', stone: 'h-3 w-3 -right-0.5 -bottom-0.5', ringOffset: 'ring-2' },
   lg: { wrap: 'h-11 w-11', stone: 'h-3.5 w-3.5 -right-0.5 -bottom-0.5', ringOffset: 'ring-2' },
 };
@@ -60,10 +60,10 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   const dim = SIZE_CLASSES[size];
   const isBlackStone = stoneColor === BLACK;
 
-  const ringClass = mood
-    ? 'ring-[var(--go-accent-border)]/70'
-    : active
-      ? 'ring-[var(--go-accent-border)] shadow-[0_0_14px_-2px_rgba(255,168,72,0.5)]'
+  const ringClass = active
+    ? 'ring-[var(--go-accent-border)] shadow-[0_0_14px_-2px_rgba(255,168,72,0.5)]'
+    : mood
+      ? 'ring-[var(--go-accent-border)]/70'
       : 'ring-[var(--go-line-strong)]';
 
   return (

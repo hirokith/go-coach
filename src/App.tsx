@@ -640,21 +640,21 @@ export default function App() {
   onAnalyzeVariationToolRef.current = coachActions.handleAnalyzeVariationTool;
 
   const handleAdoptLiveMistakeMove = useCallback(
-    (parentNodeId: string, chosenPt: number) => {
+    (parentNodeId: string, chosenPt: number): boolean => {
       const tree = treeRef.current;
       const parentNd = tree.findNodeById(parentNodeId);
-      if (!parentNd) return;
+      if (!parentNd) return false;
+      if (chosenPt !== PASS && !parentNd.board.isLegal(chosenPt)) {
+        showToast('该位置当前无法落子');
+        return false;
+      }
       setTacticalOverlay(null);
       presentation.setPresentationState(null);
       tree.goTo(parentNd);
-      if (chosenPt !== PASS && !tree.board.isLegal(chosenPt)) {
-        showToast('该位置当前无法落子');
-        return;
-      }
       const moverColor = tree.toPlay;
       const prevCaptures = tree.board.captures[moverColor];
       const newNode = tree.play(chosenPt);
-      if (!newNode) return;
+      if (!newNode) return false;
       dismissedMistakeNodeIdsRef.current.add(newNode.id);
       const capturedDelta = Math.max(0, tree.board.captures[moverColor] - prevCaptures);
       playStoneClack(moverColor, capturedDelta);
@@ -666,6 +666,7 @@ export default function App() {
       });
       bumpTree();
       void coachActions.evaluateMoveNode(newNode.id, { fast: true });
+      return true;
     },
     [bumpTree, coachActions, presentation, showToast, syncGame],
   );
@@ -1088,8 +1089,9 @@ export default function App() {
   const handleUndoAndPlayBest = useCallback(
     (bestPt: number) => {
       if (drill.drillState?.mode === 'live_mistake') {
-        handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt);
-        drill.setDrillState(null);
+        if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
+          drill.setDrillState(null);
+        }
         return;
       }
       setTacticalOverlay(null);

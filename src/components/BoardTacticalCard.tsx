@@ -19,7 +19,7 @@ import {
 import { BLACK } from '../core/board19';
 import { playUiTick } from '../core/gameSound';
 import type { TacticalOverlayModel } from '../core/tacticalOverlay19';
-import { SaiSpiritFigure, type SaiSpiritTone } from './SaiSpiritFigure';
+import { resolveTacticalSaiTone, SaiSpiritFigure } from './SaiSpiritFigure';
 import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
@@ -89,20 +89,13 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
         : model.source === 'mistake_alert'
           ? '佐为点拨'
           : '佐为复盘';
-  const saiTone: SaiSpiritTone =
-    model.source === 'hint'
-      ? 'hint'
-      : model.source === 'drill_solution' || isLiveMistakeReveal
-        ? 'reveal'
-        : model.source === 'mistake_alert'
-          ? 'hint'
-          : 'calm';
+  const saiTone = resolveTacticalSaiTone(model.source, isLiveMistakeReveal);
 
   return (
     <aside
       role="region"
       aria-label={model.titleZh}
-      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none"
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none lg:shrink-0"
     >
       <CornerFiligree />
 

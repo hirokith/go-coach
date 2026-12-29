@@ -63,7 +63,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
     <aside
       role="region"
       aria-label={`第 ${drillState.mistakeMoveNum} 手失误反思`}
-      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none"
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none lg:shrink-0"
     >
       <CornerFiligree />
 
@@ -95,9 +95,12 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
       </div>
 
       {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
-      {(hintUnlocked || isSolved) && (
+      {(hintUnlocked || isSolved || isRevealed) && (
         <div className="lg:hidden">
-          <SaiSpiritFigure variant="mobile_banner" tone={isSolved ? 'praise' : 'hint'} />
+          <SaiSpiritFigure
+            variant="mobile_banner"
+            tone={isSolved ? 'praise' : isRevealed ? 'reveal' : 'hint'}
+          />
         </div>
       )}
 

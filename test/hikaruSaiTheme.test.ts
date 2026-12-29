@@ -15,6 +15,7 @@ import { buildDirectionHint19 } from '../src/core/progressiveHint19';
 import { buildTacticalOverlayFromFact19 } from '../src/core/tacticalOverlay19';
 import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
 import { BoardTacticalCard } from '../src/components/BoardTacticalCard';
+import { CharacterAvatar } from '../src/components/CharacterAvatar';
 import { CoachPanel } from '../src/components/CoachPanel';
 import { GameTableView } from '../src/components/GameTableView';
 import { HomeView } from '../src/components/HomeView';
@@ -24,13 +25,69 @@ import { GoBowlBadge } from '../src/components/GoBowlBadge';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-function isValidWebp(filePath: string): boolean {
+function parseWebpDimensions(filePath: string): { width: number; height: number } | null {
   const buf = fs.readFileSync(filePath);
-  return (
-    buf.byteLength > 12 &&
-    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buf.subarray(8, 12).toString('ascii') === 'WEBP'
-  );
+  if (
+    buf.byteLength < 30 ||
+    buf.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+    buf.readUInt32LE(4) + 8 !== buf.byteLength ||
+    buf.subarray(8, 12).toString('ascii') !== 'WEBP'
+  ) {
+    return null;
+  }
+
+  let off = 12;
+  let firstChunk: string | null = null;
+  let width = 0;
+  let height = 0;
+  let hasImagePayload = false;
+
+  while (off + 8 <= buf.byteLength) {
+    const id = buf.subarray(off, off + 4).toString('ascii');
+    const size = buf.readUInt32LE(off + 4);
+    const dataStart = off + 8;
+    const dataEnd = dataStart + size;
+    if (dataEnd > buf.byteLength) return null;
+
+    if (firstChunk === null) {
+      firstChunk = id;
+      if (id === 'VP8 ') {
+        if (
+          size < 10 ||
+          buf[dataStart + 3] !== 0x9d ||
+          buf[dataStart + 4] !== 0x01 ||
+          buf[dataStart + 5] !== 0x2a
+        ) {
+          return null;
+        }
+        width = buf.readUInt16LE(dataStart + 6) & 0x3fff;
+        height = buf.readUInt16LE(dataStart + 8) & 0x3fff;
+        hasImagePayload = true;
+      } else if (id === 'VP8L') {
+        if (size < 5 || buf[dataStart] !== 0x2f) return null;
+        const bits = buf.readUInt32LE(dataStart + 1);
+        width = (bits & 0x3fff) + 1;
+        height = ((bits >> 14) & 0x3fff) + 1;
+        hasImagePayload = true;
+      } else if (id === 'VP8X') {
+        if (size !== 10) return null;
+        width = 1 + buf.readUIntLE(dataStart + 4, 3);
+        height = 1 + buf.readUIntLE(dataStart + 7, 3);
+      } else {
+        return null;
+      }
+    } else if (id === 'VP8 ' || id === 'VP8L' || id === 'ANMF') {
+      hasImagePayload = true;
+    }
+
+    off = dataEnd + (size & 1);
+  }
+
+  if (off !== buf.byteLength || !hasImagePayload || width <= 0 || height <= 0) {
+    return null;
+  }
+
+  return { width, height };
 }
 
 function createFactFixture(): MoveFactSheet {
@@ -59,38 +116,32 @@ function createFactFixture(): MoveFactSheet {
 const noop = () => {};
 
 describe('《棋魂》近藤光与藤原佐为角色主题', () => {
-  it('3 张 WebP 角色资产存在、文件头合法且总体积小于 260KB', () => {
+  it('3 张 WebP 角色资产存在、结构合法且总体积小于 260KB', () => {
     const charDir = path.join(ROOT_DIR, 'src/assets/characters');
     const files = ['hikaru-avatar.webp', 'sai-avatar.webp', 'sai-spirit.webp'];
     let totalBytes = 0;
+    const dimensions = new Map<string, { width: number; height: number }>();
 
     for (const name of files) {
       const full = path.join(charDir, name);
       expect(fs.existsSync(full), `${name} 不存在`).toBe(true);
-      expect(isValidWebp(full), `${name} 不是合法 WEBP`).toBe(true);
+      const dim = parseWebpDimensions(full);
+      expect(dim, `${name} 不是合法 WEBP`).not.toBeNull();
+      dimensions.set(name, dim!);
       totalBytes += fs.statSync(full).size;
     }
 
     expect(totalBytes).toBeLessThan(260 * 1024);
 
-    // 校验全高大背景立绘为高分辨率原图（解析 WebP VP8/VP8L/VP8X 尺寸头至少满足宽 >= 700, 高 >= 900）
-    const spiritBuf = fs.readFileSync(path.join(charDir, 'sai-spirit.webp'));
-    const chunk = spiritBuf.subarray(12, 16).toString('ascii');
-    let width = 0;
-    let height = 0;
-    if (chunk === 'VP8X') {
-      width = 1 + spiritBuf.readUIntLE(24, 3);
-      height = 1 + spiritBuf.readUIntLE(27, 3);
-    } else if (chunk === 'VP8 ') {
-      width = spiritBuf.readUInt16LE(26) & 0x3fff;
-      height = spiritBuf.readUInt16LE(28) & 0x3fff;
-    } else if (chunk === 'VP8L') {
-      const bits = spiritBuf.readUInt32LE(21);
-      width = (bits & 0x3fff) + 1;
-      height = ((bits >> 14) & 0x3fff) + 1;
+    for (const avatarName of ['hikaru-avatar.webp', 'sai-avatar.webp']) {
+      const dim = dimensions.get(avatarName)!;
+      expect(dim.width).toBeGreaterThanOrEqual(256);
+      expect(dim.height).toBeGreaterThanOrEqual(256);
     }
-    expect(width).toBeGreaterThanOrEqual(700);
-    expect(height).toBeGreaterThanOrEqual(900);
+
+    const spiritDim = dimensions.get('sai-spirit.webp')!;
+    expect(spiritDim.width).toBeGreaterThanOrEqual(700);
+    expect(spiritDim.height).toBeGreaterThanOrEqual(900);
   });
 
   it('getSeatCharacterMeta 与 getSgfPlayerNames 正确区分人机指导棋与双人博弈', () => {
@@ -99,25 +150,21 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
       color: BLACK,
       opponentMode: 'ai',
       playerColor: 'black',
-      currentKyu: 10,
     });
     const whiteSai = getSeatCharacterMeta({
       color: WHITE,
       opponentMode: 'ai',
       playerColor: 'black',
-      currentKyu: 10,
     });
     expect(blackHuman).toEqual({
       character: 'hikaru',
       label: '近藤光',
       compactLabel: '近藤光',
-      subtitle: '执黑',
     });
     expect(whiteSai).toEqual({
       character: 'sai',
       label: '藤原佐为',
       compactLabel: '佐为',
-      subtitle: '10级',
     });
 
     // 人机执白
@@ -126,17 +173,15 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
         color: BLACK,
         opponentMode: 'ai',
         playerColor: 'white',
-        currentKyu: 0,
       }),
-    ).toMatchObject({ character: 'sai', label: '藤原佐为', subtitle: '1段' });
+    ).toEqual({ character: 'sai', label: '藤原佐为', compactLabel: '佐为' });
     expect(
       getSeatCharacterMeta({
         color: WHITE,
         opponentMode: 'ai',
         playerColor: 'white',
-        currentKyu: 0,
       }),
-    ).toMatchObject({ character: 'hikaru', label: '近藤光', subtitle: '执白' });
+    ).toEqual({ character: 'hikaru', label: '近藤光', compactLabel: '近藤光' });
 
     // 双人博弈
     expect(
@@ -144,7 +189,6 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
         color: BLACK,
         opponentMode: 'human',
         playerColor: 'black',
-        currentKyu: 10,
       }),
     ).toEqual({ label: '黑方', compactLabel: '黑方' });
 
@@ -154,6 +198,12 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     ).toEqual({
       blackName: '近藤光',
       whiteName: '藤原佐为 (5级)',
+    });
+    expect(
+      getSgfPlayerNames({ opponentMode: 'ai', playerColor: 'white', currentKyu: 0 }),
+    ).toEqual({
+      blackName: '藤原佐为 (1段)',
+      whiteName: '近藤光',
     });
     expect(
       getSgfPlayerNames({ opponentMode: 'human', playerColor: 'black', currentKyu: 5 }),
@@ -244,6 +294,20 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
       }),
     );
     expect(humanSeatHtml).not.toContain('data-character-avatar');
+
+    // 验证小尺寸头像使用合法 ring-[1.5px]，且 active 优先于 mood 保留高亮环与阴影
+    const avatarActiveMoodHtml = renderToStaticMarkup(
+      React.createElement(CharacterAvatar, {
+        character: 'sai',
+        size: 'sm',
+        mood: 'calm',
+        active: true,
+      }),
+    );
+    expect(avatarActiveMoodHtml).toContain('ring-[1.5px]');
+    expect(avatarActiveMoodHtml).not.toContain('ring-1.5');
+    expect(avatarActiveMoodHtml).toContain('shadow-[0_0_14px_-2px_rgba(255,168,72,0.5)]');
+    expect(avatarActiveMoodHtml).not.toContain('ring-[var(--go-accent-border)]/70');
   });
 
   it('佐为身形只在 3/7 方向提示、改对好手、战术卡片与对话空态优雅现身', () => {
@@ -315,6 +379,21 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     );
     expect(solvedHtml).toContain('data-sai-spirit="mobile_banner"');
     expect(solvedHtml).toContain('data-tone="praise"');
+
+    const revealedHtml = renderToStaticMarkup(
+      React.createElement(MistakeRetryCard, {
+        drillState: {
+          ...baseDrill,
+          status: 'revealed',
+          hintLevel: 2,
+          wrongAttemptCount: 7,
+        },
+        unsolvedMistakeCount: 1,
+        hasNextDrill: false,
+      }),
+    );
+    expect(revealedHtml).toContain('data-sai-spirit="mobile_banner"');
+    expect(revealedHtml).toContain('data-tone="reveal"');
 
     const overlayModel = buildTacticalOverlayFromFact19({
       id: 'overlay_m3',
@@ -500,6 +579,7 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     });
     expect(tableHint3Html).toContain('data-sai-spirit="rail_backdrop"');
     expect(tableHint3Html).toContain('data-tone="hint"');
+    expect(tableHint3Html).toContain('lg:pt-[clamp(150px,25vh,236px)]');
     expect(
       renderTable({
         tacticalOverlay: {
@@ -509,6 +589,13 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
         },
       }),
     ).toContain('data-sai-spirit="rail_backdrop"');
+
+    const humanTableHtml = renderTable({ opponentMode: 'human' });
+    expect(humanTableHtml).toContain('黑方');
+    expect(humanTableHtml).toContain('白方');
+    expect(humanTableHtml).toContain('id="bowl-');
+    expect(humanTableHtml).not.toContain('近藤光');
+    expect(humanTableHtml).not.toContain('data-character-avatar="hikaru"');
 
     const coachEmptyHtml = renderToStaticMarkup(
       React.createElement(CoachPanel, {
