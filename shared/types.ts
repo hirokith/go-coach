@@ -124,7 +124,7 @@ export function formatRefutationClauseZh(
   if (!cons) {
     return coord ? `${prefix}在 ${coord} 反击` : `${prefix}反击`;
   }
-  if (coord && cons.includes(coord)) {
+  if (coord && cons.toUpperCase().split(/[^A-Z0-9]+/).includes(coord.toUpperCase())) {
     return `${prefix}${cons}`;
   }
   return coord ? `${prefix}在 ${coord} ${cons}` : `${prefix}${cons}`;

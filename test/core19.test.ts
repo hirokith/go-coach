@@ -565,6 +565,24 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     });
     expect(mistakeReply.text).toContain('对手可紧接着在 R16 抢占要点反击');
     expect(mistakeReply.text).not.toContain('在 R16（在 R16');
+
+    // A1 不应被 A10 的前缀误判为已包含反击坐标
+    const prefixCollisionReply = buildLocalFallbackCoachReply({
+      type: 'ask_coach',
+      requestId: 'req_refute_prefix',
+      mode: 'move_review',
+      nodeId: 'n_41',
+      moveNum: 41,
+      factSheet: {
+        ...refuteFact,
+        refutation: {
+          replyCoord: 'A1',
+          consequenceZh: '打吃对方 A10 的 2 子（剩 1 口气）',
+          pv: ['A1'],
+        },
+      },
+    });
+    expect(prefixCollisionReply.text).toContain('对手可紧接着在 A1 打吃对方 A10 的 2 子');
   });
 
   it('单批次并行四路快读 fastAnalyzeFourWay19 在 1 次前向传播内算完最佳着法并直接命中预热 bot_move 缓存', async () => {

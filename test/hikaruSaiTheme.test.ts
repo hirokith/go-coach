@@ -578,8 +578,14 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     expect(liveMistakeTableHtml).toContain('<header');
     expect(liveMistakeTableHtml).toContain('min-h-[52px]');
     expect(liveMistakeTableHtml).toContain('指导棋 · 15级');
-    expect(liveMistakeTableHtml).toContain('data-character-avatar="hikaru"');
-    expect(liveMistakeTableHtml).toContain('data-character-avatar="sai"');
+    expect(liveMistakeTableHtml.match(/data-character-avatar="hikaru"/g) ?? []).toHaveLength(2);
+    const compactBarIdx = liveMistakeTableHtml.indexOf(
+      'flex shrink-0 items-center justify-center gap-1.5 lg:hidden',
+    );
+    expect(compactBarIdx).toBeGreaterThan(-1);
+    const compactBarSlice = liveMistakeTableHtml.slice(compactBarIdx, compactBarIdx + 3500);
+    expect(compactBarSlice).toContain('data-character-avatar="hikaru"');
+    expect(compactBarSlice).toContain('data-character-avatar="sai"');
     expect(liveMistakeTableHtml).toContain('对弈');
     expect(liveMistakeTableHtml).toContain('复盘');
     expect(liveMistakeTableHtml).not.toContain('手试改');
