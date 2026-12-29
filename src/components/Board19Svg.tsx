@@ -60,6 +60,7 @@ export type TacticalBoardClickAction =
   | { type: 'select_option'; optionId: string }
   | { type: 'commit_hint'; pt: number }
   | { type: 'adopt_best'; pt: number }
+  | { type: 'dismiss' }
   | { type: 'passthrough' }
   | { type: 'noop' };
 
@@ -88,7 +89,9 @@ export function resolveTacticalBoardClickAction(args: {
       return { type: 'adopt_best', pt: clickedPt };
     }
   }
-  return source === 'hint' ? { type: 'passthrough' } : { type: 'noop' };
+  if (source === 'hint') return { type: 'passthrough' };
+  if (source === 'demo') return { type: 'dismiss' };
+  return { type: 'noop' };
 }
 
 export interface Board19SvgProps {
@@ -115,6 +118,7 @@ export interface Board19SvgProps {
   onSelectTacticalOption?: (optionId: string) => void;
   onCommitTacticalMove?: (pt: number) => void;
   onUndoAndPlayBest?: (bestPt: number) => void;
+  onDismissTacticalOverlay?: () => void;
   scoringView?: {
     deadStones: ReadonlySet<number>;
     owner: Int8Array;
@@ -168,6 +172,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   onSelectTacticalOption,
   onCommitTacticalMove,
   onUndoAndPlayBest,
+  onDismissTacticalOverlay,
   scoringView = null,
   territoryView = null,
   onDismissTerritoryView,
@@ -742,6 +747,11 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
         onUndoAndPlayBest?.(action.pt);
         return;
       }
+      if (action.type === 'dismiss') {
+        setPendingPt(null);
+        onDismissTacticalOverlay?.();
+        return;
+      }
       if (action.type === 'noop') {
         return;
       }
@@ -831,11 +841,11 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
           <button
             type="button"
             onClick={onExitDemoPreview}
-            className="absolute top-3 left-1/2 z-10 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur transition hover:bg-stone-800"
+            className="absolute top-3 left-1/2 z-10 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/90 px-4 py-1.5 text-sm font-medium text-white shadow-lg backdrop-blur transition hover:bg-stone-800"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
             <span className="truncate">正在回放第 {renderBoard.moveCount} 手后的变化演示</span>
-            <span className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-2.5 py-1 text-xs font-semibold">
               回到当前局面
             </span>
           </button>
@@ -843,7 +853,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
         {/* 自由摆子模式顶部轻浮条 */}
         {!annotateMode && isSetupMode && (
-          <div className="pointer-events-none absolute top-3 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/88 px-3.5 py-1 text-xs font-medium text-amber-100 shadow-lg ring-1 ring-amber-400/30 backdrop-blur">
+          <div className="pointer-events-none absolute top-3 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/88 px-4 py-1 text-sm font-medium text-amber-100 shadow-lg ring-1 ring-amber-400/30 backdrop-blur">
             <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
             <span className="truncate">自由摆子中 · 点击交叉点放置或移除棋子</span>
           </div>
@@ -851,7 +861,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
         {/* 圈选模式顶部轻浮条（iPad 单手友好） */}
         {annotateMode && (
-          <div className="absolute top-3 left-1/2 z-20 flex min-h-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/90 px-3.5 py-1 text-xs font-medium text-white shadow-lg ring-1 ring-sky-400/35 backdrop-blur">
+          <div className="absolute top-3 left-1/2 z-20 flex min-h-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/90 px-4 py-1 text-sm font-medium text-white shadow-lg ring-1 ring-sky-400/35 backdrop-blur">
             <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />
             <span className="truncate">画圈框住区域，或轻点标出选点</span>
             {selectedPoints.length > 0 && onChangeSelectedPoints && (
@@ -861,7 +871,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   ev.stopPropagation();
                   onChangeSelectedPoints([]);
                 }}
-                className="relative inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-white/15 px-3 text-[11px] font-semibold hover:bg-white/25"
+                className="relative inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-white/15 px-3 text-xs font-semibold hover:bg-white/25"
               >
                 <TouchTarget axis="vertical" />
                 清空
@@ -874,7 +884,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   ev.stopPropagation();
                   onExitAnnotateMode();
                 }}
-                className="relative inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-sky-500 px-3 text-[11px] font-semibold text-white hover:bg-sky-400"
+                className="relative inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-sky-500 px-3 text-xs font-semibold text-white hover:bg-sky-400"
               >
                 <TouchTarget axis="vertical" />
                 完成

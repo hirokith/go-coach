@@ -276,7 +276,9 @@ export default function App() {
 
   // 解耦 Hook 间单向回调的 ref 桥
   const evaluateMoveNodeRef = useRef<EvaluateMoveNodeFn | null>(null);
-  const onBoardDemoRef = useRef<(demo: BoardDemoInstruction) => void>(() => {});
+  const onBoardDemoRef = useRef<(demo: BoardDemoInstruction, fallbackMoveNum?: number) => void>(
+    () => {},
+  );
   const onAnalyzeVariationToolRef = useRef<
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
   >(async () => ({ error: '棋力引擎准备中，请稍候' }));
@@ -476,7 +478,7 @@ export default function App() {
         pendingRouteJumpRef.current = null;
       }
     },
-    onBoardDemo: (demo) => onBoardDemoRef.current(demo),
+    onBoardDemo: (demo, fallbackMoveNum) => onBoardDemoRef.current(demo, fallbackMoveNum),
     onAnalyzeVariationTool: (args) => onAnalyzeVariationToolRef.current(args),
     onAssistantMessageComplete: (msg) => {
       setReviewTask(null);
@@ -559,9 +561,9 @@ export default function App() {
     onBeforeLaunch: handleBeforeLaunchSlides,
   });
   clearPresentationRef.current = () => presentation.setPresentationState(null);
-  onBoardDemoRef.current = (demo) => {
+  onBoardDemoRef.current = (demo, fallbackMoveNum) => {
     if (drillStateRef.current) return;
-    presentation.openDemoAsPresentation(demo);
+    presentation.openDemoAsPresentation(demo, fallbackMoveNum);
   };
 
   const clearDrill = useCallback(() => setDrillStateRef.current(null), []);

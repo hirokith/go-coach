@@ -123,7 +123,7 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
     <div className="relative flex shrink-0 items-center justify-between gap-3 px-6 pt-5 pb-3.5">
       <div className="flex min-w-0 items-center gap-2.5">
         {badgeZh && (
-          <span className="go-seal shrink-0 px-1.5 py-1 text-[10px] font-bold">{badgeZh}</span>
+          <span className="go-seal shrink-0 px-2 py-0.5 text-xs font-bold">{badgeZh}</span>
         )}
         <div className="flex min-w-0 items-center gap-1.5">
           {icon && <span className="shrink-0 text-[var(--go-accent)]">{icon}</span>}
@@ -220,9 +220,9 @@ export const GameSwitch: React.FC<GameSwitchProps> = ({
   >
     <TouchTarget axis="vertical" />
     <div className="min-w-0 flex-1">
-      <div className="go-font-display text-xs font-semibold text-[var(--go-text-1)]">{label}</div>
+      <div className="go-font-display text-sm font-semibold text-[var(--go-text-1)]">{label}</div>
       {description && (
-        <div className="mt-0.5 truncate text-[10.5px] text-[var(--go-text-3)]">{description}</div>
+        <div className="mt-0.5 truncate text-xs text-[var(--go-text-3)]">{description}</div>
       )}
     </div>
     <span
@@ -296,9 +296,9 @@ export function GameTokenPicker<T extends string | number>({
             ].join(' ')}
           >
             <TouchTarget axis="vertical" />
-            <span className="text-[11px] leading-tight whitespace-nowrap">{opt.label}</span>
+            <span className="text-xs leading-tight whitespace-nowrap">{opt.label}</span>
             {opt.sublabel && (
-              <span className="mt-0.5 text-[9.5px] leading-none opacity-80">{opt.sublabel}</span>
+              <span className="mt-0.5 text-xs leading-tight opacity-80">{opt.sublabel}</span>
             )}
           </button>
         );

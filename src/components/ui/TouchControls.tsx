@@ -126,7 +126,7 @@ export const Button: React.FC<ButtonProps> = ({
         CUSTOM_GAP_RE.test(className) ? '' : sizeSpec.gap,
         CUSTOM_PX_RE.test(className) ? '' : sizeSpec.px,
         CUSTOM_RADIUS_RE.test(className) ? '' : sizeSpec.radius,
-        CUSTOM_FONT_SIZE_RE.test(className) ? '' : 'text-xs',
+        CUSTOM_FONT_SIZE_RE.test(className) ? '' : size === 'xs' ? 'text-xs' : 'text-sm',
         BUTTON_VARIANT_CLASS[variant],
         className,
       ]

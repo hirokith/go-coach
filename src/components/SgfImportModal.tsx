@@ -131,7 +131,7 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
               className="go-input w-full resize-none rounded-xl px-3 py-2 text-sm"
             />
           </label>
-          <p className="text-[11px] text-[var(--go-text-3)]">
+          <p className="text-xs text-[var(--go-text-3)]">
             支持野狐 App、弈客少儿围棋分享链接，或本地 .sgf 文件
           </p>
 

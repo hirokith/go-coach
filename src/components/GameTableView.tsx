@@ -872,10 +872,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
           {isBookDrill && drillState ? (
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="go-seal shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
+              <span className="go-seal shrink-0 px-2 py-0.5 text-xs font-bold">
                 破局
               </span>
-              <span className="go-font-display truncate text-xs font-bold text-[var(--go-text-1)]">
+              <span className="go-font-display truncate text-sm font-bold text-[var(--go-text-1)]">
                 第 {drillState.mistakeMoveNum} 手
               </span>
             </div>
@@ -905,17 +905,17 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 >
                   <CornerFiligree />
                   <div className="mb-2 flex items-center justify-between px-0.5">
-                    <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">
+                    <span className="go-font-display text-sm font-bold text-[var(--go-text-1)]">
                       调整佐为指导棋力
                     </span>
-                    <span className="go-seal-gold rounded px-1.5 py-0.5 text-[10px] font-bold">
+                    <span className="go-seal-gold rounded px-2 py-0.5 text-xs font-bold">
                       {formatStandardRank(currentKyu)}
                     </span>
                   </div>
                   <div className="space-y-2">
                     {RANK_GROUPS.map((grp) => (
                       <div key={grp.label} className="flex items-start gap-1.5">
-                        <span className="go-font-display w-8 shrink-0 pt-1 text-[10.5px] font-semibold text-[var(--go-text-3)]">
+                        <span className="go-font-display w-9 shrink-0 pt-1 text-xs font-semibold text-[var(--go-text-3)]">
                           {grp.label}
                         </span>
                         <div className="grid flex-1 grid-cols-4 gap-1">
@@ -932,7 +932,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                                   setRankMenuOpen(false);
                                 }}
                                 className={[
-                                  'go-font-display relative min-h-7 rounded-lg border px-1 text-[10.5px] font-semibold transition',
+                                  'go-font-display relative min-h-8 rounded-lg border px-1 text-xs font-semibold transition',
                                   selected
                                     ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
                                     : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-2)] hover:border-[var(--go-accent-border)] hover:text-[var(--go-text-1)]',
@@ -1032,28 +1032,28 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 type="button"
                 onClick={onSwitchPlay}
                 className={[
-                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
+                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition',
                   !studyMode
                     ? 'go-segmented-active'
                     : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                 ].join(' ')}
               >
                 <TouchTarget axis="vertical" />
-                <Swords className="h-3 w-3" />
+                <Swords className="h-3.5 w-3.5" />
                 <span>对弈</span>
               </button>
               <button
                 type="button"
                 onClick={onSwitchReview}
                 className={[
-                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
+                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition',
                   studyMode
                     ? 'go-segmented-active'
                     : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                 ].join(' ')}
               >
                 <TouchTarget axis="vertical" />
-                <BookOpen className="h-3 w-3" />
+                <BookOpen className="h-3.5 w-3.5" />
                 <span>复盘</span>
               </button>
             </div>
@@ -1246,7 +1246,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             thinking={blackActive && aiThinking}
             passed={blackPassed}
           />
-          <span className="go-seal-gold shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums">
+          <span className="go-seal-gold shrink-0 rounded px-2 py-0.5 text-xs font-bold tabular-nums">
             {setupDraft ? '摆子' : `${currentDepth}手`}
           </span>
           <GoBowlBadge
@@ -1294,6 +1294,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             onSelectTacticalOption={onSelectTacticalOption}
             onCommitTacticalMove={onCommitTacticalMove}
             onUndoAndPlayBest={onUndoAndPlayBest}
+            onDismissTacticalOverlay={onCloseTacticalOverlay}
             presentation={
               !setupDraft && !tacticalOverlay && presentationState && activePresentationBranch
                 ? {
@@ -1371,7 +1372,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           data-tactical-rail="true"
           data-sai-backdrop-active={saiBackdropTone ? 'true' : undefined}
           className={[
-            'relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[336px] lg:items-stretch lg:justify-end lg:gap-2.5 lg:pr-1.5 lg:pb-3.5 xl:w-[356px] xl:pr-2.5 xl:pb-4',
+            'relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[364px] lg:items-stretch lg:justify-end lg:gap-2.5 lg:pr-1.5 lg:pb-3.5 xl:w-[396px] xl:pr-2.5 xl:pb-4',
             saiBackdropTone ? 'lg:pt-[clamp(150px,25vh,236px)]' : '',
           ].join(' ')}
         >
@@ -1388,7 +1389,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               onMouseEnter={() => setWhisperHovered(true)}
               onMouseLeave={() => setWhisperHovered(false)}
               className={[
-                'go-lacquer-frame go-font-display relative z-10 hidden items-center gap-2.5 rounded-lg px-3 py-2 text-xs lg:flex',
+                'go-lacquer-frame go-font-display relative z-10 hidden items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-sm lg:flex',
                 showWhisper && whisper?.tone === 'warn'
                   ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
                   : 'text-[var(--go-text-1)]',
@@ -1436,7 +1437,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     type="button"
                     onClick={() => onOpenMomentSlide(idx)}
                     className={[
-                      'go-font-display relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums transition',
+                      'go-font-display relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold tabular-nums transition',
                       isActive
                         ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
                         : 'border-[var(--go-line)] bg-[var(--go-surface-glass)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
@@ -1562,7 +1563,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                         保留原手继续
                       </Button>
                     ) : (
-                      <span className="go-font-display px-2 text-[11px] text-[var(--go-text-2)] lg:w-full lg:text-center">
+                      <span className="go-font-display px-2 text-xs text-[var(--go-text-2)] lg:w-full lg:text-center">
                         点击棋盘落子试改
                       </span>
                     ))}
@@ -1634,7 +1635,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                       className="h-2 w-full cursor-pointer accent-[var(--go-accent)] disabled:opacity-30"
                       aria-label="复盘手数进度条"
                     />
-                    <span className="go-font-display shrink-0 text-[11px] font-semibold text-[var(--go-text-2)] tabular-nums">
+                    <span className="go-font-display shrink-0 text-xs font-semibold text-[var(--go-text-2)] tabular-nums">
                       {currentDepth}/{totalMainLineMoves}
                     </span>
                   </div>
@@ -1836,7 +1837,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               onMouseEnter={() => setWhisperHovered(true)}
               onMouseLeave={() => setWhisperHovered(false)}
               className={[
-                'go-lacquer-frame go-font-display relative hidden max-w-[290px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs shadow-lg sm:flex',
+                'go-lacquer-frame go-font-display relative hidden max-w-[320px] items-center gap-2 rounded-lg px-3.5 py-2.5 text-sm shadow-lg sm:flex',
                 whisper.tone === 'warn'
                   ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
                   : 'text-[var(--go-text-1)]',
@@ -1883,12 +1884,12 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           <aside
             role="dialog"
             aria-label={`${SAI_CHARACTER.nameZh} · 围棋导师`}
-            className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[356px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
+            className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[396px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
           >
-            <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3 py-2">
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3.5 py-2.5">
               <div className="flex items-center gap-2">
                 <CharacterAvatar character="sai" mood={spiritMood} size="sm" decorative />
-                <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">
+                <span className="go-font-display text-sm font-bold text-[var(--go-text-1)]">
                   {SAI_CHARACTER.nameZh} · 围棋导师
                 </span>
               </div>

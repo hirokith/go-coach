@@ -134,7 +134,7 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
         )}
         <span
           className={[
-            'go-font-display truncate text-xs font-bold tracking-wider sm:text-[13px]',
+            'go-font-display truncate text-sm font-bold tracking-wider',
             active ? 'text-[var(--go-accent-text)]' : 'text-[var(--go-text-1)]',
           ].join(' ')}
         >
@@ -142,13 +142,13 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
         </span>
 
         {passed ? (
-          <span className="go-seal shrink-0 px-1 py-0.5 text-[9.5px] font-bold">停手</span>
+          <span className="go-seal shrink-0 px-1.5 py-0.5 text-xs font-bold">停手</span>
         ) : thinking ? (
-          <span className="go-font-display shrink-0 text-[10.5px] text-[var(--go-badge-sky-text)]">
+          <span className="go-font-display shrink-0 text-xs text-[var(--go-badge-sky-text)]">
             思索…
           </span>
         ) : subtitle ? (
-          <span className="go-font-display truncate text-[10.5px] text-[var(--go-text-3)]">
+          <span className="go-font-display truncate text-xs text-[var(--go-text-3)]">
             {subtitle}
           </span>
         ) : null}
@@ -157,7 +157,7 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
 
       <span
         className={[
-          'go-font-display shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] leading-none font-bold tabular-nums',
+          'go-font-display shrink-0 rounded-md border px-2 py-0.5 text-xs leading-none font-bold tabular-nums',
           bumping
             ? 'go-cap-bump border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent)]'
             : captures > 0

@@ -68,19 +68,19 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
       <CornerFiligree />
 
       {/* 顶栏：方印 + 标题 + 约亏目数徽章（绝不含正解坐标） */}
-      <div className="relative flex shrink-0 items-center justify-between gap-2 pb-2">
+      <div className="relative flex shrink-0 items-center justify-between gap-2 pb-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span
-            className={`${isSolved ? 'go-seal-jade' : isRevealed ? 'go-seal-gold' : isLive ? 'go-seal' : 'go-seal-gold'} shrink-0 px-1.5 py-1 text-[10px] font-bold`}
+            className={`${isSolved ? 'go-seal-jade' : isRevealed ? 'go-seal-gold' : isLive ? 'go-seal' : 'go-seal-gold'} shrink-0 px-2 py-0.5 text-xs font-bold`}
           >
             {isSolved ? '破题' : isRevealed ? '揭晓' : isLive ? '警策' : '破局'}
           </span>
-          <h3 className="go-font-display truncate text-sm font-bold text-[var(--go-text-1)]">
+          <h3 className="go-font-display truncate text-base font-bold text-[var(--go-text-1)]">
             第 {drillState.mistakeMoveNum} 手 · {isLive ? '失误反思' : '错题闯关'}
           </h3>
         </div>
         {!isSolved && !isRevealed && (drillState.gradeLabelZh || (drillState.ptLoss && drillState.ptLoss >= 1)) && (
-          <span className="shrink-0 rounded-full bg-rose-500/18 px-2 py-0.5 text-[10.5px] font-semibold text-[var(--go-badge-rose-text)] ring-1 ring-rose-500/35 tabular-nums">
+          <span className="shrink-0 rounded-full bg-rose-500/18 px-2.5 py-0.5 text-xs font-semibold text-[var(--go-badge-rose-text)] ring-1 ring-rose-500/35 tabular-nums">
             {drillState.gradeLabelZh ?? '失误'}
             {drillState.ptLoss && drillState.ptLoss >= 1 ? ` -${drillState.ptLoss.toFixed(1)}目` : ''}
           </span>
@@ -94,7 +94,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
         />
       </div>
 
-      <div className="flex min-h-0 max-h-[42dvh] flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5 lg:max-h-none">
+      <div className="flex min-h-0 max-h-[46dvh] flex-1 flex-col gap-3 overflow-y-auto pr-0.5 lg:max-h-none">
       {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
       <div className="lg:hidden">
         <SaiSpiritFigure variant="mobile_banner" tone={resolveDrillSaiTone(drillState)} />
@@ -102,13 +102,13 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
 
       {/* 7 步渐进式尝试刻度条（前 3 格自主思考，后 4 格方向提示，满 7 格揭晓解析；答对态隐藏避免重复） */}
       {!isSolved && (
-        <div className="space-y-1.5 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/60 px-3 py-2">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="space-y-2 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/60 px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <span className="go-font-display font-semibold text-[var(--go-text-2)]">
               {stageLabel}
             </span>
             {!isRevealed && (
-              <span className="shrink-0 font-mono text-[10.5px] text-[var(--go-text-3)] tabular-nums">
+              <span className="shrink-0 font-mono text-xs text-[var(--go-text-3)] tabular-nums">
                 {wrongCount}/{REVEAL_ANSWER_THRESHOLD}
               </span>
             )}
@@ -140,32 +140,34 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
 
       {/* 满 3 遍解锁的方向提示锦囊（严格零坐标剧透） */}
       {hintUnlocked && drillState.directionHint && (
-        <div className="rounded-md border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2.5 text-xs leading-relaxed">
-          <div className="mb-1 flex items-center gap-1.5 font-bold text-[var(--go-accent-text)]">
-            <Compass className="h-3.5 w-3.5 shrink-0" />
+        <div className="rounded-lg border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3.5 py-3 text-[0.9375rem] leading-[1.65]">
+          <div className="mb-1 flex items-center gap-1.5 text-sm font-bold text-[var(--go-accent-text)]">
+            <Compass className="h-4 w-4 shrink-0" />
             <span className="go-font-display">
               佐为指点 · 方向提示 · {drillState.directionHint.regionZh}
             </span>
           </div>
-          <p className="font-semibold text-[var(--go-text-1)]">
+          <p className="font-semibold text-[var(--go-text-1)] [text-wrap:pretty]">
             {drillState.directionHint.headlineZh}
           </p>
-          <p className="mt-0.5 text-[var(--go-text-2)]">{drillState.directionHint.detailZh}</p>
+          <p className="mt-1 text-[var(--go-text-2)] [text-wrap:pretty]">
+            {drillState.directionHint.detailZh}
+          </p>
         </div>
       )}
 
       {/* 答对态 / 试改即时反馈 */}
       {isSolved ? (
-        <div className="space-y-2 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-3 py-2.5 text-xs leading-relaxed text-[var(--go-text-1)]">
+        <div className="space-y-2 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-3 text-[0.9375rem] leading-[1.65] text-[var(--go-text-1)]">
           <div className="flex items-start gap-2">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-400" />
             <div className="min-w-0 flex-1">
-              <p className="font-semibold text-[var(--go-badge-emerald-text)]">
+              <p className="font-semibold text-[var(--go-badge-emerald-text)] [text-wrap:pretty]">
                 {drillState.feedback ?? `改对了！${drillState.solvedCoord} 是好手`}
               </p>
               {drillState.solvedQuality === 'good' &&
                 drillState.solvedCoord !== drillState.expectedCoord && (
-                  <p className="mt-1 text-[11.5px] text-[var(--go-text-2)]">
+                  <p className="mt-1 text-sm text-[var(--go-text-2)]">
                     小光，这一手也很稳健（佐为一选是{' '}
                     <span className="font-mono font-bold text-[var(--go-text-1)]">
                       {drillState.expectedCoord}
@@ -177,10 +179,10 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           </div>
         </div>
       ) : (
-        <div className="rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 px-3 py-2 text-xs leading-relaxed text-[var(--go-text-1)]">
+        <div className="rounded-lg border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 px-3.5 py-3 text-[0.9375rem] leading-[1.65] text-[var(--go-text-1)] [text-wrap:pretty]">
           {drillState.evaluatingAttempt ? (
             <span className="inline-flex items-center gap-2 text-[var(--go-text-2)]">
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--go-accent)]" />
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--go-accent)]" />
               <span>佐为正在审视这一手…</span>
             </span>
           ) : drillState.feedback ? (
@@ -197,12 +199,12 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
 
       {/* 已试错点位紧凑胶囊记录 */}
       {!isSolved && !isRevealed && drillState.triedCoords.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1 px-0.5">
-          <span className="text-[10.5px] text-[var(--go-text-3)]">已试：</span>
+        <div className="flex flex-wrap items-center gap-1.5 px-0.5">
+          <span className="text-xs text-[var(--go-text-3)]">已试：</span>
           {drillState.triedCoords.map((c) => (
             <span
               key={c}
-              className="rounded bg-[var(--go-surface-2)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--go-text-2)] ring-1 ring-[var(--go-line)]"
+              className="rounded bg-[var(--go-surface-2)] px-2 py-0.5 font-mono text-xs text-[var(--go-text-2)] ring-1 ring-[var(--go-line)]"
             >
               {c}
             </span>

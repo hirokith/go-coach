@@ -20,9 +20,9 @@ html[data-theme="night"] {
   --go-surface-3: #232938;
   --go-line: rgba(236, 232, 225, 0.11);
   --go-line-strong: rgba(236, 232, 225, 0.22);
-  --go-text-1: #ece8e1;
-  --go-text-2: #b8b2a7;
-  --go-text-3: #878d99;
+  --go-text-1: #f0ece4;
+  --go-text-2: #cfc9be;
+  --go-text-3: #9da3b0;
   --go-accent: #ffb454;
   --go-accent-strong: #ff8a2a;
   --go-accent-text: #ffcf82;

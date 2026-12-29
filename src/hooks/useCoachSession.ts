@@ -32,7 +32,7 @@ export interface UseCoachSessionOptions {
     opponentMode?: OpponentMode;
     profile: PlayerProfileState;
   }) => void;
-  onBoardDemo?: (demo: BoardDemoInstruction) => void;
+  onBoardDemo?: (demo: BoardDemoInstruction, fallbackMoveNum?: number) => void;
   onAnalyzeVariationTool?: (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>;
   onAssistantMessageComplete?: (msg: ChatMessageRecord) => void;
 }
@@ -85,6 +85,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   activeGameIdRef.current = opts.gameId;
   const reconnectTimerRef = useRef<number | null>(null);
   const lastAskModeRef = useRef<CoachTriggerMode | null>(null);
+  const lastAskMoveNumRef = useRef<number | undefined>(undefined);
   const callbacksRef = useRef(opts);
   callbacksRef.current = opts;
 
@@ -215,7 +216,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
             return next;
           });
           if (data.demo && lastAskModeRef.current !== 'game_summary') {
-            callbacksRef.current.onBoardDemo?.(data.demo);
+            callbacksRef.current.onBoardDemo?.(data.demo, lastAskMoveNumRef.current);
           }
           return;
         }
@@ -279,7 +280,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     const handleClientTool = async (callId: string, tool: ClientToolCallPayload) => {
       if (tool.name === 'demonstrate_on_board') {
         if (lastAskModeRef.current !== 'game_summary') {
-          callbacksRef.current.onBoardDemo?.(tool.args);
+          callbacksRef.current.onBoardDemo?.(tool.args, lastAskMoveNumRef.current);
         }
         return;
       }
@@ -357,6 +358,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       boardSelection?: BoardSelectionContext;
     }): boolean => {
       lastAskModeRef.current = args.mode;
+      lastAskMoveNumRef.current = args.moveNum;
       const requestId = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       return sendRaw({
         type: 'ask_coach',

@@ -20,6 +20,7 @@ import type { MistakeDrillItem } from '../src/core/mistakeBook';
 import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
 import { GameTree19 } from '../src/core/sgf';
 import type { ActiveScoringState, FactCacheEntry } from '../src/core/workbenchHelpers';
+import { useCoachActions } from '../src/hooks/useCoachActions';
 import { useDrillSession } from '../src/hooks/useDrillSession';
 import {
   type PresentationPlaybackState,
@@ -1168,5 +1169,107 @@ describe('drill return flow', () => {
       expectedAccepted: false,
       expectedToastIncludes: [],
     });
+  });
+
+  it('live_mistake 揭晓态点击“请佐为细讲”时保留试改会话，不清空 drillState 也不覆写揭晓卡', async () => {
+    const tree = new GameTree19({ komi: 7.5 });
+    tree.play(coordToPt('D4')!); // n_1
+    tree.play(coordToPt('Q16')!); // n_2
+    const mistakeNode = tree.play(coordToPt('D16')!)!; // n_3 (黑错手)
+    const parentNode = mistakeNode.parent!;
+
+    const fact = {
+      ...createSampleFact(parentNode.id),
+      moveNum: 3,
+      playedCoord: 'D16',
+    };
+    const liveDrill = buildLiveMistakeSession({
+      gameId: 'g_live',
+      gameTitle: '人机对弈 (15级)',
+      mistakeNodeId: mistakeNode.id,
+      parentNodeId: parentNode.id,
+      fact,
+    });
+    liveDrill.status = 'revealed';
+
+    let clearDrillCalls = 0;
+    let launchSlidesCalls = 0;
+    let openDemoCalls = 0;
+    const askedPayloads: Array<{ nodeId: string; moveNum: number }> = [];
+    const noop = () => {};
+    let coachHolder: ReturnType<typeof useCoachActions> | null = null;
+
+    const factsMap = new Map<string, FactCacheEntry>([
+      [mistakeNode.id, { fact, bestPrior: 0.4, isDeep: true }],
+    ]);
+
+    const origInternals = (
+      React as unknown as {
+        __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {
+          H: Record<string, unknown> | null;
+        };
+      }
+    ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prevDispatcher = origInternals.H;
+    origInternals.H = {
+      useCallback: <T,>(cb: T) => cb,
+      useRef: <T,>(init: T) => ({ current: init }),
+    };
+
+    try {
+      coachHolder = useCoachActions({
+        treeRef: { current: tree },
+        engineRef: { current: null },
+        engineReady: null,
+        engineError: null,
+        gameId: 'g_live',
+        studyMode: false,
+        opponentMode: 'ai',
+        opponentModeRef: { current: 'ai' },
+        playerNumColor: BLACK,
+        activeFact: fact,
+        selectedPoints: [],
+        factsMapRef: { current: factsMap },
+        keyMomentsRef: { current: [] },
+        drillStateRef: { current: liveDrill },
+        currentKyuRef: { current: 15 },
+        studyModeRef: { current: false },
+        playerColorRef: { current: 'black' },
+        getCurrentGameTitle: () => '人机对弈 (15级)',
+        askCoach: (args) => {
+          askedPayloads.push({ nodeId: args.nodeId, moveNum: args.moveNum });
+          return false; // 走离线兜底，同时验证离线分支也不调用 openDemoAsPresentation 覆写揭晓卡
+        },
+        setMessages: noop,
+        setActiveFact: noop,
+        setKeyMoments: noop,
+        setWinrateCurve: noop,
+        setMistakes: noop,
+        setReviewTask: noop,
+        setAnalyzingMove: noop,
+        setAnnotateMode: noop,
+        onClearDrill: () => {
+          clearDrillCalls += 1;
+        },
+        setScoringState: noop,
+        showToast: noop,
+        bumpTree: noop,
+        launchPresentationSlides: () => {
+          launchSlidesCalls += 1;
+        },
+        openDemoAsPresentation: () => {
+          openDemoCalls += 1;
+        },
+      });
+    } finally {
+      origInternals.H = prevDispatcher;
+    }
+
+    await coachHolder!.handleAskMoveWhy();
+
+    expect(clearDrillCalls).toBe(0);
+    expect(launchSlidesCalls).toBe(0);
+    expect(openDemoCalls).toBe(0);
+    expect(askedPayloads).toEqual([{ nodeId: mistakeNode.id, moveNum: 3 }]);
   });
 });

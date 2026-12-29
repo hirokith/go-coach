@@ -904,11 +904,12 @@ export function buildMoveFactSheet19(args: {
     rb.play(topReply.move);
     const replyTactic = describeImmediateTacticZh(afterBoard, rb, topReply.move);
     const replyCoord = ptToCoord(topReply.move);
-    const replyPositiveZh =
-      replyTactic.positiveNotes[0] ??
+    // replyTactic 站在对手落子视角描述，转为玩家视角时将“己方→自身、对方→己方”避免“对手打吃对方”语病
+    const replyPositiveRaw =
+      replyTactic.positiveNotes[0]?.replace(/己方/g, '自身').replace(/对方/g, '己方') ??
       (replyTactic.cutTargets.length >= 2 ? `在 ${replyCoord} 冲断己方棋形` : undefined);
     const consequenceZh =
-      replyPositiveZh ??
+      replyPositiveRaw ??
       (ownershipLedger?.confidence === 'high' && ownershipLedger.isGote && primaryLoss
         ? `抢占${primaryLoss.regionZh}要点 ${replyCoord}，扩大约 ${primaryLoss.pts} 目优势`
         : regionOf19(bestMove !== PASS ? bestMove : topReply.move) !==

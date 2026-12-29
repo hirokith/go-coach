@@ -6,9 +6,10 @@ import {
   Board19Svg,
   resolveTacticalBoardClickAction,
 } from '../src/components/Board19Svg';
+import { BoardTacticalCard } from '../src/components/BoardTacticalCard';
 import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
 import type { PositionAnalysis19 } from '../src/core/explain19';
-import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
+import { buildSlideFromBoardDemo19, buildSlideFromFactSheet19 } from '../src/core/presentation19';
 import {
   buildDirectionHint19,
   buildFullExplanation19,
@@ -17,6 +18,7 @@ import {
   buildTacticalOverlayFromAnalysis19,
   buildTacticalOverlayFromDrill19,
   buildTacticalOverlayFromFact19,
+  buildTacticalOverlayFromSlide19,
 } from '../src/core/tacticalOverlay19';
 
 function createEmptyAnalysis(coords: Array<{ c: string; pv: string[]; wr: number; lead: number; visits: number; prior: number }>): PositionAnalysis19 {
@@ -514,5 +516,103 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
       }),
     );
     expect(territoryHtml).not.toContain('go-impact-ripple');
+  });
+
+  it('demo 推演态点击棋盘返回 dismiss 避免锁死，卡片显示“收起推演”且解析区采用 15px 护眼排版', () => {
+    const board = new Board19();
+    const demoSlide = buildSlideFromBoardDemo19({
+      id: 'demo_79',
+      moveNum: 79,
+      baseBoard: board,
+      demo: {
+        moves: ['L12', 'L14'],
+        highlights: [{ coord: 'L12', tone: 'good', label: '推荐' }],
+      },
+    });
+    expect(demoSlide).not.toBeNull();
+    const demoModel = buildTacticalOverlayFromSlide19(demoSlide!);
+    expect(demoModel).not.toBeNull();
+    expect(demoModel!.source).toBe('demo');
+    expect(demoModel!.moveNum).toBe(79);
+
+    const opt = demoModel!.options[0]!;
+    // 点击棋盘任意空白交叉点（非分支锚点）应 dismiss 退出推演，而非 noop 死锁
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'demo',
+        activeOption: opt,
+        inactiveOptions: [],
+        clickedPt: coordToPt('D4')!,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'dismiss' });
+
+    const demoCardHtml = renderToStaticMarkup(
+      React.createElement(BoardTacticalCard, {
+        model: demoModel!,
+        activeOptionId: opt.id,
+        highlightedStep: null,
+        onSelectOption: () => {},
+        onHighlightStep: () => {},
+        onAskCoachDetail: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(demoCardHtml).toContain('收起推演');
+    expect(demoCardHtml).not.toContain('请佐为细讲');
+
+    // 带完整三段式 explanation 的揭晓解析卡：合并冗余顶盒并采用 15px (0.9375rem) 正文与 14px 手顺
+    const fact: MoveFactSheet = {
+      moveNum: 79,
+      mover: 'black',
+      playerRankLabel: '15级',
+      coachTier: 'beginner',
+      phase: 'middlegame',
+      playedCoord: 'N6',
+      bestCoord: 'L12',
+      grade: 'blunder',
+      gradeLabelZh: '恶手',
+      ptLoss: 12.0,
+      wrLossPct: 30,
+      blackWinrateAfter: 25,
+      blackScoreLeadAfter: -12.0,
+      playedPv: ['S7'],
+      bestPv: ['L12', 'L14'],
+      tacticalTags: [],
+      tacticalNotesZh: [],
+      refutation: {
+        replyCoord: 'S7',
+        consequenceZh: '打吃己方 S6 的 1 子（剩 1 口气）',
+        pv: ['S7'],
+      },
+    };
+    const explanation = buildFullExplanation19({
+      moveNum: 79,
+      playedCoord: 'N6',
+      expectedCoord: 'L12',
+      fact,
+    });
+    const revealModel = buildTacticalOverlayFromFact19({
+      id: 'reveal_79',
+      source: 'mistake_alert',
+      baseBoard: board,
+      fact,
+      explanation,
+    })!;
+    const revealHtml = renderToStaticMarkup(
+      React.createElement(BoardTacticalCard, {
+        model: revealModel,
+        activeOptionId: revealModel.defaultOptionId,
+        highlightedStep: null,
+        isLiveMistakeReveal: true,
+        onSelectOption: () => {},
+        onHighlightStep: () => {},
+        onAskCoachDetail: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(revealHtml).toContain('text-[0.9375rem]');
+    expect(revealHtml).toContain('打吃己方 S6 的 1 子');
+    expect(revealHtml).not.toMatch(/text-\[(?:9|10|11)(?:\.\d+)?px\]/);
   });
 });

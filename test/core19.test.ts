@@ -577,12 +577,37 @@ describe('标准级段位升降与 19 路棋理提取', () => {
         ...refuteFact,
         refutation: {
           replyCoord: 'A1',
-          consequenceZh: '打吃对方 A10 的 2 子（剩 1 口气）',
+          consequenceZh: '打吃己方 A10 的 2 子（剩 1 口气）',
           pv: ['A1'],
         },
       },
     });
-    expect(prefixCollisionReply.text).toContain('对手可紧接着在 A1 打吃对方 A10 的 2 子');
+    expect(prefixCollisionReply.text).toContain('对手可紧接着在 A1 打吃己方 A10 的 2 子');
+
+    // 7. 对手反击打吃己方棋子时，人称应转为“打吃己方”而非“打吃对方”
+    const enemyAtariBefore = new Board19();
+    enemyAtariBefore.toPlay = BLACK;
+    enemyAtariBefore.play(coordToPt('S6')!);
+    enemyAtariBefore.toPlay = WHITE;
+    enemyAtariBefore.play(coordToPt('S5')!);
+    enemyAtariBefore.toPlay = WHITE;
+    enemyAtariBefore.play(coordToPt('R6')!); // S6 剩 T6、S7 两口气
+    enemyAtariBefore.toPlay = BLACK;
+    const enemyAtariAfter = enemyAtariBefore.clone();
+    enemyAtariAfter.play(coordToPt('D4')!); // 黑脱先走 D4，白紧接着在 S7 打吃 S6
+    const enemyAtariFact = buildMoveFactSheet19({
+      moveNum: 79,
+      beforeBoard: enemyAtariBefore,
+      afterBoard: enemyAtariAfter,
+      move: coordToPt('D4')!,
+      kyu: 15,
+      reads: {
+        before: makeAn(0.55, 2.0, coordToPt('S7')!, BLACK),
+        after: makeAn(0.25, -8.0, coordToPt('S7')!, WHITE),
+      },
+    });
+    expect(enemyAtariFact.refutation?.consequenceZh).toContain('己方 S6');
+    expect(enemyAtariFact.refutation?.consequenceZh).not.toContain('对方');
   });
 
   it('单批次并行四路快读 fastAnalyzeFourWay19 在 1 次前向传播内算完最佳着法并直接命中预热 bot_move 缓存', async () => {

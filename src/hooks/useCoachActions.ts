@@ -333,23 +333,33 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
   const handleAskMoveWhy = useCallback(async () => {
     const tree = treeRef.current;
+    const activeDrill = drillStateRef.current;
+    const isLiveMistakeDrill = activeDrill?.mode === 'live_mistake';
+    const drillTargetNode =
+      isLiveMistakeDrill && activeDrill.mistakeNodeId
+        ? tree.findNodeById(activeDrill.mistakeNodeId)
+        : null;
     const rawCur = tree.current;
     const node =
-      !studyMode &&
+      drillTargetNode ??
+      (!studyMode &&
       opponentMode !== 'human' &&
       rawCur.color !== playerNumColor &&
       rawCur.parent?.parent
         ? rawCur.parent
         : rawCur.parent
           ? rawCur
-          : null;
+          : null);
     if (!node) {
       showToast('请先落子后再请老师点评');
       return;
     }
 
     const startedAt = Date.now();
-    onClearDrill();
+    // 实战失误反思/揭晓（live_mistake）期间保留试改会话，防止 AI 后台偷跑落子或用推演卡覆盖揭晓操作栏
+    if (!isLiveMistakeDrill) {
+      onClearDrill();
+    }
     setReviewTask({
       kind: 'move_review',
       stage: 'deep_checking',
