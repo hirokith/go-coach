@@ -287,7 +287,17 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     const nextColors = new Int8Array(renderBoard.color);
     prevBoardSnapshotRef.current = { board: renderBoard, colors: nextColors };
 
-    if (!prev || activeTactical || activePresentation || isSetupMode || isLegacyHistoricalPreview) return;
+    if (
+      !prev ||
+      activeTactical ||
+      activePresentation ||
+      scoringView ||
+      territoryView ||
+      isSetupMode ||
+      isLegacyHistoricalPreview
+    ) {
+      return;
+    }
 
     const added: number[] = [];
     const removed: Array<{ pt: number; color: StoneNumColor }> = [];
@@ -334,7 +344,15 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       window.clearTimeout(popTimer);
       if (vanishTimer !== null) window.clearTimeout(vanishTimer);
     };
-  }, [renderBoard, activeTactical, activePresentation, isSetupMode, isLegacyHistoricalPreview]);
+  }, [
+    renderBoard,
+    activeTactical,
+    activePresentation,
+    scoringView,
+    territoryView,
+    isSetupMode,
+    isLegacyHistoricalPreview,
+  ]);
 
   useEffect(() => {
     if (annotateMode || isPreviewLocked || !interactive || pendingPt === null) return;
@@ -1298,7 +1316,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                         <circle
                           cx={cx}
                           cy={cy}
-                          r={STONE_R + 1.5}
+                          r={libs === 1 ? STONE_R + 4.4 : STONE_R + 1.5}
                           fill="none"
                           stroke={markerColor}
                           strokeWidth="1.8"
@@ -1336,8 +1354,8 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             })}
           </g>
 
-          {/* 落子高对比双层扩散波纹（置顶于棋子之上，牵引视线快速锁定最新落点） */}
-          {ripples.length > 0 && (
+          {/* 落子高对比双层扩散波纹（置顶于棋子之上，牵引视线快速锁定最新落点；标注/推演模式下隐藏避免遮挡） */}
+          {!scoringView && !territoryView && !activeTactical && !activePresentation && ripples.length > 0 && (
             <g pointerEvents="none">
               {ripples.map((r) => (
                 <g
@@ -1430,6 +1448,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   onPointerDown: (ev: React.PointerEvent<SVGGElement>) => {
                     ev.stopPropagation();
                     scrubRef.current = null;
+                    lastScrubSnapshotRef.current = null;
                   },
                   onClick: (ev: React.MouseEvent<SVGGElement>) => {
                     ev.stopPropagation();
@@ -1660,6 +1679,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                       onPointerDown={(ev) => {
                         ev.stopPropagation();
                         scrubRef.current = null;
+                        lastScrubSnapshotRef.current = null;
                         setPendingPt(null);
                       }}
                       onClick={(ev) => {

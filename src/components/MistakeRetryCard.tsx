@@ -94,7 +94,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
         />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
+      <div className="flex min-h-0 max-h-[42dvh] flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5 lg:max-h-none">
       {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
       <div className="lg:hidden">
         <SaiSpiritFigure variant="mobile_banner" tone={resolveDrillSaiTone(drillState)} />
