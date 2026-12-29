@@ -1,7 +1,7 @@
 /**
  * 错题闯关与对弈实时错手试改会话数据结构与初始化工厂
  */
-import type { MoveFactSheet, PlayerColor } from '../../shared/types';
+import { formatRefutationClauseZh, type MoveFactSheet, type PlayerColor } from '../../shared/types';
 import type { MistakeDrillItem } from './mistakeBook';
 import type { DirectionHintInfo, FullMistakeExplanation } from './progressiveHint19';
 
@@ -92,7 +92,7 @@ export function buildLiveMistakeSession(args: {
 }): DrillSessionState {
   const { gameId, gameTitle, mistakeNodeId, parentNodeId, fact } = args;
   const noteZh = fact.refutation?.consequenceZh
-    ? `实战走 ${fact.playedCoord} 后，对方可${fact.refutation.consequenceZh}`
+    ? `实战走 ${fact.playedCoord} 后，${formatRefutationClauseZh(fact.refutation, '对方可')}`
     : fact.tacticalNotesZh[0];
 
   return {

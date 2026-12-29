@@ -154,6 +154,24 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
     expect(factModel.options[1]!.tag).toBe('实');
     expect(factModel.options[1]!.metaBadgeZh).toBe('亏 -8.5目');
     expect(factModel.options[1]!.steps[1]!.badgeZh).toBe('反击');
+    expect(factModel.options[1]!.headlineZh).toContain('对手可在 Q16 抢占右上角大场');
+
+    // consequenceZh 已含反击坐标时不重复拼接
+    const dedupModel = buildTacticalOverlayFromFact19({
+      id: 'alert_dedup',
+      source: 'mistake_alert',
+      baseBoard: board,
+      fact: {
+        ...fact,
+        refutation: {
+          replyCoord: 'Q16',
+          consequenceZh: '在 Q16 抢占要点反击',
+          pv: ['Q16'],
+        },
+      },
+    });
+    expect(dedupModel?.options[1]?.headlineZh).toContain('对手可在 Q16 抢占要点反击');
+    expect(dedupModel?.options[1]?.headlineZh).not.toMatch(/Q16.*Q16/);
 
     const hint = buildDirectionHint19({
       beforeBoard: board,

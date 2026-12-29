@@ -8,7 +8,7 @@
  * - 静态数字编号变化模拟（1..5 黑白编号棋子，免动画一眼看清局部定型与提子结果）
  * - 棋盘侧翼锚定战术说明浮卡数据（自动避开战斗重心侧）
  */
-import type { MoveFactSheet, PlayerColor } from '../../shared/types';
+import { formatRefutationClauseZh, type MoveFactSheet, type PlayerColor } from '../../shared/types';
 import {
   BLACK,
   type Board19,
@@ -350,7 +350,7 @@ export function buildTacticalOverlayFromFact19(opts: {
         actualFrames,
       );
       const headlineZh = fact.refutation
-        ? `${firstActualWhy}；对手可于 ${fact.refutation.replyCoord} ${fact.refutation.consequenceZh}`
+        ? `${firstActualWhy}；${formatRefutationClauseZh(fact.refutation, '对手可')}`
         : firstActualWhy;
       options.push({
         id: 'actual',

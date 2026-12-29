@@ -112,6 +112,24 @@ export interface RefutationFact {
   pv: string[];
 }
 
+/**
+ * 统一拼接对手反击话术，避免 replyCoord 与 consequenceZh 重复出现（如“于 R16 在 R16 …”）。
+ */
+export function formatRefutationClauseZh(
+  refutation: Pick<RefutationFact, 'replyCoord' | 'consequenceZh'>,
+  prefix = '对手可紧接着',
+): string {
+  const coord = refutation.replyCoord.trim();
+  const cons = refutation.consequenceZh.trim();
+  if (!cons) {
+    return coord ? `${prefix}在 ${coord} 反击` : `${prefix}反击`;
+  }
+  if (coord && cons.includes(coord)) {
+    return `${prefix}${cons}`;
+  }
+  return coord ? `${prefix}在 ${coord} ${cons}` : `${prefix}${cons}`;
+}
+
 export type OwnershipLedgerItemKind =
   | 'own_group_died'
   | 'own_group_weakened'

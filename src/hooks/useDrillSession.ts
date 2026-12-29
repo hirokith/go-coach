@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
+import {
+  type BoardDemoInstruction,
+  formatRefutationClauseZh,
+  type KeyMomentItem,
+  type MoveFactSheet,
+} from '../../shared/types';
 import {
   buildLiveMistakeSession,
   type DrillSessionState,
@@ -189,7 +194,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           deepFact.bestCoord !== 'PASS' ? deepFact.bestCoord : prev.expectedCoord;
         const nextTriedCoords = prev.triedCoords.filter((c) => c !== nextExpected);
         const noteZh = deepFact.refutation?.consequenceZh
-          ? `实战走 ${deepFact.playedCoord} 后，对方可${deepFact.refutation.consequenceZh}`
+          ? `实战走 ${deepFact.playedCoord} 后，${formatRefutationClauseZh(deepFact.refutation, '对方可')}`
           : deepFact.tacticalNotesZh[0] ?? prev.noteZh;
         const nextDirectionHint =
           prev.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
@@ -889,7 +894,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       if (!nd || !nd.parent) return;
 
       const noteZh = targetFact.refutation?.consequenceZh
-        ? `实战走 ${targetFact.playedCoord} 后，对方可${targetFact.refutation.consequenceZh}`
+        ? `实战走 ${targetFact.playedCoord} 后，${formatRefutationClauseZh(targetFact.refutation, '对方可')}`
         : targetFact.tacticalNotesZh[0];
 
       enterDrillAtNode(
@@ -941,7 +946,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
 
       setActiveFact(moment.factSheet);
       const noteZh = moment.factSheet.refutation?.consequenceZh
-        ? `实战走 ${moment.factSheet.playedCoord} 后，对方可${moment.factSheet.refutation.consequenceZh}`
+        ? `实战走 ${moment.factSheet.playedCoord} 后，${formatRefutationClauseZh(moment.factSheet.refutation, '对方可')}`
         : moment.factSheet.tacticalNotesZh[0];
 
       enterDrillAtNode(

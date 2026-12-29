@@ -103,7 +103,7 @@ export const REGION_ZH: Record<BoardRegion19, string> = {
 
 export const GRADE_ZH: Record<MoveGrade, string> = {
   best: '最佳选点',
-  good: '好手',
+  good: '稳健',
   inaccuracy: '缓手',
   mistake: '失误',
   blunder: '恶手',
@@ -183,35 +183,59 @@ function playSequenceOnClone(board: Board19, seq: number[], maxSteps = 6): Board
   return b;
 }
 
-export function describeImmediateTacticZh(
-  before: Board19,
-  after: Board19,
-  move: number,
-  opts?: { isGoodMove?: boolean },
-): {
+export interface ImmediateTacticResult19 {
+  /** 正面/中性战术动作（提子、提劫、救子、打吃/双打吃、征子、有效联络、停一手） */
+  positiveTags: string[];
+  positiveNotes: string[];
+  /** 棋形或致命缺陷（空三角、重复实粘、仅剩 2 气、过早一线、自撞一气、强逃被征、填自眼） */
+  flawTags: string[];
+  flawNotes: string[];
+  /** 致命安全标签（self_atari / ladder_escape_fails / fills_own_eye），供试改判定做安全拦截 */
+  fatalTags: string[];
+  /** 正面 + 缺陷完整标签合集 */
   tags: string[];
+  /** 正面 + 缺陷完整说明合集 */
   notes: string[];
   rescuedStones: number[];
   capturedCount: number;
   cutTargets: number[];
-} {
-  const tags: string[] = [];
-  const notes: string[] = [];
-  const isGoodMove = opts?.isGoodMove === true;
-  const pushFact = (
-    factTags: readonly string[],
-    note: string,
-    kind: 'positive' | 'negative_shape' | 'negative_fatal',
-  ) => {
-    if (isGoodMove && kind === 'negative_shape') return;
-    tags.push(...factTags);
-    if (isGoodMove && kind === 'negative_fatal') return;
-    notes.push(note);
+}
+
+export function describeImmediateTacticZh(
+  before: Board19,
+  after: Board19,
+  move: number,
+): ImmediateTacticResult19 {
+  const positiveTags: string[] = [];
+  const positiveNotes: string[] = [];
+  const flawTags: string[] = [];
+  const flawNotes: string[] = [];
+  const fatalTags: string[] = [];
+
+  const pushPositive = (factTags: readonly string[], note: string) => {
+    positiveTags.push(...factTags);
+    positiveNotes.push(note);
   };
+  const pushFlaw = (factTags: readonly string[], note: string, isFatal = false) => {
+    flawTags.push(...factTags);
+    flawNotes.push(note);
+    if (isFatal) fatalTags.push(...factTags);
+  };
+
   if (move === PASS) {
-    tags.push('pass');
-    notes.push('选择了停一手（虚着）');
-    return { tags, notes, rescuedStones: [], capturedCount: 0, cutTargets: [] };
+    pushPositive(['pass'], '选择了停一手（虚着）');
+    return {
+      positiveTags,
+      positiveNotes,
+      flawTags,
+      flawNotes,
+      fatalTags,
+      tags: [...positiveTags],
+      notes: [...positiveNotes],
+      rescuedStones: [],
+      capturedCount: 0,
+      cutTargets: [],
+    };
   }
 
   const c = before.toPlay;
@@ -223,11 +247,12 @@ export function describeImmediateTacticZh(
   const captured = POINTS.filter((p) => before.color[p] === o && after.color[p] === EMPTY);
   if (captured.length > 0) {
     if (captured.length === 1 && after.ko !== 0) {
-      tags.push('ko');
-      notes.push(`在 ${ptToCoord(move)} 提劫（吃掉 ${ptToCoord(captured[0]!)} 一子）`);
+      pushPositive(['ko'], `在 ${ptToCoord(move)} 提劫（吃掉 ${ptToCoord(captured[0]!)} 一子）`);
     } else {
-      tags.push('capture');
-      notes.push(`提掉对方 ${captured.length} 颗棋子（位于 ${ptToCoord(captured[0]!)} 一带）`);
+      pushPositive(
+        ['capture'],
+        `提掉对方 ${captured.length} 颗棋子（位于 ${ptToCoord(captured[0]!)} 一带）`,
+      );
     }
   }
 
@@ -245,22 +270,21 @@ export function describeImmediateTacticZh(
   if (rescuedStones.length > 0) {
     const lad = libsNow === 2 ? ladderThreat19(after, move) : null;
     if (lad) {
-      pushFact(
+      pushFlaw(
         ['ladder_escape_fails'],
         `试图跑出被打吃的棋子，但只长出 2 口气且会被对方从 ${ptToCoord(lad[0]!)} 征死`,
-        'negative_fatal',
+        true,
       );
     } else if (libsNow >= 2) {
-      pushFact(
+      pushPositive(
         ['rescue'],
         `救出被打吃的 ${rescuedStones.length} 颗己方棋子，长至 ${libsNow} 口气`,
-        'positive',
       );
     } else {
-      pushFact(
+      pushFlaw(
         ['self_atari'],
         `接上后整块棋仍然只有 1 口气（处于被打吃状态）`,
-        'negative_fatal',
+        true,
       );
     }
   }
@@ -280,21 +304,20 @@ export function describeImmediateTacticZh(
   }
 
   if (atariEnemyPoints.length >= 2) {
-    tags.push('double_atari');
-    notes.push(`形成严厉的双打吃！同时叫吃对方两块棋`);
+    pushPositive(['double_atari'], `形成严厉的双打吃！同时叫吃对方两块棋`);
   } else if (atariEnemyPoints.length === 1) {
     const targetPt = atariEnemyPoints[0]!;
     const targetStones = after.chainStones(targetPt);
     const ladSeq = ladderCapture19(after, targetPt);
     if (ladSeq && ladSeq.length >= 5) {
-      tags.push('atari', 'ladder_works');
-      notes.push(`打吃对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子，且征子成立可直接征死`);
+      pushPositive(
+        ['atari', 'ladder_works'],
+        `打吃对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子，且征子成立可直接征死`,
+      );
     } else if (ladSeq) {
-      tags.push('atari');
-      notes.push(`打吃并可吃住对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子`);
+      pushPositive(['atari'], `打吃并可吃住对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子`);
     } else {
-      tags.push('atari');
-      notes.push(`打吃对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子（剩 1 口气）`);
+      pushPositive(['atari'], `打吃对方 ${ptToCoord(targetPt)} 的 ${targetStones.length} 子（剩 1 口气）`);
     }
   }
 
@@ -311,15 +334,14 @@ export function describeImmediateTacticZh(
 
   const alreadyLinked = friendHeads.size === 2 ? linkThrough19(before, move, c) : null;
   if (alreadyLinked) {
-    pushFact(
+    pushFlaw(
       ['redundant_connect'],
       alreadyLinked === 'bamboo'
         ? '这两块己方棋子原本已是“双”的可靠连接，无需在此实粘补棋'
         : '这两块己方棋子原本已是虎口斜连，实粘容易形成凝重愚形',
-      'negative_shape',
     );
   } else if (friendHeads.size >= 2) {
-    pushFact(['connect'], `将 ${friendHeads.size} 块己方棋子牢固联络成一块`, 'positive');
+    pushPositive(['connect'], `将 ${friendHeads.size} 块己方棋子牢固联络成一块`);
   }
 
   const cutTargets =
@@ -331,24 +353,23 @@ export function describeImmediateTacticZh(
       : [];
 
   if (libsNow === 1 && captured.length === 0 && rescuedStones.length === 0) {
-    pushFact(
+    pushFlaw(
       ['self_atari'],
       `自撞一气（送吃 ${groupSizeNow} 子），对方下一手可直接提掉`,
-      'negative_fatal',
+      true,
     );
   } else if (libsNow === 2 && groupSizeNow >= 3 && rescuedStones.length === 0) {
-    pushFact(
+    pushFlaw(
       ['low_liberties'],
       `落子后整块棋（${groupSizeNow} 子）仅剩 2 口气，棋形偏紧需注意对方打吃`,
-      'negative_shape',
     );
   }
 
   if (before.isEyeish(move, c)) {
-    pushFact(['fills_own_eye'], '填掉了自己的眼位，对己方做活不利', 'negative_fatal');
+    pushFlaw(['fills_own_eye'], '填掉了自己的眼位，对己方做活不利', true);
   }
 
-  // 空三角检测
+  // 空三角检测：若本手正在提子、有效救子、打吃或冲断，则属有效战术着法，不误判为空三角愚形
   const isEmptyTriangle = D4.some((d1) =>
     D4.some((d2) => {
       if (d1 >= d2 || d1 === -d2) return false;
@@ -357,23 +378,40 @@ export function describeImmediateTacticZh(
       return gaps.length === 1 && after.color[gaps[0]!] === EMPTY && before.color[gaps[0]!] === EMPTY;
     }),
   );
-  if (isEmptyTriangle && captured.length === 0) {
-    pushFact(
+  const hasActiveTactic =
+    captured.length > 0 ||
+    positiveTags.includes('rescue') ||
+    atariEnemyPoints.length > 0 ||
+    cutTargets.length >= 2;
+  if (isEmptyTriangle && !hasActiveTactic) {
+    pushFlaw(
       ['empty_triangle'],
       '走出了“空三角”愚形，三颗棋子挤在弯角里效率低且气紧',
-      'negative_shape',
     );
   }
 
-  if (lineHeight === 1 && before.moveCount < 50 && captured.length === 0 && rescuedStones.length === 0 && atariEnemyPoints.length === 0) {
-    pushFact(
-      ['early_first_line'],
-      '布局/中盘阶段过早走在一线（死亡线），围空效率极低',
-      'negative_shape',
-    );
+  if (
+    lineHeight === 1 &&
+    before.moveCount < 50 &&
+    captured.length === 0 &&
+    rescuedStones.length === 0 &&
+    atariEnemyPoints.length === 0
+  ) {
+    pushFlaw(['early_first_line'], '布局/中盘阶段过早走在一线（死亡线），围空效率极低');
   }
 
-  return { tags, notes, rescuedStones, capturedCount: captured.length, cutTargets };
+  return {
+    positiveTags,
+    positiveNotes,
+    flawTags,
+    flawNotes,
+    fatalTags,
+    tags: [...positiveTags, ...flawTags],
+    notes: [...positiveNotes, ...flawNotes],
+    rescuedStones,
+    capturedCount: captured.length,
+    cutTargets,
+  };
 }
 
 interface LedgerCandidateInternal extends OwnershipLedgerItem {
@@ -657,20 +695,22 @@ export function buildMoveFactSheet19(args: {
   const ptLoss = isBest ? 0 : Math.max(0, +(bestSideScore - afterSideScore).toFixed(1));
   const grade: MoveGrade = isBest ? 'best' : classifyMoveGrade(ptLoss, wrLoss, bestSideWinrate);
 
-  const isGoodMove = grade === 'best' || grade === 'good';
-  const immediate = describeImmediateTacticZh(beforeBoard, afterBoard, move, { isGoodMove });
-  const tags = [...immediate.tags];
-  const notes = [...immediate.notes];
+  const isSolidMove = grade === 'best' || grade === 'good';
+  const immediate = describeImmediateTacticZh(beforeBoard, afterBoard, move);
+  const tags = isSolidMove
+    ? [...immediate.positiveTags, ...immediate.fatalTags]
+    : [...immediate.tags];
+  const notes = isSolidMove ? [...immediate.positiveNotes] : [...immediate.notes];
 
-  // 仅在好手（best/good）时附加正向布局/棋形描述，避免失误手出现“小尖好形”矛盾
-  if ((grade === 'best' || grade === 'good') && move !== PASS && beforeBoard.moveCount < 36 && tags.length === 0) {
+  // 仅在稳健/最佳手时附加正向布局/棋形描述，避免失误手出现“小尖好形”矛盾
+  if (isSolidMove && move !== PASS && beforeBoard.moveCount < 36 && tags.length === 0) {
     const x = ptX(move);
     const y = ptY(move);
     const lineHeight = Math.min(x, y, N - 1 - x, N - 1 - y) + 1;
     if (lineHeight === 3) notes.push('三线实地着法，稳健抢占角边根据地');
     else if (lineHeight === 4) notes.push('四线外势着法，面向中腹发展模样与速度');
     else if (DIAG.some((d) => beforeBoard.color[move + d] === moverNum)) notes.push('小尖行棋，棋形富有弹性不易被断');
-  } else if ((grade === 'inaccuracy' || grade === 'mistake' || grade === 'blunder') && notes.length === 0 && bestMove !== PASS) {
+  } else if (!isSolidMove && notes.length === 0 && bestMove !== PASS) {
     notes.push(`局部行棋方向偏缓，错过了 ${REGION_ZH[regionOf19(bestMove)]} ${ptToCoord(bestMove)} 的要点`);
   }
 
@@ -691,13 +731,10 @@ export function buildMoveFactSheet19(args: {
       }
     }
 
-    if (moveAlive < -0.55) {
+    // 仅在失误/缓手时标记孤子被吃，避免单次估值对稳健手推测性夸奖“弃子腾挪”
+    if (moveAlive < -0.55 && !isSolidMove) {
       tags.push('stone_lost');
-      notes.push(
-        grade === 'best' || grade === 'good'
-          ? '此手属于弃子腾挪（这颗子虽会被吃，但能在外围争得更大利益）'
-          : '落下的棋子自身难以做活，后续大概率被对方吃掉',
-      );
+      notes.push('落下的棋子自身难以做活，后续大概率被对方吃掉');
     }
 
     if (immediate.rescuedStones.length > 0) {
@@ -758,9 +795,9 @@ export function buildMoveFactSheet19(args: {
       tb2.play(cand.move);
       const tInfo = describeImmediateTacticZh(tb, tb2, cand.move);
       if (
-        tInfo.tags.includes('capture') ||
-        tInfo.tags.includes('atari') ||
-        tInfo.tags.includes('double_atari') ||
+        tInfo.positiveTags.includes('capture') ||
+        tInfo.positiveTags.includes('atari') ||
+        tInfo.positiveTags.includes('double_atari') ||
         tInfo.cutTargets.length >= 2
       ) {
         const expectedReply = after.moves[0]?.move ?? PASS;
@@ -768,7 +805,11 @@ export function buildMoveFactSheet19(args: {
           expectedReply !== PASS &&
           (after.moves[0]?.visits ?? 0) >= Math.max(1, after.visits) * 0.38 &&
           (manhattan(expectedReply, move) <= 4 || manhattan(expectedReply, cand.move) <= 2);
-        const actionZh = tInfo.notes[0] ?? `在 ${ptToCoord(cand.move)} 严厉出击`;
+        const actionZh =
+          tInfo.positiveNotes[0] ??
+          (tInfo.cutTargets.length >= 2
+            ? `在 ${ptToCoord(cand.move)} 严厉冲断对方棋形`
+            : `在 ${ptToCoord(cand.move)} 严厉出击`);
         senteThreat = {
           threatCoord: ptToCoord(cand.move),
           actionZh,
@@ -863,8 +904,11 @@ export function buildMoveFactSheet19(args: {
     rb.play(topReply.move);
     const replyTactic = describeImmediateTacticZh(afterBoard, rb, topReply.move);
     const replyCoord = ptToCoord(topReply.move);
+    const replyPositiveZh =
+      replyTactic.positiveNotes[0] ??
+      (replyTactic.cutTargets.length >= 2 ? `在 ${replyCoord} 冲断己方棋形` : undefined);
     const consequenceZh =
-      replyTactic.notes[0] ??
+      replyPositiveZh ??
       (ownershipLedger?.confidence === 'high' && ownershipLedger.isGote && primaryLoss
         ? `抢占${primaryLoss.regionZh}要点 ${replyCoord}，扩大约 ${primaryLoss.pts} 目优势`
         : regionOf19(bestMove !== PASS ? bestMove : topReply.move) !==
@@ -1019,18 +1063,15 @@ export function buildMoveFactSheet19(args: {
     }
 
     if (bestMoveNotesZh.length < 2) {
-      if (bestTactic.tags.includes('double_atari')) {
+      if (bestTactic.positiveTags.includes('double_atari')) {
         bestMoveNotesZh.push('形成双打吃反击，直接掌握局部主动');
-      } else if (bestTactic.tags.includes('rescue')) {
+      } else if (bestTactic.positiveTags.includes('rescue')) {
         bestMoveNotesZh.push('及时救出受攻要子并舒展气数');
       } else if (bestTactic.cutTargets.length >= 2) {
         bestMoveNotesZh.push('直接切断对方联系，将敌形分而攻之');
-      } else if (bestTactic.tags.includes('atari')) {
+      } else if (bestTactic.positiveTags.includes('atari')) {
         bestMoveNotesZh.push('以先手打吃施压，逼迫对手应对');
-      } else if (
-        bestTactic.tags.includes('connect') &&
-        !bestTactic.tags.includes('redundant_connect')
-      ) {
+      } else if (bestTactic.positiveTags.includes('connect')) {
         bestMoveNotesZh.push('可靠联络己方分散棋块，消除断点隐患');
       } else if (!ownershipLedger && tags.includes('loses_stones') && bestMoveNotesZh.length === 0) {
         bestMoveNotesZh.push('优先护住己方薄味与做活要害，避免局部棋块受损');

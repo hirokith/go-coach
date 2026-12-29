@@ -4,7 +4,7 @@
  * 自动收录对弈与复盘中本地 KataGo b18 识别出的失误/恶手/明显缓手（亏损 ≥ 2.0 目），
  * 支持在 `/drills` 独立错题本页面按严重程度、掌握状态或薄弱棋理标签筛选，并一键跳回原局第 `m` 手上盘重练。
  */
-import type { MoveFactSheet, MoveGrade, PlayerColor } from '../../shared/types';
+import { formatRefutationClauseZh, type MoveFactSheet, type MoveGrade, type PlayerColor } from '../../shared/types';
 
 const MISTAKE_BOOK_STORAGE_KEY = 'go-coach:mistake-book-v1';
 const MAX_MISTAKE_ITEMS = 120;
@@ -124,7 +124,7 @@ export function recordMistakeFromFact(args: {
 
   const noteZh =
     fact.refutation?.consequenceZh
-      ? `实战走 ${fact.playedCoord} 后，对方可${fact.refutation.consequenceZh}`
+      ? `实战走 ${fact.playedCoord} 后，${formatRefutationClauseZh(fact.refutation, '对方可')}`
       : fact.tacticalNotesZh[0] ?? `此手亏损约 ${fact.ptLoss.toFixed(1)} 目`;
 
   const item: MistakeDrillItem = {

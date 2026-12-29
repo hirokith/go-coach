@@ -581,7 +581,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     if (freshActiveFact && (freshActiveFact.grade === 'mistake' || freshActiveFact.grade === 'blunder')) {
       return 'warning';
     }
-    if (freshActiveFact && (freshActiveFact.grade === 'best' || freshActiveFact.grade === 'good')) {
+    if (freshActiveFact && freshActiveFact.grade === 'best') {
       return 'brilliant';
     }
     if (speakingId) return 'speaking';

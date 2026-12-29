@@ -8,6 +8,7 @@ import {
   PASS,
   pt,
   ptToCoord,
+  toFlatIndex,
   WHITE,
 } from '../src/core/board19';
 import {
@@ -297,7 +298,7 @@ describe('标准级段位升降与 19 路棋理提取', () => {
       policy: new Float32Array(362),
     });
 
-    // 好手（ptLoss = 0.2, wrLoss = 0.005）
+    // 稳健手（ptLoss = 0.2, wrLoss = 0.005）
     const goodFact = buildMoveFactSheet19({
       moveNum: 71,
       beforeBoard,
@@ -310,12 +311,29 @@ describe('标准级段位升降与 19 路棋理提取', () => {
       },
     });
     expect(goodFact.grade).toBe('good');
+    expect(goodFact.gradeLabelZh).toBe('稳健');
     expect(goodFact.tacticalTags).not.toContain('empty_triangle');
     expect(goodFact.tacticalTags).not.toContain('redundant_connect');
-    const goodNotes = goodFact.tacticalNotesZh.join('');
-    expect(goodNotes).not.toContain('空三角');
-    expect(goodNotes).not.toContain('愚形');
-    expect(goodNotes).not.toContain('实粘');
+    // 无正面战术动作的稳健手不生成负向评语，也不弹空洞气泡
+    expect(goodFact.tacticalNotesZh).toEqual([]);
+
+    // 单次估值下稳健手即便 ownership < -0.55 也不推测性夸奖“弃子腾挪”
+    const deadOwn = new Float32Array(361);
+    deadOwn[toFlatIndex(pt(6, 5))] = -0.8;
+    const goodDeadOwnFact = buildMoveFactSheet19({
+      moveNum: 71,
+      beforeBoard,
+      afterBoard,
+      move: pt(6, 5),
+      kyu: 12,
+      reads: {
+        before: makeAn(0.55, 2.0, coordToPt('Q16')!),
+        after: { ...makeAn(0.545, 1.8, coordToPt('R16')!, WHITE), blackOwnership: deadOwn },
+      },
+    });
+    expect(goodDeadOwnFact.grade).toBe('good');
+    expect(goodDeadOwnFact.tacticalTags).not.toContain('stone_lost');
+    expect(goodDeadOwnFact.tacticalNotesZh.join('')).not.toContain('弃子腾挪');
 
     // 最佳一选
     const bestFact = buildMoveFactSheet19({
@@ -330,6 +348,7 @@ describe('标准级段位升降与 19 路棋理提取', () => {
       },
     });
     expect(bestFact.grade).toBe('best');
+    expect(bestFact.gradeLabelZh).toBe('最佳选点');
     expect(bestFact.tacticalTags).not.toContain('empty_triangle');
     expect(bestFact.tacticalTags).not.toContain('redundant_connect');
     expect(bestFact.tacticalNotesZh.join('')).not.toContain('空三角');
@@ -355,6 +374,197 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     expect(selfAtariGoodFact.grade).toBe('good');
     expect(selfAtariGoodFact.tacticalTags).toContain('self_atari');
     expect(selfAtariGoodFact.tacticalNotesZh.join('')).not.toContain('自撞一气');
+  });
+
+  it('空三角豁免有效战术动作，且对手反击与先手威胁只消费正面战术分组', async () => {
+    const { describeImmediateTacticZh } = await import('../src/core/explain19');
+    const { buildLocalFallbackCoachReply } = await import('../worker/localCoachFallback');
+
+    const makeAn = (
+      blackWr: number,
+      blackLead: number,
+      bestPt: number,
+      toPlay: typeof BLACK | typeof WHITE = BLACK,
+    ): PositionAnalysis19 => ({
+      toPlay,
+      visits: 80,
+      blackWinrate: blackWr,
+      blackScoreLead: blackLead,
+      blackOwnership: new Float32Array(361),
+      moves: [
+        {
+          move: bestPt,
+          visits: 60,
+          winrate: toPlay === BLACK ? blackWr : 1 - blackWr,
+          blackWinrate: blackWr,
+          blackScoreLead: blackLead,
+          prior: 0.4,
+          pv: [bestPt],
+        },
+      ],
+      policy: new Float32Array(362),
+    });
+
+    // 1. 几何呈空三角但正在打吃白子：不误报 empty_triangle
+    const atariBoard = new Board19();
+    atariBoard.toPlay = BLACK;
+    atariBoard.play(pt(5, 5));
+    atariBoard.toPlay = BLACK;
+    atariBoard.play(pt(6, 6));
+    atariBoard.toPlay = WHITE;
+    atariBoard.play(pt(6, 4)); // 白子，四邻为 (6,3),(5,4),(7,4),(6,5)
+    atariBoard.toPlay = BLACK;
+    atariBoard.play(pt(6, 3));
+    atariBoard.toPlay = BLACK;
+    atariBoard.play(pt(5, 4));
+    atariBoard.toPlay = BLACK;
+    const atariAfter = atariBoard.clone();
+    atariAfter.play(pt(6, 5)); // 形成 (5,5)-(6,5)-(6,6) 弯角，但同时打吃白子 (6,4)
+    const atariTactic = describeImmediateTacticZh(atariBoard, atariAfter, pt(6, 5));
+    expect(atariTactic.positiveTags).toContain('atari');
+    expect(atariTactic.flawTags).not.toContain('empty_triangle');
+
+    // 2. 几何呈空三角但正在有效救出被打吃己子：不误报 empty_triangle
+    const rescueBoard = new Board19();
+    rescueBoard.toPlay = BLACK;
+    rescueBoard.play(pt(5, 5));
+    rescueBoard.toPlay = BLACK;
+    rescueBoard.play(pt(6, 6));
+    rescueBoard.toPlay = WHITE;
+    rescueBoard.play(pt(5, 4));
+    rescueBoard.toPlay = WHITE;
+    rescueBoard.play(pt(4, 5));
+    rescueBoard.toPlay = WHITE;
+    rescueBoard.play(pt(5, 6)); // 此时黑 (5,5) 仅剩 (6,5) 一口气
+    rescueBoard.toPlay = BLACK;
+    const rescueAfter = rescueBoard.clone();
+    rescueAfter.play(pt(6, 5));
+    const rescueTactic = describeImmediateTacticZh(rescueBoard, rescueAfter, pt(6, 5));
+    expect(rescueTactic.positiveTags).toContain('rescue');
+    expect(rescueTactic.flawTags).not.toContain('empty_triangle');
+
+    // 3. 几何呈空三角但正在真正冲断对方两块棋（白无虎口可连）：不误报 empty_triangle
+    const cutBoard = new Board19();
+    cutBoard.toPlay = BLACK;
+    cutBoard.play(pt(5, 5));
+    cutBoard.toPlay = BLACK;
+    cutBoard.play(pt(6, 6));
+    cutBoard.toPlay = BLACK;
+    cutBoard.play(pt(7, 4)); // 占住对角，避免白 (6,4)-(7,5) 呈虎口斜连
+    cutBoard.toPlay = WHITE;
+    cutBoard.play(pt(6, 4));
+    cutBoard.toPlay = WHITE;
+    cutBoard.play(pt(7, 5));
+    cutBoard.toPlay = BLACK;
+    const cutAfter = cutBoard.clone();
+    cutAfter.play(pt(6, 5));
+    const cutTactic = describeImmediateTacticZh(cutBoard, cutAfter, pt(6, 5));
+    expect(cutTactic.cutTargets.length).toBeGreaterThanOrEqual(2);
+    expect(cutTactic.flawTags).not.toContain('empty_triangle');
+
+    // 4. 对手最强反击（refutation）几何呈空三角/实粘时，绝不把对手好手骂成“空三角愚形”
+    const refuteBefore = new Board19();
+    refuteBefore.toPlay = WHITE;
+    refuteBefore.play(pt(10, 10));
+    refuteBefore.toPlay = WHITE;
+    refuteBefore.play(pt(11, 11));
+    refuteBefore.toPlay = BLACK;
+    const refuteAfter = refuteBefore.clone();
+    refuteAfter.play(coordToPt('D4')!);
+    const refuteFact = buildMoveFactSheet19({
+      moveNum: 40,
+      beforeBoard: refuteBefore,
+      afterBoard: refuteAfter,
+      move: coordToPt('D4')!,
+      kyu: 10,
+      reads: {
+        before: makeAn(0.55, 2.0, coordToPt('Q16')!, BLACK),
+        after: makeAn(0.32, -5.0, pt(11, 10), WHITE),
+      },
+    });
+    expect(refuteFact.refutation).toBeDefined();
+    expect(refuteFact.refutation?.consequenceZh).not.toContain('空三角');
+    expect(refuteFact.refutation?.consequenceZh).not.toContain('愚形');
+    expect(refuteFact.refutation?.consequenceZh).not.toContain('实粘');
+    expect(refuteFact.refutation?.consequenceZh).not.toContain('仅剩 2 口气');
+
+    // 5. 先手威胁（senteThreat）通过冲断命中且落子后仅剩 2 口气时，不把负向“仅剩 2 口气”当威胁文案
+    const threatBefore = new Board19();
+    threatBefore.toPlay = BLACK;
+    threatBefore.play(pt(8, 8));
+    threatBefore.toPlay = BLACK;
+    threatBefore.play(pt(8, 9));
+    threatBefore.toPlay = BLACK;
+    threatBefore.play(pt(10, 7)); // 占住对角，确保 (9,8) 真正冲断 (9,7) 与 (10,8)
+    threatBefore.toPlay = WHITE;
+    threatBefore.play(pt(7, 8));
+    threatBefore.toPlay = WHITE;
+    threatBefore.play(pt(8, 7));
+    threatBefore.toPlay = WHITE;
+    threatBefore.play(pt(9, 7));
+    threatBefore.toPlay = WHITE;
+    threatBefore.play(pt(10, 8));
+    threatBefore.toPlay = WHITE;
+    threatBefore.play(pt(8, 10));
+    threatBefore.toPlay = BLACK;
+    const threatMove = pt(9, 10);
+    const threatAfter = threatBefore.clone();
+    threatAfter.play(threatMove);
+    // 假设对手脱先，黑在 (9,8) 冲断 (9,7) 与 (10,8) 两块白棋，落子后 3 子黑块仅剩 (7,9) 与 (9,9) 两口气（触发 low_liberties）
+    const threatFact = buildMoveFactSheet19({
+      moveNum: 60,
+      beforeBoard: threatBefore,
+      afterBoard: threatAfter,
+      move: threatMove,
+      kyu: 10,
+      reads: {
+        before: makeAn(0.55, 2.0, threatMove, BLACK),
+        after: makeAn(0.55, 2.0, pt(9, 8), WHITE),
+        threat: makeAn(0.75, 8.0, pt(9, 8), BLACK),
+      },
+    });
+    expect(threatFact.senteThreat).toBeDefined();
+    expect(threatFact.senteThreat?.actionZh).toContain('冲断');
+    expect(threatFact.senteThreat?.actionZh).not.toContain('仅剩 2 口气');
+    expect(threatFact.senteThreat?.actionZh).not.toContain('空三角');
+
+    // 6. 离线兜底讲解对稳健手措辞克制，对失误反击不重复拼接坐标
+    const steadyReply = buildLocalFallbackCoachReply({
+      type: 'ask_coach',
+      requestId: 'req_steady',
+      mode: 'move_review',
+      nodeId: 'n_71',
+      moveNum: 71,
+      factSheet: {
+        ...refuteFact,
+        grade: 'good',
+        gradeLabelZh: '稳健',
+        ptLoss: 0.4,
+        tacticalNotesZh: [],
+        rootCauseZh: undefined,
+        refutation: undefined,
+      },
+    });
+    expect(steadyReply.text).toContain('稳健');
+    expect(steadyReply.text).not.toContain('下得极好');
+
+    const mistakeReply = buildLocalFallbackCoachReply({
+      type: 'ask_coach',
+      requestId: 'req_refute_dedup',
+      mode: 'move_review',
+      nodeId: 'n_40',
+      moveNum: 40,
+      factSheet: {
+        ...refuteFact,
+        refutation: {
+          replyCoord: 'R16',
+          consequenceZh: '在 R16 抢占要点反击',
+          pv: ['R16'],
+        },
+      },
+    });
+    expect(mistakeReply.text).toContain('对手可紧接着在 R16 抢占要点反击');
+    expect(mistakeReply.text).not.toContain('在 R16（在 R16');
   });
 
   it('单批次并行四路快读 fastAnalyzeFourWay19 在 1 次前向传播内算完最佳着法并直接命中预热 bot_move 缓存', async () => {
