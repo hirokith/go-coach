@@ -261,6 +261,102 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     expect(moments[0]?.moveNum).toBe(25);
   });
 
+  it('急所好手或最佳选点即便几何呈空三角/实粘，也不输出矛盾愚形批评；self_atari 保留安全拦截 tag 但省略矛盾评语', () => {
+    const beforeBoard = new Board19();
+    beforeBoard.toPlay = BLACK;
+    beforeBoard.play(pt(5, 5));
+    beforeBoard.toPlay = BLACK;
+    beforeBoard.play(pt(6, 6));
+    const afterBoard = beforeBoard.clone();
+    beforeBoard.toPlay = BLACK;
+    afterBoard.toPlay = BLACK;
+    afterBoard.play(pt(6, 5));
+
+    const makeAn = (
+      blackWr: number,
+      blackLead: number,
+      bestPt: number,
+      toPlay: typeof BLACK | typeof WHITE = BLACK,
+    ): PositionAnalysis19 => ({
+      toPlay,
+      visits: 80,
+      blackWinrate: blackWr,
+      blackScoreLead: blackLead,
+      blackOwnership: new Float32Array(361),
+      moves: [
+        {
+          move: bestPt,
+          visits: 60,
+          winrate: blackWr,
+          blackWinrate: blackWr,
+          blackScoreLead: blackLead,
+          prior: 0.35,
+          pv: [bestPt],
+        },
+      ],
+      policy: new Float32Array(362),
+    });
+
+    // 好手（ptLoss = 0.2, wrLoss = 0.005）
+    const goodFact = buildMoveFactSheet19({
+      moveNum: 71,
+      beforeBoard,
+      afterBoard,
+      move: pt(6, 5),
+      kyu: 12,
+      reads: {
+        before: makeAn(0.55, 2.0, coordToPt('Q16')!),
+        after: makeAn(0.545, 1.8, coordToPt('R16')!, WHITE),
+      },
+    });
+    expect(goodFact.grade).toBe('good');
+    expect(goodFact.tacticalTags).not.toContain('empty_triangle');
+    expect(goodFact.tacticalTags).not.toContain('redundant_connect');
+    const goodNotes = goodFact.tacticalNotesZh.join('');
+    expect(goodNotes).not.toContain('空三角');
+    expect(goodNotes).not.toContain('愚形');
+    expect(goodNotes).not.toContain('实粘');
+
+    // 最佳一选
+    const bestFact = buildMoveFactSheet19({
+      moveNum: 71,
+      beforeBoard,
+      afterBoard,
+      move: pt(6, 5),
+      kyu: 12,
+      reads: {
+        before: makeAn(0.55, 2.0, pt(6, 5)),
+        after: makeAn(0.55, 2.0, coordToPt('R16')!, WHITE),
+      },
+    });
+    expect(bestFact.grade).toBe('best');
+    expect(bestFact.tacticalTags).not.toContain('empty_triangle');
+    expect(bestFact.tacticalTags).not.toContain('redundant_connect');
+    expect(bestFact.tacticalNotesZh.join('')).not.toContain('空三角');
+
+    // 几何为 self_atari 但被标为 good 时：保留 tag 供试改拦截，省略矛盾负向评语
+    const atariBefore = new Board19();
+    atariBefore.toPlay = WHITE;
+    atariBefore.play(coordToPt('A2')!);
+    atariBefore.toPlay = BLACK;
+    const atariAfter = atariBefore.clone();
+    atariAfter.play(coordToPt('A1')!);
+    const selfAtariGoodFact = buildMoveFactSheet19({
+      moveNum: 10,
+      beforeBoard: atariBefore,
+      afterBoard: atariAfter,
+      move: coordToPt('A1')!,
+      kyu: 12,
+      reads: {
+        before: makeAn(0.5, 0, coordToPt('Q16')!),
+        after: makeAn(0.495, -0.2, coordToPt('B1')!, WHITE),
+      },
+    });
+    expect(selfAtariGoodFact.grade).toBe('good');
+    expect(selfAtariGoodFact.tacticalTags).toContain('self_atari');
+    expect(selfAtariGoodFact.tacticalNotesZh.join('')).not.toContain('自撞一气');
+  });
+
   it('单批次并行四路快读 fastAnalyzeFourWay19 在 1 次前向传播内算完最佳着法并直接命中预热 bot_move 缓存', async () => {
     const { BatchedNetEvaluator19, buildPositionFromRecipe19, fastAnalyzeFourWay19, MctsSearch19 } =
       await import('../src/engine/mcts19');
