@@ -15,7 +15,11 @@ import {
   type PositionAnalysis19,
 } from '../src/core/explain19';
 import { buildLocalFallbackCoachReply } from '../worker/localCoachFallback';
-import { isMoveFreshForTableWhisper } from '../src/components/GameTableView';
+import {
+  isMoveFreshForTableWhisper,
+  resolveFactWhisperCoord,
+  shouldAutoFlashWhisperSpotlight,
+} from '../src/components/GameTableView';
 
 function makeEmptyAnalysis(args: {
   toPlay: typeof BLACK | typeof WHITE;
@@ -320,6 +324,124 @@ describe('深度复盘病因提取、全局三阶段走势与本地复盘报告'
         currentDepth: 0,
         studyMode: false,
         isHumanVsHuman: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('resolveFactWhisperCoord 语义收口：best/good 肯定简评不从文案抠坐标，错手简评仍保留定位', () => {
+    // 复现真实截图：第 91 手最佳选点提到旧白子 M9，不得把 M9 当作全盘十字准星坐标
+    expect(
+      resolveFactWhisperCoord({
+        grade: 'best',
+        text: '第91手 最佳选点：打吃对方 M9 的 1 子（剩 1 口气）',
+        bestCoord: 'L9',
+        playedCoord: 'L9',
+      }),
+    ).toBeNull();
+    expect(
+      resolveFactWhisperCoord({
+        grade: 'good',
+        text: '第91手 稳健：护住 L10 断点',
+        bestCoord: 'M10',
+        playedCoord: 'L9',
+      }),
+    ).toBeNull();
+
+    // 缓手 / 问题手 / 恶手仍优先提取文案中的急所坐标，无坐标时回退到推荐最佳点
+    expect(
+      resolveFactWhisperCoord({
+        grade: 'mistake',
+        text: '第79手 问题手：对手可紧接着在 S7 打吃己方 S6 的 1 子',
+        bestCoord: 'L12',
+        playedCoord: 'N6',
+      }),
+    ).toBe('S7');
+    expect(
+      resolveFactWhisperCoord({
+        grade: 'inaccuracy',
+        text: '第50手 缓手：局部方向偏慢，大场价值更高',
+        bestCoord: 'Q16',
+        playedCoord: 'D4',
+      }),
+    ).toBe('Q16');
+    expect(
+      resolveFactWhisperCoord({
+        grade: 'blunder',
+        text: '第50手 恶手：落子偏缓',
+        bestCoord: 'PASS',
+        playedCoord: 'D4',
+      }),
+    ).toBeNull();
+  });
+
+  it('shouldAutoFlashWhisperSpotlight 时机收口：AI 落子后上一手简评绝不抢焦点，仅复盘或当前手主动问答自动闪烁', () => {
+    // 实战对弈：AI 已落第 92 手，第 91 手的上一手简评与旧问答均不得自动弹聚光灯
+    expect(
+      shouldAutoFlashWhisperSpotlight({
+        source: 'fact',
+        coord: 'L9',
+        moveNum: 91,
+        currentDepth: 92,
+        studyMode: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoFlashWhisperSpotlight({
+        source: 'message',
+        coord: 'L9',
+        moveNum: 91,
+        currentDepth: 92,
+        studyMode: false,
+      }),
+    ).toBe(false);
+    // 实战对弈中的自动单手简评（即使手数相等）也不主动弹全盘十字线打扰落子
+    expect(
+      shouldAutoFlashWhisperSpotlight({
+        source: 'fact',
+        coord: 'Q16',
+        moveNum: 92,
+        currentDepth: 92,
+        studyMode: false,
+      }),
+    ).toBe(false);
+
+    // 实战对弈中刚主动问完佐为的当前手回复，平板仍可自动定位
+    expect(
+      shouldAutoFlashWhisperSpotlight({
+        source: 'message',
+        coord: 'Q16',
+        moveNum: 92,
+        currentDepth: 92,
+        studyMode: false,
+      }),
+    ).toBe(true);
+
+    // 复盘模式下当前手错手简评与当前手问答均保留自动定位，跨手即停
+    expect(
+      shouldAutoFlashWhisperSpotlight({
+        source: 'fact',
+        coord: 'L12',
+        moveNum: 79,
+        currentDepth: 79,
+        studyMode: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoFlashWhisperSpotlight({
+        source: 'fact',
+        coord: 'L12',
+        moveNum: 79,
+        currentDepth: 80,
+        studyMode: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoFlashWhisperSpotlight({
+        source: 'fact',
+        coord: null,
+        moveNum: 79,
+        currentDepth: 79,
+        studyMode: true,
       }),
     ).toBe(false);
   });

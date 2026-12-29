@@ -121,6 +121,42 @@ export function isMoveFreshForTableWhisper(args: {
   return moveNum === currentDepth || moveNum === currentDepth - 1;
 }
 
+/** 仅在非正面评价（缓手/问题手/恶手）时为坐镇条解析定位坐标；best/good 肯定简评不亮全盘十字准星 */
+export function resolveFactWhisperCoord(args: {
+  grade: MoveFactSheet['grade'];
+  text: string;
+  bestCoord: string;
+  playedCoord: string;
+}): string | null {
+  if (args.grade === 'best' || args.grade === 'good') return null;
+  const textCoord = extractFirstGoCoord(args.text);
+  if (textCoord) return textCoord;
+  if (args.bestCoord && args.bestCoord !== 'PASS' && args.bestCoord !== args.playedCoord) {
+    return args.bestCoord;
+  }
+  return null;
+}
+
+export type TableWhisperSource = 'message' | 'fact';
+
+/**
+ * 判定坐镇条是否允许自动触发 5.2 秒全盘十字聚光灯：
+ * - 仅复盘模式当前手（source === 'fact' && studyMode）或刚主动提问的当前手回复（source === 'message'）允许自动闪烁；
+ * - 实战对弈中 AI 落子后浮现的上一手简评（moveNum < currentDepth）或普通对弈自动简评绝不自动抢焦点。
+ */
+export function shouldAutoFlashWhisperSpotlight(args: {
+  source: TableWhisperSource;
+  coord: string | null;
+  moveNum: number;
+  currentDepth: number;
+  studyMode: boolean;
+}): boolean {
+  if (!args.coord || args.currentDepth <= 0 || args.moveNum !== args.currentDepth) {
+    return false;
+  }
+  return args.source === 'message' ? true : args.studyMode;
+}
+
 export interface TacticalOverlayState {
   model: TacticalOverlayModel;
   activeOptionId: string;
@@ -594,25 +630,46 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     text: string;
     tone: 'normal' | 'warn';
     coord: string | null;
+    autoSpotlight: boolean;
   } | null>(() => {
     if (coachDrawerOpen || setupDraft || drillState || tacticalOverlay) return null;
     if (reviewTask && reviewTask.stage !== 'error') {
-      return { id: `task_${reviewTask.stage}`, text: reviewTask.detail, tone: 'normal', coord: null };
+      return {
+        id: `task_${reviewTask.stage}`,
+        text: reviewTask.detail,
+        tone: 'normal',
+        coord: null,
+        autoSpotlight: false,
+      };
     }
     if (aiThinking) {
-      return { id: 'ai_think', text: '佐为正在轻摇折扇推敲落点…', tone: 'normal', coord: null };
+      return {
+        id: 'ai_think',
+        text: '佐为正在轻摇折扇推敲落点…',
+        tone: 'normal',
+        coord: null,
+        autoSpotlight: false,
+      };
     }
     if (freshLastMessage) {
       const firstSentence =
         freshLastMessage.content.replace(/\*\*/g, '').split(/[。\n！!]/)[0]?.trim() ?? '';
       if (firstSentence.length >= 4) {
+        const coord =
+          extractFirstGoCoord(firstSentence) ??
+          extractFirstGoCoord(freshLastMessage.content.slice(0, 120));
         return {
           id: `msg_${freshLastMessage.id}`,
           text: firstSentence.length > 34 ? `${firstSentence.slice(0, 34)}…` : firstSentence,
           tone: 'normal',
-          coord:
-            extractFirstGoCoord(firstSentence) ??
-            extractFirstGoCoord(freshLastMessage.content.slice(0, 120)),
+          coord,
+          autoSpotlight: shouldAutoFlashWhisperSpotlight({
+            source: 'message',
+            coord,
+            moveNum: freshLastMessage.moveNum,
+            currentDepth,
+            studyMode,
+          }),
         };
       }
     }
@@ -627,28 +684,35 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           text: `小光，第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}，先想想有没有更好的下法`,
           tone: 'warn',
           coord: null,
+          autoSpotlight: false,
         };
       }
       const txt = `第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}：${briefReason}`;
-      const textCoord = extractFirstGoCoord(txt);
-      const fallbackCoord =
-        freshActiveFact.grade !== 'best' &&
-        freshActiveFact.grade !== 'good' &&
-        freshActiveFact.bestCoord !== 'PASS' &&
-        freshActiveFact.bestCoord !== freshActiveFact.playedCoord
-          ? freshActiveFact.bestCoord
-          : null;
+      const coord = resolveFactWhisperCoord({
+        grade: freshActiveFact.grade,
+        text: txt,
+        bestCoord: freshActiveFact.bestCoord,
+        playedCoord: freshActiveFact.playedCoord,
+      });
       return {
         id: `fact_${freshActiveFact.moveNum}_${freshActiveFact.playedCoord}`,
         text: txt.length > 34 ? `${txt.slice(0, 34)}…` : txt,
         tone: isBad ? 'warn' : 'normal',
-        coord: textCoord ?? fallbackCoord,
+        coord,
+        autoSpotlight: shouldAutoFlashWhisperSpotlight({
+          source: 'fact',
+          coord,
+          moveNum: freshActiveFact.moveNum,
+          currentDepth,
+          studyMode,
+        }),
       };
     }
     return null;
   }, [
     aiThinking,
     coachDrawerOpen,
+    currentDepth,
     drillState,
     freshActiveFact,
     freshLastMessage,
@@ -662,7 +726,12 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const showWhisper = Boolean(whisper && whisper.id !== dismissedWhisperId);
 
   const activeWhisperCoordKey =
-    showWhisper && whisper?.coord && !tacticalOverlay && !setupDraft && !isCountingConfirm
+    showWhisper &&
+    whisper?.autoSpotlight &&
+    whisper.coord &&
+    !tacticalOverlay &&
+    !setupDraft &&
+    !isCountingConfirm
       ? `${whisper.id}:${whisper.coord}`
       : null;
 
@@ -677,7 +746,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   }, [currentDepth]);
 
   useEffect(() => {
-    if (!activeWhisperCoordKey || !whisper?.coord) {
+    if (!activeWhisperCoordKey || !whisper?.autoSpotlight || !whisper.coord) {
       setTransientSpotlight(null);
       return;
     }
