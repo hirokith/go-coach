@@ -53,15 +53,11 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
   const remainForReveal = Math.max(0, REVEAL_ANSWER_THRESHOLD - wrongCount);
   const moverZh = drillState.mover === 'black' ? '黑' : '白';
 
-  const stageLabel = isSolved
-    ? drillState.solvedQuality === 'best'
-      ? '已找到最佳一选'
-      : '已找到稳健好手'
-    : isRevealed
-      ? `已揭晓正解 ${drillState.expectedCoord}`
-      : hintUnlocked
-        ? `方向提示已开启 · 再试 ${remainForReveal} 遍揭晓解析`
-        : `自主思考 · 再试 ${remainForHint} 遍解锁方向提示`;
+  const stageLabel = isRevealed
+    ? `已揭晓正解 ${drillState.expectedCoord}`
+    : hintUnlocked
+      ? `方向提示已开启 · 再试 ${remainForReveal} 遍揭晓解析`
+      : `自主思考 · 再试 ${remainForHint} 遍解锁方向提示`;
 
   return (
     <aside
@@ -105,43 +101,43 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
         </div>
       )}
 
-      {/* 7 步渐进式尝试刻度条（前 3 格自主思考，后 4 格方向提示，满 7 格揭晓解析） */}
-      <div className="space-y-1.5 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/60 px-3 py-2">
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="go-font-display font-semibold text-[var(--go-text-2)]">
-            {stageLabel}
-          </span>
-          {!isSolved && !isRevealed && (
-            <span className="shrink-0 font-mono text-[10.5px] text-[var(--go-text-3)] tabular-nums">
-              {wrongCount}/{REVEAL_ANSWER_THRESHOLD}
+      {/* 7 步渐进式尝试刻度条（前 3 格自主思考，后 4 格方向提示，满 7 格揭晓解析；答对态隐藏避免重复） */}
+      {!isSolved && (
+        <div className="space-y-1.5 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/60 px-3 py-2">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="go-font-display font-semibold text-[var(--go-text-2)]">
+              {stageLabel}
             </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5" aria-hidden="true">
-          {Array.from({ length: REVEAL_ANSWER_THRESHOLD }, (_, i) => {
-            const stepIdx = i + 1;
-            const filled = stepIdx <= wrongCount;
-            const isHintGate = stepIdx === DIRECTION_HINT_THRESHOLD;
-            return (
-              <span
-                key={stepIdx}
-                className={[
-                  'h-1.5 flex-1 rounded-full transition-colors duration-200',
-                  isSolved
-                    ? 'bg-emerald-400/80'
-                    : filled
+            {!isRevealed && (
+              <span className="shrink-0 font-mono text-[10.5px] text-[var(--go-text-3)] tabular-nums">
+                {wrongCount}/{REVEAL_ANSWER_THRESHOLD}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5" aria-hidden="true">
+            {Array.from({ length: REVEAL_ANSWER_THRESHOLD }, (_, i) => {
+              const stepIdx = i + 1;
+              const filled = stepIdx <= wrongCount;
+              const isHintGate = stepIdx === DIRECTION_HINT_THRESHOLD;
+              return (
+                <span
+                  key={stepIdx}
+                  className={[
+                    'h-1.5 flex-1 rounded-full transition-colors duration-200',
+                    filled
                       ? stepIdx >= DIRECTION_HINT_THRESHOLD
                         ? 'bg-amber-400'
                         : 'bg-rose-400/85'
                       : isHintGate
                         ? 'bg-amber-400/30 ring-1 ring-amber-400/45'
                         : 'bg-[var(--go-surface-3)]',
-                ].join(' ')}
-              />
-            );
-          })}
+                  ].join(' ')}
+                />
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 满 3 遍解锁的方向提示锦囊（严格零坐标剧透） */}
       {hintUnlocked && drillState.directionHint && (

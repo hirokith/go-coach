@@ -286,6 +286,28 @@ describe('drill return flow', () => {
     expect(bookSolvedHtml).toContain('错题集');
     expect(bookSolvedHtml).toContain('正中最佳一选');
     expect(bookSolvedHtml).toContain('下一关 (2)');
+    expect(bookSolvedHtml).not.toContain('已找到最佳一选');
+    expect(bookSolvedHtml).not.toContain('已找到稳健好手');
+
+    const solvedCardHtml = renderToStaticMarkup(
+      React.createElement(MistakeRetryCard, {
+        drillState: {
+          ...baseDrill,
+          status: 'solved',
+          solvedCoord: 'Q16',
+          solvedQuality: 'best',
+          feedback: '漂亮，小光！Q16 正是全局最佳一选',
+        },
+        unsolvedMistakeCount: 2,
+        hasNextDrill: true,
+        onViewSolution: () => {},
+        onRetryDrill: () => {},
+        onNextDrill: () => {},
+      }),
+    );
+    expect(solvedCardHtml).toContain('漂亮，小光！Q16 正是全局最佳一选');
+    expect(solvedCardHtml).not.toContain('已找到最佳一选');
+    expect(solvedCardHtml).not.toContain('已找到稳健好手');
 
     // 回归：错题闯关 revealed 态关闭 overlay 后，MistakeRetryCard 仍保留正解/重做/下一关按钮
     const revealedCardHtml = renderToStaticMarkup(
