@@ -187,13 +187,13 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           />
         </div>
 
-        {/* 弈灵语音音色（Kokoro-82M 按需缓存） */}
+        {/* 弈境语音音色（Kokoro-82M 按需缓存） */}
         {onChangeVoiceId && (
           <div className="space-y-2 border-t border-[var(--go-line)] pt-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="go-font-display flex items-center gap-1.5 text-xs font-semibold text-[var(--go-text-2)]">
                 <Volume2 className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-                弈灵语音音色
+                弈境语音音色
               </span>
               {onPreviewVoice && (
                 <Button
@@ -219,7 +219,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               )}
             </div>
             <GameTokenPicker
-              ariaLabel="选择弈灵语音音色"
+              ariaLabel="选择弈境语音音色"
               columnsClass="grid-cols-2"
               value={voiceId}
               onChange={onChangeVoiceId}

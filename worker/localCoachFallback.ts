@@ -18,7 +18,7 @@ export function buildLocalFallbackCoachReply(
       const notes = cf.tacticalNotesZh.length > 0 ? `${cf.tacticalNotesZh.join('；')}。` : '';
       if (cf.grade === 'best' || cf.grade === 'good') {
         return {
-          text: `你选的 ${cf.playedCoord} 是${cf.gradeLabelZh}！${notes}${
+          text: `小光，你选的 ${cf.playedCoord} 是${cf.gradeLabelZh}！${notes}${
             cf.playedPv.length > 0 ? `后续预期应对大致为：${cf.playedPv.slice(0, 4).join(' → ')}。` : ''
           }`,
           demo: {
@@ -29,7 +29,7 @@ export function buildLocalFallbackCoachReply(
         };
       }
       return {
-        text: `如果下一步走 ${cf.playedCoord}，评估为“${cf.gradeLabelZh}”（约亏 ${cf.ptLoss} 目）。${notes}相比之下，当前更推荐下在 ${cf.bestCoord}，已在棋盘上为你标出绿圈变化。`,
+        text: `小光，如果下一步走 ${cf.playedCoord}，评估为“${cf.gradeLabelZh}”（约亏 ${cf.ptLoss} 目）。${notes}相比之下，佐为更推荐下在 ${cf.bestCoord}，已在棋盘上为你标出绿圈变化。`,
         demo: {
           fromNodeId: msg.nodeId,
           moves: cf.bestPv.slice(0, 4),
@@ -93,7 +93,7 @@ export function buildLocalFallbackCoachReply(
 
     if (kms.length === 0 && !overview) {
       return {
-        text: '这盘棋你的发挥非常稳健，没有检测到明显的失误手！继续保持对大场和棋形连接的敏锐度。',
+        text: '小光，这盘棋你的发挥非常稳健，没有检测到明显的失误手！继续保持对大场和棋形连接的敏锐度。',
       };
     }
 
@@ -196,7 +196,7 @@ export function buildLocalFallbackCoachReply(
 
     if (f.grade === 'best' || f.grade === 'good') {
       return {
-        text: `第 ${f.moveNum} 手 (${f.playedCoord}) 下得很棒，属于${f.gradeLabelZh}！${notes}${area}`,
+        text: `小光，第 ${f.moveNum} 手 (${f.playedCoord}) 下得极好，属于${f.gradeLabelZh}！${notes}${area}`,
       };
     }
 
@@ -209,7 +209,7 @@ export function buildLocalFallbackCoachReply(
         ? `（${f.bestMoveNotesZh.join('，')}）`
         : '';
     return {
-      text: `第 ${f.moveNum} 手 (${f.playedCoord}) 属于${f.gradeLabelZh}（约亏损 ${f.ptLoss} 目）。${rootCause}${refut}刚才更推荐下在 ${f.bestCoord}${bestWhy}，已在棋盘上标出推荐选点与后续变化！`,
+      text: `小光，第 ${f.moveNum} 手 (${f.playedCoord}) 属于${f.gradeLabelZh}（约亏损 ${f.ptLoss} 目）。${rootCause}${refut}佐为更推荐下在 ${f.bestCoord}${bestWhy}，已在棋盘上标出推荐选点与后续变化。`,
       demo: {
         fromNodeId: f.beforeNodeId ?? msg.nodeId,
         moves: f.bestPv.slice(0, 4),

@@ -1,6 +1,12 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MoveFactSheet } from '../shared/types';
-import { BLACK, Board19, coordToPt, WHITE } from '../src/core/board19';
+import {
+  Board19Svg,
+  resolveTacticalBoardClickAction,
+} from '../src/components/Board19Svg';
+import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
 import type { PositionAnalysis19 } from '../src/core/explain19';
 import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
 import {
@@ -235,5 +241,260 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
       ['D4', BLACK],
       ['Q4', WHITE],
     ]);
+  });
+
+  it('揭晓正解（mistake_alert）时点击棋盘正解点直接改下正解，点其他空点绝不误保留原错手', () => {
+    const board = new Board19();
+    const q16 = coordToPt('Q16')!;
+    const a1 = coordToPt('A1')!;
+    const d4 = coordToPt('D4')!;
+    const fact: MoveFactSheet = {
+      moveNum: 1,
+      mover: 'black',
+      playerRankLabel: '15级',
+      coachTier: 'beginner',
+      phase: 'opening',
+      playedCoord: 'A1',
+      bestCoord: 'Q16',
+      grade: 'blunder',
+      gradeLabelZh: '严重失误',
+      ptLoss: 8.5,
+      wrLossPct: 24,
+      blackWinrateAfter: 28,
+      blackScoreLeadAfter: -8.5,
+      playedPv: ['Q16', 'D4'],
+      bestPv: ['Q16', 'D16', 'Q4'],
+      tacticalTags: [],
+      tacticalNotesZh: [],
+    };
+    const model = buildTacticalOverlayFromFact19({
+      id: 'alert_click',
+      source: 'mistake_alert',
+      baseBoard: board,
+      fact,
+    })!;
+    const bestOpt = model.options[0]!;
+    const actualOpt = model.options[1]!;
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: bestOpt,
+        inactiveOptions: [actualOpt],
+        clickedPt: q16,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'adopt_best', pt: q16 });
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: bestOpt,
+        inactiveOptions: [actualOpt],
+        clickedPt: a1,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'select_option', optionId: 'actual' });
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: bestOpt,
+        inactiveOptions: [actualOpt],
+        clickedPt: d4,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'noop' });
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: bestOpt,
+        inactiveOptions: [actualOpt],
+        clickedPt: null,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'noop' });
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: actualOpt,
+        inactiveOptions: [bestOpt],
+        clickedPt: a1,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'noop' });
+
+    const hintModel = buildTacticalOverlayFromAnalysis19({
+      id: 'hint_click',
+      moveNum: 0,
+      baseBoard: board,
+      analysis: createEmptyAnalysis([
+        { c: 'Q16', pv: ['D4'], wr: 0.56, lead: 1.4, visits: 60, prior: 0.42 },
+      ]),
+      canCommitMove: true,
+    })!;
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'hint',
+        activeOption: hintModel.options[0]!,
+        inactiveOptions: [],
+        clickedPt: q16,
+        canAdoptMistakeBest: false,
+      }),
+    ).toEqual({ type: 'commit_hint', pt: q16 });
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'hint',
+        activeOption: hintModel.options[0]!,
+        inactiveOptions: [],
+        clickedPt: d4,
+        canAdoptMistakeBest: false,
+      }),
+    ).toEqual({ type: 'passthrough' });
+
+    const renderBoardTree = (props: Parameters<typeof Board19Svg>[0]): React.ReactNode => {
+      const hookSlots: unknown[] = [];
+      let slotCursor = 0;
+      const origInternals = (
+        React as unknown as {
+          __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {
+            H: Record<string, unknown> | null;
+          };
+        }
+      ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      const prevDispatcher = origInternals.H;
+      origInternals.H = {
+        useState: <T,>(init: T | (() => T)) => {
+          const idx = slotCursor++;
+          if (!(idx in hookSlots)) {
+            hookSlots[idx] = typeof init === 'function' ? (init as () => T)() : init;
+          }
+          const setState = (next: T | ((prev: T) => T)) => {
+            hookSlots[idx] =
+              typeof next === 'function'
+                ? (next as (prev: T) => T)(hookSlots[idx] as T)
+                : next;
+          };
+          return [hookSlots[idx] as T, setState];
+        },
+        useMemo: <T,>(factory: () => T) => {
+          slotCursor++;
+          return factory();
+        },
+        useRef: <T,>(init: T) => {
+          const idx = slotCursor++;
+          if (!(idx in hookSlots)) hookSlots[idx] = { current: init };
+          return hookSlots[idx] as { current: T };
+        },
+        useEffect: () => {
+          slotCursor++;
+        },
+      };
+      try {
+        return Board19Svg(props) as React.ReactNode;
+      } finally {
+        origInternals.H = prevDispatcher;
+      }
+    };
+
+    type ClickableTarget = {
+      onPointerDown?: (ev: { stopPropagation: () => void }) => void;
+      onClick?: (ev: { stopPropagation: () => void }) => void;
+      'data-tactical-commit-target'?: string;
+    };
+    const collectCommitTargets = (node: React.ReactNode, out: ClickableTarget[] = []): ClickableTarget[] => {
+      if (Array.isArray(node)) {
+        for (const child of node) collectCommitTargets(child, out);
+        return out;
+      }
+      if (!React.isValidElement(node)) return out;
+      const props = node.props as ClickableTarget & { children?: React.ReactNode };
+      if (props['data-tactical-commit-target'] === 'true') {
+        out.push(props);
+      }
+      if (props.children !== undefined) {
+        collectCommitTargets(props.children, out);
+      }
+      return out;
+    };
+
+    const adoptedPoints: number[] = [];
+    const tree = renderBoardTree({
+      board,
+      lastMove: PASS,
+      interactive: true,
+      confirmTap: false,
+      showLiberties: false,
+      tacticalOverlay: {
+        model,
+        activeOptionId: bestOpt.id,
+        highlightedStep: null,
+      },
+      onUndoAndPlayBest: (pt) => adoptedPoints.push(pt),
+      onPlayPoint: () => {},
+    });
+    const commitTargets = collectCommitTargets(tree);
+    expect(commitTargets.length).toBeGreaterThanOrEqual(2);
+    for (const target of commitTargets) {
+      target.onPointerDown?.({ stopPropagation: () => {} });
+      target.onClick?.({ stopPropagation: () => {} });
+    }
+    expect(adoptedPoints).toEqual(commitTargets.map(() => q16));
+
+    // 验证 1 气最新手外缘标记环（r=28.8）与打吃虚线环（r=25.9）半径分层不重叠
+    const atariBoard = new Board19();
+    atariBoard.toPlay = BLACK;
+    atariBoard.play(coordToPt('A2')!);
+    atariBoard.toPlay = WHITE;
+    atariBoard.play(coordToPt('A1')!);
+    const atariHtml = renderToStaticMarkup(
+      React.createElement(Board19Svg, {
+        board: atariBoard,
+        lastMove: coordToPt('A1')!,
+        interactive: true,
+        confirmTap: false,
+        showLiberties: true,
+        onPlayPoint: () => {},
+      }),
+    );
+    const rMatches = [...atariHtml.matchAll(/r="([0-9.]+)"/g)].map((m) => Number(m[1]));
+    expect(rMatches.some((r) => Math.abs(r - 28.8) < 1e-6)).toBe(true);
+    expect(rMatches.some((r) => Math.abs(r - 25.9) < 1e-6)).toBe(true);
+
+    // 验证点目与形势判断模式下不渲染扩散波纹
+    const scoringHtml = renderToStaticMarkup(
+      React.createElement(Board19Svg, {
+        board,
+        lastMove: PASS,
+        interactive: false,
+        confirmTap: false,
+        showLiberties: false,
+        scoringView: {
+          deadStones: new Set<number>(),
+          owner: new Int8Array(361),
+          interactiveDeadToggle: false,
+        },
+        onPlayPoint: () => {},
+      }),
+    );
+    expect(scoringHtml).not.toContain('go-impact-ripple');
+
+    const territoryHtml = renderToStaticMarkup(
+      React.createElement(Board19Svg, {
+        board,
+        lastMove: PASS,
+        interactive: false,
+        confirmTap: false,
+        showLiberties: false,
+        territoryView: {
+          blackOwnership: new Float32Array(361),
+          deadStones: new Set<number>(),
+        },
+        onPlayPoint: () => {},
+      }),
+    );
+    expect(territoryHtml).not.toContain('go-impact-ripple');
   });
 });

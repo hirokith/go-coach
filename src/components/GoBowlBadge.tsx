@@ -6,6 +6,9 @@
  */
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { BLACK, type StoneNumColor } from '../core/board19';
+import type { CharacterId } from '../core/characters';
+import { CharacterAvatar } from './CharacterAvatar';
+import type { SpiritOrbMood } from './SpiritOrb';
 
 export interface GoBowlBadgeProps {
   color: StoneNumColor;
@@ -15,6 +18,8 @@ export interface GoBowlBadgeProps {
   active: boolean;
   thinking?: boolean;
   passed?: boolean;
+  avatarCharacter?: CharacterId;
+  avatarMood?: SpiritOrbMood;
 }
 
 export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
@@ -25,6 +30,8 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
   active,
   thinking = false,
   passed = false,
+  avatarCharacter,
+  avatarMood,
 }) => {
   const uid = useId().replace(/:/g, '');
   const isBlack = color === BLACK;
@@ -52,66 +59,79 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
           : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/85',
       ].join(' ')}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        {/* 立体木质碁笥棋盒 SVG */}
-        <svg
-          viewBox="0 0 36 36"
-          className="h-5.5 w-5.5 shrink-0 drop-shadow-[0_3px_6px_rgba(0,0,0,0.3)]"
-          aria-hidden="true"
-        >
-          <defs>
-            <radialGradient id={`bowl-${uid}`} cx="34%" cy="28%" r="74%">
-              {isBlack ? (
-                <>
-                  <stop offset="0%" stopColor="#7a4c2d" />
-                  <stop offset="62%" stopColor="#462614" />
-                  <stop offset="100%" stopColor="#261207" />
-                </>
-              ) : (
-                <>
-                  <stop offset="0%" stopColor="#d1a05f" />
-                  <stop offset="62%" stopColor="#94622b" />
-                  <stop offset="100%" stopColor="#593611" />
-                </>
-              )}
-            </radialGradient>
-            <radialGradient id={`st-${uid}`} cx="32%" cy="28%" r="72%">
-              {isBlack ? (
-                <>
-                  <stop offset="0%" stopColor="#6b6f78" />
-                  <stop offset="38%" stopColor="#222328" />
-                  <stop offset="100%" stopColor="#050507" />
-                </>
-              ) : (
-                <>
-                  <stop offset="0%" stopColor="#ffffff" />
-                  <stop offset="60%" stopColor="#f3efe6" />
-                  <stop offset="100%" stopColor="#bfb8aa" />
-                </>
-              )}
-            </radialGradient>
-          </defs>
-          <circle cx="18" cy="18" r="16.5" fill={`url(#bowl-${uid})`} stroke="rgba(255,228,180,0.22)" strokeWidth="1" />
-          <circle cx="18" cy="18" r="12.6" fill="rgba(14,8,4,0.34)" />
-          {/* 盒内错落云子 */}
-          <circle cx="14.2" cy="16.8" r="6.3" fill={`url(#st-${uid})`} opacity="0.88" />
-          <circle cx="21.5" cy="19.6" r="6.4" fill={`url(#st-${uid})`} opacity="0.94" />
-          <circle cx="18" cy="17.6" r="7.2" fill={`url(#st-${uid})`} />
-          {isBlack && (
-            <ellipse cx="15.8" cy="15" rx="2.1" ry="1.1" fill="#ffebc4" opacity="0.22" />
-          )}
-        </svg>
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {avatarCharacter ? (
+          <CharacterAvatar
+            character={avatarCharacter}
+            size="sm"
+            stoneColor={color}
+            active={active}
+            mood={thinking ? 'thinking' : avatarMood}
+            decorative
+          />
+        ) : (
+          /* 立体木质碁笥棋盒 SVG */
+          <svg
+            viewBox="0 0 36 36"
+            className="h-5.5 w-5.5 shrink-0 drop-shadow-[0_3px_6px_rgba(0,0,0,0.3)]"
+            aria-hidden="true"
+          >
+            <defs>
+              <radialGradient id={`bowl-${uid}`} cx="34%" cy="28%" r="74%">
+                {isBlack ? (
+                  <>
+                    <stop offset="0%" stopColor="#7a4c2d" />
+                    <stop offset="62%" stopColor="#462614" />
+                    <stop offset="100%" stopColor="#261207" />
+                  </>
+                ) : (
+                  <>
+                    <stop offset="0%" stopColor="#d1a05f" />
+                    <stop offset="62%" stopColor="#94622b" />
+                    <stop offset="100%" stopColor="#593611" />
+                  </>
+                )}
+              </radialGradient>
+              <radialGradient id={`st-${uid}`} cx="32%" cy="28%" r="72%">
+                {isBlack ? (
+                  <>
+                    <stop offset="0%" stopColor="#6b6f78" />
+                    <stop offset="38%" stopColor="#222328" />
+                    <stop offset="100%" stopColor="#050507" />
+                  </>
+                ) : (
+                  <>
+                    <stop offset="0%" stopColor="#ffffff" />
+                    <stop offset="60%" stopColor="#f3efe6" />
+                    <stop offset="100%" stopColor="#bfb8aa" />
+                  </>
+                )}
+              </radialGradient>
+            </defs>
+            <circle cx="18" cy="18" r="16.5" fill={`url(#bowl-${uid})`} stroke="rgba(255,228,180,0.22)" strokeWidth="1" />
+            <circle cx="18" cy="18" r="12.6" fill="rgba(14,8,4,0.34)" />
+            {/* 盒内错落云子 */}
+            <circle cx="14.2" cy="16.8" r="6.3" fill={`url(#st-${uid})`} opacity="0.88" />
+            <circle cx="21.5" cy="19.6" r="6.4" fill={`url(#st-${uid})`} opacity="0.94" />
+            <circle cx="18" cy="17.6" r="7.2" fill={`url(#st-${uid})`} />
+            {isBlack && (
+              <ellipse cx="15.8" cy="15" rx="2.1" ry="1.1" fill="#ffebc4" opacity="0.22" />
+            )}
+          </svg>
+        )}
 
-        <span
-          className={[
-            'h-1.5 w-1.5 shrink-0 rounded-full',
-            active
-              ? thinking
-                ? 'animate-pulse bg-sky-400 shadow-[0_0_8px_#7aa2f7]'
-                : 'bg-[var(--go-accent)] shadow-[0_0_8px_var(--go-accent)]'
-              : 'bg-[var(--go-text-3)]/50',
-          ].join(' ')}
-        />
+        {!avatarCharacter && (
+          <span
+            className={[
+              'h-1.5 w-1.5 shrink-0 rounded-full',
+              active
+                ? thinking
+                  ? 'animate-pulse bg-sky-400 shadow-[0_0_8px_#7aa2f7]'
+                  : 'bg-[var(--go-accent)] shadow-[0_0_8px_var(--go-accent)]'
+                : 'bg-[var(--go-text-3)]/50',
+            ].join(' ')}
+          />
+        )}
         <span
           className={[
             'go-font-display truncate text-xs font-bold tracking-wider sm:text-[13px]',

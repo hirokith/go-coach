@@ -19,6 +19,7 @@ import {
 import { BLACK } from '../core/board19';
 import { playUiTick } from '../core/gameSound';
 import type { TacticalOverlayModel } from '../core/tacticalOverlay19';
+import { resolveTacticalSaiTone, SaiSpiritFigure } from './SaiSpiritFigure';
 import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
@@ -80,17 +81,26 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
   const seal = SOURCE_SEAL[model.source];
   const bestOption = model.options.find((o) => o.id === 'best') ?? model.options[0]!;
   const isBadBranch = activeOption.tone === 'bad';
+  const saiCaptionZh =
+    model.source === 'hint'
+      ? '佐为支招'
+      : model.source === 'drill_solution' || isLiveMistakeReveal
+        ? '佐为揭晓解析'
+        : model.source === 'mistake_alert'
+          ? '佐为点拨'
+          : '佐为复盘';
+  const saiTone = resolveTacticalSaiTone(model.source, isLiveMistakeReveal);
 
   return (
     <aside
       role="region"
       aria-label={model.titleZh}
-      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none"
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:max-h-full lg:min-h-0 lg:w-full lg:max-w-none"
     >
       <CornerFiligree />
 
       {/* 顶栏：方印 + 宋刻标题 + 多页切换 + 关闭 */}
-      <div className="relative flex items-center justify-between gap-2 pb-2">
+      <div className="relative flex shrink-0 items-center justify-between gap-2 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`${seal.className} shrink-0 px-1.5 py-1 text-[10px] font-bold`}>
             {seal.label}
@@ -142,6 +152,12 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
               'linear-gradient(90deg, var(--go-accent-border) 0%, transparent 100%)',
           }}
         />
+      </div>
+
+      <div className="flex min-h-0 max-h-[42dvh] flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5 lg:max-h-none">
+      {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
+      <div className="lg:hidden">
+        <SaiSpiritFigure variant="mobile_banner" tone={saiTone} />
       </div>
 
       {/* 一键切换令牌：候选推荐 / 正解与实战 */}
@@ -209,7 +225,10 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-1)]',
         ].join(' ')}
       >
-        {activeOption.headlineZh}
+        <div className="go-font-display mb-0.5 text-[10.5px] font-bold text-[var(--go-accent-text)]">
+          {saiCaptionZh}
+        </div>
+        <div>{activeOption.headlineZh}</div>
       </div>
 
       {/* 满 7 遍揭晓或查看正解时展示的三段式完整原因说明 */}
@@ -254,7 +273,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             </span>
           )}
         </div>
-        <div className="flex max-h-[196px] flex-col gap-1 overflow-y-auto pr-0.5 lg:max-h-[264px]">
+        <div className="flex flex-col gap-1">
           {activeOption.steps.map((s, idx) => {
             const isActive = highlightedStep === s.step;
             const isBlack = s.color === BLACK;
@@ -317,9 +336,10 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
           })}
         </div>
       </div>
+      </div>
 
       {/* 底部场景化立体器物动作键 */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
         {model.source === 'hint' && activeOption.canCommitMove && onCommitMove && (
           <Button
             variant="primary"
@@ -395,7 +415,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             className="gap-1 whitespace-nowrap"
           >
             <YiLingSigilIcon className="h-4 w-4 shrink-0" />
-            <span>弈灵细讲</span>
+            <span>请佐为细讲</span>
           </Button>
         )}
 

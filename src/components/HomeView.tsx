@@ -44,8 +44,8 @@ import type { RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
 import { formatGameRuleSummary } from '../core/workbenchHelpers';
+import { BrandLogoIcon } from './BrandLogoIcon';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
-import { SpiritOrb } from './SpiritOrb';
 import { CornerFiligree } from './ui/GameModalShell';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
@@ -135,13 +135,12 @@ export function HomeView(props: HomeViewProps) {
         <CornerFiligree />
 
         <div className="flex items-center gap-3.5">
-          <SpiritOrb mood="calm" size="lg" />
+          <BrandLogoIcon className="h-11 w-11 shrink-0 drop-shadow-[0_4px_12px_rgba(109,40,217,0.35)]" />
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="go-font-brush text-3xl leading-none tracking-wider text-[var(--go-text-1)] sm:text-[34px]">
                 弈境
               </h1>
-              <span className="go-seal px-1.5 py-1 text-[10px] font-bold">手谈</span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--go-text-3)]">
               <span className="go-font-display font-bold text-[var(--go-accent-text)] tabular-nums">
@@ -271,7 +270,7 @@ export function HomeView(props: HomeViewProps) {
 
           <div>
             <div className="flex items-center gap-2.5">
-              <span className="go-seal px-2 py-1.5 text-xs font-bold">排位</span>
+              <span className="go-seal px-2 py-1.5 text-xs font-bold">指导</span>
               <div>
                 <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
                   道场试炼

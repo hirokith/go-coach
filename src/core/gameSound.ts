@@ -1,8 +1,8 @@
 /**
  * 零依赖 Web Audio API 物理围棋声效合成器
  *
- * - 黑子（那智黑石）：略低沉厚实（带通 ~1420Hz + 低频木盘共鸣）
- * - 白子（蛤碁石）：略清脆温润（带通 ~1980Hz + 轻盈木腔余振）
+ * - 黑子（那智黑石）：清脆厚实（高频石击瞬态 ~3150Hz + 紧实木腔托底）
+ * - 白子（蛤碁石）：清亮玉润（高频石击瞬态 ~3950Hz + 轻盈木腔余振）
  * - 提子：随被提子数叠加清脆石子入盒碰撞声（最多 3 声错落）
  * - 停一手 / 禁入点 / 错题反馈 / 终局五声琶音
  */
@@ -92,13 +92,16 @@ function triggerClickNoise(
   centerFreq: number,
   qValue: number,
   peakGain: number,
+  decayRatio = 0.17,
 ): void {
   const sampleCount = Math.max(8, Math.floor(ctx.sampleRate * durationSec));
   const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
   const channel = buffer.getChannelData(0);
-  const decay = Math.max(1, sampleCount * 0.17);
+  const decay = Math.max(1, sampleCount * decayRatio);
+  const fadeTail = Math.max(2, Math.floor(sampleCount * 0.08));
   for (let i = 0; i < sampleCount; i++) {
-    channel[i] = (Math.random() * 2 - 1) * Math.exp(-i / decay);
+    const tailScale = i >= sampleCount - fadeTail ? (sampleCount - 1 - i) / fadeTail : 1;
+    channel[i] = (Math.random() * 2 - 1) * Math.exp(-i / decay) * Math.max(0, tailScale);
   }
   const source = ctx.createBufferSource();
   source.buffer = buffer;
@@ -125,6 +128,7 @@ function triggerTone(
   endFreq: number,
   durationSec: number,
   peakGain: number,
+  attackSec?: number,
 ): void {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
@@ -134,8 +138,9 @@ function triggerTone(
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), startTime + durationSec);
   }
 
+  const resolvedAttack = attackSec ?? Math.min(0.006, durationSec * 0.15);
   gain.gain.setValueAtTime(0.0008, startTime);
-  gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(0.006, durationSec * 0.15));
+  gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(resolvedAttack, durationSec * 0.5));
   gain.gain.exponentialRampToValueAtTime(0.0006, startTime + durationSec);
 
   osc.connect(gain);
@@ -153,21 +158,68 @@ export function playStoneClack(color: StoneNumColor, capturedCount = 0): void {
     const jitter = 0.96 + Math.random() * 0.08;
     const isBlack = color === BLACK;
 
-    // 1. 榧木棋盘双三角波腔体共鸣
-    triggerTone(ctx, 'triangle', now, (isBlack ? 186 : 212) * jitter, (isBlack ? 86 : 98) * jitter, 0.082, isBlack ? 0.2 : 0.17);
-    triggerTone(ctx, 'sine', now, (isBlack ? 390 : 455) * jitter, (isBlack ? 175 : 210) * jitter, 0.042, 0.085);
+    // 1. 高频石击锐脆瞬态（Crack，决定清脆度的核心层）
+    triggerClickNoise(
+      ctx,
+      now,
+      0.012,
+      (isBlack ? 3150 : 3950) * jitter,
+      isBlack ? 1.5 : 1.7,
+      isBlack ? 0.32 : 0.34,
+      0.095,
+    );
 
-    // 2. 云子叩盘瞬态脆响
-    triggerClickNoise(ctx, now, 0.032, (isBlack ? 1420 : 1980) * jitter, isBlack ? 1.85 : 2.15, isBlack ? 0.24 : 0.22);
+    // 2. 中高频云子叩盘与石体短共振（Clack Body）
+    triggerClickNoise(
+      ctx,
+      now,
+      0.022,
+      (isBlack ? 2050 : 2550) * jitter,
+      isBlack ? 2.2 : 2.5,
+      isBlack ? 0.25 : 0.24,
+      0.13,
+    );
+    triggerTone(
+      ctx,
+      'sine',
+      now,
+      (isBlack ? 1180 : 1480) * jitter,
+      (isBlack ? 720 : 920) * jitter,
+      0.018,
+      isBlack ? 0.09 : 0.1,
+      0.0008,
+    );
 
-    // 3. 若发生提子，错落叠加清脆石子入盒碰击声
+    // 3. 轻盈紧实的榧木盘体托底（收敛低频嗡鸣，去闷留韵）
+    triggerTone(
+      ctx,
+      'triangle',
+      now,
+      (isBlack ? 245 : 285) * jitter,
+      (isBlack ? 125 : 148) * jitter,
+      0.048,
+      isBlack ? 0.115 : 0.095,
+      0.0015,
+    );
+    triggerTone(
+      ctx,
+      'sine',
+      now,
+      (isBlack ? 520 : 610) * jitter,
+      (isBlack ? 270 : 320) * jitter,
+      0.026,
+      0.055,
+      0.0012,
+    );
+
+    // 4. 若发生提子，错落叠加清脆石子入盒碰击声
     if (capturedCount > 0) {
       const clinkCount = Math.min(3, capturedCount);
       for (let i = 0; i < clinkCount; i++) {
         const t = now + 0.08 + i * 0.052;
-        const pitch = (660 + i * 85) * (0.97 + Math.random() * 0.06);
-        triggerTone(ctx, 'sine', t, pitch, pitch * 0.68, 0.095, 0.095 - i * 0.015);
-        triggerClickNoise(ctx, t, 0.018, 2600 + i * 260, 2.8, 0.08);
+        const pitch = (760 + i * 95) * (0.97 + Math.random() * 0.06);
+        triggerTone(ctx, 'sine', t, pitch, pitch * 0.72, 0.085, 0.095 - i * 0.015, 0.0012);
+        triggerClickNoise(ctx, t, 0.016, 3100 + i * 280, 2.8, 0.09, 0.12);
       }
     }
   } catch {

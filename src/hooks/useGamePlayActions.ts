@@ -13,6 +13,7 @@ import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
 import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
+import { getSgfPlayerNames } from '../core/characters';
 import { playIllegalTap, playPassTone, playStoneClack } from '../core/gameSound';
 import {
   type AppRouteView,
@@ -57,6 +58,13 @@ export interface FinalizeSettlementArgs {
   deadStones?: Set<number>;
   score?: (ScoringBreakdown & { owner: Int8Array }) | null;
   recordRankOutcome?: boolean;
+}
+
+export const AI_MIN_THINK_MS = 650;
+export const AI_THINK_JITTER_MS = 220;
+
+export function computeAiThinkRemainingMs(elapsedMs: number, minDelayMs: number): number {
+  return Math.max(0, Math.round(minDelayMs - elapsedMs));
 }
 
 export interface UseGamePlayActionsOptions {
@@ -218,9 +226,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
 
     try {
       const kyu = currentKyuRef.current;
-      const { move, analysis } = await engine.selectBotMove(tree.recipe(targetNode), kyu);
-
-      if (
+      const isStaleAiReply = () =>
         aiEpochRef.current !== myEpoch ||
         aiInFlightNodeIdRef.current !== targetNodeId ||
         activeViewRef.current !== 'play' ||
@@ -229,9 +235,27 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         treeRef.current !== tree ||
         tree.current.id !== targetNodeId ||
         tree.toPlay !== expectedAiColor ||
-        tree.toPlay === playerNumColor
-      ) {
+        tree.toPlay === playerNumColor;
+
+      const thinkStartedAt = performance.now();
+      const targetThinkMs = AI_MIN_THINK_MS + Math.floor(Math.random() * AI_THINK_JITTER_MS);
+      const { move, analysis } = await engine.selectBotMove(tree.recipe(targetNode), kyu);
+
+      if (isStaleAiReply()) {
         return;
+      }
+
+      const remainingMs = computeAiThinkRemainingMs(
+        performance.now() - thinkStartedAt,
+        targetThinkMs,
+      );
+      if (remainingMs > 0) {
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, remainingMs);
+        });
+        if (isStaleAiReply()) {
+          return;
+        }
       }
 
       if (shouldAiResign19({ board: targetNode.board, kyu, analysis })) {
@@ -602,7 +626,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     if (top && top.move !== PASS) {
       const c = ptToCoord(top.move);
       setHintCoord(c);
-      showToast(`提示选点：${c}`);
+      showToast(`佐为轻点选点：${c}`);
     }
   }, [currentKyuRef, engineReady, engineRef, setHintCoord, showToast, treeRef]);
 
@@ -962,19 +986,12 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   const handleExportCurrentSgf = useCallback(() => {
-    const isHumanVsHuman = opponentModeRef.current === 'human';
-    const sgf = treeRef.current.toSGF({
-      blackName: isHumanVsHuman
-        ? '黑方'
-        : playerColor === 'black'
-          ? '学生'
-          : `KataGo (${formatStandardRank(currentKyu)})`,
-      whiteName: isHumanVsHuman
-        ? '白方'
-        : playerColor === 'white'
-          ? '学生'
-          : `KataGo (${formatStandardRank(currentKyu)})`,
+    const sgfNames = getSgfPlayerNames({
+      opponentMode: opponentModeRef.current,
+      playerColor,
+      currentKyu,
     });
+    const sgf = treeRef.current.toSGF(sgfNames);
     downloadSgfString(sgf, `${gameId}-${new Date().toISOString().slice(0, 10)}`);
   }, [currentKyu, gameId, opponentModeRef, playerColor, treeRef]);
 
