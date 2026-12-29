@@ -19,6 +19,7 @@ import {
 import { BLACK } from '../core/board19';
 import { playUiTick } from '../core/gameSound';
 import type { TacticalOverlayModel } from '../core/tacticalOverlay19';
+import { SaiSpiritFigure, type SaiSpiritTone } from './SaiSpiritFigure';
 import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
@@ -80,6 +81,22 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
   const seal = SOURCE_SEAL[model.source];
   const bestOption = model.options.find((o) => o.id === 'best') ?? model.options[0]!;
   const isBadBranch = activeOption.tone === 'bad';
+  const saiCaptionZh =
+    model.source === 'hint'
+      ? '佐为支招'
+      : model.source === 'drill_solution' || isLiveMistakeReveal
+        ? '佐为揭晓解析'
+        : model.source === 'mistake_alert'
+          ? '佐为点拨'
+          : '佐为复盘';
+  const saiTone: SaiSpiritTone =
+    model.source === 'hint'
+      ? 'hint'
+      : model.source === 'drill_solution' || isLiveMistakeReveal
+        ? 'reveal'
+        : model.source === 'mistake_alert'
+          ? 'hint'
+          : 'calm';
 
   return (
     <aside
@@ -142,6 +159,11 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
               'linear-gradient(90deg, var(--go-accent-border) 0%, transparent 100%)',
           }}
         />
+      </div>
+
+      {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
+      <div className="lg:hidden">
+        <SaiSpiritFigure variant="mobile_banner" tone={saiTone} />
       </div>
 
       {/* 一键切换令牌：候选推荐 / 正解与实战 */}
@@ -209,7 +231,10 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-1)]',
         ].join(' ')}
       >
-        {activeOption.headlineZh}
+        <div className="go-font-display mb-0.5 text-[10.5px] font-bold text-[var(--go-accent-text)]">
+          {saiCaptionZh}
+        </div>
+        <div>{activeOption.headlineZh}</div>
       </div>
 
       {/* 满 7 遍揭晓或查看正解时展示的三段式完整原因说明 */}
@@ -395,7 +420,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             className="gap-1 whitespace-nowrap"
           >
             <YiLingSigilIcon className="h-4 w-4 shrink-0" />
-            <span>弈灵细讲</span>
+            <span>请佐为细讲</span>
           </Button>
         )}
 

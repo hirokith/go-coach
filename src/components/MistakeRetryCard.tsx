@@ -20,6 +20,7 @@ import {
   DIRECTION_HINT_THRESHOLD,
   REVEAL_ANSWER_THRESHOLD,
 } from '../core/progressiveHint19';
+import { SaiSpiritFigure } from './SaiSpiritFigure';
 import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button } from './ui/TouchControls';
@@ -99,6 +100,13 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
         />
       </div>
 
+      {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
+      {(hintUnlocked || isSolved) && (
+        <div className="lg:hidden">
+          <SaiSpiritFigure variant="mobile_banner" tone={isSolved ? 'praise' : 'hint'} />
+        </div>
+      )}
+
       {/* 7 步渐进式尝试刻度条（前 3 格自主思考，后 4 格方向提示，满 7 格揭晓解析） */}
       <div className="space-y-1.5 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/60 px-3 py-2">
         <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -142,7 +150,9 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
         <div className="rounded-md border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2.5 text-xs leading-relaxed">
           <div className="mb-1 flex items-center gap-1.5 font-bold text-[var(--go-accent-text)]">
             <Compass className="h-3.5 w-3.5 shrink-0" />
-            <span className="go-font-display">方向提示 · {drillState.directionHint.regionZh}</span>
+            <span className="go-font-display">
+              佐为指点 · 方向提示 · {drillState.directionHint.regionZh}
+            </span>
           </div>
           <p className="font-semibold text-[var(--go-text-1)]">
             {drillState.directionHint.headlineZh}
@@ -163,7 +173,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
               {drillState.solvedQuality === 'good' &&
                 drillState.solvedCoord !== drillState.expectedCoord && (
                   <p className="mt-1 text-[11.5px] text-[var(--go-text-2)]">
-                    你也找到了稳健好手（AI 一选是{' '}
+                    小光，这一手也很稳健（佐为一选是{' '}
                     <span className="font-mono font-bold text-[var(--go-text-1)]">
                       {drillState.expectedCoord}
                     </span>
@@ -178,15 +188,15 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           {drillState.evaluatingAttempt ? (
             <span className="inline-flex items-center gap-2 text-[var(--go-text-2)]">
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--go-accent)]" />
-              <span>正在评估这一手…</span>
+              <span>佐为正在审视这一手…</span>
             </span>
           ) : drillState.feedback ? (
             <span>{drillState.feedback}</span>
           ) : (
             <span className="text-[var(--go-text-2)]">
               {drillState.playedCoord
-                ? `刚才 ${drillState.playedCoord} 有点吃亏。请在棋盘上为${moverZh}棋重找一步更好的着法（不限于一选）。`
-                : `请在棋盘上为${moverZh}棋寻找一步更好的着法（不限于一选）。`}
+                ? `小光，刚才 ${drillState.playedCoord} 略显吃亏。先静心观察全盘，为${moverZh}棋重找一步更好的着法（不限于一选）。`
+                : `小光，请静心观察全盘，为${moverZh}棋寻找一步更好的着法（不限于一选）。`}
             </span>
           )}
         </div>

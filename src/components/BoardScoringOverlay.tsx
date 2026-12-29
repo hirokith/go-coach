@@ -10,7 +10,9 @@ import React, { useEffect, useState } from 'react';
 import { Calculator, Check, X } from 'lucide-react';
 import type { OpponentMode } from '../../shared/types';
 import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
+import { HIKARU_CHARACTER, SAI_CHARACTER } from '../core/characters';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
+import { CharacterAvatar } from './CharacterAvatar';
 import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton } from './ui/TouchControls';
@@ -185,24 +187,24 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
     return `本局惜败 ${marginText}`;
   })();
 
-  // 精炼副文案：仅终局态展示单句鼓励或安慰语
+  // 精炼副文案：仅终局态展示佐为对小光的温润寄语
   const moodSublineZh = (() => {
     if (mode !== 'finished') return null;
-    if (isDraw) return '棋逢对手，平分秋色！每一目官子都拼到了最后。';
+    if (isDraw) return '小光，棋逢对手、平分秋色！每一目官子你都拼到了最后。';
     if (!isHumanVsAi) return '纹枰论道，精彩手谈。';
     if (isPlayerWin) {
       if (marginVal !== null && marginVal >= 25) {
-        return '势如破竹的大捷！全局视野与行棋气势都非常出色。';
+        return '小光，真是势如破竹的大捷！你的全局视野愈发开阔了。';
       }
       if (marginVal !== null && marginVal <= 2.5) {
-        return '毫厘胜负！收官算路滴水不漏，这盘赢在硬实力。';
+        return '小光，毫厘之间的收官算路滴水不漏，这一局赢得极漂亮！';
       }
-      return '攻守有度，好棋连连！你的棋感又扎实精进了一步。';
+      return '小光，攻守有度、好棋连连！佐为由衷为你高兴。';
     }
     if (marginVal !== null && marginVal <= 3.5) {
-      return '打得难解难分！胜负只在一两处官子，复盘看看定能翻盘。';
+      return '小光，胜负只在一两处官子，随佐为复盘看看定能更进一步。';
     }
-    return '胜败乃兵家常事，局中不乏好手，让弈灵陪你复盘找胜负手。';
+    return '小光，胜败乃常事，局中已见灵光，让佐为陪你复盘找胜负手。';
   })();
 
   const headerMetaZh =
@@ -243,15 +245,17 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 
   const lossStampChar = marginVal !== null && marginVal <= 3.5 ? '惜' : '悟';
 
+  const blackIsPlayer = playerNumColor === BLACK;
+  const whiteIsPlayer = playerNumColor === WHITE;
   const blackSeatLabel = isHumanVsAi
-    ? playerNumColor === BLACK
-      ? '黑棋 · 你'
-      : '黑棋 · AI'
+    ? blackIsPlayer
+      ? HIKARU_CHARACTER.nameZh
+      : SAI_CHARACTER.nameZh
     : '黑棋';
   const whiteSeatLabel = isHumanVsAi
-    ? playerNumColor === WHITE
-      ? '白棋 · 你'
-      : '白棋 · AI'
+    ? whiteIsPlayer
+      ? HIKARU_CHARACTER.nameZh
+      : SAI_CHARACTER.nameZh
     : '白棋';
 
   const blackWon = !isDraw && winnerColor === BLACK;
@@ -419,8 +423,18 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65',
                   ].join(' ')}
                 >
-                  <span className="go-font-display truncate text-[11px] text-[var(--go-text-2)]">
-                    ● {blackSeatLabel}
+                  <span className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-[11px] text-[var(--go-text-2)]">
+                    {isHumanVsAi ? (
+                      <CharacterAvatar
+                        character={blackIsPlayer ? 'hikaru' : 'sai'}
+                        size="xs"
+                        stoneColor={BLACK}
+                        decorative
+                      />
+                    ) : (
+                      <span>●</span>
+                    )}
+                    <span className="truncate">{blackSeatLabel}</span>
                   </span>
                   <span
                     className={[
@@ -442,8 +456,18 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65',
                   ].join(' ')}
                 >
-                  <span className="go-font-display truncate text-[11px] text-[var(--go-text-2)]">
-                    ○ {whiteSeatLabel}
+                  <span className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-[11px] text-[var(--go-text-2)]">
+                    {isHumanVsAi ? (
+                      <CharacterAvatar
+                        character={whiteIsPlayer ? 'hikaru' : 'sai'}
+                        size="xs"
+                        stoneColor={WHITE}
+                        decorative
+                      />
+                    ) : (
+                      <span>○</span>
+                    )}
+                    <span className="truncate">{whiteSeatLabel}</span>
                   </span>
                   <span
                     className={[

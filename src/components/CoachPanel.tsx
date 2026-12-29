@@ -31,8 +31,11 @@ import type {
 import { extractProseMoveNumbers19 } from '../core/presentation19';
 import { getQuickQuestionsForSelection } from '../core/selection19';
 import type { WinratePoint19 } from '../engine/mcts19';
+import { HIKARU_CHARACTER, SAI_CHARACTER } from '../core/characters';
+import { CharacterAvatar } from './CharacterAvatar';
 import { ReviewDeck } from './ReviewDeck';
-import { SpiritOrb, type SpiritOrbMood } from './SpiritOrb';
+import { SaiSpiritFigure } from './SaiSpiritFigure';
+import type { SpiritOrbMood } from './SpiritOrb';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface ReviewTaskProgress {
@@ -405,14 +408,16 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           : 'go-glass-panel flex h-[540px] max-h-[78dvh] min-h-0 flex-col overflow-hidden rounded-2xl lg:h-full lg:max-h-none'
       }
     >
-      {/* 嵌入工作舱时展示精巧的「弈灵 · 呼吸光核」生命体征栏 */}
+      {/* 嵌入工作舱时展示精巧的「藤原佐为」生命体征栏 */}
       {embedded && !hideHeader && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--go-line)] px-3.5 py-1.5">
           <div className="flex min-w-0 items-center gap-2">
-            <SpiritOrb mood={orbMood} size="sm" />
+            <CharacterAvatar character="sai" mood={orbMood} size="sm" decorative />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11.5px] font-semibold text-[var(--go-text-1)]">弈灵</span>
+                <span className="go-font-display text-[11.5px] font-semibold text-[var(--go-text-1)]">
+                  {SAI_CHARACTER.nameZh}
+                </span>
                 <span className="truncate text-[10.5px] text-[var(--go-text-3)]">{orbStatusZh}</span>
               </div>
             </div>
@@ -434,8 +439,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       {!embedded && (
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] px-4 py-2.5">
           <div className="flex items-center gap-2">
-            <SpiritOrb mood={orbMood} size="sm" />
-            <h2 className="text-sm font-semibold text-[var(--go-text-1)]">弈灵 · 围棋老师</h2>
+            <CharacterAvatar character="sai" mood={orbMood} size="sm" decorative />
+            <h2 className="go-font-display text-sm font-semibold text-[var(--go-text-1)]">
+              {SAI_CHARACTER.nameZh} · 棋魂导师
+            </h2>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -585,12 +592,12 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 hasVisualReviewDeck || latestFact ? 'py-6' : 'min-h-[168px] py-8',
               ].join(' ')}
             >
-              <SpiritOrb mood={orbMood} size="lg" className="mb-3" />
-              <p className="text-sm font-medium text-[var(--go-text-1)]">
-                落子开局，弈灵会在关键处为你支招
+              <SaiSpiritFigure variant="empty_stage" tone="calm" className="mb-2" />
+              <p className="go-font-display text-sm font-medium text-[var(--go-text-1)]">
+                小光，落子开局吧，关键处我会在身旁为你支招
               </p>
               <p className="mt-1 max-w-[260px] text-xs text-[var(--go-text-3)]">
-                看不懂某块棋时，点下方“圈选”直接在棋盘画圈提问
+                看不清某块棋时，可点“圈选”画圈问佐为
               </p>
             </div>
           ) : (
@@ -652,10 +659,23 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   >
                     <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-[var(--go-text-3)]">
                       <span
-                        className={`inline-flex items-center gap-1 ${isUser ? 'text-[var(--go-accent-text)]' : isError ? 'text-[var(--go-badge-rose-text)]' : ''}`}
+                        className={`inline-flex items-center gap-1.5 ${isUser ? 'text-[var(--go-accent-text)]' : isError ? 'text-[var(--go-badge-rose-text)]' : ''}`}
                       >
-                        {isError && <AlertCircle className="h-3 w-3" />}
-                        {isUser ? '提问' : isError ? '异常提示 / 保底复盘' : '弈灵'} · 第 {m.moveNum} 手
+                        {isError ? (
+                          <AlertCircle className="h-3 w-3" />
+                        ) : (
+                          <CharacterAvatar
+                            character={isUser ? 'hikaru' : 'sai'}
+                            size="xs"
+                            decorative
+                          />
+                        )}
+                        {isUser
+                          ? `${HIKARU_CHARACTER.nameZh}`
+                          : isError
+                            ? '异常提示 / 保底复盘'
+                            : SAI_CHARACTER.nameZh}{' '}
+                        · 第 {m.moveNum} 手
                       </span>
                       {isLastPending && !m.content && elapsedSec >= 1 ? (
                         <span className="font-mono text-[11px] text-[var(--go-text-3)]">{elapsedSec}s</span>
@@ -753,7 +773,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               <div className="w-full max-w-[94%] rounded-2xl border border-[var(--go-line)] bg-[var(--go-bubble-ai-bg)] px-3.5 py-2.5 text-xs text-[var(--go-text-1)]">
                 <div className="mb-1.5 flex items-center justify-between gap-3 text-[11px] text-[var(--go-text-3)]">
                   <span>
-                    弈灵 · {reviewTask.kind === 'game_summary' ? '整盘复盘' : '单手分析'}
+                    {SAI_CHARACTER.nameZh} · {reviewTask.kind === 'game_summary' ? '整盘复盘' : '单手分析'}
                   </span>
                   {elapsedSec >= 1 && <span className="font-mono">{elapsedSec}s</span>}
                 </div>
@@ -904,7 +924,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             placeholder={
               selectionContext
                 ? '直接点上方问题，或补充想问的话...'
-                : '点“圈选”画圈，或直接问弈灵...'
+                : '圈选棋盘，或直接问佐为...'
             }
             className="go-input min-h-9 min-w-0 flex-1 rounded-xl px-3 text-sm any-pointer-coarse:min-h-10"
           />

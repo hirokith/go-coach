@@ -736,6 +736,124 @@ html[data-theme="day"] .go-board-slab {
   animation: goBeaconCore 1.35s ease-in-out infinite;
 }
 
+/* 棋魂佐为身形羽化与漫画全高显灵动效（仅驱动 transform / opacity 合成层） */
+@keyframes goSaiAppear {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.go-sai-appear {
+  animation: goSaiAppear 360ms cubic-bezier(0.2, 1.05, 0.3, 1) forwards;
+}
+
+@keyframes goSaiBackdropReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.go-sai-backdrop-reveal {
+  animation: goSaiBackdropReveal 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.go-sai-figure-mask {
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 84%, rgba(0, 0, 0, 0.5) 94%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 84%, rgba(0, 0, 0, 0.5) 94%, transparent 100%);
+}
+
+.go-sai-backdrop-mask {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 84%,
+    rgba(0, 0, 0, 0.56) 93%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 84%,
+    rgba(0, 0, 0, 0.56) 93%,
+    transparent 100%
+  );
+}
+
+.go-sai-manga-beams {
+  background-image:
+    linear-gradient(122deg, transparent 14%, rgba(216, 180, 254, 0.08) 28%, transparent 39%),
+    linear-gradient(122deg, transparent 46%, rgba(255, 206, 126, 0.085) 56%, transparent 69%),
+    linear-gradient(122deg, transparent 74%, rgba(192, 132, 252, 0.05) 84%, transparent 94%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 64% at 58% 36%, #000 0%, rgba(0, 0, 0, 0.4) 55%, transparent 100%);
+  mask-image: radial-gradient(ellipse 68% 64% at 58% 36%, #000 0%, rgba(0, 0, 0, 0.4) 55%, transparent 100%);
+}
+
+html[data-theme="day"] .go-sai-manga-beams {
+  background-image:
+    linear-gradient(122deg, transparent 14%, rgba(139, 92, 246, 0.06) 28%, transparent 39%),
+    linear-gradient(122deg, transparent 46%, rgba(184, 93, 20, 0.075) 56%, transparent 69%),
+    linear-gradient(122deg, transparent 74%, rgba(139, 92, 246, 0.04) 84%, transparent 94%);
+}
+
+.go-sai-backdrop-img {
+  opacity: 0.88;
+  filter: brightness(0.94) contrast(1.03) drop-shadow(0 14px 32px rgba(96, 62, 180, 0.28));
+}
+
+html[data-theme="day"] .go-sai-backdrop-img {
+  opacity: 0.92;
+  filter: drop-shadow(0 12px 24px rgba(92, 68, 128, 0.16));
+}
+
+.go-sai-figure-shadow {
+  filter: drop-shadow(0 10px 24px rgba(139, 92, 246, 0.34)) drop-shadow(0 0 18px rgba(255, 200, 120, 0.18));
+}
+
+html[data-theme="day"] .go-sai-figure-shadow {
+  filter: drop-shadow(0 10px 20px rgba(92, 68, 128, 0.22)) drop-shadow(0 2px 6px rgba(72, 50, 22, 0.14));
+}
+
+[data-sai-backdrop-active="true"] .go-lacquer-frame {
+  background:
+    radial-gradient(80% 55% at 50% 0%, rgba(255, 182, 88, 0.075), transparent 70%),
+    linear-gradient(180deg, rgba(20, 23, 31, 0.8) 0%, rgba(11, 13, 19, 0.88) 100%);
+  backdrop-filter: blur(12px) saturate(128%);
+  -webkit-backdrop-filter: blur(12px) saturate(128%);
+}
+
+html[data-theme="day"] [data-sai-backdrop-active="true"] .go-lacquer-frame {
+  background:
+    radial-gradient(80% 55% at 50% 0%, rgba(214, 158, 78, 0.11), transparent 70%),
+    linear-gradient(180deg, rgba(253, 250, 244, 0.82) 0%, rgba(244, 237, 224, 0.9) 100%);
+  backdrop-filter: blur(12px) saturate(122%);
+  -webkit-backdrop-filter: blur(12px) saturate(122%);
+}
+
+@keyframes goSaiRingPulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+.go-sai-ring-pulse {
+  animation: goSaiRingPulse 2.4s ease-in-out infinite;
+}
+
 /* 降级：尊重系统减少动态效果偏好 */
 @media (prefers-reduced-motion: reduce) {
   .go-board-pedestal,
@@ -749,7 +867,10 @@ html[data-theme="day"] .go-board-slab {
   .go-last-halo,
   .go-beacon-pulse,
   .go-beacon-core,
-  .go-modal-unfold {
+  .go-modal-unfold,
+  .go-sai-appear,
+  .go-sai-backdrop-reveal,
+  .go-sai-ring-pulse {
     animation: none !important;
     transition: none !important;
   }

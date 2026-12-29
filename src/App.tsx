@@ -33,8 +33,8 @@ import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
 import { PhotoImportModal } from './components/PhotoImportModal';
 import { SettingsDialog } from './components/SettingsDialog';
+import { BrandLogoIcon } from './components/BrandLogoIcon';
 import { SgfImportModal } from './components/SgfImportModal';
-import { SpiritOrb } from './components/SpiritOrb';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
 import { CornerFiligree } from './components/ui/GameModalShell';
 import { Button, IconButton } from './components/ui/TouchControls';
@@ -1175,7 +1175,7 @@ export default function App() {
             <span>大厅</span>
           </Button>
           <span className="h-4 w-px bg-[var(--go-line)]" aria-hidden="true" />
-          <SpiritOrb mood="calm" size="sm" />
+          <BrandLogoIcon className="h-7 w-7 shrink-0" />
           <h1 className="go-font-brush text-2xl leading-none tracking-wider text-[var(--go-text-1)]">
             {title}
           </h1>
@@ -1692,7 +1692,7 @@ export default function App() {
           speech.supported
             ? () =>
                 speech.speakText(
-                  '你好，我是弈灵围棋老师。落子无悔，让我们一起复盘 Q16 与 D4 的精彩变化吧。',
+                  '小光，我是藤原佐为。落子无悔，让我们一起复盘 Q16 与 D4 的精彩变化吧。',
                   'settings_preview',
                 )
             : undefined

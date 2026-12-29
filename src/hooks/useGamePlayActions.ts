@@ -13,6 +13,7 @@ import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
 import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
+import { getSgfPlayerNames } from '../core/characters';
 import { playIllegalTap, playPassTone, playStoneClack } from '../core/gameSound';
 import {
   type AppRouteView,
@@ -602,7 +603,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     if (top && top.move !== PASS) {
       const c = ptToCoord(top.move);
       setHintCoord(c);
-      showToast(`提示选点：${c}`);
+      showToast(`佐为轻点选点：${c}`);
     }
   }, [currentKyuRef, engineReady, engineRef, setHintCoord, showToast, treeRef]);
 
@@ -962,19 +963,12 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   const handleExportCurrentSgf = useCallback(() => {
-    const isHumanVsHuman = opponentModeRef.current === 'human';
-    const sgf = treeRef.current.toSGF({
-      blackName: isHumanVsHuman
-        ? '黑方'
-        : playerColor === 'black'
-          ? '学生'
-          : `KataGo (${formatStandardRank(currentKyu)})`,
-      whiteName: isHumanVsHuman
-        ? '白方'
-        : playerColor === 'white'
-          ? '学生'
-          : `KataGo (${formatStandardRank(currentKyu)})`,
+    const sgfNames = getSgfPlayerNames({
+      opponentMode: opponentModeRef.current,
+      playerColor,
+      currentKyu,
     });
+    const sgf = treeRef.current.toSGF(sgfNames);
     downloadSgfString(sgf, `${gameId}-${new Date().toISOString().slice(0, 10)}`);
   }, [currentKyu, gameId, opponentModeRef, playerColor, treeRef]);
 

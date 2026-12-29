@@ -381,7 +381,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setReviewTask({
         kind: 'move_review',
         stage: 'waiting_coach',
-        detail: `已锁定第 ${node.depth} 手关键变化，围棋老师正在组织讲评...`,
+        detail: `已锁定第 ${node.depth} 手关键变化，佐为正在组织讲评...`,
         percent: 82,
         startedAt,
       });
@@ -550,8 +550,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         stage: 'waiting_coach',
         detail:
           moments.length > 0
-            ? `③ 已锁定第 ${moments.map((m) => m.moveNum).join('、')} 手关键转折，围棋老师正在撰写复盘报告...`
-            : '③ 全谱扫描完毕（发挥稳健无大失误），围棋老师正在生成总结...',
+            ? `③ 已锁定第 ${moments.map((m) => m.moveNum).join('、')} 手关键转折，佐为正在撰写复盘报告...`
+            : '③ 全谱扫描完毕（发挥稳健无大失误），佐为正在生成总结...',
         percent: 88,
         startedAt,
       });
