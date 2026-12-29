@@ -8,10 +8,21 @@
  */
 import React from 'react';
 import { SAI_CHARACTER, SAI_SPIRIT_URL } from '../core/characters';
+import type { DrillSessionState } from '../core/drillSession';
+import { DIRECTION_HINT_THRESHOLD } from '../core/progressiveHint19';
 import type { TacticalOverlayModel } from '../core/tacticalOverlay19';
 
 export type SaiSpiritVariant = 'rail_backdrop' | 'mobile_banner' | 'empty_stage';
 export type SaiSpiritTone = 'hint' | 'reveal' | 'praise' | 'calm';
+
+export function resolveDrillSaiTone(
+  drillState: Pick<DrillSessionState, 'status' | 'wrongAttemptCount'>,
+): SaiSpiritTone {
+  if (drillState.status === 'solved') return 'praise';
+  if (drillState.status === 'revealed') return 'reveal';
+  if (drillState.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD) return 'hint';
+  return 'calm';
+}
 
 export function resolveTacticalSaiTone(
   source: TacticalOverlayModel['source'],

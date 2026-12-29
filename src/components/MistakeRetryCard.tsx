@@ -20,7 +20,7 @@ import {
   DIRECTION_HINT_THRESHOLD,
   REVEAL_ANSWER_THRESHOLD,
 } from '../core/progressiveHint19';
-import { SaiSpiritFigure } from './SaiSpiritFigure';
+import { resolveDrillSaiTone, SaiSpiritFigure } from './SaiSpiritFigure';
 import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button } from './ui/TouchControls';
@@ -95,14 +95,9 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
       </div>
 
       {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
-      {(hintUnlocked || isSolved || isRevealed) && (
-        <div className="lg:hidden">
-          <SaiSpiritFigure
-            variant="mobile_banner"
-            tone={isSolved ? 'praise' : isRevealed ? 'reveal' : 'hint'}
-          />
-        </div>
-      )}
+      <div className="lg:hidden">
+        <SaiSpiritFigure variant="mobile_banner" tone={resolveDrillSaiTone(drillState)} />
+      </div>
 
       {/* 7 步渐进式尝试刻度条（前 3 格自主思考，后 4 格方向提示，满 7 格揭晓解析；答对态隐藏避免重复） */}
       {!isSolved && (

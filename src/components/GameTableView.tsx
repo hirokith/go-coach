@@ -78,6 +78,7 @@ import { getSeatCharacterMeta, SAI_CHARACTER } from '../core/characters';
 import { CharacterAvatar } from './CharacterAvatar';
 import { GoBowlBadge } from './GoBowlBadge';
 import {
+  resolveDrillSaiTone,
   resolveTacticalSaiTone,
   SaiSpiritFigure,
   type SaiSpiritTone,
@@ -721,23 +722,14 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     drillState?.mode === 'live_mistake' && drillState.status === 'revealed',
   );
 
-  // 桌面端右侧整栏全高佐为漫画大背景触发时机（0–2 遍自主思考期严格留白，满 3 遍 / 揭晓 / 支招 / 答对时现身）
+  // 桌面端右侧整栏全高佐为漫画大背景触发时机（进入失误反思/试改即以 calm 静候现身，满 3 遍切 hint，答对/揭晓切 praise/reveal；支招与战术浮卡同步联动）
   const saiBackdropTone: SaiSpiritTone | null = useMemo(() => {
     if (setupDraft || annotateMode || coachDrawerOpen) return null;
     if (tacticalOverlay) {
       return resolveTacticalSaiTone(tacticalOverlay.model.source, isLiveMistakeReveal);
     }
     if (drillState) {
-      if (drillState.status === 'solved') return 'praise';
-      if (drillState.status === 'revealed') return 'reveal';
-      if (
-        drillState.status === 'trying' &&
-        drillState.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD &&
-        Boolean(drillState.directionHint)
-      ) {
-        return 'hint';
-      }
-      return null;
+      return resolveDrillSaiTone(drillState);
     }
     return null;
   }, [annotateMode, coachDrawerOpen, drillState, isLiveMistakeReveal, setupDraft, tacticalOverlay]);

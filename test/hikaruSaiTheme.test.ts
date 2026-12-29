@@ -310,7 +310,7 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     expect(avatarActiveMoodHtml).not.toContain('ring-[var(--go-accent-border)]/70');
   });
 
-  it('佐为身形只在 3/7 方向提示、改对好手、战术卡片与对话空态优雅现身', () => {
+  it('佐为身形在失误反思全程、战术卡片与对话空态优雅现身，常态对局保持留白', () => {
     const baseDrill = buildDrillStateFromMistake(
       {
         id: 'g_1:3',
@@ -342,7 +342,8 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
         hasNextDrill: false,
       }),
     );
-    expect(trying0Html).not.toContain('data-sai-spirit');
+    expect(trying0Html).toContain('data-sai-spirit="mobile_banner"');
+    expect(trying0Html).toContain('data-tone="calm"');
     expect(trying0Html).toContain('小光');
 
     const hint3Html = renderToStaticMarkup(
@@ -562,9 +563,11 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
         }),
       );
 
-    expect(renderTable({ drillState: { ...baseDrill, wrongAttemptCount: 0 } })).not.toContain(
-      'data-sai-spirit="rail_backdrop"',
-    );
+    expect(renderTable({})).not.toContain('data-sai-spirit="rail_backdrop"');
+    const tableTrying0Html = renderTable({ drillState: { ...baseDrill, wrongAttemptCount: 0 } });
+    expect(tableTrying0Html).toContain('data-sai-spirit="rail_backdrop"');
+    expect(tableTrying0Html).toContain('data-tone="calm"');
+    expect(tableTrying0Html).toContain('lg:pt-[clamp(150px,25vh,236px)]');
     const tableHint3Html = renderTable({
       drillState: {
         ...baseDrill,
