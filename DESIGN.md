@@ -19,9 +19,9 @@ modes: night (default), day
 | `--go-surface-glass` | `rgba(14, 17, 24, 0.76)` | 悬浮游戏坞站、右侧战术舱 |
 | `--go-surface-2` | `#171b25` | 凹槽容器、分段底轨、输入框底 |
 | `--go-surface-3` | `#232938` | 悬停态、次级激活态 |
-| `--go-text-1` | `#f0ece4` | 骨白主正文（与暗底对比度 > 14:1） |
-| `--go-text-2` | `#cfc9be` | 次级信息（对比度 > 10:1） |
-| `--go-text-3` | `#9da3b0` | 弱化辅助文字（对比度 >= 6.8:1） |
+| `--go-text-1` | `#f0ece4` | 骨白主正文（相对 `--go-surface-1` 对比度约 15.9:1） |
+| `--go-text-2` | `#cfc9be` | 次级信息（相对 `--go-surface-1` 约 11.4:1，相对 `--go-surface-3` 约 8.8:1） |
+| `--go-text-3` | `#9da3b0` | 弱化辅助文字（相对 `--go-surface-1` 约 7.4:1，相对 `--go-surface-3` 约 5.7:1） |
 | `--go-accent` | `#ffb454` | 钨丝暖金（全站唯一光源级主强调色） |
 | `--go-accent-strong` | `#ff8a2a` | 炽炭高光与主按钮起点 |
 | `--go-accent-soft` | `rgba(255, 168, 72, 0.14)` | 暖光池与选中胶囊背景 |
