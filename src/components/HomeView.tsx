@@ -341,7 +341,7 @@ export function HomeView(props: HomeViewProps) {
                       setDraftColor(item.value);
                     }}
                     className={[
-                      'go-font-display relative flex min-h-10 items-center justify-center gap-1.5 rounded-md border text-sm transition-all duration-150',
+                      'go-font-display relative flex min-h-10 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150 sm:text-sm',
                       selected
                         ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68)]'
                         : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)]',

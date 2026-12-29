@@ -611,8 +611,27 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
         onClose: () => {},
       }),
     );
-    expect(revealHtml).toContain('text-[0.9375rem]');
     expect(revealHtml).toContain('打吃己方 S6 的 1 子');
     expect(revealHtml).not.toMatch(/text-\[(?:9|10|11)(?:\.\d+)?px\]/);
+    // 精准锁死解析正文 <ul> 为 15px (text-[0.9375rem])，防止退化回 text-xs / text-[12px]
+    const ulClasses = [...revealHtml.matchAll(/<ul class="([^"]+)"/g)].map((m) => m[1]!);
+    expect(ulClasses.length).toBeGreaterThanOrEqual(2);
+    for (const cls of ulClasses) {
+      expect(cls).toContain('text-[0.9375rem]');
+      expect(cls).not.toMatch(/\btext-(?:xs|\[\d+(?:\.\d+)?px\])\b/);
+    }
+    // 精准锁死“变化手顺”步骤按钮为 14px (text-sm) 且序号云子为 24px (h-6 w-6)
+    const seqIdx = revealHtml.indexOf('变化手顺');
+    expect(seqIdx).toBeGreaterThan(-1);
+    const seqSlice = revealHtml.slice(seqIdx);
+    const stepButtonClasses = [...seqSlice.matchAll(/<button[^>]*class="([^"]*text-left[^"]*)"/g)].map(
+      (m) => m[1]!,
+    );
+    expect(stepButtonClasses.length).toBeGreaterThanOrEqual(1);
+    for (const cls of stepButtonClasses) {
+      expect(cls).toContain('text-sm');
+      expect(cls).not.toMatch(/\btext-(?:xs|\[\d+(?:\.\d+)?px\])\b/);
+    }
+    expect(seqSlice).toContain('h-6 w-6');
   });
 });
