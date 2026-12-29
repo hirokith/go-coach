@@ -56,6 +56,41 @@ interface StrokeSample extends GridFloatPoint {
   svgY: number;
 }
 
+export type TacticalBoardClickAction =
+  | { type: 'select_option'; optionId: string }
+  | { type: 'commit_hint'; pt: number }
+  | { type: 'adopt_best'; pt: number }
+  | { type: 'passthrough' }
+  | { type: 'noop' };
+
+export function resolveTacticalBoardClickAction(args: {
+  source: TacticalOverlayModel['source'];
+  activeOption: TacticalOptionBranch;
+  inactiveOptions: readonly TacticalOptionBranch[];
+  clickedPt: number | null;
+  canAdoptMistakeBest: boolean;
+}): TacticalBoardClickAction {
+  const { source, activeOption, inactiveOptions, clickedPt, canAdoptMistakeBest } = args;
+  if (clickedPt !== null) {
+    const hitInactive = inactiveOptions.find((opt) => opt.anchorPt === clickedPt);
+    if (hitInactive) {
+      return { type: 'select_option', optionId: hitInactive.id };
+    }
+    if (source === 'hint' && activeOption.canCommitMove && clickedPt === activeOption.anchorPt) {
+      return { type: 'commit_hint', pt: clickedPt };
+    }
+    if (
+      source === 'mistake_alert' &&
+      canAdoptMistakeBest &&
+      activeOption.id === 'best' &&
+      clickedPt === activeOption.anchorPt
+    ) {
+      return { type: 'adopt_best', pt: clickedPt };
+    }
+  }
+  return source === 'hint' ? { type: 'passthrough' } : { type: 'noop' };
+}
+
 export interface Board19SvgProps {
   board: Board19;
   demoBaseBoard?: Board19 | null;
@@ -79,7 +114,7 @@ export interface Board19SvgProps {
   } | null;
   onSelectTacticalOption?: (optionId: string) => void;
   onCommitTacticalMove?: (pt: number) => void;
-  onDismissTacticalOverlay?: () => void;
+  onUndoAndPlayBest?: (bestPt: number) => void;
   scoringView?: {
     deadStones: ReadonlySet<number>;
     owner: Int8Array;
@@ -132,7 +167,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   tacticalOverlay = null,
   onSelectTacticalOption,
   onCommitTacticalMove,
-  onDismissTacticalOverlay,
+  onUndoAndPlayBest,
   scoringView = null,
   territoryView = null,
   onDismissTerritoryView,
@@ -629,6 +664,27 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     }
   };
 
+  const handleCommitTacticalHintPoint = (clickedPt: number) => {
+    if (confirmTap) {
+      const snap = lastScrubSnapshotRef.current;
+      lastScrubSnapshotRef.current = null;
+      const useSnap = snap !== null && performance.now() - snap.at < 500;
+      const prevPending = useSnap ? snap.initialPendingPt : pendingPt;
+      const movedToOtherPt = useSnap ? snap.movedToOtherPt : false;
+      if (!movedToOtherPt && prevPending === clickedPt) {
+        setPendingPt(null);
+        if (onCommitTacticalMove) onCommitTacticalMove(clickedPt);
+        else onPlayPoint(clickedPt);
+      } else {
+        setPendingPt(clickedPt);
+      }
+      return;
+    }
+    setPendingPt(null);
+    if (onCommitTacticalMove) onCommitTacticalMove(clickedPt);
+    else onPlayPoint(clickedPt);
+  };
+
   const handleBoardClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (scoringView) {
       if (scoringView.interactiveDeadToggle && onToggleDeadStoneChain) {
@@ -647,46 +703,28 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       return;
     }
     if (activeTactical) {
-      const clickedPt = eventToBoardPoint(e);
-      if (clickedPt !== null) {
-        const hitInactive = activeTactical.inactiveOptions.find(
-          (opt) => opt.anchorPt === clickedPt,
-        );
-        if (hitInactive && onSelectTacticalOption) {
-          setPendingPt(null);
-          onSelectTacticalOption(hitInactive.id);
-          return;
-        }
-        if (
-          activeTactical.model.source === 'hint' &&
-          activeTactical.activeOption.canCommitMove &&
-          clickedPt === activeTactical.activeOption.anchorPt
-        ) {
-          if (confirmTap) {
-            const snap = lastScrubSnapshotRef.current;
-            lastScrubSnapshotRef.current = null;
-            const useSnap = snap !== null && performance.now() - snap.at < 500;
-            const prevPending = useSnap ? snap.initialPendingPt : pendingPt;
-            const movedToOtherPt = useSnap ? snap.movedToOtherPt : false;
-            if (!movedToOtherPt && prevPending === clickedPt) {
-              setPendingPt(null);
-              if (onCommitTacticalMove) onCommitTacticalMove(clickedPt);
-              else onPlayPoint(clickedPt);
-            } else {
-              setPendingPt(clickedPt);
-            }
-            return;
-          }
-          setPendingPt(null);
-          if (onCommitTacticalMove) onCommitTacticalMove(clickedPt);
-          else onPlayPoint(clickedPt);
-          return;
-        }
+      const action = resolveTacticalBoardClickAction({
+        source: activeTactical.model.source,
+        activeOption: activeTactical.activeOption,
+        inactiveOptions: activeTactical.inactiveOptions,
+        clickedPt: eventToBoardPoint(e),
+        canAdoptMistakeBest: Boolean(onUndoAndPlayBest),
+      });
+      if (action.type === 'select_option') {
+        setPendingPt(null);
+        onSelectTacticalOption?.(action.optionId);
+        return;
       }
-      if (activeTactical.model.source !== 'hint') {
-        if (activeTactical.model.source === 'mistake_alert') {
-          onDismissTacticalOverlay?.();
-        }
+      if (action.type === 'commit_hint') {
+        handleCommitTacticalHintPoint(action.pt);
+        return;
+      }
+      if (action.type === 'adopt_best') {
+        setPendingPt(null);
+        onUndoAndPlayBest?.(action.pt);
+        return;
+      }
+      if (action.type === 'noop') {
         return;
       }
     }
@@ -1375,6 +1413,36 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               );
             };
 
+            const canAdoptMistakeBestOnBoard = Boolean(
+              activeTactical.model.source === 'mistake_alert' &&
+                activeOption.id === 'best' &&
+                onUndoAndPlayBest,
+            );
+            const canClickFirstAnchorOnBoard = Boolean(
+              canAdoptMistakeBestOnBoard ||
+                (activeTactical.model.source === 'hint' && activeOption.canCommitMove),
+            );
+            const firstAnchorInteractiveProps = canClickFirstAnchorOnBoard
+              ? {
+                  className: 'cursor-pointer',
+                  pointerEvents: 'auto' as const,
+                  'data-tactical-commit-target': 'true',
+                  onPointerDown: (ev: React.PointerEvent<SVGGElement>) => {
+                    ev.stopPropagation();
+                    scrubRef.current = null;
+                  },
+                  onClick: (ev: React.MouseEvent<SVGGElement>) => {
+                    ev.stopPropagation();
+                    if (canAdoptMistakeBestOnBoard) {
+                      setPendingPt(null);
+                      onUndoAndPlayBest?.(activeOption.anchorPt);
+                    } else {
+                      handleCommitTacticalHintPoint(activeOption.anchorPt);
+                    }
+                  },
+                }
+              : {};
+
             return (
               <g pointerEvents="none">
                 {/* 1. 静态变化 1..5 内被提掉的原盘面棋子红叉标记 */}
@@ -1452,7 +1520,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   const label = g.stepNums.join('/');
                   const isMulti = g.stepNums.length > 1;
                   return (
-                    <g key={`tac-stone-${g.pt}`}>
+                    <g key={`tac-stone-${g.pt}`} {...(g.isFirst ? firstAnchorInteractiveProps : {})}>
                       {g.isFirst && (
                         <>
                           <circle
@@ -1539,7 +1607,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                     Math.min(VIEW_SIZE - pillW / 2 - 6, cx),
                   );
                   return (
-                    <g filter="url(#stoneShadow)">
+                    <g filter="url(#stoneShadow)" {...firstAnchorInteractiveProps}>
                       <rect
                         x={badgeCx - pillW / 2}
                         y={badgeCy - pillH / 2}

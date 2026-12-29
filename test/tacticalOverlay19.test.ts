@@ -1,6 +1,12 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MoveFactSheet } from '../shared/types';
-import { BLACK, Board19, coordToPt, WHITE } from '../src/core/board19';
+import {
+  Board19Svg,
+  resolveTacticalBoardClickAction,
+} from '../src/components/Board19Svg';
+import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
 import type { PositionAnalysis19 } from '../src/core/explain19';
 import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
 import {
@@ -235,5 +241,135 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
       ['D4', BLACK],
       ['Q4', WHITE],
     ]);
+  });
+
+  it('揭晓正解（mistake_alert）时点击棋盘正解点直接改下正解，点其他空点绝不误保留原错手', () => {
+    const board = new Board19();
+    const q16 = coordToPt('Q16')!;
+    const a1 = coordToPt('A1')!;
+    const d4 = coordToPt('D4')!;
+    const fact: MoveFactSheet = {
+      moveNum: 1,
+      mover: 'black',
+      playerRankLabel: '15级',
+      coachTier: 'beginner',
+      phase: 'opening',
+      playedCoord: 'A1',
+      bestCoord: 'Q16',
+      grade: 'blunder',
+      gradeLabelZh: '严重失误',
+      ptLoss: 8.5,
+      wrLossPct: 24,
+      blackWinrateAfter: 28,
+      blackScoreLeadAfter: -8.5,
+      playedPv: ['Q16', 'D4'],
+      bestPv: ['Q16', 'D16', 'Q4'],
+      tacticalTags: [],
+      tacticalNotesZh: [],
+    };
+    const model = buildTacticalOverlayFromFact19({
+      id: 'alert_click',
+      source: 'mistake_alert',
+      baseBoard: board,
+      fact,
+    })!;
+    const bestOpt = model.options[0]!;
+    const actualOpt = model.options[1]!;
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: bestOpt,
+        inactiveOptions: [actualOpt],
+        clickedPt: q16,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'adopt_best', pt: q16 });
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: bestOpt,
+        inactiveOptions: [actualOpt],
+        clickedPt: a1,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'select_option', optionId: 'actual' });
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: bestOpt,
+        inactiveOptions: [actualOpt],
+        clickedPt: d4,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'noop' });
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: bestOpt,
+        inactiveOptions: [actualOpt],
+        clickedPt: null,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'noop' });
+
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'mistake_alert',
+        activeOption: actualOpt,
+        inactiveOptions: [bestOpt],
+        clickedPt: a1,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'noop' });
+
+    const hintModel = buildTacticalOverlayFromAnalysis19({
+      id: 'hint_click',
+      moveNum: 0,
+      baseBoard: board,
+      analysis: createEmptyAnalysis([
+        { c: 'Q16', pv: ['D4'], wr: 0.56, lead: 1.4, visits: 60, prior: 0.42 },
+      ]),
+      canCommitMove: true,
+    })!;
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'hint',
+        activeOption: hintModel.options[0]!,
+        inactiveOptions: [],
+        clickedPt: q16,
+        canAdoptMistakeBest: false,
+      }),
+    ).toEqual({ type: 'commit_hint', pt: q16 });
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'hint',
+        activeOption: hintModel.options[0]!,
+        inactiveOptions: [],
+        clickedPt: d4,
+        canAdoptMistakeBest: false,
+      }),
+    ).toEqual({ type: 'passthrough' });
+
+    const html = renderToStaticMarkup(
+      React.createElement(Board19Svg, {
+        board,
+        lastMove: PASS,
+        interactive: true,
+        confirmTap: false,
+        showLiberties: false,
+        tacticalOverlay: {
+          model,
+          activeOptionId: bestOpt.id,
+          highlightedStep: null,
+        },
+        onUndoAndPlayBest: () => {},
+        onPlayPoint: () => {},
+      }),
+    );
+    expect(html).toContain('data-tactical-commit-target="true"');
   });
 });

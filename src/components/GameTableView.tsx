@@ -795,7 +795,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         }
       />
     ) : !annotateMode && !studyMode && scoringState?.overlayVisible ? (
-      <div className="w-full max-w-[440px] lg:w-full lg:max-w-none">
+      <div className="w-full max-w-[440px] lg:max-h-full lg:w-full lg:max-w-none lg:overflow-y-auto">
         <BoardScoringOverlay
           mode={scoringState.mode}
           opponentMode={opponentMode}
@@ -813,7 +813,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         />
       </div>
     ) : !annotateMode && judgmentOpen && judgmentData ? (
-      <div className="w-full max-w-[440px] lg:w-full lg:max-w-none">
+      <div className="w-full max-w-[440px] lg:max-h-full lg:w-full lg:max-w-none lg:overflow-y-auto">
         <BoardScoringOverlay
           mode="judgment"
           opponentMode={opponentMode}
@@ -1295,7 +1295,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             tacticalOverlay={setupDraft || annotateMode ? null : tacticalOverlay}
             onSelectTacticalOption={onSelectTacticalOption}
             onCommitTacticalMove={onCommitTacticalMove}
-            onDismissTacticalOverlay={onCloseTacticalOverlay}
+            onUndoAndPlayBest={onUndoAndPlayBest}
             presentation={
               !setupDraft && !tacticalOverlay && presentationState && activePresentationBranch
                 ? {
@@ -1379,7 +1379,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         >
           {/* 层 A：动态战术 / 形势 / 战报卡槽 */}
           {sidePanelContent && (
-            <div className="relative z-10 flex w-full justify-center lg:min-h-0 lg:flex-col lg:overflow-y-auto">
+            <div className="relative z-10 flex w-full justify-center lg:min-h-0 lg:flex-1 lg:flex-col lg:justify-end">
               {sidePanelContent}
             </div>
           )}

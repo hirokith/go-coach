@@ -38,7 +38,7 @@ import { SgfImportModal } from './components/SgfImportModal';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
 import { CornerFiligree } from './components/ui/GameModalShell';
 import { Button, IconButton } from './components/ui/TouchControls';
-import { BLACK, PASS, type StoneNumColor, WHITE } from './core/board19';
+import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from './core/board19';
 import {
   type AppRouteView,
   loadRecentGames,
@@ -1091,6 +1091,7 @@ export default function App() {
       if (drill.drillState?.mode === 'live_mistake') {
         if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
           drill.setDrillState(null);
+          showToast(`已改下正解 ${ptToCoord(bestPt)}，继续对局`);
         }
         return;
       }
@@ -1100,7 +1101,7 @@ export default function App() {
         gameActions.handlePlayPoint(bestPt);
       }, 60);
     },
-    [drill, gameActions, handleAdoptLiveMistakeMove],
+    [drill, gameActions, handleAdoptLiveMistakeMove, showToast],
   );
 
   const handleDrillRevealOverlay = useCallback(() => {

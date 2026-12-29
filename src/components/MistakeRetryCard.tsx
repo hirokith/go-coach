@@ -63,12 +63,12 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
     <aside
       role="region"
       aria-label={`第 ${drillState.mistakeMoveNum} 手失误反思`}
-      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none lg:shrink-0"
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:max-h-full lg:min-h-0 lg:w-full lg:max-w-none lg:shrink-0"
     >
       <CornerFiligree />
 
       {/* 顶栏：方印 + 标题 + 约亏目数徽章（绝不含正解坐标） */}
-      <div className="relative flex items-center justify-between gap-2 pb-2">
+      <div className="relative flex shrink-0 items-center justify-between gap-2 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={`${isSolved ? 'go-seal-jade' : isRevealed ? 'go-seal-gold' : isLive ? 'go-seal' : 'go-seal-gold'} shrink-0 px-1.5 py-1 text-[10px] font-bold`}
@@ -94,6 +94,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
         />
       </div>
 
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
       {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
       <div className="lg:hidden">
         <SaiSpiritFigure variant="mobile_banner" tone={resolveDrillSaiTone(drillState)} />
@@ -209,9 +210,11 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
         </div>
       )}
 
+      </div>
+
       {/* 底部动作栏（思考期严格不放提前偷看提示或答案的按钮） */}
       {((isSolved && !isLive) || isRevealed || isLive) && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
           {isSolved && !isLive ? (
             <>
               {onViewSolution && (

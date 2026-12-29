@@ -95,12 +95,12 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
     <aside
       role="region"
       aria-label={model.titleZh}
-      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:w-full lg:max-w-none lg:shrink-0"
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:max-h-full lg:min-h-0 lg:w-full lg:max-w-none"
     >
       <CornerFiligree />
 
       {/* 顶栏：方印 + 宋刻标题 + 多页切换 + 关闭 */}
-      <div className="relative flex items-center justify-between gap-2 pb-2">
+      <div className="relative flex shrink-0 items-center justify-between gap-2 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`${seal.className} shrink-0 px-1.5 py-1 text-[10px] font-bold`}>
             {seal.label}
@@ -154,6 +154,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
         />
       </div>
 
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
       {/* 窄屏卡片顶部漫画特写横幅（桌面端由右栏全高佐为大背景承载，零重复） */}
       <div className="lg:hidden">
         <SaiSpiritFigure variant="mobile_banner" tone={saiTone} />
@@ -272,7 +273,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             </span>
           )}
         </div>
-        <div className="flex max-h-[196px] flex-col gap-1 overflow-y-auto pr-0.5 lg:max-h-[264px]">
+        <div className="flex flex-col gap-1">
           {activeOption.steps.map((s, idx) => {
             const isActive = highlightedStep === s.step;
             const isBlack = s.color === BLACK;
@@ -335,9 +336,10 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
           })}
         </div>
       </div>
+      </div>
 
       {/* 底部场景化立体器物动作键 */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
         {model.source === 'hint' && activeOption.canCommitMove && onCommitMove && (
           <Button
             variant="primary"
