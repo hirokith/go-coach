@@ -14,16 +14,79 @@ import {
   Compass,
   Loader2,
   RotateCcw,
+  X,
 } from 'lucide-react';
-import type { DrillSessionState } from '../core/drillSession';
+import type { DrillSessionState, LiveMistakeSolvedBrief } from '../core/drillSession';
 import {
   DIRECTION_HINT_THRESHOLD,
+  type FullMistakeExplanation,
   REVEAL_ANSWER_THRESHOLD,
 } from '../core/progressiveHint19';
 import { resolveDrillSaiTone, SaiSpiritFigure } from './SaiSpiritFigure';
 import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
-import { Button } from './ui/TouchControls';
+import { Button, IconButton } from './ui/TouchControls';
+
+/** 共享的精炼破题解析块（服务于实战破题简析卡与错题本闯关答对态，避免“蒙对却不明白原因”） */
+const MistakeExplanationBlock: React.FC<{
+  explanation: FullMistakeExplanation;
+  solvedCoord?: string;
+  expectedCoord: string;
+  chosenMoveNoteZh?: string;
+}> = ({ explanation, solvedCoord, expectedCoord, chosenMoveNoteZh }) => {
+  const isAlternateGood = Boolean(solvedCoord && solvedCoord !== expectedCoord);
+  const badLines = explanation.whyPlayedBadZh.slice(0, 2);
+  const goodLines = explanation.whyBestGoodZh.slice(0, 2);
+
+  return (
+    <div className="space-y-2.5 rounded-lg border border-[var(--go-accent-border)]/40 bg-[var(--go-surface-2)]/65 px-3.5 py-3">
+      {chosenMoveNoteZh && isAlternateGood && (
+        <div className="space-y-1">
+          <div className="text-sm font-bold text-[var(--go-badge-emerald-text)]">
+            你下的 {solvedCoord} 亮点
+          </div>
+          <p className="text-[0.9375rem] leading-[1.6] text-[var(--go-text-1)]/92 [text-wrap:pretty]">
+            {chosenMoveNoteZh}
+          </p>
+        </div>
+      )}
+
+      {goodLines.length > 0 && (
+        <div
+          className={[
+            'space-y-1',
+            chosenMoveNoteZh && isAlternateGood ? 'border-t border-[var(--go-line)] pt-2' : '',
+          ].join(' ')}
+        >
+          <div className="text-sm font-bold text-[var(--go-badge-emerald-text)]">
+            {isAlternateGood ? `佐为一选 ${expectedCoord} 思路` : '这手妙处'}
+          </div>
+          <ul className="list-disc space-y-1 pl-4 text-[0.9375rem] leading-[1.6] text-[var(--go-text-1)]/92 [text-wrap:pretty]">
+            {goodLines.map((line, i) => (
+              <li key={`good-${i}`}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {badLines.length > 0 && (
+        <div className="space-y-1 border-t border-[var(--go-line)] pt-2">
+          <div className="text-sm font-bold text-[var(--go-badge-rose-text)]">原手为何吃亏</div>
+          <ul className="list-disc space-y-1 pl-4 text-[0.9375rem] leading-[1.6] text-[var(--go-text-1)]/92 [text-wrap:pretty]">
+            {badLines.map((line, i) => (
+              <li key={`bad-${i}`}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="rounded-r-md border-l-[3px] border-[var(--go-accent)] bg-[var(--go-accent-soft)] py-2 pr-3 pl-3 text-sm leading-[1.6] font-medium text-[var(--go-accent-text)] [text-wrap:pretty]">
+        <span className="font-bold">棋理要点：</span>
+        {explanation.takeawayZh}
+      </div>
+    </div>
+  );
+};
 
 export interface MistakeRetryCardProps {
   drillState: DrillSessionState;
@@ -158,25 +221,35 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
 
       {/* 答对态 / 试改即时反馈 */}
       {isSolved ? (
-        <div className="space-y-2 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-3 text-[0.9375rem] leading-[1.65] text-[var(--go-text-1)]">
-          <div className="flex items-start gap-2">
-            <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-400" />
-            <div className="min-w-0 flex-1">
-              <p className="font-semibold text-[var(--go-badge-emerald-text)] [text-wrap:pretty]">
-                {drillState.feedback ?? `改对了！${drillState.solvedCoord} 是好手`}
-              </p>
-              {drillState.solvedQuality === 'good' &&
-                drillState.solvedCoord !== drillState.expectedCoord && (
-                  <p className="mt-1 text-sm text-[var(--go-text-2)]">
-                    小光，这一手也很稳健（佐为一选是{' '}
-                    <span className="font-mono font-bold text-[var(--go-text-1)]">
-                      {drillState.expectedCoord}
-                    </span>
-                    ，可按需对比两手区别）。
-                  </p>
-                )}
+        <div className="space-y-2.5">
+          <div className="space-y-2 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-3 text-[0.9375rem] leading-[1.65] text-[var(--go-text-1)]">
+            <div className="flex items-start gap-2">
+              <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-400" />
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-[var(--go-badge-emerald-text)] [text-wrap:pretty]">
+                  {drillState.feedback ?? `改对了！${drillState.solvedCoord} 是好手`}
+                </p>
+                {drillState.solvedQuality === 'good' &&
+                  drillState.solvedCoord !== drillState.expectedCoord && (
+                    <p className="mt-1 text-sm text-[var(--go-text-2)]">
+                      小光，这一手也很稳健（佐为一选是{' '}
+                      <span className="font-mono font-bold text-[var(--go-text-1)]">
+                        {drillState.expectedCoord}
+                      </span>
+                      ，可按需对比两手区别）。
+                    </p>
+                  )}
+              </div>
             </div>
           </div>
+          {drillState.explanation && (
+            <MistakeExplanationBlock
+              explanation={drillState.explanation}
+              solvedCoord={drillState.solvedCoord}
+              expectedCoord={drillState.expectedCoord}
+              chosenMoveNoteZh={drillState.solvedMoveNoteZh}
+            />
+          )}
         </div>
       ) : (
         <div className="rounded-lg border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 px-3.5 py-3 text-[0.9375rem] leading-[1.65] text-[var(--go-text-1)] [text-wrap:pretty]">
@@ -280,6 +353,113 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           )}
         </div>
       )}
+    </aside>
+  );
+};
+
+export interface MistakeSolvedBriefCardProps {
+  brief: LiveMistakeSolvedBrief;
+  onAskCoachDetail?: () => void;
+  onClose: () => void;
+}
+
+/**
+ * 实战试改答对后的右侧栏「破题简析卡」：
+ * 取代遮挡棋盘底边的瞬时 toast，原地保留在右侧栏讲透「为何对 / 原手为何亏」，
+ * 不阻塞 AI 应手与继续对局，玩家落下自己下一手时自动收起交棒坐镇条。
+ */
+export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
+  brief,
+  onAskCoachDetail,
+  onClose,
+}) => {
+  const isAlternateGood = brief.solvedCoord !== brief.expectedCoord;
+
+  return (
+    <aside
+      role="region"
+      aria-live="polite"
+      aria-label={`第 ${brief.moveNum} 手破题简析`}
+      data-live-solved-brief="true"
+      className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:max-h-full lg:min-h-0 lg:w-full lg:max-w-none lg:shrink-0"
+    >
+      <CornerFiligree />
+
+      {/* 顶栏：翠玉破题印 + 手数标题 + 挽回目数 + 显式关闭 */}
+      <div className="relative flex shrink-0 items-center justify-between gap-2 pb-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="go-seal-jade shrink-0 px-2 py-0.5 text-xs font-bold">破题</span>
+          <h3 className="go-font-display truncate text-base font-bold text-[var(--go-text-1)]">
+            第 {brief.moveNum} 手 · 破题简析
+          </h3>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {brief.ptLoss !== undefined && brief.ptLoss >= 1 && (
+            <span className="rounded-full bg-emerald-500/18 px-2.5 py-0.5 text-xs font-semibold text-[var(--go-badge-emerald-text)] ring-1 ring-emerald-500/35 tabular-nums">
+              挽回约 {brief.ptLoss.toFixed(1)} 目
+            </span>
+          )}
+          <IconButton size="sm" onClick={onClose} aria-label="收起破题简析">
+            <X className="h-3.5 w-3.5" />
+          </IconButton>
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute right-0 bottom-0 left-0 h-px"
+          style={{
+            background: 'linear-gradient(90deg, var(--go-accent-border) 0%, transparent 100%)',
+          }}
+        />
+      </div>
+
+      <div className="flex min-h-0 max-h-[46dvh] flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5 lg:max-h-none">
+        {/* 窄屏顶部漫画特写（桌面端由右栏全高佐为 praise 大背景承载） */}
+        <div className="lg:hidden">
+          <SaiSpiritFigure variant="mobile_banner" tone="praise" />
+        </div>
+
+        {/* 翠玉贺词主块 */}
+        <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-3 text-[0.9375rem] leading-[1.65] text-[var(--go-text-1)]">
+          <div className="flex items-start gap-2">
+            <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-400" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-[var(--go-badge-emerald-text)] [text-wrap:pretty]">
+                {brief.headlineZh}
+              </p>
+              {isAlternateGood && (
+                <p className="mt-1 text-sm text-[var(--go-text-2)]">
+                  这一手已稳妥化解危机（佐为一选是{' '}
+                  <span className="font-mono font-bold text-[var(--go-text-1)]">
+                    {brief.expectedCoord}
+                  </span>
+                  ，可对照下方思路）。
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 原因与棋理解析 */}
+        <MistakeExplanationBlock
+          explanation={brief.explanation}
+          solvedCoord={brief.solvedCoord}
+          expectedCoord={brief.expectedCoord}
+          chosenMoveNoteZh={brief.chosenMoveNoteZh}
+        />
+      </div>
+
+      {/* 底部轻入口：继续深问 + 告知落下一手自动翻篇 */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--go-line)] pt-2.5">
+        {onAskCoachDetail && (
+          <Button variant="secondary" size="sm" onClick={onAskCoachDetail} className="gap-1.5">
+            <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>请佐为细讲</span>
+          </Button>
+        )}
+        <span className="ml-auto text-xs text-[var(--go-text-3)]">
+          已落子继续 · 落下一手自动收起
+        </span>
+      </div>
     </aside>
   );
 };

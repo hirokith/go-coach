@@ -68,8 +68,8 @@ import { Board19Svg } from './Board19Svg';
 import { BoardScoringOverlay } from './BoardScoringOverlay';
 import { BoardTacticalCard } from './BoardTacticalCard';
 import { CoachPanel, type ReviewTaskProgress } from './CoachPanel';
-import { MistakeRetryCard } from './MistakeRetryCard';
-import type { DrillSessionState } from '../core/drillSession';
+import { MistakeRetryCard, MistakeSolvedBriefCard } from './MistakeRetryCard';
+import type { DrillSessionState, LiveMistakeSolvedBrief } from '../core/drillSession';
 import {
   DIRECTION_HINT_THRESHOLD,
   REVEAL_ANSWER_THRESHOLD,
@@ -241,6 +241,8 @@ export interface GameTableViewProps {
   drillState: DrillSessionState | null;
   drillDisplayBoard: Board19 | null;
   drillDisplayLastMove: number;
+  liveSolvedBrief?: LiveMistakeSolvedBrief | null;
+  onDismissLiveSolvedBrief?: () => void;
   unsolvedMistakeCount: number;
   prevDrillMistake: MistakeDrillItem | null;
   nextDrillMistake: MistakeDrillItem | null;
@@ -391,6 +393,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   drillState,
   drillDisplayBoard,
   drillDisplayLastMove,
+  liveSolvedBrief = null,
+  onDismissLiveSolvedBrief,
   unsolvedMistakeCount,
   prevDrillMistake,
   nextDrillMistake,
@@ -617,12 +621,20 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     if (freshActiveFact && (freshActiveFact.grade === 'mistake' || freshActiveFact.grade === 'blunder')) {
       return 'warning';
     }
-    if (freshActiveFact && freshActiveFact.grade === 'best') {
+    if (liveSolvedBrief || (freshActiveFact && freshActiveFact.grade === 'best')) {
       return 'brilliant';
     }
     if (speakingId) return 'speaking';
     return 'calm';
-  }, [aiThinking, analyzingMove, freshActiveFact, isCoachBusy, speakingId, tacticalOverlay]);
+  }, [
+    aiThinking,
+    analyzingMove,
+    freshActiveFact,
+    isCoachBusy,
+    liveSolvedBrief,
+    speakingId,
+    tacticalOverlay,
+  ]);
 
   // 弈灵角落精炼单句气泡（只在非抽屉打开且没有占用侧翼浮卡时展示，且严格过滤过期手数）
   const whisper = useMemo<{
@@ -632,7 +644,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     coord: string | null;
     autoSpotlight: boolean;
   } | null>(() => {
-    if (coachDrawerOpen || setupDraft || drillState || tacticalOverlay) return null;
+    if (coachDrawerOpen || setupDraft || drillState || tacticalOverlay || liveSolvedBrief) return null;
     if (reviewTask && reviewTask.stage !== 'error') {
       return {
         id: `task_${reviewTask.stage}`,
@@ -717,6 +729,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     freshActiveFact,
     freshLastMessage,
     isHumanVsHuman,
+    liveSolvedBrief,
     reviewTask,
     setupDraft,
     studyMode,
@@ -791,7 +804,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     drillState?.mode === 'live_mistake' && drillState.status === 'revealed',
   );
 
-  // 桌面端右侧整栏全高佐为漫画大背景触发时机（进入失误反思/试改即以 calm 静候现身，满 3 遍切 hint，答对/揭晓切 praise/reveal；支招与战术浮卡同步联动）
+  // 桌面端右侧整栏全高佐为漫画大背景触发时机（进入失误反思/试改即以 calm 静候现身，满 3 遍切 hint，答对/破题切 praise，揭晓切 reveal；支招与战术浮卡同步联动）
   const saiBackdropTone: SaiSpiritTone | null = useMemo(() => {
     if (setupDraft || annotateMode || coachDrawerOpen) return null;
     if (tacticalOverlay) {
@@ -800,8 +813,23 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     if (drillState) {
       return resolveDrillSaiTone(drillState);
     }
+    if (!studyMode && liveSolvedBrief && !scoringState?.overlayVisible && !(judgmentOpen && judgmentData)) {
+      return 'praise';
+    }
     return null;
-  }, [annotateMode, coachDrawerOpen, drillState, isLiveMistakeReveal, setupDraft, tacticalOverlay]);
+  }, [
+    annotateMode,
+    coachDrawerOpen,
+    drillState,
+    isLiveMistakeReveal,
+    judgmentData,
+    judgmentOpen,
+    liveSolvedBrief,
+    scoringState?.overlayVisible,
+    setupDraft,
+    studyMode,
+    tacticalOverlay,
+  ]);
 
   const sidePanelContent =
     !annotateMode && tacticalOverlay ? (
@@ -895,6 +923,25 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           onClose={onDismissJudgment}
         />
       </div>
+    ) : !annotateMode && !studyMode && liveSolvedBrief ? (
+      <MistakeSolvedBriefCard
+        brief={liveSolvedBrief}
+        onAskCoachDetail={() => {
+          onSetCoachDrawerOpen(true);
+          const playedPart = liveSolvedBrief.playedCoord
+            ? `我原本下错了 ${liveSolvedBrief.playedCoord}，`
+            : '';
+          const bestPart =
+            liveSolvedBrief.solvedCoord !== liveSolvedBrief.expectedCoord
+              ? `（佐为一选是 ${liveSolvedBrief.expectedCoord}）`
+              : '';
+          onSendQuestion(
+            `刚才第 ${liveSolvedBrief.moveNum} 手${playedPart}改下 ${liveSolvedBrief.solvedCoord}${bestPart} 化解了失误，请简要讲讲为什么这步棋好、以及原手为何吃亏。`,
+            `细讲第 ${liveSolvedBrief.moveNum} 手 ${liveSolvedBrief.solvedCoord}`,
+          );
+        }}
+        onClose={() => onDismissLiveSolvedBrief?.()}
+      />
     ) : null;
 
   const isUnstartedPlay = !studyMode && !isPlayFinished && !isCountingConfirm && !hasParent && !hasSetup;

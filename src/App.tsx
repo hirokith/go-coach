@@ -22,7 +22,12 @@ import type {
 import { formatStandardRank } from '../shared/types';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import type { ReviewTaskProgress } from './components/CoachPanel';
-import { buildDrillStateFromMistake, type DrillSessionState } from './core/drillSession';
+import {
+  buildDrillStateFromMistake,
+  type DrillSessionState,
+  type LiveMistakeSolvedBrief,
+  shouldKeepLiveSolvedBrief,
+} from './core/drillSession';
 import { DrillsBookView } from './components/DrillsBookView';
 import {
   GameTableView,
@@ -38,7 +43,7 @@ import { SgfImportModal } from './components/SgfImportModal';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
 import { CornerFiligree } from './components/ui/GameModalShell';
 import { Button, IconButton } from './components/ui/TouchControls';
-import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from './core/board19';
+import { BLACK, PASS, type StoneNumColor, WHITE } from './core/board19';
 import {
   type AppRouteView,
   loadRecentGames,
@@ -134,6 +139,7 @@ export default function App() {
   const [, setMobileNavOpen] = useState(false);
   const [coachDrawerOpen, setCoachDrawerOpen] = useState(false);
   const [tacticalOverlay, setTacticalOverlay] = useState<TacticalOverlayState | null>(null);
+  const [liveSolvedBrief, setLiveSolvedBrief] = useState<LiveMistakeSolvedBrief | null>(null);
   const [hintLoading, setHintLoading] = useState(false);
   const [passcode, setPasscode] = useState<string>(() => {
     try {
@@ -307,6 +313,7 @@ export default function App() {
   const clearBoardOverlays = useCallback(() => {
     clearPresentationRef.current();
     setTacticalOverlay(null);
+    setLiveSolvedBrief(null);
     setBoardDemo(null);
     setHintCoord(null);
     setSpotlightCoord(null);
@@ -321,6 +328,7 @@ export default function App() {
       if (!meta?.keepPresentation) {
         clearPresentationRef.current();
       }
+      setLiveSolvedBrief(null);
       setHintCoord(null);
       setSpotlightCoord(null);
       setBoardDemo(null);
@@ -716,6 +724,7 @@ export default function App() {
     onRevealOverlay: (ds) => revealOverlayRef.current(ds),
     onAdoptLiveMistakeMove: (parentNodeId, chosenPt) =>
       handleAdoptLiveMistakeMove(parentNodeId, chosenPt),
+    onLiveMistakeSolved: (brief) => setLiveSolvedBrief(brief),
     onKeepOriginalLiveMistake: (mistakeNodeId) =>
       handleKeepOriginalLiveMistake(mistakeNodeId),
   });
@@ -837,6 +846,32 @@ export default function App() {
   const currentBoard = treeRef.current.board;
   const currentNode = treeRef.current.current;
   const totalMainLineMoves = Math.max(0, treeRef.current.mainLine(treeRef.current.root).length - 1);
+
+  // 实战破题简析卡在玩家落下一手、悔棋、切换对局或进入复盘/新试改时自动收起，交棒给日常坐镇条
+  useEffect(() => {
+    if (!liveSolvedBrief) return;
+    if (
+      drill.drillState ||
+      !shouldKeepLiveSolvedBrief({
+        brief: liveSolvedBrief,
+        gameId,
+        activeView,
+        studyMode,
+        currentDepth: currentNode.depth,
+        isHumanVsHuman: opponentMode === 'human',
+      })
+    ) {
+      setLiveSolvedBrief(null);
+    }
+  }, [
+    activeView,
+    currentNode.depth,
+    drill.drillState,
+    gameId,
+    liveSolvedBrief,
+    opponentMode,
+    studyMode,
+  ]);
   const isPlayFinished = !studyMode && !drill.drillState && scoring.scoringState?.mode === 'finished';
   const isCountingConfirm = !studyMode && scoring.scoringState?.mode === 'confirming';
   const setupPreviewBoard = useMemo(
@@ -1093,17 +1128,18 @@ export default function App() {
       if (drill.drillState?.mode === 'live_mistake') {
         if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
           drill.setDrillState(null);
-          showToast(`已改下正解 ${ptToCoord(bestPt)}，继续对局`);
+          setLiveSolvedBrief(null);
         }
         return;
       }
       setTacticalOverlay(null);
+      setLiveSolvedBrief(null);
       gameActions.handleUndo();
       window.setTimeout(() => {
         gameActions.handlePlayPoint(bestPt);
       }, 60);
     },
-    [drill, gameActions, handleAdoptLiveMistakeMove, showToast],
+    [drill, gameActions, handleAdoptLiveMistakeMove],
   );
 
   const handleDrillRevealOverlay = useCallback(() => {
@@ -1469,6 +1505,8 @@ export default function App() {
             drillState={drill.drillState}
             drillDisplayBoard={drill.displayBoard}
             drillDisplayLastMove={drill.displayLastMove}
+            liveSolvedBrief={liveSolvedBrief}
+            onDismissLiveSolvedBrief={() => setLiveSolvedBrief(null)}
             unsolvedMistakeCount={drill.unsolvedMistakeCount}
             prevDrillMistake={drill.prevDrillMistake}
             nextDrillMistake={drill.nextDrillMistake}

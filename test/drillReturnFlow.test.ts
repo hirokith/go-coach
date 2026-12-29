@@ -5,16 +5,19 @@ import type { BoardDemoInstruction, MoveFactSheet, PlayerColor } from '../shared
 import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
 import { CoachPanel } from '../src/components/CoachPanel';
 import { GameTableView } from '../src/components/GameTableView';
-import { MistakeRetryCard } from '../src/components/MistakeRetryCard';
+import { MistakeRetryCard, MistakeSolvedBriefCard } from '../src/components/MistakeRetryCard';
 import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
 import {
   buildDrillStateFromMistake,
   buildLiveMistakeSession,
+  buildLiveMistakeSolvedBrief,
   type DrillSessionState,
+  type LiveMistakeSolvedBrief,
+  shouldKeepLiveSolvedBrief,
 } from '../src/core/drillSession';
 import type { FourWayReads19, PositionAnalysis19 } from '../src/core/explain19';
 import type { EngineReadyStatus, KataGoClient19 } from '../src/engine/client';
-import { buildDirectionHint19 } from '../src/core/progressiveHint19';
+import { buildDirectionHint19, buildFullExplanation19 } from '../src/core/progressiveHint19';
 import type { AppRouteView, RecentGameEntry } from '../src/core/gameRouter';
 import type { MistakeDrillItem } from '../src/core/mistakeBook';
 import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
@@ -75,20 +78,28 @@ function createSampleFact(beforeNodeId: string): MoveFactSheet {
 }
 
 function renderDrillTableView(
-  drillState: DrillSessionState,
-  opts?: { hasPrev?: boolean; hasNext?: boolean },
+  drillState: DrillSessionState | null,
+  opts?: {
+    hasPrev?: boolean;
+    hasNext?: boolean;
+    activeView?: AppRouteView;
+    studyMode?: boolean;
+    currentDepth?: number;
+    liveSolvedBrief?: LiveMistakeSolvedBrief | null;
+    activeFact?: MoveFactSheet | null;
+  },
 ): string {
   const board = new Board19();
   const sampleItem = createSampleMistake();
   const noop = () => {};
   return renderToStaticMarkup(
     React.createElement(GameTableView, {
-      activeView: 'review',
+      activeView: opts?.activeView ?? 'review',
       gameId: 'g_test',
       gameTitle: '人机对弈 (15级)',
       currentKyu: 15,
       onChangeKyu: noop,
-      studyMode: true,
+      studyMode: opts?.studyMode ?? true,
       opponentMode: 'ai',
       setupDraft: null,
       setupPreviewBoard: null,
@@ -102,7 +113,7 @@ function renderDrillTableView(
       playerColor: 'black',
       playerNumColor: BLACK,
       currentBoard: board,
-      currentDepth: 2,
+      currentDepth: opts?.currentDepth ?? 2,
       currentMove: PASS,
       currentMoveIsPass: false,
       currentMoveColor: 0,
@@ -152,8 +163,10 @@ function renderDrillTableView(
       onRequestManualCounting: noop,
       onRequestResign: noop,
       drillState,
-      drillDisplayBoard: board,
+      drillDisplayBoard: drillState ? board : null,
       drillDisplayLastMove: PASS,
+      liveSolvedBrief: opts?.liveSolvedBrief ?? null,
+      onDismissLiveSolvedBrief: noop,
       unsolvedMistakeCount: 2,
       prevDrillMistake: opts?.hasPrev ? sampleItem : null,
       nextDrillMistake: opts?.hasNext ? sampleItem : null,
@@ -190,7 +203,7 @@ function renderDrillTableView(
       connected: false,
       llmConfigured: false,
       messages: [],
-      activeFact: null,
+      activeFact: opts?.activeFact ?? null,
       keyMoments: [],
       winrateCurve: [],
       analyzingMove: false,
@@ -949,7 +962,7 @@ describe('drill return flow', () => {
     expect(captured!.getTreeDepth()).toBe(4);
   });
 
-  it('实战失误试改命中最佳一选或非一选好手时直接采用并继续对局，无需二次确认', async () => {
+  it('实战失误试改命中最佳一选或非一选好手时直接采用并继续对局，并通过右侧破题简析卡展示原因（不弹底部 toast）', async () => {
     const runCase = async (options: {
       tryCoord: string;
       topCoords: string[];
@@ -957,7 +970,8 @@ describe('drill return flow', () => {
       adoptResult?: boolean;
       expectedAnalyzeCalls: number;
       expectedAccepted: boolean;
-      expectedToastIncludes: string[];
+      expectedQuality?: 'best' | 'good';
+      expectedHeadlineIncludes: string[];
     }) => {
       const tree = new GameTree19({ komi: 7.5 });
       tree.play(coordToPt('D4')!); // n_1
@@ -969,6 +983,7 @@ describe('drill return flow', () => {
       const noop = () => {};
       const adopted: Array<{ parentNodeId: string; pt: number; isFromReveal: boolean }> = [];
       const toasts: string[] = [];
+      const solvedBriefs: LiveMistakeSolvedBrief[] = [];
       let setMistakesCalls = 0;
       let analyzeFourWayCalls = 0;
       let drillHolder: ReturnType<typeof useDrillSession> | null = null;
@@ -1111,6 +1126,9 @@ describe('drill return flow', () => {
               adopted.push({ parentNodeId, pt: chosenPt, isFromReveal });
               return options.adoptResult ?? true;
             },
+            onLiveMistakeSolved: (brief) => {
+              solvedBriefs.push(brief);
+            },
           });
           currentDrillState = drillHolder.drillState;
         } finally {
@@ -1130,19 +1148,28 @@ describe('drill return flow', () => {
           isFromReveal: false,
         },
       ]);
+      // 教学试改答对不再弹遮挡棋盘底边的 toast
+      expect(toasts).toHaveLength(0);
       if (options.expectedAccepted) {
         expect(currentDrillState).toBeNull();
         expect(setMistakesCalls).toBe(1);
-        expect(toasts).toHaveLength(1);
-        for (const kw of options.expectedToastIncludes) {
-          expect(toasts[0]).toContain(kw);
+        expect(solvedBriefs).toHaveLength(1);
+        const brief = solvedBriefs[0]!;
+        expect(brief.solvedCoord).toBe(options.tryCoord);
+        expect(brief.expectedCoord).toBe('R4');
+        expect(brief.quality).toBe(options.expectedQuality);
+        expect(brief.explanation.whyPlayedBadZh.length).toBeGreaterThan(0);
+        expect(brief.explanation.whyBestGoodZh.length).toBeGreaterThan(0);
+        expect(brief.explanation.takeawayZh.length).toBeGreaterThan(0);
+        for (const kw of options.expectedHeadlineIncludes) {
+          expect(brief.headlineZh).toContain(kw);
         }
       } else {
         expect(currentDrillState).not.toBeNull();
         expect(currentDrillState!.status).toBe('trying');
         expect(currentDrillState!.evaluatingAttempt).toBe(false);
         expect(setMistakesCalls).toBe(0);
-        expect(toasts).toHaveLength(0);
+        expect(solvedBriefs).toHaveLength(0);
       }
     };
 
@@ -1151,7 +1178,8 @@ describe('drill return flow', () => {
       topCoords: ['R4'],
       expectedAnalyzeCalls: 0,
       expectedAccepted: true,
-      expectedToastIncludes: ['R4', '最佳一选', '继续'],
+      expectedQuality: 'best',
+      expectedHeadlineIncludes: ['R4', '最佳一选'],
     });
     await runCase({
       tryCoord: 'R14',
@@ -1159,7 +1187,8 @@ describe('drill return flow', () => {
       withEngineStub: true,
       expectedAnalyzeCalls: 1,
       expectedAccepted: true,
-      expectedToastIncludes: ['R14', '一选 R4', '继续'],
+      expectedQuality: 'good',
+      expectedHeadlineIncludes: ['R14', '化解失误'],
     });
     await runCase({
       tryCoord: 'R4',
@@ -1167,7 +1196,7 @@ describe('drill return flow', () => {
       adoptResult: false,
       expectedAnalyzeCalls: 0,
       expectedAccepted: false,
-      expectedToastIncludes: [],
+      expectedHeadlineIncludes: [],
     });
   });
 
@@ -1271,5 +1300,155 @@ describe('drill return flow', () => {
     expect(launchSlidesCalls).toBe(0);
     expect(openDemoCalls).toBe(0);
     expect(askedPayloads).toEqual([{ nodeId: mistakeNode.id, moveNum: 3 }]);
+  });
+
+  it('右侧破题简析卡完整展示原手病因/这手妙处/棋理要点，与坐镇条不重复，并在玩家落下一手时自动收起', () => {
+    const fact = createSampleFact('n_128');
+    const drill = buildLiveMistakeSession({
+      gameId: 'g_live',
+      gameTitle: '人机对弈 (15级)',
+      mistakeNodeId: 'n_129',
+      parentNodeId: 'n_128',
+      fact: { ...fact, moveNum: 129, playedCoord: 'M8', bestCoord: 'O9' },
+    });
+    const explanation = buildFullExplanation19({
+      moveNum: 129,
+      playedCoord: 'M8',
+      expectedCoord: 'O9',
+      ptLoss: 6.2,
+      gradeLabelZh: '严重失误',
+      fact: { ...fact, moveNum: 129, playedCoord: 'M8', bestCoord: 'O9' },
+    });
+
+    const bestBrief = buildLiveMistakeSolvedBrief({
+      drill,
+      solvedCoord: 'O9',
+      quality: 'best',
+      explanation,
+    });
+
+    // 1. 生命周期自动收起边界
+    expect(
+      shouldKeepLiveSolvedBrief({
+        brief: bestBrief,
+        gameId: 'g_live',
+        activeView: 'play',
+        studyMode: false,
+        currentDepth: 129,
+        isHumanVsHuman: false,
+      }),
+    ).toBe(true);
+    // AI 应第 130 手后仍保留，便于玩家阅读破题原因
+    expect(
+      shouldKeepLiveSolvedBrief({
+        brief: bestBrief,
+        gameId: 'g_live',
+        activeView: 'play',
+        studyMode: false,
+        currentDepth: 130,
+        isHumanVsHuman: false,
+      }),
+    ).toBe(true);
+    // 玩家落第 131 手或悔棋至 128 手后自动收起
+    expect(
+      shouldKeepLiveSolvedBrief({
+        brief: bestBrief,
+        gameId: 'g_live',
+        activeView: 'play',
+        studyMode: false,
+        currentDepth: 131,
+        isHumanVsHuman: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldKeepLiveSolvedBrief({
+        brief: bestBrief,
+        gameId: 'g_live',
+        activeView: 'play',
+        studyMode: false,
+        currentDepth: 128,
+        isHumanVsHuman: false,
+      }),
+    ).toBe(false);
+    // 双人对弈下对手落第 130 手即翻篇
+    expect(
+      shouldKeepLiveSolvedBrief({
+        brief: bestBrief,
+        gameId: 'g_live',
+        activeView: 'play',
+        studyMode: false,
+        currentDepth: 130,
+        isHumanVsHuman: true,
+      }),
+    ).toBe(false);
+    // 进复盘或切局即收起
+    expect(
+      shouldKeepLiveSolvedBrief({
+        brief: bestBrief,
+        gameId: 'g_live',
+        activeView: 'review',
+        studyMode: true,
+        currentDepth: 129,
+        isHumanVsHuman: false,
+      }),
+    ).toBe(false);
+
+    // 2. 独立卡片渲染：含一选亮点、原手为何吃亏、棋理要点、请佐为细讲与自动收起提示
+    const briefHtml = renderToStaticMarkup(
+      React.createElement(MistakeSolvedBriefCard, {
+        brief: bestBrief,
+        onAskCoachDetail: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(briefHtml).toContain('data-live-solved-brief="true"');
+    expect(briefHtml).toContain('漂亮，小光！O9 正是最佳一选');
+    expect(briefHtml).toContain('这手妙处');
+    expect(briefHtml).toContain('原手为何吃亏');
+    expect(briefHtml).toContain('棋理要点：');
+    expect(briefHtml).toContain('请佐为细讲');
+    expect(briefHtml).toContain('落下一手自动收起');
+
+    // 3. 错题本答对态同步展示解析块（不再只给一句话贺词）
+    const bookSolvedHtml = renderToStaticMarkup(
+      React.createElement(MistakeRetryCard, {
+        drillState: {
+          ...drill,
+          mode: 'book_drill',
+          status: 'solved',
+          solvedCoord: 'O9',
+          solvedQuality: 'best',
+          explanation,
+          feedback: '漂亮，小光！O9 正是最佳一选',
+        },
+        unsolvedMistakeCount: 2,
+        hasNextDrill: true,
+        onViewSolution: () => {},
+        onRetryDrill: () => {},
+        onNextDrill: () => {},
+      }),
+    );
+    expect(bookSolvedHtml).toContain('这手妙处');
+    expect(bookSolvedHtml).toContain('原手为何吃亏');
+    expect(bookSolvedHtml).toContain('棋理要点：');
+
+    // 4. 整页 GameTableView 联动：右侧展示破题简析卡 + 佐为 praise 大背景，且下方坐镇条不重复刷同手简评
+    const tableHtml = renderDrillTableView(null, {
+      activeView: 'play',
+      studyMode: false,
+      currentDepth: 130,
+      liveSolvedBrief: bestBrief,
+      activeFact: {
+        ...fact,
+        moveNum: 129,
+        grade: 'best',
+        gradeLabelZh: '最佳选点',
+        rootCauseZh: '打吃并可吃住对方 O8 的 1 子',
+      },
+    });
+    expect(tableHtml).toContain('data-live-solved-brief="true"');
+    expect(tableHtml).toContain('data-sai-spirit="rail_backdrop" data-tone="praise"');
+    // 破题简析卡展示时，坐镇条退回静默伴弈态，不重复刷第 129 手截断简评
+    expect(tableHtml).not.toContain('第129手 最佳选点');
   });
 });
