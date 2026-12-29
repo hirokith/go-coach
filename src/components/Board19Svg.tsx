@@ -94,6 +94,21 @@ export function resolveTacticalBoardClickAction(args: {
   return { type: 'noop' };
 }
 
+/** 仅允许桌面鼠标在可交互且未锁定的状态下更新悬停预览点，避免触屏/手写笔残留虚影 */
+export function shouldUpdateBoardHover(args: {
+  pointerType: string;
+  annotateMode: boolean;
+  interactive: boolean;
+  isPreviewLocked: boolean;
+}): boolean {
+  return (
+    args.pointerType === 'mouse' &&
+    !args.annotateMode &&
+    args.interactive &&
+    !args.isPreviewLocked
+  );
+}
+
 export interface Board19SvgProps {
   board: Board19;
   demoBaseBoard?: Board19 | null;
@@ -280,11 +295,12 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   );
 
   useEffect(() => {
+    setHoverPt(null);
     setPendingPt(null);
     setIsScrubbing(false);
     scrubRef.current = null;
     lastScrubSnapshotRef.current = null;
-  }, [board, interactive, annotateMode, isPreviewLocked]);
+  }, [board, interactive, annotateMode, isPreviewLocked, isSetupMode]);
 
   // 监测常规单手落子与提子，驱动 60fps 落子弹簧微弹、钨丝金扩散波纹与提子消散残影
   useEffect(() => {
@@ -374,10 +390,12 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       }
       if (e.key === 'Escape') {
         e.preventDefault();
+        setHoverPt(null);
         setPendingPt(null);
       } else if (e.key === 'Enter') {
         e.preventDefault();
         const ptToPlay = pendingPt;
+        setHoverPt(null);
         setPendingPt(null);
         onPlayPoint(ptToPlay);
       }
@@ -586,6 +604,9 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType !== 'mouse') {
+      setHoverPt(null);
+    }
     if (annotateMode) {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
@@ -630,18 +651,34 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     }
 
     const scrub = scrubRef.current;
-    if (!scrub || scrub.pointerId !== e.pointerId) return;
-    const p = clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.72);
-    if (p !== null && board.color[p] === EMPTY && board.isLegal(p)) {
-      if (p !== scrub.startPt) {
-        scrub.movedToOtherPt = true;
-        setIsScrubbing(true);
+    if (scrub && scrub.pointerId === e.pointerId) {
+      const p = clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.72);
+      if (p !== null && board.color[p] === EMPTY && board.isLegal(p)) {
+        if (p !== scrub.startPt) {
+          scrub.movedToOtherPt = true;
+          setIsScrubbing(true);
+        }
+        setPendingPt(p);
       }
-      setPendingPt(p);
+      return;
+    }
+
+    if (
+      shouldUpdateBoardHover({
+        pointerType: e.pointerType,
+        annotateMode,
+        interactive,
+        isPreviewLocked,
+      })
+    ) {
+      setHoverPt(clientToBoardPoint(e.clientX, e.clientY, e.currentTarget, 0.62));
     }
   };
 
   const handlePointerFinish = (e: React.PointerEvent<SVGSVGElement>, cancelled: boolean) => {
+    if (cancelled) {
+      setHoverPt(null);
+    }
     if (annotateMode) {
       finishAnnotateStroke(e, cancelled);
       return;
@@ -734,20 +771,24 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
         canAdoptMistakeBest: Boolean(onUndoAndPlayBest),
       });
       if (action.type === 'select_option') {
+        setHoverPt(null);
         setPendingPt(null);
         onSelectTacticalOption?.(action.optionId);
         return;
       }
       if (action.type === 'commit_hint') {
+        setHoverPt(null);
         handleCommitTacticalHintPoint(action.pt);
         return;
       }
       if (action.type === 'adopt_best') {
+        setHoverPt(null);
         setPendingPt(null);
         onUndoAndPlayBest?.(action.pt);
         return;
       }
       if (action.type === 'dismiss') {
+        setHoverPt(null);
         setPendingPt(null);
         onDismissTacticalOverlay?.();
         return;
@@ -901,13 +942,9 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             'block aspect-square w-full rounded-2xl ring-1 transition-shadow',
             annotateMode ? 'cursor-crosshair ring-2 ring-sky-400' : 'ring-amber-950/25',
           ].join(' ')}
-          onMouseMove={(e) => {
-            if (annotateMode || !interactive || isPreviewLocked) return;
-            setHoverPt(eventToBoardPoint(e));
-          }}
-          onMouseLeave={() => setHoverPt(null)}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
+          onPointerLeave={() => setHoverPt(null)}
           onPointerUp={(e) => handlePointerFinish(e, false)}
           onPointerCancel={(e) => handlePointerFinish(e, true)}
           onClick={handleBoardClick}
@@ -1462,6 +1499,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   },
                   onClick: (ev: React.MouseEvent<SVGGElement>) => {
                     ev.stopPropagation();
+                    setHoverPt(null);
                     if (canAdoptMistakeBestOnBoard) {
                       setPendingPt(null);
                       onUndoAndPlayBest?.(activeOption.anchorPt);
@@ -1694,6 +1732,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                       }}
                       onClick={(ev) => {
                         ev.stopPropagation();
+                        setHoverPt(null);
                         setPendingPt(null);
                         onSelectTacticalOption?.(opt.id);
                       }}
@@ -2437,7 +2476,10 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             activePreviewPt !== null &&
             board.color[activePreviewPt] === EMPTY &&
             board.isLegal(activePreviewPt) && (
-              <g pointerEvents="none">
+              <g
+                pointerEvents="none"
+                data-board-preview-stone={pendingPt !== null ? 'pending' : 'hover'}
+              >
                 <circle
                   cx={posX(ptX(activePreviewPt))}
                   cy={posY(ptY(activePreviewPt))}
@@ -2494,6 +2536,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                   type="button"
                   onClick={() => {
                     const target = pendingPt;
+                    setHoverPt(null);
                     setPendingPt(null);
                     onPlayPoint(target);
                   }}
@@ -2515,7 +2558,10 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                 <span className="h-5 w-px bg-white/15" aria-hidden="true" />
                 <button
                   type="button"
-                  onClick={() => setPendingPt(null)}
+                  onClick={() => {
+                    setHoverPt(null);
+                    setPendingPt(null);
+                  }}
                   aria-label="取消选点"
                   title="取消选点"
                   className="grid h-10 w-10 place-items-center text-stone-300 transition hover:bg-white/10 hover:text-white active:bg-white/15"

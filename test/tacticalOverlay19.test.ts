@@ -5,6 +5,7 @@ import type { MoveFactSheet } from '../shared/types';
 import {
   Board19Svg,
   resolveTacticalBoardClickAction,
+  shouldUpdateBoardHover,
 } from '../src/components/Board19Svg';
 import { BoardTacticalCard } from '../src/components/BoardTacticalCard';
 import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
@@ -633,5 +634,58 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
       expect(cls).not.toMatch(/\btext-(?:xs|\[\d+(?:\.\d+)?px\])\b/);
     }
     expect(seqSlice).toContain('h-6 w-6');
+  });
+
+  it('shouldUpdateBoardHover 仅允许桌面鼠标在未锁定交互态下更新悬停预览，阻断触屏与锁定态虚影', () => {
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'mouse',
+        annotateMode: false,
+        interactive: true,
+        isPreviewLocked: false,
+      }),
+    ).toBe(true);
+    // 触屏与手写笔不得写入 hoverPt
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'touch',
+        annotateMode: false,
+        interactive: true,
+        isPreviewLocked: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'pen',
+        annotateMode: false,
+        interactive: true,
+        isPreviewLocked: false,
+      }),
+    ).toBe(false);
+    // 正解浮卡锁定、AI 思考或圈选模式期间不写入悬停点
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'mouse',
+        annotateMode: false,
+        interactive: true,
+        isPreviewLocked: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'mouse',
+        annotateMode: false,
+        interactive: false,
+        isPreviewLocked: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'mouse',
+        annotateMode: true,
+        interactive: true,
+        isPreviewLocked: false,
+      }),
+    ).toBe(false);
   });
 });
