@@ -1248,35 +1248,24 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               const libs = showLiberties ? libertyByHead.get(renderBoard.head[p]!) : undefined;
               const showLibertyNum = libs !== undefined && libs <= 3;
               const markerColor =
-                c === WHITE ? '#dc2626' : isNight ? '#ff5252' : '#ef4444';
+                c === WHITE ? '#cf3a3a' : isNight ? '#f05d54' : '#e04840';
 
               return (
                 <React.Fragment key={p}>
                   {isLast && (
                     <g data-last-move-marker="true">
-                      <circle
-                        cx={cx}
-                        cy={cy}
-                        r={STONE_R + 2}
-                        fill="none"
-                        stroke={markerColor}
-                        strokeWidth="2.2"
-                        strokeOpacity={isNight ? 0.82 : 0.72}
-                        className="go-last-halo"
-                      />
-                      {!showLibertyNum && (
-                        <>
-                          <circle
-                            cx={cx}
-                            cy={cy}
-                            r="10.8"
-                            fill="none"
-                            stroke={markerColor}
-                            strokeWidth="2.8"
-                            className="go-last-halo"
-                          />
-                          <circle cx={cx} cy={cy} r="5.2" fill={markerColor} />
-                        </>
+                      {!showLibertyNum ? (
+                        <circle cx={cx} cy={cy} r="6" fill={markerColor} />
+                      ) : (
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={STONE_R + 1.5}
+                          fill="none"
+                          stroke={markerColor}
+                          strokeWidth="1.8"
+                          strokeOpacity="0.62"
+                        />
                       )}
                     </g>
                   )}

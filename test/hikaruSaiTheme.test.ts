@@ -690,7 +690,7 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     expect(humanScoringHtml).not.toContain('data-character-avatar');
   });
 
-  it('最新落子标记使用高对比朱砂双层靶心与外缘定位环，且 AI 思考节奏计算正确', () => {
+  it('最新落子标记使用单枚温润朱砂印点，且 AI 思考节奏计算正确', () => {
     const whiteLastBoard = new Board19();
     const d4 = coordToPt('D4')!;
     const q16 = coordToPt('Q16')!;
@@ -717,25 +717,23 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
 
     const whiteNightHtml = renderBoard(whiteLastBoard, q16, 'night');
     expect(whiteNightHtml).toContain('data-last-move-marker="true"');
-    expect(whiteNightHtml).toContain('stroke="#dc2626"');
-    expect(whiteNightHtml).toContain('fill="#dc2626"');
-    expect(whiteNightHtml).toContain('r="5.2"');
-    expect(whiteNightHtml).toContain('r="26.4"');
+    expect(whiteNightHtml).toContain('fill="#cf3a3a"');
+    expect(whiteNightHtml).toContain('r="6"');
+    expect(whiteNightHtml).not.toContain('r="26.4"');
+    expect(whiteNightHtml).not.toContain('r="10.8"');
     expect(whiteNightHtml).not.toContain('stroke="#ffb454"');
 
     const whiteWithLibsHtml = renderBoard(whiteLastBoard, q16, 'night', true);
     expect(whiteWithLibsHtml).toContain('data-last-move-marker="true"');
-    expect(whiteWithLibsHtml).toContain('r="5.2"');
+    expect(whiteWithLibsHtml).toContain('r="6"');
 
     const blackLastBoard = new Board19();
     blackLastBoard.play(d4);
     const blackNightHtml = renderBoard(blackLastBoard, d4, 'night');
-    expect(blackNightHtml).toContain('stroke="#ff5252"');
-    expect(blackNightHtml).toContain('fill="#ff5252"');
+    expect(blackNightHtml).toContain('fill="#f05d54"');
 
     const blackDayHtml = renderBoard(blackLastBoard, d4, 'day');
-    expect(blackDayHtml).toContain('stroke="#ef4444"');
-    expect(blackDayHtml).toContain('fill="#ef4444"');
+    expect(blackDayHtml).toContain('fill="#e04840"');
 
     expect(computeAiThinkRemainingMs(120, 700)).toBe(580);
     expect(computeAiThinkRemainingMs(900, 700)).toBe(0);
