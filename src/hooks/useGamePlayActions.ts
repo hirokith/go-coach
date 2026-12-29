@@ -60,6 +60,13 @@ export interface FinalizeSettlementArgs {
   recordRankOutcome?: boolean;
 }
 
+export const AI_MIN_THINK_MS = 650;
+export const AI_THINK_JITTER_MS = 220;
+
+export function computeAiThinkRemainingMs(elapsedMs: number, minDelayMs: number): number {
+  return Math.max(0, Math.round(minDelayMs - elapsedMs));
+}
+
 export interface UseGamePlayActionsOptions {
   treeRef: MutableRefObject<GameTree19>;
   engineRef: MutableRefObject<KataGoClient19 | null>;
@@ -219,9 +226,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
 
     try {
       const kyu = currentKyuRef.current;
-      const { move, analysis } = await engine.selectBotMove(tree.recipe(targetNode), kyu);
-
-      if (
+      const isStaleAiReply = () =>
         aiEpochRef.current !== myEpoch ||
         aiInFlightNodeIdRef.current !== targetNodeId ||
         activeViewRef.current !== 'play' ||
@@ -230,9 +235,27 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         treeRef.current !== tree ||
         tree.current.id !== targetNodeId ||
         tree.toPlay !== expectedAiColor ||
-        tree.toPlay === playerNumColor
-      ) {
+        tree.toPlay === playerNumColor;
+
+      const thinkStartedAt = performance.now();
+      const targetThinkMs = AI_MIN_THINK_MS + Math.floor(Math.random() * AI_THINK_JITTER_MS);
+      const { move, analysis } = await engine.selectBotMove(tree.recipe(targetNode), kyu);
+
+      if (isStaleAiReply()) {
         return;
+      }
+
+      const remainingMs = computeAiThinkRemainingMs(
+        performance.now() - thinkStartedAt,
+        targetThinkMs,
+      );
+      if (remainingMs > 0) {
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, remainingMs);
+        });
+        if (isStaleAiReply()) {
+          return;
+        }
       }
 
       if (shouldAiResign19({ board: targetNode.board, kyu, analysis })) {

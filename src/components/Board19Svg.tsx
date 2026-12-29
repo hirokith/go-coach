@@ -274,7 +274,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
 
     const rippleTimer = window.setTimeout(() => {
       setRipples((cur) => cur.filter((r) => r.id !== rippleId));
-    }, 600);
+    }, 1150);
     const popTimer = window.setTimeout(() => {
       setPoppedStonePt((cur) => (cur === placedPt ? null : cur));
     }, 280);
@@ -1110,17 +1110,6 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             pointerEvents="none"
           />
 
-          {/* 落子冲击扩散波纹 */}
-          {ripples.map((r) => (
-            <circle
-              key={`rip-${r.id}`}
-              cx={posX(ptX(r.pt))}
-              cy={posY(ptY(r.pt))}
-              r="20"
-              className="go-impact-ripple"
-            />
-          ))}
-
           {/* 提子收缩消散残影 */}
           {vanishStones.map((vs) => (
             <circle
@@ -1257,21 +1246,41 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               const cy = posY(ptY(p));
               const isLast = p === effectiveLastMove;
               const libs = showLiberties ? libertyByHead.get(renderBoard.head[p]!) : undefined;
+              const showLibertyNum = libs !== undefined && libs <= 3;
+              const markerColor =
+                c === WHITE ? '#dc2626' : isNight ? '#ff5252' : '#ef4444';
 
               return (
                 <React.Fragment key={p}>
-                  {isLast && !showLiberties && (
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r="9.2"
-                      fill="none"
-                      stroke={isNight ? '#ffb454' : c === BLACK ? '#f5f5f4' : '#1c1917'}
-                      strokeWidth={isNight ? '3' : '2.8'}
-                      className={isNight ? 'go-last-halo' : undefined}
-                    />
+                  {isLast && (
+                    <g data-last-move-marker="true">
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={STONE_R + 2}
+                        fill="none"
+                        stroke={markerColor}
+                        strokeWidth="2.2"
+                        strokeOpacity={isNight ? 0.82 : 0.72}
+                        className="go-last-halo"
+                      />
+                      {!showLibertyNum && (
+                        <>
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r="10.8"
+                            fill="none"
+                            stroke={markerColor}
+                            strokeWidth="2.8"
+                            className="go-last-halo"
+                          />
+                          <circle cx={cx} cy={cy} r="5.2" fill={markerColor} />
+                        </>
+                      )}
+                    </g>
                   )}
-                  {libs !== undefined && libs <= 3 && (
+                  {showLibertyNum && (
                     <text
                       x={cx}
                       y={cy + 1}
@@ -1299,6 +1308,26 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               );
             })}
           </g>
+
+          {/* 落子高对比双层扩散波纹（置顶于棋子之上，牵引视线快速锁定最新落点） */}
+          {ripples.length > 0 && (
+            <g pointerEvents="none">
+              {ripples.map((r) => (
+                <g
+                  key={`rip-${r.id}`}
+                  transform={`translate(${posX(ptX(r.pt))} ${posY(ptY(r.pt))})`}
+                >
+                  <circle cx={0} cy={0} r={STONE_R} className="go-impact-ripple" />
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={STONE_R}
+                    className="go-impact-ripple go-impact-ripple-secondary"
+                  />
+                </g>
+              ))}
+            </g>
+          )}
 
           {/* 棋盘内生闪烁推荐与 1..5 静态数字变化模拟层（免动画一眼看清局部定型、提子与分支切换） */}
           {activeTactical && (() => {

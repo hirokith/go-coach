@@ -588,22 +588,29 @@ html[data-theme="day"] .go-board-slab {
 
 @keyframes goImpactRipple {
   0% {
-    r: 18;
-    opacity: 0.86;
-    stroke-width: 5.5;
+    transform: scale(0.96);
+    opacity: 0.92;
   }
   100% {
-    r: 72;
+    transform: scale(2.45);
     opacity: 0;
-    stroke-width: 0.8;
   }
 }
 
 .go-impact-ripple {
   fill: none;
-  stroke: #ffcf82;
+  stroke: #ef4444;
+  stroke-width: 4.2;
   pointer-events: none;
-  animation: goImpactRipple 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  transform-origin: 0 0;
+  animation: goImpactRipple 920ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.go-impact-ripple-secondary {
+  stroke: #fb923c;
+  stroke-width: 2.8;
+  opacity: 0;
+  animation: goImpactRipple 860ms cubic-bezier(0.16, 1, 0.3, 1) 150ms forwards;
 }
 
 @keyframes goStoneVanish {
@@ -661,10 +668,10 @@ html[data-theme="day"] .go-board-slab {
 
 @keyframes goLastHalo {
   0%, 100% {
-    opacity: 0.95;
+    opacity: 1;
   }
   50% {
-    opacity: 0.52;
+    opacity: 0.74;
   }
 }
 
@@ -860,6 +867,7 @@ html[data-theme="day"] [data-sai-backdrop-active="true"] .go-lacquer-frame {
   .go-board-slab,
   .go-stone-pop,
   .go-impact-ripple,
+  .go-impact-ripple-secondary,
   .go-stone-vanish,
   .go-cap-bump,
   .go-orb-core,

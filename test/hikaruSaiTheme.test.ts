@@ -5,7 +5,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MoveFactSheet } from '../shared/types';
-import { BLACK, Board19, WHITE } from '../src/core/board19';
+import { BLACK, Board19, coordToPt, WHITE } from '../src/core/board19';
 import {
   getSeatCharacterMeta,
   getSgfPlayerNames,
@@ -13,6 +13,7 @@ import {
 import { buildDrillStateFromMistake } from '../src/core/drillSession';
 import { buildDirectionHint19 } from '../src/core/progressiveHint19';
 import { buildTacticalOverlayFromFact19 } from '../src/core/tacticalOverlay19';
+import { Board19Svg } from '../src/components/Board19Svg';
 import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
 import { BoardTacticalCard } from '../src/components/BoardTacticalCard';
 import { CharacterAvatar } from '../src/components/CharacterAvatar';
@@ -20,6 +21,7 @@ import { CoachPanel } from '../src/components/CoachPanel';
 import { GameTableView } from '../src/components/GameTableView';
 import { HomeView } from '../src/components/HomeView';
 import { MistakeRetryCard } from '../src/components/MistakeRetryCard';
+import { computeAiThinkRemainingMs } from '../src/hooks/useGamePlayActions';
 import { GoBowlBadge } from '../src/components/GoBowlBadge';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -686,5 +688,56 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     expect(humanScoringHtml).toContain('黑棋');
     expect(humanScoringHtml).toContain('白棋');
     expect(humanScoringHtml).not.toContain('data-character-avatar');
+  });
+
+  it('最新落子标记使用高对比朱砂双层靶心与外缘定位环，且 AI 思考节奏计算正确', () => {
+    const whiteLastBoard = new Board19();
+    const d4 = coordToPt('D4')!;
+    const q16 = coordToPt('Q16')!;
+    whiteLastBoard.play(d4);
+    whiteLastBoard.play(q16);
+
+    const renderBoard = (
+      board: Board19,
+      lastMove: number,
+      themeMode: 'night' | 'day',
+      showLiberties = false,
+    ) =>
+      renderToStaticMarkup(
+        React.createElement(Board19Svg, {
+          board,
+          lastMove,
+          interactive: true,
+          confirmTap: false,
+          showLiberties,
+          onPlayPoint: noop,
+          themeMode,
+        }),
+      );
+
+    const whiteNightHtml = renderBoard(whiteLastBoard, q16, 'night');
+    expect(whiteNightHtml).toContain('data-last-move-marker="true"');
+    expect(whiteNightHtml).toContain('stroke="#dc2626"');
+    expect(whiteNightHtml).toContain('fill="#dc2626"');
+    expect(whiteNightHtml).toContain('r="5.2"');
+    expect(whiteNightHtml).toContain('r="26.4"');
+    expect(whiteNightHtml).not.toContain('stroke="#ffb454"');
+
+    const whiteWithLibsHtml = renderBoard(whiteLastBoard, q16, 'night', true);
+    expect(whiteWithLibsHtml).toContain('data-last-move-marker="true"');
+    expect(whiteWithLibsHtml).toContain('r="5.2"');
+
+    const blackLastBoard = new Board19();
+    blackLastBoard.play(d4);
+    const blackNightHtml = renderBoard(blackLastBoard, d4, 'night');
+    expect(blackNightHtml).toContain('stroke="#ff5252"');
+    expect(blackNightHtml).toContain('fill="#ff5252"');
+
+    const blackDayHtml = renderBoard(blackLastBoard, d4, 'day');
+    expect(blackDayHtml).toContain('stroke="#ef4444"');
+    expect(blackDayHtml).toContain('fill="#ef4444"');
+
+    expect(computeAiThinkRemainingMs(120, 700)).toBe(580);
+    expect(computeAiThinkRemainingMs(900, 700)).toBe(0);
   });
 });
