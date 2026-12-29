@@ -44,8 +44,7 @@ import type { RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
 import { formatGameRuleSummary } from '../core/workbenchHelpers';
-import { HIKARU_CHARACTER, SAI_CHARACTER } from '../core/characters';
-import { CharacterAvatar } from './CharacterAvatar';
+import { HIKARU_CHARACTER } from '../core/characters';
 import { BrandLogoIcon } from './BrandLogoIcon';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { CornerFiligree } from './ui/GameModalShell';
@@ -272,25 +271,12 @@ export function HomeView(props: HomeViewProps) {
           <CornerFiligree />
 
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5">
-                <span className="go-seal px-2 py-1.5 text-xs font-bold">指导</span>
-                <div>
-                  <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
-                    道场试炼
-                  </h2>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 rounded-full border border-[var(--go-line)] bg-[var(--go-surface-2)]/75 px-2 py-1">
-                <CharacterAvatar character="hikaru" size="xs" decorative />
-                <span className="go-font-display text-[10.5px] font-semibold text-[var(--go-text-2)]">
-                  {HIKARU_CHARACTER.nameZh}
-                </span>
-                <span className="font-mono text-[9.5px] font-bold text-[var(--go-accent)]">VS</span>
-                <span className="go-font-display text-[10.5px] font-semibold text-[var(--go-text-2)]">
-                  {SAI_CHARACTER.nameZh}
-                </span>
-                <CharacterAvatar character="sai" size="xs" decorative />
+            <div className="flex items-center gap-2.5">
+              <span className="go-seal px-2 py-1.5 text-xs font-bold">指导</span>
+              <div>
+                <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
+                  道场试炼
+                </h2>
               </div>
             </div>
 

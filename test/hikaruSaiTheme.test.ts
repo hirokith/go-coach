@@ -196,9 +196,18 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     expect(homeHtml).not.toContain('go-orb-core');
     expect(homeHtml).toContain('棋魂');
     expect(homeHtml).toContain('近藤光');
-    expect(homeHtml).toContain('藤原佐为');
-    expect(homeHtml).toContain('data-character-avatar="hikaru"');
-    expect(homeHtml).toContain('data-character-avatar="sai"');
+    expect(homeHtml).not.toContain('data-character-avatar=');
+
+    const hikaruSeatHtml = renderToStaticMarkup(
+      React.createElement(GoBowlBadge, {
+        color: BLACK,
+        label: '近藤光',
+        captures: 0,
+        active: false,
+        avatarCharacter: 'hikaru',
+      }),
+    );
+    expect(hikaruSeatHtml).toContain('data-character-avatar="hikaru"');
 
     const aiSeatHtml = renderToStaticMarkup(
       React.createElement(GoBowlBadge, {
