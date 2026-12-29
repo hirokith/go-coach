@@ -830,6 +830,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
   const isUnstartedPlay = !studyMode && !isPlayFinished && !isCountingConfirm && !hasParent && !hasSetup;
   const showSetupBtn = (isHumanVsHuman || isUnstartedPlay) && !isPlayFinished;
+  const isBookDrill = Boolean(drillState && drillState.mode !== 'live_mistake');
 
   const renderWhisperText = (text: string) =>
     text.split(GO_COORD_SPLIT_RE).map((part, i) =>
@@ -851,7 +852,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       className="relative flex min-h-0 w-full flex-1 flex-col gap-2 px-2.5 pt-[max(0.5rem,var(--app-safe-top))] pb-[max(0.5rem,var(--app-safe-bottom))] sm:px-4 lg:h-full lg:overflow-hidden lg:px-6 lg:py-2.5"
     >
       {/* 一、顶部悬浮交锋 HUD（乌木描金漆框 + 自定义段位玉牌） */}
-      <header className="go-lacquer-frame relative z-30 flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
+      <header className="go-lacquer-frame relative z-30 flex min-h-[52px] shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
         <CornerFiligree />
 
         {/* 左区：返回大厅 + 自定义段位腰牌弹出匣 */}
@@ -869,14 +870,13 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
           <span className="hidden h-4 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
 
-          {drillState ? (
+          {isBookDrill && drillState ? (
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="go-seal shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
-                {drillState.mode === 'live_mistake' ? '警策' : '破局'}
+                破局
               </span>
               <span className="go-font-display truncate text-xs font-bold text-[var(--go-text-1)]">
                 第 {drillState.mistakeMoveNum} 手
-                {drillState.mode === 'live_mistake' ? '试改' : ''}
               </span>
             </div>
           ) : !studyMode && !isHumanVsHuman ? (
@@ -958,7 +958,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         </div>
 
         {/* 中区：对称黑白交锋选手铭牌（近藤光 vs 藤原佐为 / 双人碁笥棋盒） */}
-        {!drillState && (
+        {!isBookDrill && (
           <div className="hidden items-center gap-2 lg:flex">
             <div className="w-[168px] shrink-0 xl:w-[182px]">
               <GoBowlBadge
@@ -992,42 +992,40 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
         {/* 右区：模式切换 + 视角/日夜/声效 + 棋局菜单 */}
         <div className="flex shrink-0 items-center gap-1">
-          {drillState ? (
-            drillState.mode === 'live_mistake' ? null : (
-              <>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  disabled={!prevDrillMistake}
-                  onClick={() => prevDrillMistake && onOpenDrillMistake(prevDrillMistake)}
-                  aria-label="上一关"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">上一关</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  disabled={!nextDrillMistake}
-                  onClick={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
-                  aria-label="下一关"
-                >
-                  <span className="hidden sm:inline">下一关</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={drillState.returnTo ? onReturnFromDrill : onBackToDrillsBook}
-                >
-                  {drillState.returnTo
-                    ? drillState.returnTo.view === 'play'
-                      ? '回对局'
-                      : '回复盘'
-                    : '错题集'}
-                </Button>
-              </>
-            )
+          {isBookDrill && drillState ? (
+            <>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!prevDrillMistake}
+                onClick={() => prevDrillMistake && onOpenDrillMistake(prevDrillMistake)}
+                aria-label="上一关"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">上一关</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!nextDrillMistake}
+                onClick={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
+                aria-label="下一关"
+              >
+                <span className="hidden sm:inline">下一关</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={drillState.returnTo ? onReturnFromDrill : onBackToDrillsBook}
+              >
+                {drillState.returnTo
+                  ? drillState.returnTo.view === 'play'
+                    ? '回对局'
+                    : '回复盘'
+                  : '错题集'}
+              </Button>
+            </>
           ) : (
             <div className="go-segmented hidden items-center rounded-md p-0.5 sm:flex">
               <button
@@ -1236,7 +1234,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       </header>
 
       {/* 窄屏/平板竖屏紧凑对峙条（lg 以下展示） */}
-      {!drillState && (
+      {!isBookDrill && (
         <div className="flex shrink-0 items-center justify-center gap-1.5 lg:hidden">
           <GoBowlBadge
             color={BLACK}
