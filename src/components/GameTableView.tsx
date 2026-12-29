@@ -1916,14 +1916,14 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           />
           <aside
             role="dialog"
-            aria-label={`${SAI_CHARACTER.nameZh} · 棋魂导师`}
+            aria-label={`${SAI_CHARACTER.nameZh} · 围棋导师`}
             className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[356px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3 py-2">
               <div className="flex items-center gap-2">
                 <CharacterAvatar character="sai" mood={spiritMood} size="sm" decorative />
                 <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">
-                  {SAI_CHARACTER.nameZh} · 棋魂导师
+                  {SAI_CHARACTER.nameZh} · 围棋导师
                 </span>
               </div>
               <IconButton

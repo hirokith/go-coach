@@ -44,7 +44,6 @@ import type { RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
 import { formatGameRuleSummary } from '../core/workbenchHelpers';
-import { HIKARU_CHARACTER } from '../core/characters';
 import { BrandLogoIcon } from './BrandLogoIcon';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { CornerFiligree } from './ui/GameModalShell';
@@ -142,11 +141,10 @@ export function HomeView(props: HomeViewProps) {
               <h1 className="go-font-brush text-3xl leading-none tracking-wider text-[var(--go-text-1)] sm:text-[34px]">
                 弈境
               </h1>
-              <span className="go-seal px-1.5 py-1 text-[10px] font-bold">棋魂</span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--go-text-3)]">
               <span className="go-font-display font-bold text-[var(--go-accent-text)] tabular-nums">
-                {HIKARU_CHARACTER.nameZh} · {rankText}
+                {rankText}
               </span>
               <div className="flex items-center gap-2">
                 <div className="h-1.5 w-24 overflow-hidden rounded-full border border-[var(--go-accent-border)]/40 bg-black/35 sm:w-28">

@@ -441,7 +441,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           <div className="flex items-center gap-2">
             <CharacterAvatar character="sai" mood={orbMood} size="sm" decorative />
             <h2 className="go-font-display text-sm font-semibold text-[var(--go-text-1)]">
-              {SAI_CHARACTER.nameZh} · 棋魂导师
+              {SAI_CHARACTER.nameZh} · 围棋导师
             </h2>
           </div>
 

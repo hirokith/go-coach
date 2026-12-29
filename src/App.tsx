@@ -390,7 +390,7 @@ export default function App() {
 
   const handleInstallPwa = useCallback(async () => {
     const outcome = await pwa.installApp();
-    if (outcome === 'installed') showToast('弈灵已安装或将在独立窗口中打开');
+    if (outcome === 'installed') showToast('弈境已安装或将在独立窗口中打开');
     else if (outcome === 'canceled') showToast('已取消安装，之后可随时在左侧栏或设置中再次安装');
     else if (outcome === 'error') showToast('暂无法启动安装，请尝试通过浏览器菜单添加到主屏幕');
   }, [pwa, showToast]);
@@ -1635,7 +1635,7 @@ export default function App() {
           role="status"
           className="go-glass-panel fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2 rounded-2xl py-1.5 pr-1.5 pl-3.5 text-xs text-[var(--go-text-1)]"
         >
-          <span className="font-medium">发现弈灵新版本</span>
+          <span className="font-medium">发现弈境新版本</span>
           <Button variant="primary" size="xs" onClick={pwa.applyUpdate}>
             <RefreshCw className="h-3 w-3" />
             <span>立即更新</span>

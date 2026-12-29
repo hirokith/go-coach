@@ -194,9 +194,22 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     );
     expect(homeHtml).toContain('viewBox="0 0 64 64"');
     expect(homeHtml).not.toContain('go-orb-core');
-    expect(homeHtml).toContain('棋魂');
-    expect(homeHtml).toContain('近藤光');
+    expect(homeHtml).toContain('弈境');
+    expect(homeHtml).not.toContain('棋魂');
+    expect(homeHtml).not.toContain('近藤光');
+    expect(homeHtml).not.toContain('弈灵');
     expect(homeHtml).not.toContain('data-character-avatar=');
+
+    const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+    expect(indexHtml).toContain('<title>弈境</title>');
+    expect(indexHtml).toContain('content="弈境"');
+    expect(indexHtml).not.toContain('弈灵');
+
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(ROOT_DIR, 'public/manifest.json'), 'utf8'),
+    ) as { name?: string; short_name?: string };
+    expect(manifest.name).toBe('弈境');
+    expect(manifest.short_name).toBe('弈境');
 
     const hikaruSeatHtml = renderToStaticMarkup(
       React.createElement(GoBowlBadge, {
