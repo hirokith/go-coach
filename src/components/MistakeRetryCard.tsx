@@ -4,7 +4,7 @@
  * 与 BoardTacticalCard 保持一致的东方漆匣器物视觉体系：
  * - 0–2 遍有效错试：自主思考阶段，展示约亏目数与无剧透即时反馈
  * - 满 3 遍（3–6 遍）：自动展开「方向提示」琥珀锦囊（九宫区域 + 无坐标棋理意图）
- * - 改对态：翠玉贺印，支持采用好手继续对局（对弈）或看正解 1–5 / 下一关（闯关）
+ * - 改对态：翠玉贺印，闯关模式支持看正解 1–5 / 下一关（对弈模式改对直接落子继续）
  * - 思考期严格不放提前偷看提示/答案按钮
  */
 import React from 'react';
@@ -29,7 +29,6 @@ export interface MistakeRetryCardProps {
   drillState: DrillSessionState;
   unsolvedMistakeCount: number;
   hasNextDrill: boolean;
-  onAdoptLiveMove?: (coord?: string) => void;
   onKeepOriginalLiveMove?: () => void;
   onViewSolution?: () => void;
   onRetryDrill?: () => void;
@@ -40,7 +39,6 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
   drillState,
   unsolvedMistakeCount,
   hasNextDrill,
-  onAdoptLiveMove,
   onKeepOriginalLiveMove,
   onViewSolution,
   onRetryDrill,
@@ -218,60 +216,29 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
       )}
 
       {/* 底部动作栏（思考期严格不放提前偷看提示或答案的按钮） */}
-      {(isSolved || isRevealed || isLive) && (
+      {((isSolved && !isLive) || isRevealed || isLive) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--go-line)] pt-2.5">
-          {isSolved ? (
-            isLive ? (
-              <>
-                <Button
-                  variant="emerald"
-                  size="sm"
-                  onClick={() => onAdoptLiveMove?.(drillState.solvedCoord)}
-                  className="flex-1 whitespace-nowrap"
-                >
-                  采用 {drillState.solvedCoord} 继续对局
+          {isSolved && !isLive ? (
+            <>
+              {onViewSolution && (
+                <Button variant="primary" size="sm" onClick={onViewSolution} className="gap-1">
+                  <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>正解 1–5</span>
                 </Button>
-                {drillState.solvedQuality === 'good' &&
-                  drillState.solvedCoord !== drillState.expectedCoord &&
-                  onViewSolution && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={onViewSolution}
-                      className="gap-1 whitespace-nowrap"
-                    >
-                      <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-                      <span>对比一选</span>
-                    </Button>
-                  )}
-                {onKeepOriginalLiveMove && (
-                  <Button variant="ghost" size="sm" onClick={onKeepOriginalLiveMove}>
-                    保留原手
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
-                {onViewSolution && (
-                  <Button variant="primary" size="sm" onClick={onViewSolution} className="gap-1">
-                    <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-                    <span>正解 1–5</span>
-                  </Button>
-                )}
-                {onRetryDrill && (
-                  <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1">
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>重做</span>
-                  </Button>
-                )}
-                {hasNextDrill && onNextDrill && (
-                  <Button variant="emerald" size="sm" onClick={onNextDrill} className="ml-auto gap-1">
-                    <span>下一关 ({unsolvedMistakeCount})</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Button>
-                )}
-              </>
-            )
+              )}
+              {onRetryDrill && (
+                <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1">
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>重做</span>
+                </Button>
+              )}
+              {hasNextDrill && onNextDrill && (
+                <Button variant="emerald" size="sm" onClick={onNextDrill} className="ml-auto gap-1">
+                  <span>下一关 ({unsolvedMistakeCount})</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </>
           ) : isRevealed ? (
             <>
               {onViewSolution && (

@@ -923,4 +923,141 @@ describe('drill return flow', () => {
     expect(captured!.getTreeNodeId()).toBe(move4.id);
     expect(captured!.getTreeDepth()).toBe(4);
   });
+
+  it('实战失误试改命中最佳一选或非一选好手时直接采用并继续对局，无需二次确认', async () => {
+    const runCase = async (options: {
+      tryCoord: string;
+      topCoords: string[];
+      expectedToastIncludes: string[];
+    }) => {
+      const tree = new GameTree19({ komi: 7.5 });
+      tree.play(coordToPt('D4')!); // n_1
+      tree.play(coordToPt('Q16')!); // n_2
+      const move3 = tree.play(coordToPt('D16')!)!; // n_3 (错手)
+      const move2 = move3.parent!;
+
+      const fact = { ...createSampleFact(move2.id), playedCoord: 'D16' };
+      const noop = () => {};
+      const adopted: Array<{ parentNodeId: string; pt: number; isFromReveal: boolean }> = [];
+      const toasts: string[] = [];
+      let drillHolder: ReturnType<typeof useDrillSession> | null = null;
+      let currentDrillState: DrillSessionState | null = null;
+
+      const hookSlots: unknown[] = [];
+      let slotCursor = 0;
+      const render = () => {
+        slotCursor = 0;
+        const origInternals = (
+          React as unknown as {
+            __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {
+              H: Record<string, unknown> | null;
+            };
+          }
+        ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+        const prevDispatcher = origInternals.H;
+        origInternals.H = {
+          useState: <T,>(init: T | (() => T)) => {
+            const idx = slotCursor++;
+            if (!(idx in hookSlots)) {
+              hookSlots[idx] = typeof init === 'function' ? (init as () => T)() : init;
+            }
+            const setState = (next: T | ((prev: T) => T)) => {
+              hookSlots[idx] =
+                typeof next === 'function'
+                  ? (next as (prev: T) => T)(hookSlots[idx] as T)
+                  : next;
+            };
+            return [hookSlots[idx] as T, setState];
+          },
+          useCallback: <T,>(cb: T) => {
+            slotCursor++;
+            return cb;
+          },
+          useMemo: <T,>(factory: () => T) => {
+            slotCursor++;
+            return factory();
+          },
+          useRef: <T,>(init: T) => {
+            const idx = slotCursor++;
+            if (!(idx in hookSlots)) hookSlots[idx] = { current: init };
+            return hookSlots[idx] as { current: T };
+          },
+          useEffect: () => {
+            slotCursor++;
+          },
+        };
+        try {
+          drillHolder = useDrillSession({
+            initialDrillState: {
+              ...buildLiveMistakeSession({
+                gameId: 'g_direct',
+                gameTitle: '人机对弈 (15级)',
+                mistakeNodeId: move3.id,
+                parentNodeId: move2.id,
+                fact,
+              }),
+              topCoords: options.topCoords,
+            },
+            mistakes: [],
+            setMistakes: noop,
+            treeRef: { current: tree },
+            gameId: 'g_direct',
+            activeView: 'play',
+            studyMode: false,
+            activeFact: fact,
+            factsMapRef: { current: new Map() },
+            presentationState: null,
+            currentKyuRef: { current: 15 },
+            abortAiInFlight: noop,
+            bumpTree: noop,
+            showToast: (msg) => toasts.push(msg),
+            getCurrentGameTitle: () => '人机对弈 (15级)',
+            setActiveView: noop,
+            setActiveFact: noop,
+            setPresentationState: noop,
+            setBoardDemo: noop,
+            setHintCoord: noop,
+            setSpotlightCoord: noop,
+            setSelectedPoints: noop,
+            setAnnotateMode: noop,
+            launchPresentationSlides: noop,
+            onAdoptLiveMistakeMove: (parentNodeId, chosenPt, isFromReveal) => {
+              adopted.push({ parentNodeId, pt: chosenPt, isFromReveal });
+            },
+          });
+          currentDrillState = drillHolder.drillState;
+        } finally {
+          origInternals.H = prevDispatcher;
+        }
+      };
+
+      render();
+      await drillHolder!.handleDrillPlayPoint(coordToPt(options.tryCoord)!);
+      render();
+
+      expect(currentDrillState).toBeNull();
+      expect(adopted).toEqual([
+        {
+          parentNodeId: move2.id,
+          pt: coordToPt(options.tryCoord)!,
+          isFromReveal: false,
+        },
+      ]);
+      expect(toasts).toHaveLength(1);
+      for (const kw of options.expectedToastIncludes) {
+        expect(toasts[0]).toContain(kw);
+      }
+    };
+
+    await runCase({
+      tryCoord: 'R4',
+      topCoords: ['R4', 'R14'],
+      expectedToastIncludes: ['R4', '最佳一选', '继续'],
+    });
+    await runCase({
+      tryCoord: 'R14',
+      topCoords: ['R4', 'R14'],
+      expectedToastIncludes: ['R14', '一选 R4', '继续'],
+    });
+  });
 });

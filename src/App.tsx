@@ -1474,7 +1474,6 @@ export default function App() {
             onDrillRetry={handleDrillRetryWrapped}
             onDrillPlaySolution={handleDrillPlaySolutionOverlay}
             onReturnFromDrill={handleReturnFromDrillWrapped}
-            onAdoptLiveMove={(coord) => drill.handleAdoptLiveMove(coord)}
             onKeepOriginalLiveMove={drill.handleKeepOriginalLiveMove}
             onStartDrill={drill.handleStartDrill}
             onPracticeActiveTacticalMove={handlePracticeActiveTacticalMove}

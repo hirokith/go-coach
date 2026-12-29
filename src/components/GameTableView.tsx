@@ -210,7 +210,6 @@ export interface GameTableViewProps {
   onDrillRetry: () => void;
   onDrillPlaySolution: () => void;
   onReturnFromDrill: () => void;
-  onAdoptLiveMove?: (coord?: string) => void;
   onKeepOriginalLiveMove?: () => void;
   onStartDrill: () => void;
   onPracticeActiveTacticalMove: () => void;
@@ -359,7 +358,6 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   onDrillRetry,
   onDrillPlaySolution,
   onReturnFromDrill,
-  onAdoptLiveMove,
   onKeepOriginalLiveMove,
   onStartDrill,
   onPracticeActiveTacticalMove,
@@ -803,7 +801,6 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         drillState={drillState}
         unsolvedMistakeCount={unsolvedMistakeCount}
         hasNextDrill={Boolean(nextDrillMistake)}
-        onAdoptLiveMove={onAdoptLiveMove}
         onKeepOriginalLiveMove={onKeepOriginalLiveMove}
         onViewSolution={onDrillPlaySolution}
         onRetryDrill={onDrillRetry}
@@ -1582,24 +1579,6 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                         点击棋盘落子试改
                       </span>
                     ))}
-                  {drillState.status === 'solved' && drillState.mode === 'live_mistake' && (
-                    <>
-                      <Button
-                        variant="emerald"
-                        size="sm"
-                        onClick={() => onAdoptLiveMove?.(drillState.solvedCoord)}
-                      >
-                        采用 {drillState.solvedCoord} 继续
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={onKeepOriginalLiveMove}
-                      >
-                        保留原手
-                      </Button>
-                    </>
-                  )}
                   {drillState.status === 'revealed' && drillState.mode === 'live_mistake' && (
                     <>
                       <Button variant="secondary" size="sm" onClick={onDrillRetry} className="gap-1">

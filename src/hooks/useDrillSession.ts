@@ -434,6 +434,22 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         const solvedMistakes = markMistakeSolved(latest.mistakeGameId, latest.mistakeMoveNum);
         setMistakes(solvedMistakes);
         setHintCoord(null);
+        if (latest.mode === 'live_mistake' && onAdoptLiveMistakeMove) {
+          attemptEpochRef.current += 1;
+          evaluatingRef.current = false;
+          setDrillState(null);
+          setPresentationState(null);
+          setBoardDemo(null);
+          onAdoptLiveMistakeMove(latest.parentNodeId, p, false);
+          showToast(
+            evalRes.quality === 'best'
+              ? `漂亮，小光！${coord} 正是最佳一选，已落子继续`
+              : evalRes.quality === 'good' && coord !== latest.expectedCoord
+                ? `好手！${coord} 已化解失误，直接继续（一选 ${latest.expectedCoord}）`
+                : `好手！${coord} 已化解失误，已落子继续`,
+          );
+          return;
+        }
         const explanation = buildFullExplanation19({
           moveNum: latest.mistakeMoveNum,
           playedCoord: latest.playedCoord,
@@ -556,10 +572,13 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       currentKyuRef,
       engineReady,
       engineRef,
+      onAdoptLiveMistakeMove,
       onRevealOverlay,
       resolveParentNode,
+      setBoardDemo,
       setHintCoord,
       setMistakes,
+      setPresentationState,
       showToast,
       treeRef,
     ],
@@ -781,25 +800,6 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       setSelectedPoints,
       setSpotlightCoord,
     ],
-  );
-
-  const handleAdoptLiveMove = useCallback(
-    (coord?: string, isFromReveal = false) => {
-      const current = drillStateRef.current;
-      if (!current) return;
-      const targetCoord = coord ?? current.solvedCoord ?? current.expectedCoord;
-      const pt = coordToPt(targetCoord);
-      if (pt === null || pt === PASS) return;
-      attemptEpochRef.current += 1;
-      evaluatingRef.current = false;
-      const parentNodeId = current.parentNodeId;
-      setDrillState(null);
-      setHintCoord(null);
-      setPresentationState(null);
-      setBoardDemo(null);
-      onAdoptLiveMistakeMove?.(parentNodeId, pt, isFromReveal);
-    },
-    [onAdoptLiveMistakeMove, setBoardDemo, setHintCoord, setPresentationState],
   );
 
   const handleKeepOriginalLiveMove = useCallback(() => {
@@ -1047,7 +1047,6 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     handleDrillViewOriginalReview,
     handleReturnFromDrill,
     startLiveMistakeSession,
-    handleAdoptLiveMove,
     handleKeepOriginalLiveMove,
     handleStartDrill,
     handlePracticeKeyMoment,
