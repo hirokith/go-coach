@@ -411,13 +411,6 @@ export async function loadOrDownloadModelBytes(
     });
     const unpackedCached = maybeGunzipWeights(cachedRaw);
     if (unpackedCached.byteLength >= 4096 && unpackedCached[0] !== 0x3c) {
-      onProgress?.({
-        modelKey: key,
-        phase: 'ready',
-        loadedBytes: unpackedCached.byteLength,
-        totalBytes: unpackedCached.byteLength,
-        fromCache: true,
-      });
       return unpackedCached;
     }
   }
@@ -453,9 +446,9 @@ export async function loadOrDownloadModelBytes(
 }
 
 /**
- * 默认首屏仅下载单网 `kata1-b18c384nbt`，避免首次启动连续下载两个 ~95MB 权重；
- * 若用户在“设置”中手动导入或开启 `humanv0`，再挂载双网。
+ * 默认强制启用双网（`kata1-b18c384nbt` 主力推理网 + `b18c384nbt-humanv0` 拟真棋风网），
+ * 首次打开由启动门禁完成下载并持久化至本地 OPFS/Cache/IDB 后进入对局。
  */
 export function shouldEnableDualNetByDefault(): boolean {
-  return false;
+  return true;
 }

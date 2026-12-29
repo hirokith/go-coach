@@ -111,17 +111,14 @@ describe('标准级段位升降与 19 路棋理提取', () => {
   });
 
   it('国内本土化入门模型：即便本机已挂载 humanv0 双网，15级 也不会下出 KGS 20k 正规星小目定式，而是呈现贴身吃子入门特征', async () => {
-    const { computeKaTrainCalibratedPickN19 } = await import('../src/core/rankLadder');
+    const { getRankBotParams } = await import('../src/core/rankLadder');
+    const { shouldEnableDualNetByDefault } = await import('../src/engine/modelCache');
     const { selectBotMoveForKyu19 } = await import('../src/engine/mcts19');
-    const n25k = computeKaTrainCalibratedPickN19(25, 350);
-    const n15k = computeKaTrainCalibratedPickN19(15, 350);
-    const n7k = computeKaTrainCalibratedPickN19(7, 350);
-    const n1d = computeKaTrainCalibratedPickN19(0, 350);
 
-    expect(n25k).toBeLessThanOrEqual(3);
-    expect(n15k).toBeLessThanOrEqual(5);
-    expect(n7k).toBeGreaterThan(20);
-    expect(n1d).toBeGreaterThan(75);
+    expect(shouldEnableDualNetByDefault()).toBe(true);
+    expect(getRankBotParams(8).humanSlProfile).toBe('rank_16k');
+    expect(getRankBotParams(1).humanSlProfile).toBe('rank_5k');
+    expect(getRankBotParams(0).humanSlProfile).toBe('rank_3k');
 
     // 模拟黑第 1 手下在右上星位 Q16，且本机已缓存 humanv0 (humanPolicy 对其它三个角星位给出极高权重)
     const b = new Board19();
@@ -774,5 +771,167 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     expect(tj.firmBlackTerritory).toBeGreaterThan(190);
     expect(tj.firmWhiteTerritory).toBeGreaterThan(150);
     expect(tj.blackWinratePct).toBe(78);
+  });
+
+  it('8级单网极端兜底绝不拍空一路 G1，且保持 8级 -> 3级 -> 1段 棋力单调梯度', async () => {
+    const { selectBotMoveForKyu19 } = await import('../src/engine/mcts19');
+    const b = new Board19();
+    // 复现中盘局部：中腹与边线有棋子，但底边一路 G1 周围 8 邻域全空
+    b.play(coordToPt('D4')!);
+    b.play(coordToPt('Q16')!);
+    b.play(coordToPt('H3')!);
+    b.play(coordToPt('K3')!);
+    b.play(coordToPt('E15')!);
+    // 轮到白 (8级)
+    const policy = new Float32Array(362);
+    // 所有 361 个空点给极小非零先验（模拟真实神经网络全盘长尾），G1 给 0.004 试探守卫
+    for (let i = 0; i < 361; i++) policy[i] = 0.0002;
+    const g1 = coordToPt('G1')!;
+    const e14 = coordToPt('E14')!;
+    const d15 = coordToPt('D15')!;
+    const f15 = coordToPt('F15')!;
+    const q4 = coordToPt('Q4')!;
+    const d16 = coordToPt('D16')!;
+    policy[toFlatIndex(g1)] = 0.004;
+    policy[toFlatIndex(e14)] = 0.42;
+    policy[toFlatIndex(d15)] = 0.18;
+    policy[toFlatIndex(f15)] = 0.12;
+    policy[toFlatIndex(q4)] = 0.09;
+    policy[toFlatIndex(d16)] = 0.06;
+
+    const analysis: PositionAnalysis19 = {
+      toPlay: WHITE,
+      visits: 1,
+      blackWinrate: 0.5,
+      blackScoreLead: 0,
+      blackOwnership: new Float32Array(361),
+      policy,
+      moves: [
+        { move: e14, visits: 1, winrate: 0.5, blackWinrate: 0.5, blackScoreLead: 0, prior: 0.42, pv: [e14] },
+      ],
+    };
+
+    const sampleTopHitRate = (kyu: number) => {
+      let seed = 20261229 + kyu * 97;
+      const rng = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0x100000000;
+      };
+      let topHits = 0;
+      let g1Hits = 0;
+      for (let t = 0; t < 1000; t++) {
+        const mv = selectBotMoveForKyu19({ board: b, komi: 7.5, kyu, analysis, rand: rng });
+        if (mv === e14) topHits += 1;
+        if (mv === g1) g1Hits += 1;
+      }
+      return { topHits, g1Hits };
+    };
+
+    const r8k = sampleTopHitRate(8);
+    const r3k = sampleTopHitRate(3);
+    const r1d = sampleTopHitRate(0);
+
+    // 孤立一路 G1 0% 命中，绝不发癫
+    expect(r8k.g1Hits).toBe(0);
+    expect(r3k.g1Hits).toBe(0);
+    expect(r1d.g1Hits).toBe(0);
+    // 8级仍有合理波动（不总是下职业一选），且随着段位升高一选命中率严格递增
+    expect(r8k.topHits).toBeGreaterThan(250);
+    expect(r8k.topHits).toBeLessThan(800);
+    expect(r3k.topHits).toBeGreaterThan(r8k.topHits);
+    expect(r1d.topHits).toBeGreaterThan(r3k.topHits);
+  });
+
+  it('EngineBootGate 双模型启动门禁：必须双网就绪方放行，进度单调推进且报错支持重试/导入', async () => {
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const {
+      applyModelProgressToBootState,
+      computeOverallBootPercent,
+      createInitialEngineBootProgress,
+      EngineBootGate,
+      isDualEngineBootReady,
+    } = await import('../src/components/EngineBootGate');
+    const { HUMAN_B18_CACHE_KEY, MAIN_B18_CACHE_KEY } = await import('../src/engine/modelCache');
+
+    // 1. 严格双网放行判定
+    expect(isDualEngineBootReady(null)).toBe(false);
+    expect(
+      isDualEngineBootReady({ backend: 'webgpu', mainModelName: 'b18', humanModelName: null }),
+    ).toBe(false);
+    expect(
+      isDualEngineBootReady({ backend: 'webgpu', mainModelName: 'unloaded', humanModelName: 'humanv0' }),
+    ).toBe(false);
+    expect(
+      isDualEngineBootReady({ backend: 'webgpu', mainModelName: 'b18', humanModelName: 'humanv0' }),
+    ).toBe(true);
+
+    // 2. 进度状态机单调递增 0 -> 100
+    let state = createInitialEngineBootProgress();
+    expect(computeOverallBootPercent(state)).toBe(0);
+    state = applyModelProgressToBootState(state, {
+      modelKey: MAIN_B18_CACHE_KEY,
+      phase: 'downloading',
+      loadedBytes: 25 * 1024 * 1024,
+      totalBytes: 50 * 1024 * 1024,
+      fromCache: false,
+    });
+    const midMainPct = computeOverallBootPercent(state);
+    expect(midMainPct).toBeGreaterThan(15);
+    expect(midMainPct).toBeLessThan(35);
+
+    state = applyModelProgressToBootState(state, {
+      modelKey: MAIN_B18_CACHE_KEY,
+      phase: 'ready',
+    });
+    expect(computeOverallBootPercent(state)).toBe(50);
+
+    state = applyModelProgressToBootState(state, {
+      modelKey: HUMAN_B18_CACHE_KEY,
+      phase: 'compiling_gpu',
+      fromCache: true,
+    });
+    expect(computeOverallBootPercent(state)).toBe(97);
+
+    state = applyModelProgressToBootState(state, {
+      modelKey: HUMAN_B18_CACHE_KEY,
+      phase: 'ready',
+    });
+    expect(computeOverallBootPercent(state)).toBe(100);
+
+    // 3. 首次下载态 & 失败态渲染核验
+    const downloadingHtml = renderToStaticMarkup(
+      React.createElement(EngineBootGate, {
+        progress: applyModelProgressToBootState(createInitialEngineBootProgress(), {
+          modelKey: MAIN_B18_CACHE_KEY,
+          phase: 'downloading',
+          loadedBytes: 12 * 1024 * 1024,
+          totalBytes: 47 * 1024 * 1024,
+          fromCache: false,
+        }),
+        error: null,
+        retrying: false,
+        onRetry: () => {},
+      }),
+    );
+    expect(downloadingHtml).toContain('data-engine-boot-gate="true"');
+    expect(downloadingHtml).toContain('主力棋力引擎');
+    expect(downloadingHtml).toContain('拟真人类棋风');
+    expect(downloadingHtml).toContain('12.0 / 47.0 MB');
+    expect(downloadingHtml).not.toMatch(/text-\[(?:9|10|11)(?:\.\d+)?px\]/);
+
+    const errorHtml = renderToStaticMarkup(
+      React.createElement(EngineBootGate, {
+        progress: createInitialEngineBootProgress(),
+        error: 'HTTP 503',
+        retrying: false,
+        onRetry: () => {},
+        onUploadModelFile: () => {},
+      }),
+    );
+    expect(errorHtml).toContain('HTTP 503');
+    expect(errorHtml).toContain('重新下载模型');
+    expect(errorHtml).toContain('导入主力模型');
+    expect(errorHtml).toContain('导入拟真棋风模型');
   });
 });

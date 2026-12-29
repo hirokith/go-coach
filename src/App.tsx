@@ -30,6 +30,14 @@ import {
 } from './core/drillSession';
 import { DrillsBookView } from './components/DrillsBookView';
 import {
+  applyModelProgressToBootState,
+  type BootModelSlot,
+  createInitialEngineBootProgress,
+  EngineBootGate,
+  type EngineBootProgressState,
+  isDualEngineBootReady,
+} from './components/EngineBootGate';
+import {
   GameTableView,
   type TacticalOverlayState,
 } from './components/GameTableView';
@@ -161,6 +169,10 @@ export default function App() {
   const [selectedPoints, setSelectedPoints] = useState<number[]>([]);
   const [engineReady, setEngineReady] = useState<EngineReadyStatus | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [bootProgress, setBootProgress] = useState<EngineBootProgressState>(() =>
+    createInitialEngineBootProgress(),
+  );
+  const [bootRetrying, setBootRetrying] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
   const [analyzingMove, setAnalyzingMove] = useState(false);
   const [reviewTask, setReviewTask] = useState<ReviewTaskProgress | null>(null);
@@ -376,27 +388,80 @@ export default function App() {
   const speech = useSpeechSynthesis(false);
   const pwa = usePwa();
 
+  const dualEngineReady = isDualEngineBootReady(engineReady);
+
   useEffect(() => {
-    document.documentElement.classList.toggle('workbench-locked', isWorkbenchView);
+    document.documentElement.classList.toggle('workbench-locked', dualEngineReady && isWorkbenchView);
     if (!isWorkbenchView) {
       setCoachDrawerOpen(false);
     }
     return () => {
       document.documentElement.classList.remove('workbench-locked');
     };
-  }, [isWorkbenchView]);
+  }, [dualEngineReady, isWorkbenchView]);
+
+  const startDualEngineBoot = useCallback(async (resetWorker = false) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setBootRetrying(true);
+    setEngineError(null);
+    if (resetWorker) {
+      engine.dispose();
+      setEngineReady(null);
+      setBootProgress(createInitialEngineBootProgress());
+    }
+    try {
+      const status = await engine.init({ enableDualNet: true });
+      if (!isDualEngineBootReady(status)) {
+        setEngineReady(null);
+        setEngineError('拟真棋风模型尚未就绪，请重试下载以启用完整双核引擎');
+        return;
+      }
+      setEngineReady(status);
+      setEngineError(null);
+    } catch (err) {
+      setEngineError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBootRetrying(false);
+    }
+  }, []);
+
+  const handleUploadModelFile = useCallback(
+    async (slot: BootModelSlot, file: File) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      try {
+        showToast(`正在解析并缓存 ${file.name}...`);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const status = await engine.uploadCustomModel(slot, bytes);
+        if (isDualEngineBootReady(status)) {
+          setEngineReady(status);
+          setEngineError(null);
+          showToast('模型导入并缓存成功！');
+        } else {
+          setEngineError(null);
+          void startDualEngineBoot(false);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '模型解析失败';
+        setEngineError(message);
+        showToast(message);
+      }
+    },
+    [showToast, startDualEngineBoot],
+  );
 
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    engine
-      .init()
-      .then((status) => {
-        setEngineReady(status);
-        setEngineError(null);
-      })
-      .catch((err) => setEngineError(err instanceof Error ? err.message : String(err)));
-  }, []);
+    const unsubscribe = engine.onProgress((p) => {
+      setBootProgress((prev) => applyModelProgressToBootState(prev, p));
+    });
+    void startDualEngineBoot(false);
+    return () => {
+      unsubscribe();
+    };
+  }, [startDualEngineBoot]);
 
   const handleInstallPwa = useCallback(async () => {
     const outcome = await pwa.installApp();
@@ -1285,6 +1350,21 @@ export default function App() {
     </header>
   );
 
+  if (!dualEngineReady) {
+    return (
+      <div className="relative flex min-h-full flex-col bg-transparent text-[var(--go-text-1)]">
+        <AmbientLightCanvas theme={themeMode} />
+        <EngineBootGate
+          progress={bootProgress}
+          error={engineError}
+          retrying={bootRetrying}
+          onRetry={() => void startDualEngineBoot(false)}
+          onUploadModelFile={(slot, file) => void handleUploadModelFile(slot, file)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       className={[
@@ -1785,23 +1865,12 @@ export default function App() {
             showToast(err instanceof Error ? err.message : '模型加载失败');
           }
         }}
-        onUploadModelFile={async (slot, file) => {
-          const engine = engineRef.current;
-          if (!engine) return;
-          try {
-            showToast(`正在解析并缓存 ${file.name}...`);
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            const status = await engine.uploadCustomModel(slot, bytes);
-            setEngineReady(status);
-            setEngineError(null);
-            showToast('模型导入并缓存成功！');
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : '模型解析失败');
-          }
-        }}
+        onUploadModelFile={(slot, file) => void handleUploadModelFile(slot, file)}
         onClearModelCache={async () => {
           await clearCachedModels();
-          showToast('本地 OPFS / IndexedDB 模型缓存已清空');
+          setSettingsOpen(false);
+          showToast('本地模型缓存已清空，正在重新准备双核引擎');
+          void startDualEngineBoot(true);
         }}
       />
     </div>

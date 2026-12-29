@@ -12,6 +12,7 @@ import {
   N,
   PASS,
   POINTS,
+  pt,
   ptX,
   ptY,
   type StoneNumColor,
@@ -19,7 +20,7 @@ import {
   WHITE,
 } from '../core/board19';
 import type { CandidateMoveAnalysis, FourWayReads19, PositionAnalysis19 } from '../core/explain19';
-import { computeKaTrainCalibratedPickN19, getRankBotParams } from '../core/rankLadder';
+import { getRankBotParams } from '../core/rankLadder';
 import type { PositionRecipe19 } from '../core/sgf';
 import {
   fillHumanSlMeta19,
@@ -979,11 +980,31 @@ export function shouldAiResign19(args: {
   return aiWinrate < 0.01 && aiLead <= -35;
 }
 
+/** 判定某落点是否为空旷无棋子相邻的孤立一路点（非官子/死活急所时绝不应在单网兜底中被抽中） */
+function isIsolatedFirstLinePoint19(board: Board19, p: number): boolean {
+  const x = ptX(p);
+  const y = ptY(p);
+  if (x !== 0 && x !== N - 1 && y !== 0 && y !== N - 1) return false;
+  for (let dy = -1; dy <= 1; dy++) {
+    const ny = y + dy;
+    if (ny < 0 || ny >= N) continue;
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = x + dx;
+      if (nx < 0 || nx >= N) continue;
+      const c = board.color[pt(nx, ny)];
+      if (c === BLACK || c === WHITE) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * 按国内标准级段位（25级 ~ 6段，对齐新博/弈客少儿教学阶梯与野狐等级体系）选择 AI 的实战应手：
  * 1. 国内 25级 ~ 10级（刚入门吃子期 -> 初学围空期）：无论本机是否缓存 `humanv0`，一律走 `selectDomesticBeginnerMove19`
  *    本土新手行为模型（彻底避免 `humanv0` 最低档 `rank_20k` 按欧美 KGS 20k 下出正规星小目布局与定式）；
- * 2. 国内 9级 ~ 2段：已正式进入 19 路全局对弈，若有 `humanv0` 则按换算后的 `rank_18k ~ rank_2k` 采样，单网走 KaTrain 标定子集优选；
+ * 2. 国内 9级 ~ 2段：使用 KataGo 官方 `humanv0` (rank_18k ~ rank_2k) 真人棋风分布采样；若极端情况缺少 `humanPolicy`，
+ *    走“合理候选池 + 孤立一路守卫 + 温度加权采样”干净兜底（彻底移除 KaTrain 全盘随机抽奖 `pick-N`）；
  * 3. 国内 3段 ~ 6段：走深度 MCTS 树搜索访问量择优。
  */
 export function selectBotMoveForKyu19(args: {
@@ -1080,7 +1101,7 @@ export function selectBotMoveForKyu19(args: {
     return pool[0]!.move;
   }
 
-  // 3. 单网国内 9级 ~ 2段（-1 <= kyu <= 9）：经国内->OGS 换算后的 KaTrain 子集优选
+  // 3. 单网极端兜底（-1 <= kyu <= 9）：合理候选池 + 孤立一路守卫 + 温度加权采样（绝不从全盘低先验废点均匀抽奖）
   const legalPolicyMoves: Array<{ move: number; prob: number }> = [];
   for (let i = 0; i < AREA; i++) {
     const pr = analysis.policy[i] ?? 0;
@@ -1092,40 +1113,29 @@ export function selectBotMoveForKyu19(args: {
   legalPolicyMoves.sort((a, b) => b.prob - a.prob);
   if (legalPolicyMoves.length === 0) return PASS;
 
-  const allWithPass = [
-    ...legalPolicyMoves.map((m) => ({ ...m, isPass: false })),
-    { move: PASS, prob: passProb, isPass: true },
-  ].sort((a, b) => b.prob - a.prob);
-  const top5Pass = allWithPass.slice(0, 5).some((m) => m.isPass);
-  if (top5Pass && board.moveCount > 110) {
-    return allWithPass[0]!.move;
-  }
-
   const first = legalPolicyMoves[0]!;
-  const second = legalPolicyMoves[1];
-  const ratio = (AREA - legalPolicyMoves.length) / AREA;
-  const baseOverride = 0.85 + Math.max(0, params.kyu) * 0.013;
-  const override = Math.min(0.97, baseOverride * (1 - 0.35 * ratio));
-  const overrideTwo = Math.min(0.98, 0.89 + Math.max(0, params.kyu) * 0.011);
-  if (first.prob > override || (second && first.prob + second.prob > overrideTwo)) {
-    return first.move;
-  }
-
-  const nMoves = computeKaTrainCalibratedPickN19(params.kyu, legalPolicyMoves.length);
-  const copy = [...legalPolicyMoves];
-  const limit = Math.max(2, Math.min(copy.length, nMoves));
-  for (let i = 0; i < limit; i++) {
-    const j = i + Math.floor(rand() * (copy.length - i));
-    const tmp = copy[i]!;
-    copy[i] = copy[j]!;
-    copy[j] = tmp;
-  }
-  const sampled = copy.slice(0, limit).sort((a, b) => b.prob - a.prob);
-  const picked = sampled[0] ?? first;
-  if (passProb > picked.prob && board.moveCount > 100) {
+  if (passProb > first.prob && board.moveCount > 100) {
     return PASS;
   }
-  return picked.move;
+
+  const maxPool = Math.max(6, Math.min(28, 8 + Math.max(0, params.kyu) * 2));
+  const probCutoff = Math.max(first.prob * 0.004, 0.001);
+  const filteredPool = legalPolicyMoves
+    .slice(0, maxPool)
+    .filter(
+      (m) =>
+        m.prob >= probCutoff &&
+        !(isIsolatedFirstLinePoint19(board, m.move) && m.prob < 0.03),
+    );
+  const pool = filteredPool.length > 0 ? filteredPool : legalPolicyMoves.slice(0, 4);
+  const temp = Math.max(0.45, Math.min(1.65, 0.6 + Math.max(0, params.kyu) * 0.115));
+  const weights = pool.map((m) => Math.pow(m.prob, 1 / temp));
+  let r = rand() * weights.reduce((sum, w) => sum + w, 0);
+  for (let i = 0; i < pool.length; i++) {
+    r -= weights[i]!;
+    if (r <= 0) return pool[i]!.move;
+  }
+  return pool[0]!.move;
 }
 
 export interface FastCruxCandidate19 {

@@ -269,7 +269,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               <span>
                 {loadingHumanNet
                   ? '正在下载拟真棋风模型…'
-                  : '下载拟真棋风模型 (~94MB)'}
+                  : '下载拟真棋风模型 (~47MB)'}
               </span>
             </Button>
           )}

@@ -390,7 +390,7 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
         <div className="flex min-w-0 items-center gap-2">
           <span className="go-seal-jade shrink-0 px-2 py-0.5 text-xs font-bold">破题</span>
           <h3 className="go-font-display truncate text-base font-bold text-[var(--go-text-1)]">
-            第 {brief.moveNum} 手 · 破题简析
+            第 {brief.moveNum} 手
           </h3>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
