@@ -7,14 +7,13 @@
  *
  * 缓存落地后二次打开自动从本地 OPFS / Cache 唤醒，确保进入棋桌即满血双核就绪。
  */
-import React, { useRef } from 'react';
+import React from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Circle,
   Loader2,
   RefreshCw,
-  Upload,
 } from 'lucide-react';
 import type { EngineReadyStatus } from '../engine/client';
 import {
@@ -51,16 +50,16 @@ export function createInitialEngineBootProgress(): EngineBootProgressState {
     main: {
       slot: 'main',
       modelKey: MAIN_B18_CACHE_KEY,
-      titleZh: '主力棋力引擎',
-      subtitleZh: 'KataGo b18 · 全局分析与战术拆解',
+      titleZh: '对局与复盘数据',
+      subtitleZh: '支持实时对弈、形势判断与复盘讲解',
       approxSizeMb: 47,
       phase: 'waiting',
     },
     human: {
       slot: 'human',
       modelKey: HUMAN_B18_CACHE_KEY,
-      titleZh: '拟真人类棋风',
-      subtitleZh: 'KataGo Human SL · 真实级段位陪练',
+      titleZh: '分级陪练棋风',
+      subtitleZh: '贴合各段位真实棋感与行棋习惯',
       approxSizeMb: 47,
       phase: 'waiting',
     },
@@ -130,26 +129,37 @@ function formatMb(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1);
 }
 
+/** 将底层网络/文件报错转化为普通用户易懂的友好提示，避免暴露技术术语与内部路径 */
+export function formatUserFacingBootError(rawError: string): string {
+  if (/failed to fetch|networkerror|network|offline|load failed/i.test(rawError)) {
+    return '网络连接中断，请检查网络后重新加载。';
+  }
+  if (/http\s+\d+|html|二进制|权重|无法加载模型/i.test(rawError)) {
+    return '对局资源暂时无法获取，请检查网络或稍后重新加载。';
+  }
+  return '对局资源加载未完成，请点击重新加载再试一次。';
+}
+
 function describeSlotStatus(slot: BootModelSlotProgress, hasError: boolean): string {
   switch (slot.phase) {
     case 'waiting':
-      return hasError ? '等待前置步骤' : '排队中';
+      return hasError ? '尚未开始' : '等待中';
     case 'checking_cache':
-      return '检查本地缓存…';
+      return '准备中…';
     case 'downloading': {
       const loaded = slot.loadedBytes ?? 0;
       const total = slot.totalBytes ?? 0;
       if (total > 0) {
         return `下载中 ${formatMb(loaded)} / ${formatMb(total)} MB`;
       }
-      return loaded > 0 ? `下载中 ${formatMb(loaded)} MB` : '连接下载…';
+      return loaded > 0 ? `下载中 ${formatMb(loaded)} MB` : '连接中…';
     }
     case 'decompressing':
-      return slot.fromCache ? '本地缓存 · 解压中…' : '解压权重中…';
+      return slot.fromCache ? '正在载入…' : '整理数据中…';
     case 'compiling_gpu':
-      return slot.fromCache ? '本地缓存 · GPU 预热…' : '编译 GPU 算子…';
+      return '即将就绪…';
     case 'ready':
-      return slot.fromCache ? '已从缓存就绪' : '已就绪';
+      return '已就绪';
   }
 }
 
@@ -158,7 +168,6 @@ export interface EngineBootGateProps {
   error: string | null;
   retrying: boolean;
   onRetry: () => void;
-  onUploadModelFile?: (slot: BootModelSlot, file: File) => void;
 }
 
 export const EngineBootGate: React.FC<EngineBootGateProps> = ({
@@ -166,28 +175,23 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
   error,
   retrying,
   onRetry,
-  onUploadModelFile,
 }) => {
-  const mainInputRef = useRef<HTMLInputElement | null>(null);
-  const humanInputRef = useRef<HTMLInputElement | null>(null);
-
   const overallPct = computeOverallBootPercent(progress);
   const slots = [progress.main, progress.human] as const;
   const activeSlot = slots.find((s) => s.phase !== 'ready' && s.phase !== 'waiting') ?? slots[0];
   const anyDownloading = slots.some((s) => s.phase === 'downloading');
-  const allFromCacheSoFar =
-    !anyDownloading && slots.some((s) => s.fromCache === true);
+  const allFromCacheSoFar = !anyDownloading && slots.some((s) => s.fromCache === true);
 
   const headlineZh = error
-    ? '棋力引擎准备受阻'
+    ? '资源加载中断，请重试'
     : allFromCacheSoFar
-      ? '正在从本地缓存唤醒双核引擎'
-      : '首次启动 · 正在准备双核棋力引擎';
+      ? '正在唤醒本地棋局，马上就好'
+      : '首次进入，正在准备对局资源';
 
   const activeStepZh = error
-    ? '需完成两套模型加载后方可进入对局'
+    ? '两项对局资源全部完成后即可入座'
     : activeSlot.phase === 'waiting'
-      ? '正在初始化本地 WebGPU / WASM 运行环境…'
+      ? '正在整理棋盘，请稍候…'
       : `${activeSlot.titleZh} · ${describeSlotStatus(activeSlot, false)}`;
 
   return (
@@ -207,15 +211,12 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
             <BrandLogoIcon className="h-10 w-10" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h1
-                id="engine-boot-gate-title"
-                className="go-font-display text-xl font-bold tracking-wide text-[var(--go-text-1)]"
-              >
-                弈境
-              </h1>
-              <span className="go-seal-gold px-2 py-0.5 text-xs font-bold">KataGo 双核</span>
-            </div>
+            <h1
+              id="engine-boot-gate-title"
+              className="go-font-display text-xl font-bold tracking-wide text-[var(--go-text-1)]"
+            >
+              弈境
+            </h1>
             <p className="mt-0.5 text-sm text-[var(--go-text-2)]">{headlineZh}</p>
           </div>
         </div>
@@ -232,7 +233,7 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
           </div>
           <div
             role="progressbar"
-            aria-label="双核引擎加载总进度"
+            aria-label="对局资源加载总进度"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={overallPct}
@@ -250,7 +251,7 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
           </div>
         </div>
 
-        {/* 两张模型独立进度列表 */}
+        {/* 两项资源独立进度列表 */}
         <div className="space-y-2.5">
           {slots.map((slot, idx) => {
             const pct = computeBootSlotPercent(slot);
@@ -290,7 +291,7 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
                           {idx + 1}/2 {slot.titleZh}
                         </span>
                         <span className="font-mono text-xs text-[var(--go-text-3)] tabular-nums">
-                          ~{slot.approxSizeMb}MB
+                          约 {slot.approxSizeMb}MB
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-[var(--go-text-3)]">{slot.subtitleZh}</p>
@@ -308,7 +309,7 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
                             : 'text-[var(--go-text-3)]',
                     ].join(' ')}
                   >
-                    {isFailedSlot ? '加载失败' : describeSlotStatus(slot, Boolean(error))}
+                    {isFailedSlot ? '下载中断' : describeSlotStatus(slot, Boolean(error))}
                   </span>
                 </div>
 
@@ -328,11 +329,11 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
           })}
         </div>
 
-        {/* 错误提示与重试 / 本地导入兜底 */}
+        {/* 错误提示与重试按钮 */}
         {error ? (
           <div className="space-y-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-3">
             <p className="text-sm leading-relaxed text-[var(--go-badge-rose-text)] [text-wrap:pretty]">
-              {error}
+              {formatUserFacingBootError(error)}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -343,63 +344,19 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
                 className="gap-1.5"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${retrying ? 'animate-spin' : ''}`} />
-                <span>{retrying ? '正在重试…' : '重新下载模型'}</span>
+                <span>{retrying ? '正在加载…' : '重新加载'}</span>
               </Button>
             </div>
-
-            {onUploadModelFile && (
-              <details className="pt-1 text-xs text-[var(--go-text-2)]">
-                <summary className="cursor-pointer select-none font-medium text-[var(--go-text-2)] hover:text-[var(--go-text-1)]">
-                  网络受限？手动导入本地权重文件（.bin.gz）
-                </summary>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <input
-                    ref={mainInputRef}
-                    type="file"
-                    accept=".gz,.bin"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) onUploadModelFile('main', f);
-                    }}
-                  />
-                  <input
-                    ref={humanInputRef}
-                    type="file"
-                    accept=".gz,.bin"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) onUploadModelFile('human', f);
-                    }}
-                  />
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => mainInputRef.current?.click()}
-                    className="gap-1.5"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>导入主力模型</span>
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => humanInputRef.current?.click()}
-                    className="gap-1.5"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>导入拟真棋风模型</span>
-                  </Button>
-                </div>
-              </details>
-            )}
+            <details className="pt-0.5 text-xs text-[var(--go-text-3)]">
+              <summary className="cursor-pointer select-none hover:text-[var(--go-text-2)]">
+                查看错误详情
+              </summary>
+              <p className="mt-1.5 break-all font-mono text-xs text-[var(--go-text-3)]">{error}</p>
+            </details>
           </div>
         ) : (
           <p className="text-center text-xs leading-relaxed text-[var(--go-text-3)]">
-            首次需下载约 95 MB 权重并持久化至本地缓存，完成后即可流畅离线对弈，后续打开无需重复下载。
+            首次加载约 95 MB，完成后将保存在本机，下次打开无需等待。
           </p>
         )}
       </div>

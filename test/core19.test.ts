@@ -899,7 +899,7 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     });
     expect(computeOverallBootPercent(state)).toBe(100);
 
-    // 3. 首次下载态 & 失败态渲染核验
+    // 3. 首次下载态 & 失败态渲染核验（确保文案通俗、无技术黑话）
     const downloadingHtml = renderToStaticMarkup(
       React.createElement(EngineBootGate, {
         progress: applyModelProgressToBootState(createInitialEngineBootProgress(), {
@@ -915,23 +915,23 @@ describe('标准级段位升降与 19 路棋理提取', () => {
       }),
     );
     expect(downloadingHtml).toContain('data-engine-boot-gate="true"');
-    expect(downloadingHtml).toContain('主力棋力引擎');
-    expect(downloadingHtml).toContain('拟真人类棋风');
+    expect(downloadingHtml).toContain('对局与复盘数据');
+    expect(downloadingHtml).toContain('分级陪练棋风');
     expect(downloadingHtml).toContain('12.0 / 47.0 MB');
+    expect(downloadingHtml).not.toContain('KataGo');
+    expect(downloadingHtml).not.toContain('WebGPU');
     expect(downloadingHtml).not.toMatch(/text-\[(?:9|10|11)(?:\.\d+)?px\]/);
 
     const errorHtml = renderToStaticMarkup(
       React.createElement(EngineBootGate, {
         progress: createInitialEngineBootProgress(),
-        error: 'HTTP 503',
+        error: '模型地址返回了 HTML 而非二进制权重 (/r2-models/kata1-b18c384nbt.f16.bin.gz)',
         retrying: false,
         onRetry: () => {},
-        onUploadModelFile: () => {},
       }),
     );
-    expect(errorHtml).toContain('HTTP 503');
-    expect(errorHtml).toContain('重新下载模型');
-    expect(errorHtml).toContain('导入主力模型');
-    expect(errorHtml).toContain('导入拟真棋风模型');
+    expect(errorHtml).toContain('对局资源暂时无法获取');
+    expect(errorHtml).toContain('重新加载');
+    expect(errorHtml).not.toContain('.bin.gz）');
   });
 });

@@ -414,7 +414,7 @@ export default function App() {
       const status = await engine.init({ enableDualNet: true });
       if (!isDualEngineBootReady(status)) {
         setEngineReady(null);
-        setEngineError('拟真棋风模型尚未就绪，请重试下载以启用完整双核引擎');
+        setEngineError('分级陪练资源尚未就绪，请重新加载');
         return;
       }
       setEngineReady(status);
@@ -1359,7 +1359,6 @@ export default function App() {
           error={engineError}
           retrying={bootRetrying}
           onRetry={() => void startDualEngineBoot(false)}
-          onUploadModelFile={(slot, file) => void handleUploadModelFile(slot, file)}
         />
       </div>
     );
