@@ -41,6 +41,7 @@ function createFakeAudioContextClass() {
     buffers: 0,
     filters: 0,
     gains: 0,
+    filterFreqs: [] as number[],
   };
 
   class FakeAudioParam {
@@ -71,7 +72,14 @@ function createFakeAudioContextClass() {
 
   class FakeFilter {
     type: BiquadFilterType = 'bandpass';
-    frequency = new FakeAudioParam();
+    frequency = {
+      value: 0,
+      setValueAtTime: vi.fn((val: number) => {
+        createdNodes.filterFreqs.push(val);
+      }),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+    };
     Q = new FakeAudioParam();
     connect = vi.fn();
     constructor() {
@@ -254,5 +262,22 @@ describe('Web Audio 物理声效合成器 (gameSound.ts)', () => {
     expect(instances[0]?.resume).toHaveBeenCalledTimes(1);
     expect(createdNodes.oscillators).toBe(1);
     expect(createdNodes.buffers).toBe(1);
+  });
+
+  it('落子声效包含 >= 2800Hz 高频脆响瞬态，且白子比黑子更清亮', () => {
+    const { FakeAudioContext, createdNodes } = createFakeAudioContextClass();
+    vi.stubGlobal('window', { AudioContext: FakeAudioContext });
+    setSoundEnabled(true);
+
+    playStoneClack(BLACK, 0);
+    const blackFreqs = [...createdNodes.filterFreqs];
+    const blackMax = Math.max(...blackFreqs);
+    expect(blackMax).toBeGreaterThanOrEqual(2800);
+
+    createdNodes.filterFreqs.length = 0;
+    playStoneClack(WHITE, 0);
+    const whiteFreqs = [...createdNodes.filterFreqs];
+    const whiteMax = Math.max(...whiteFreqs);
+    expect(whiteMax).toBeGreaterThan(blackMax);
   });
 });
