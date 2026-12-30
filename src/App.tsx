@@ -30,14 +30,7 @@ import {
   shouldKeepLiveSolvedBrief,
 } from './core/drillSession';
 import { DrillsBookView } from './components/DrillsBookView';
-import {
-  applyModelProgressToBootState,
-  type BootModelSlot,
-  createInitialEngineBootProgress,
-  EngineBootGate,
-  type EngineBootProgressState,
-  isDualEngineBootReady,
-} from './components/EngineBootGate';
+import { EngineBootGate } from './components/EngineBootGate';
 import {
   GameTableView,
   type TacticalOverlayState,
@@ -74,21 +67,9 @@ import {
   buildSetupPreviewBoard19,
   countSetupDraftStones,
 } from './core/setup19';
-import {
-  applyThemeToDocument,
-  type BoardPerspective,
-  type GoThemeMode,
-  loadBoardPerspective,
-  loadShowMoveNumbers,
-  loadThemeMode,
-  saveBoardPerspective,
-  saveShowMoveNumbers,
-  saveThemeMode,
-} from './core/theme';
-import { isSoundEnabled, playStoneClack, setSoundEnabled } from './core/gameSound';
+import { playStoneClack } from './core/gameSound';
 import { buildMoveNumberMap19, GameTree19 } from './core/sgf';
 import {
-  buildTacticalOverlayFromAnalysis19,
   buildTacticalOverlayFromDrill19,
   buildTacticalOverlayFromFact19,
   buildTacticalOverlayFromSlide19,
@@ -102,16 +83,17 @@ import {
   goToMainLineMove,
   hydrateTreeFromLocal,
 } from './core/workbenchHelpers';
-import { type EngineReadyStatus, KataGoClient19 } from './engine/client';
-import type { WinratePoint19 } from './engine/mcts19';
-import { clearCachedModels } from './engine/modelCache';
+import type { WinratePoint19 } from './engine/territory19';
 import { type EvaluateMoveNodeFn, useCoachActions } from './hooks/useCoachActions';
 import { useCoachSession } from './hooks/useCoachSession';
 import { useDrillSession } from './hooks/useDrillSession';
+import { useEngineBoot } from './hooks/useEngineBoot';
 import { useGamePlayActions } from './hooks/useGamePlayActions';
+import { usePreferences } from './hooks/usePreferences';
 import { usePresentationSlides } from './hooks/usePresentationSlides';
 import { usePwa } from './hooks/usePwa';
 import { useScoringAndJudgment } from './hooks/useScoringAndJudgment';
+import { useSmartHint } from './hooks/useSmartHint';
 import { useSpeechSynthesis } from './hooks/useSpeechSynthesis';
 import { useWorkbenchNavigation } from './hooks/useWorkbenchNavigation';
 
@@ -147,35 +129,16 @@ export default function App() {
   const [gameId, setGameId] = useState<string>(INITIAL_ROUTE.gameId);
   const [recentGames, setRecentGames] = useState<RecentGameEntry[]>(() => loadRecentGames());
   const [mistakes, setMistakes] = useState<MistakeDrillItem[]>(initialMistakes);
-  const [, setMobileNavOpen] = useState(false);
+  const setMobileNavOpen = useCallback((_open: boolean | ((prev: boolean) => boolean)) => {}, []);
   const [coachDrawerOpen, setCoachDrawerOpen] = useState(false);
   const [tacticalOverlay, setTacticalOverlay] = useState<TacticalOverlayState | null>(null);
   const [liveSolvedBrief, setLiveSolvedBrief] = useState<LiveMistakeSolvedBrief | null>(null);
-  const [hintLoading, setHintLoading] = useState(false);
-  const [passcode, setPasscode] = useState<string>(() => {
-    try {
-      return localStorage.getItem('go-coach:passcode') ?? '';
-    } catch {
-      return '';
-    }
-  });
   const [playerColor, setPlayerColor] = useState<PlayerColor>(initialHydration.playerColor);
   const [opponentMode, setOpponentMode] = useState<OpponentMode>(initialHydration.opponentMode);
   const [setupDraft, setSetupDraft] = useState<BoardSetupDraft | null>(null);
   const [boardVersion, setBoardVersion] = useState(0);
-  const [confirmTap, setConfirmTap] = useState<boolean>(() => {
-    if (typeof navigator === 'undefined') return false;
-    return /iPad|Tablet|Touch/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
-  });
-  const [showLiberties, setShowLiberties] = useState(false);
   const [annotateMode, setAnnotateMode] = useState(false);
   const [selectedPoints, setSelectedPoints] = useState<number[]>([]);
-  const [engineReady, setEngineReady] = useState<EngineReadyStatus | null>(null);
-  const [engineError, setEngineError] = useState<string | null>(null);
-  const [bootProgress, setBootProgress] = useState<EngineBootProgressState>(() =>
-    createInitialEngineBootProgress(),
-  );
-  const [bootRetrying, setBootRetrying] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
   const [analyzingCount, setAnalyzingCount] = useState(0);
   const analyzingMove = analyzingCount > 0;
@@ -224,63 +187,26 @@ export default function App() {
   const sgfImportOpen = openDialog === 'sgf_import';
   const newGameOpen = openDialog === 'new_game';
   const settingsOpen = openDialog === 'settings';
-  const [themeMode, setThemeMode] = useState<GoThemeMode>(() => loadThemeMode());
-  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
-  const [boardPerspective, setBoardPerspective] = useState<BoardPerspective>(() =>
-    loadBoardPerspective(),
-  );
-
-  useEffect(() => {
-    applyThemeToDocument(themeMode);
-  }, [themeMode]);
-
-  const handleToggleTheme = useCallback(() => {
-    setThemeMode((prev) => {
-      const next: GoThemeMode = prev === 'night' ? 'day' : 'night';
-      saveThemeMode(next);
-      return next;
-    });
-  }, []);
-
-  const handleChangeTheme = useCallback((next: GoThemeMode) => {
-    saveThemeMode(next);
-    setThemeMode(next);
-  }, []);
-
-  const handleToggleSound = useCallback(() => {
-    setSoundEnabledState((prev) => {
-      const next = !prev;
-      setSoundEnabled(next);
-      return next;
-    });
-  }, []);
-
-  const handleTogglePerspective = useCallback(() => {
-    setBoardPerspective((prev) => {
-      const next: BoardPerspective = prev === 'pedestal' ? 'tilt' : 'pedestal';
-      saveBoardPerspective(next);
-      return next;
-    });
-  }, []);
-
-  const handleChangePerspective = useCallback((next: BoardPerspective) => {
-    saveBoardPerspective(next);
-    setBoardPerspective(next);
-  }, []);
-
-  const [showMoveNumbers, setShowMoveNumbers] = useState<boolean>(() => loadShowMoveNumbers());
-  const handleToggleMoveNumbers = useCallback(() => {
-    setShowMoveNumbers((prev) => {
-      saveShowMoveNumbers(!prev);
-      return !prev;
-    });
-  }, []);
+  const {
+    themeMode,
+    handleToggleTheme,
+    handleChangeTheme,
+    soundEnabled,
+    handleToggleSound,
+    boardPerspective,
+    handleTogglePerspective,
+    handleChangePerspective,
+    showMoveNumbers,
+    handleToggleMoveNumbers,
+    confirmTap,
+    setConfirmTap,
+    showLiberties,
+    setShowLiberties,
+    passcode,
+    handleChangePasscode,
+  } = usePreferences();
 
   const treeRef = useRef<GameTree19>(initialHydration.tree);
-  const engineRef = useRef<KataGoClient19 | null>(null);
-  if (!engineRef.current && typeof Worker !== 'undefined') {
-    engineRef.current = new KataGoClient19();
-  }
   const aiInFlightNodeIdRef = useRef<string | null>(null);
   const aiEpochRef = useRef(0);
   const gameEpochRef = useRef(0);
@@ -432,7 +358,18 @@ export default function App() {
   const speech = useSpeechSynthesis(false);
   const pwa = usePwa();
 
-  const dualEngineReady = isDualEngineBootReady(engineReady);
+  const {
+    engineRef,
+    engineReady,
+    engineError,
+    bootProgress,
+    bootRetrying,
+    dualEngineReady,
+    startDualEngineBoot,
+    handleUploadModelFile,
+    handleEnableHumanNet,
+    handleClearModelCache,
+  } = useEngineBoot({ showToast });
 
   useEffect(() => {
     document.documentElement.classList.toggle('workbench-locked', dualEngineReady && isWorkbenchView);
@@ -443,72 +380,6 @@ export default function App() {
       document.documentElement.classList.remove('workbench-locked');
     };
   }, [dualEngineReady, isWorkbenchView]);
-
-  const startDualEngineBoot = useCallback(async (resetWorker = false) => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    setBootRetrying(true);
-    setEngineError(null);
-    if (resetWorker) {
-      engine.dispose();
-      setEngineReady(null);
-      setBootProgress(createInitialEngineBootProgress());
-    }
-    try {
-      const status = await engine.init({ enableDualNet: true });
-      if (!isDualEngineBootReady(status)) {
-        setEngineReady(null);
-        setEngineError('分级陪练资源尚未就绪，请重新加载');
-        return;
-      }
-      setEngineReady(status);
-      setEngineError(null);
-    } catch (err) {
-      setEngineError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBootRetrying(false);
-    }
-  }, []);
-
-  const handleUploadModelFile = useCallback(
-    async (slot: BootModelSlot, file: File) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      try {
-        showToast(`正在解析并缓存 ${file.name}...`);
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const status = await engine.uploadCustomModel(slot, bytes);
-        if (isDualEngineBootReady(status)) {
-          setEngineReady(status);
-          setEngineError(null);
-          showToast('模型导入并缓存成功！');
-        } else {
-          setEngineError(null);
-          void startDualEngineBoot(false);
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : '模型解析失败';
-        setEngineError(message);
-        showToast(message);
-      }
-    },
-    [showToast, startDualEngineBoot],
-  );
-
-  useEffect(() => {
-    const engine = engineRef.current;
-    if (!engine) {
-      setEngineError('当前浏览器暂不支持本地对弈引擎，请更换新版浏览器打开');
-      return;
-    }
-    const unsubscribe = engine.onProgress((p) => {
-      setBootProgress((prev) => applyModelProgressToBootState(prev, p));
-    });
-    void startDualEngineBoot(false);
-    return () => {
-      unsubscribe();
-    };
-  }, [startDualEngineBoot]);
 
   const handleInstallPwa = useCallback(async () => {
     const outcome = await pwa.installApp();
@@ -1170,85 +1041,22 @@ export default function App() {
     studyMode,
   ]);
 
-  // 升级「✦ 支一招」：在棋盘上直接闪烁 Top A/B/C 推荐落点并铺开 1..5 静态数字变化
-  const handleSmartHint = useCallback(async () => {
-    if (tacticalOverlay?.model.source === 'hint') {
-      setTacticalOverlay(null);
-      return;
-    }
-    const engine = engineRef.current;
-    if (!engine || !engineReady) {
-      showToast('棋力引擎准备中，请稍候');
-      return;
-    }
-    setHintLoading(true);
-    try {
-      const tree = treeRef.current;
-      const curNode = tree.current;
-      const { promise } = engine.analyzePosition(tree.recipe(curNode), 36);
-      const an = await promise;
-      // 校验树对象与节点对象引用，防止异步分析期间切局后新局 root 误渲染旧局建议
-      if (treeRef.current !== tree || treeRef.current.current !== curNode) return;
-      const model = buildTacticalOverlayFromAnalysis19({
-        id: `hint_${curNode.id}_${Date.now()}`,
-        moveNum: curNode.depth,
-        baseBoard: curNode.board,
-        analysis: an,
-        canCommitMove: canHumanPlayNow && !studyMode,
-        maxCandidates: 3,
-      });
-      if (model) {
-        showTacticalOverlay(model);
-      } else {
-        showToast('当前局面暂无推荐落点（可能已接近终局）');
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : '推算推荐落点失败');
-    } finally {
-      setHintLoading(false);
-    }
-  }, [canHumanPlayNow, engineReady, showTacticalOverlay, showToast, studyMode, tacticalOverlay?.model.source]);
-
-  const handleOpenCurrentReviewOverlay = useCallback(async () => {
-    const tree = treeRef.current;
-    const node = tree.current;
-    if (node.depth > 0 && node.parent) {
-      const fromCache = factsMapRef.current.get(node.id)?.fact;
-      const matchedActive =
-        activeFact &&
-        activeFact.moveNum === node.depth &&
-        activeFact.beforeNodeId === node.parent.id
-          ? activeFact
-          : undefined;
-      let resolvedFact = fromCache ?? matchedActive;
-
-      if (!resolvedFact && engineReady) {
-        setHintLoading(true);
-        try {
-          const evaluated = await evaluateMoveNode(node.id, { fast: true });
-          if (treeRef.current !== tree || treeRef.current.current !== node) return;
-          resolvedFact = evaluated ?? undefined;
-        } finally {
-          setHintLoading(false);
-        }
-      }
-
-      if (resolvedFact && resolvedFact.bestCoord !== 'PASS') {
-        const model = buildTacticalOverlayFromFact19({
-          id: `rev_manual_${node.id}`,
-          source: 'review_fact',
-          baseBoard: node.parent.board,
-          fact: resolvedFact,
-        });
-        if (model) {
-          setActiveFact(resolvedFact);
-          showTacticalOverlay(model, { sourceNodeId: node.id, sourceFact: resolvedFact });
-          return;
-        }
-      }
-    }
-    await handleSmartHint();
-  }, [activeFact, engineReady, evaluateMoveNode, handleSmartHint, showTacticalOverlay]);
+  const { hintLoading, handleSmartHint, handleOpenCurrentReviewOverlay } = useSmartHint({
+    engineRef,
+    treeRef,
+    factsMapRef,
+    gameEpochRef,
+    engineReady,
+    activeFact,
+    canHumanPlayNow,
+    studyMode,
+    tacticalOverlay,
+    setTacticalOverlay,
+    setActiveFact,
+    evaluateMoveNode,
+    showTacticalOverlay,
+    showToast,
+  });
 
   const handleCommitTacticalMove = useCallback(
     (pt: number) => {
@@ -1915,39 +1723,12 @@ export default function App() {
         onClose={() => setOpenDialog(null)}
         onInstallPwa={() => void handleInstallPwa()}
         onApplyPwaUpdate={pwa.applyUpdate}
-        onChangePasscode={(val) => {
-          setPasscode(val);
-          try {
-            localStorage.setItem('go-coach:passcode', val);
-          } catch {
-            // ignore
-          }
-        }}
+        onChangePasscode={handleChangePasscode}
         onToggleConfirmTap={setConfirmTap}
         onToggleShowLiberties={setShowLiberties}
-        onEnableHumanNet={async () => {
-          const engine = engineRef.current;
-          if (!engine) return;
-          try {
-            showToast('正在下载拟真棋风模型…');
-            const status = await engine.init({ enableDualNet: true });
-            setEngineReady(status);
-            showToast(
-              status.humanModelName
-                ? '拟真棋风模型已启用'
-                : '未能加载拟真棋风模型，继续使用标准模式',
-            );
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : '模型加载失败');
-          }
-        }}
+        onEnableHumanNet={() => void handleEnableHumanNet()}
         onUploadModelFile={(slot, file) => void handleUploadModelFile(slot, file)}
-        onClearModelCache={async () => {
-          await clearCachedModels();
-          setOpenDialog(null);
-          showToast('本地模型缓存已清空，正在重新准备双核引擎');
-          void startDualEngineBoot(true);
-        }}
+        onClearModelCache={() => void handleClearModelCache(() => setOpenDialog(null))}
       />
     </div>
   );

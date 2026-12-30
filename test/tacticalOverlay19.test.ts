@@ -414,7 +414,10 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
         },
       };
       try {
-        return Board19Svg(props) as React.ReactNode;
+        const boardRenderFn =
+          (Board19Svg as unknown as { type?: (p: typeof props) => React.ReactNode }).type ??
+          (Board19Svg as unknown as (p: typeof props) => React.ReactNode);
+        return boardRenderFn(props) as React.ReactNode;
       } finally {
         origInternals.H = prevDispatcher;
       }

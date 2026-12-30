@@ -91,6 +91,8 @@ import { BoardPerspectiveIcon, YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 import { playUiTick } from '../core/gameSound';
 
+const EMPTY_SELECTED_POINTS: number[] = [];
+
 const RANK_GROUPS: ReadonlyArray<{ label: string; kyus: readonly number[] }> = [
   { label: '启蒙', kyus: [25, 24, 23, 22, 21, 20] },
   { label: '入门', kyus: [19, 18, 17, 16, 15, 14, 13] },
@@ -513,6 +515,61 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const moreRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const rankRef = useRef<HTMLDivElement>(null);
+
+  const boardPresentationProp = useMemo(
+    () =>
+      !setupDraft && !tacticalOverlay && presentationState && activePresentationBranch
+        ? {
+            branch: activePresentationBranch,
+            step: presentationState.step,
+          }
+        : null,
+    [activePresentationBranch, presentationState, setupDraft, tacticalOverlay],
+  );
+  const boardScoringViewProp = useMemo(
+    () =>
+      !setupDraft &&
+      !studyMode &&
+      !tacticalOverlay &&
+      !presentationState &&
+      !boardDemo &&
+      scoringState?.score &&
+      (scoringState.mode === 'confirming' || scoringState.overlayVisible)
+        ? {
+            deadStones: scoringState.deadStones,
+            owner: scoringState.score.owner,
+            interactiveDeadToggle: scoringState.mode === 'confirming',
+          }
+        : null,
+    [boardDemo, presentationState, scoringState, setupDraft, studyMode, tacticalOverlay],
+  );
+  const boardTerritoryViewProp = useMemo(
+    () =>
+      !setupDraft &&
+      !tacticalOverlay &&
+      !presentationState &&
+      !boardDemo &&
+      !isCountingConfirm &&
+      !scoringState?.overlayVisible &&
+      judgmentOpen &&
+      judgmentData
+        ? {
+            blackOwnership: judgmentData.blackOwnership,
+            deadStones: judgmentData.deadStones,
+          }
+        : null,
+    [
+      boardDemo,
+      isCountingConfirm,
+      judgmentData,
+      judgmentOpen,
+      presentationState,
+      scoringState?.overlayVisible,
+      setupDraft,
+      tacticalOverlay,
+    ],
+  );
+  const boardSelectedPointsProp = setupDraft ? EMPTY_SELECTED_POINTS : selectedPoints;
   const stageRef = useRef<HTMLDivElement>(null);
   const autoFlashedKeysRef = useRef<Set<string>>(new Set());
   const restoredMessageIdsRef = useRef<Set<string>>(
@@ -1493,46 +1550,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             onCommitTacticalMove={onCommitTacticalMove}
             onUndoAndPlayBest={onUndoAndPlayBest}
             onDismissTacticalOverlay={onCloseTacticalOverlay}
-            presentation={
-              !setupDraft && !tacticalOverlay && presentationState && activePresentationBranch
-                ? {
-                    branch: activePresentationBranch,
-                    step: presentationState.step,
-                  }
-                : null
-            }
+            presentation={boardPresentationProp}
             onSelectPresentationStep={onSelectStep}
             onTogglePresentationBranch={onToggleBranch}
-            scoringView={
-              !setupDraft &&
-              !studyMode &&
-              !tacticalOverlay &&
-              !presentationState &&
-              !boardDemo &&
-              scoringState?.score &&
-              (scoringState.mode === 'confirming' || scoringState.overlayVisible)
-                ? {
-                    deadStones: scoringState.deadStones,
-                    owner: scoringState.score.owner,
-                    interactiveDeadToggle: scoringState.mode === 'confirming',
-                  }
-                : null
-            }
-            territoryView={
-              !setupDraft &&
-              !tacticalOverlay &&
-              !presentationState &&
-              !boardDemo &&
-              !isCountingConfirm &&
-              !scoringState?.overlayVisible &&
-              judgmentOpen &&
-              judgmentData
-                ? {
-                    blackOwnership: judgmentData.blackOwnership,
-                    deadStones: judgmentData.deadStones,
-                  }
-                : null
-            }
+            scoringView={boardScoringViewProp}
+            territoryView={boardTerritoryViewProp}
             onDismissTerritoryView={onDismissJudgment}
             onToggleDeadStoneChain={onToggleDeadStoneChain}
             drillPlayedCoord={
@@ -1555,7 +1577,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             }
             setupTool={setupDraft?.tool ?? null}
             annotateMode={setupDraft ? false : annotateMode}
-            selectedPoints={setupDraft ? [] : selectedPoints}
+            selectedPoints={boardSelectedPointsProp}
             onChangeSelectedPoints={onChangeSelectedPoints}
             onExitAnnotateMode={onExitAnnotateMode}
             onExitDemoPreview={onExitDemoPreview}
