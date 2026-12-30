@@ -267,5 +267,5 @@ export function formatGameRuleSummary(handicap?: number, komi?: number): string 
 
 /** 去除旧版缓存结果文案中冗余的「（中国规则贴 X 目）」后缀，避免与旁边的贴目规则重复展示 */
 export function formatCompactResultZh(resultZh: string): string {
-  return resultZh.replace(/\s*[（(]中国规则贴\s*[0-9.]+\s*目[）)]\s*$/, '').trim();
+  return resultZh.replace(/\s*[（(]中国规则贴\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*目[）)]\s*$/, '').trim();
 }

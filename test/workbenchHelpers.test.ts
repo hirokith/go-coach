@@ -17,6 +17,7 @@ describe('workbenchHelpers', () => {
     expect(formatGameRuleSummary(3, 0.5)).toBe('让 3 子 · 黑贴 0.5 目');
     expect(formatGameRuleSummary(4)).toBe('让 4 子 · 黑贴 0.5 目');
     expect(formatCompactResultZh('黑胜 235.5 目（中国规则贴 7.5 目）')).toBe('黑胜 235.5 目');
+    expect(formatCompactResultZh('黑胜 12.5 目（中国规则贴 -0.5 目）')).toBe('黑胜 12.5 目');
     expect(formatCompactResultZh('白胜 2.5 目')).toBe('白胜 2.5 目');
   });
 

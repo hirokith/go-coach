@@ -709,7 +709,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       const tree = treeRef.current;
       const cur = tree.current;
       const engine = engineRef.current;
-      const selSnapshot = [...selectedPoints];
+      const hasExplicitTargetMove =
+        typeof questionOpts?.targetMoveNum === 'number' && questionOpts.targetMoveNum >= 1;
+      const selSnapshot = hasExplicitTargetMove ? [] : [...selectedPoints];
       const kyu = currentKyuRef.current;
 
       setAnnotateMode(false);

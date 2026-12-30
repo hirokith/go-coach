@@ -374,6 +374,20 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
   onClose,
 }) => {
   const isAlternateGood = brief.solvedCoord !== brief.expectedCoord;
+  const recoveredPts =
+    brief.ptLoss !== undefined
+      ? brief.quality === 'best'
+        ? brief.ptLoss
+        : brief.solvedPtLoss !== undefined
+          ? Math.max(0, +(brief.ptLoss - brief.solvedPtLoss).toFixed(1))
+          : undefined
+      : undefined;
+  const lossBadgeText =
+    recoveredPts !== undefined && recoveredPts >= 1
+      ? `挽回约 ${recoveredPts.toFixed(1)} 目`
+      : brief.ptLoss !== undefined && brief.ptLoss >= 1
+        ? `原手约亏 ${brief.ptLoss.toFixed(1)} 目`
+        : null;
 
   return (
     <aside
@@ -394,9 +408,9 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
           </h3>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {brief.ptLoss !== undefined && brief.ptLoss >= 1 && (
+          {lossBadgeText && (
             <span className="rounded-full bg-emerald-500/18 px-2.5 py-0.5 text-xs font-semibold text-[var(--go-badge-emerald-text)] ring-1 ring-emerald-500/35 tabular-nums">
-              挽回约 {brief.ptLoss.toFixed(1)} 目
+              {lossBadgeText}
             </span>
           )}
           <IconButton size="sm" onClick={onClose} aria-label="收起破题简析">

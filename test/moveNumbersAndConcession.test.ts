@@ -73,6 +73,7 @@ describe('大局已定时的收尾', () => {
     const board = lateBoard(WHITE);
     expect(shouldAiResign19({ board, kyu: 7, analysis: hopeless })).toBe(false);
     expect(shouldAiRequestCounting19({ board, kyu: 7, analysis: hopeless, aiHasPassed: false })).toBe(true);
+    expect(shouldAiRequestCounting19({ board, kyu: 3, analysis: hopeless, aiHasPassed: false })).toBe(true);
     expect(shouldAiRequestCounting19({ board, kyu: 7, analysis: hopeless, aiHasPassed: true })).toBe(false);
   });
 

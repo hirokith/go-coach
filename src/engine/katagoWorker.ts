@@ -273,10 +273,17 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
         },
       );
       post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'compiling_gpu' } });
-      const parsedMain = parseKataGoModel(mainBytes);
-      mainNet = new KataGoTfNet19(parsedMain);
-      mainEval = await warmUpNet(mainNet, gpu, 'main');
-      post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
+      try {
+        const parsedMain = parseKataGoModel(mainBytes);
+        mainNet = new KataGoTfNet19(parsedMain);
+        mainEval = await warmUpNet(mainNet, gpu, 'main');
+        post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
+      } catch (err) {
+        mainNet?.dispose();
+        mainNet = null;
+        mainEval = null;
+        throw err;
+      }
     } else {
       post({
         type: 'progress',
@@ -301,6 +308,7 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
         humanEval = await warmUpNet(humanNet, gpu, 'human');
         post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready' } });
       } catch (err) {
+        humanNet?.dispose();
         humanNet = null;
         humanEval = null;
         if (requireDual) {

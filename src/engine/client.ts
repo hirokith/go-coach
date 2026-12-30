@@ -163,6 +163,10 @@ export class KataGoClient19 {
   dispose(): void {
     this.worker?.terminate();
     this.worker = null;
+    const err = new Error('对弈引擎已重置，请重试当前操作');
+    for (const entry of this.pending.values()) {
+      entry.reject(err);
+    }
     this.pending.clear();
   }
 }

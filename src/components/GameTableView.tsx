@@ -152,11 +152,15 @@ export function shouldAutoFlashWhisperSpotlight(args: {
   moveNum: number;
   currentDepth: number;
   studyMode: boolean;
+  isRestoredHistory?: boolean;
 }): boolean {
   if (!args.coord || args.currentDepth <= 0 || args.moveNum !== args.currentDepth) {
     return false;
   }
-  return args.source === 'message' ? true : args.studyMode;
+  if (args.source === 'message') {
+    return !args.isRestoredHistory;
+  }
+  return args.studyMode;
 }
 
 export interface TacticalOverlayState {
@@ -334,6 +338,21 @@ export interface GameTableViewProps {
   onSelectBranch?: (key: PresentationBranchKey) => void;
 }
 
+export function buildSolvedBriefDetailQuestion(brief: LiveMistakeSolvedBrief): {
+  question: string;
+  label: string;
+  opts: { targetMoveNum: number };
+} {
+  const playedPart = brief.playedCoord ? `我原本下错了 ${brief.playedCoord}，` : '';
+  const bestPart =
+    brief.solvedCoord !== brief.expectedCoord ? `（佐为一选是 ${brief.expectedCoord}）` : '';
+  return {
+    question: `刚才第 ${brief.moveNum} 手${playedPart}改下 ${brief.solvedCoord}${bestPart} 化解了失误，请简要讲讲为什么这步棋好、以及原手为何吃亏。`,
+    label: `细讲第 ${brief.moveNum} 手 ${brief.solvedCoord}`,
+    opts: { targetMoveNum: brief.moveNum },
+  };
+}
+
 export const GameTableView: React.FC<GameTableViewProps> = ({
   gameId,
   gameTitle,
@@ -496,6 +515,22 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const rankRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const autoFlashedKeysRef = useRef<Set<string>>(new Set());
+  const restoredMessageIdsRef = useRef<Set<string>>(
+    new Set(
+      messages
+        .filter((m) => m.role === 'assistant' && m.status === 'done')
+        .map((m) => `msg_${m.id}`),
+    ),
+  );
+  const messageHistorySeedRef = useRef<{
+    gameId: string;
+    seeded: boolean;
+    openedAt: number;
+  }>({
+    gameId,
+    seeded: messages.length > 0,
+    openedAt: Date.now(),
+  });
 
   // VR 第一人称视线微视差（仅更新 CSS 变量 --vr-rx / --vr-ry，零 React state 渲染开销）
   useEffect(() => {
@@ -768,7 +803,27 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
   useEffect(() => {
     autoFlashedKeysRef.current.clear();
+    if (messageHistorySeedRef.current.gameId !== gameId) {
+      restoredMessageIdsRef.current.clear();
+      messageHistorySeedRef.current = {
+        gameId,
+        seeded: false,
+        openedAt: Date.now(),
+      };
+    }
   }, [gameId]);
+
+  useEffect(() => {
+    const seed = messageHistorySeedRef.current;
+    if (seed.gameId === gameId && !seed.seeded && messages.length > 0) {
+      seed.seeded = true;
+      for (const m of messages) {
+        if (m.role === 'assistant' && m.status === 'done' && m.createdAt < seed.openedAt - 1500) {
+          restoredMessageIdsRef.current.add(`msg_${m.id}`);
+        }
+      }
+    }
+  }, [gameId, messages]);
 
   useEffect(() => {
     if (currentDepth === 0 || autoFlashedKeysRef.current.size > 200) {
@@ -777,7 +832,12 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   }, [currentDepth]);
 
   useEffect(() => {
-    if (!activeWhisperCoordKey || !whisper?.autoSpotlight || !whisper.coord) {
+    if (
+      !activeWhisperCoordKey ||
+      !whisper?.autoSpotlight ||
+      !whisper.coord ||
+      restoredMessageIdsRef.current.has(whisper.id)
+    ) {
       setTransientSpotlight(null);
       return;
     }
@@ -946,18 +1006,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         brief={liveSolvedBrief}
         onAskCoachDetail={() => {
           onSetCoachDrawerOpen(true);
-          const playedPart = liveSolvedBrief.playedCoord
-            ? `我原本下错了 ${liveSolvedBrief.playedCoord}，`
-            : '';
-          const bestPart =
-            liveSolvedBrief.solvedCoord !== liveSolvedBrief.expectedCoord
-              ? `（佐为一选是 ${liveSolvedBrief.expectedCoord}）`
-              : '';
-          onSendQuestion(
-            `刚才第 ${liveSolvedBrief.moveNum} 手${playedPart}改下 ${liveSolvedBrief.solvedCoord}${bestPart} 化解了失误，请简要讲讲为什么这步棋好、以及原手为何吃亏。`,
-            `细讲第 ${liveSolvedBrief.moveNum} 手 ${liveSolvedBrief.solvedCoord}`,
-            { targetMoveNum: liveSolvedBrief.moveNum },
-          );
+          const detail = buildSolvedBriefDetailQuestion(liveSolvedBrief);
+          onSendQuestion(detail.question, detail.label, detail.opts);
         }}
         onClose={() => onDismissLiveSolvedBrief?.()}
       />
@@ -1433,7 +1483,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             interactive={setupDraft ? true : canHumanPlayNow}
             confirmTap={setupDraft ? false : confirmTap}
             showLiberties={showLiberties}
-            moveNumbers={setupPreviewBoard || drillDisplayBoard ? null : moveNumbers}
+            moveNumbers={setupPreviewBoard || drillDisplayBoard || drillState ? null : moveNumbers}
             hintCoord={setupDraft ? null : hintCoord}
             spotlightCoord={effectiveSpotlightCoord}
             demo={setupDraft ? null : boardDemo}
@@ -1604,8 +1654,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             </div>
           )}
 
-          {/* AI 停一手后的点目提议（大局已定 / 官子已收完），与停一手操作就近放在技能盘上方 */}
-          {aiPassNotice && (
+          {/* AI 停一手后的点目提议（大局已定 / 引擎停一手），与停一手操作就近放在技能盘上方 */}
+          {aiPassNotice && !setupDraft && !drillState && (
             <div
               role="status"
               data-ai-pass-notice={aiPassNotice.reason}
@@ -1620,7 +1670,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
                     {aiPassNotice.reason === 'decided'
                       ? '盘面差距已经拉开，胜负已分。你也停一手，就按中国规则数子结算；想下完也可以继续落子。'
-                      : '官子已经收完。你也停一手，就按中国规则数子结算。'}
+                      : '对方选择停了一手。你也停一手，就按中国规则数子结算；想下完也可以继续落子。'}
                   </p>
                 </div>
               </div>
@@ -2062,7 +2112,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           />
           <aside
             role="dialog"
-            aria-label={SAI_CHARACTER.nameZh}
+            aria-label={`${SAI_CHARACTER.nameZh}棋理对话`}
             className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[396px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3.5 py-2.5">

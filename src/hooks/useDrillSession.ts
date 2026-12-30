@@ -57,7 +57,6 @@ export interface UseDrillSessionOptions {
   currentKyuRef: MutableRefObject<number>;
   abortAiInFlight: () => void;
   bumpTree: () => void;
-  showToast?: (msg: string) => void;
   getCurrentGameTitle: (isReview: boolean, kyu: number) => string;
   setActiveView: Dispatch<SetStateAction<AppRouteView>>;
   setActiveFact: Dispatch<SetStateAction<MoveFactSheet | null>>;

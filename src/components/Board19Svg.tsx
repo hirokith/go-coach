@@ -294,6 +294,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     activePresentation ||
     scoringView ||
     territoryView ||
+    demo ||
     isLegacyHistoricalPreview
       ? null
       : moveNumbers;

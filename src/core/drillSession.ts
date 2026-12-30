@@ -64,6 +64,8 @@ export interface LiveMistakeSolvedBrief {
   headlineZh: string;
   playedCoord?: string;
   ptLoss?: number;
+  /** 玩家改下着法的自身亏损目数（最佳一选为 0；次选好手可能 > 0） */
+  solvedPtLoss?: number;
   /** 玩家改下的是非一选稳健好手时，补充这手自身的即时亮点 */
   chosenMoveNoteZh?: string;
   explanation: FullMistakeExplanation;
@@ -108,6 +110,8 @@ export function buildLiveMistakeSolvedBrief(args: {
     tryFact,
     explanation,
   );
+  const solvedPtLoss =
+    quality === 'best' ? 0 : tryFact?.ptLoss !== undefined ? tryFact.ptLoss : undefined;
   return {
     gameId: drill.mistakeGameId,
     moveNum: drill.mistakeMoveNum,
@@ -117,6 +121,7 @@ export function buildLiveMistakeSolvedBrief(args: {
     headlineZh,
     ...(drill.playedCoord ? { playedCoord: drill.playedCoord } : {}),
     ...(drill.ptLoss !== undefined ? { ptLoss: drill.ptLoss } : {}),
+    ...(solvedPtLoss !== undefined ? { solvedPtLoss } : {}),
     ...(chosenMoveNoteZh ? { chosenMoveNoteZh } : {}),
     explanation,
   };

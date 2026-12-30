@@ -4,7 +4,11 @@ import { describe, expect, it } from 'vitest';
 import type { BoardDemoInstruction, MoveFactSheet, PlayerColor } from '../shared/types';
 import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
 import { CoachPanel, resolveCoachFactSummaryZh } from '../src/components/CoachPanel';
-import { GameTableView } from '../src/components/GameTableView';
+import {
+  buildSolvedBriefDetailQuestion,
+  GameTableView,
+  shouldAutoFlashWhisperSpotlight,
+} from '../src/components/GameTableView';
 import { MistakeRetryCard, MistakeSolvedBriefCard } from '../src/components/MistakeRetryCard';
 import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
 import {
@@ -521,7 +525,6 @@ describe('drill return flow', () => {
           currentKyuRef: { current: 15 },
           abortAiInFlight: noop,
           bumpTree: noop,
-          showToast: noop,
           getCurrentGameTitle: () => '人机对弈 (15级)',
           setActiveView: noop,
           setActiveFact: noop,
@@ -794,7 +797,6 @@ describe('drill return flow', () => {
           currentKyuRef,
           abortAiInFlight: noop,
           bumpTree,
-          showToast: noop,
           getCurrentGameTitle: () => '人机对弈 (15级)',
           setActiveView,
           setActiveFact,
@@ -982,7 +984,6 @@ describe('drill return flow', () => {
       const fact = { ...createSampleFact(move2.id), playedCoord: 'D16' };
       const noop = () => {};
       const adopted: Array<{ parentNodeId: string; pt: number; isFromReveal: boolean }> = [];
-      const toasts: string[] = [];
       const solvedBriefs: LiveMistakeSolvedBrief[] = [];
       let setMistakesCalls = 0;
       let analyzeFourWayCalls = 0;
@@ -1111,7 +1112,6 @@ describe('drill return flow', () => {
             currentKyuRef: { current: 15 },
             abortAiInFlight: noop,
             bumpTree: noop,
-            showToast: (msg) => toasts.push(msg),
             getCurrentGameTitle: () => '人机对弈 (15级)',
             setActiveView: noop,
             setActiveFact: noop,
@@ -1148,8 +1148,6 @@ describe('drill return flow', () => {
           isFromReveal: false,
         },
       ]);
-      // 教学试改答对不再弹遮挡棋盘底边的 toast
-      expect(toasts).toHaveLength(0);
       if (options.expectedAccepted) {
         expect(currentDrillState).toBeNull();
         expect(setMistakesCalls).toBe(1);
@@ -1616,5 +1614,52 @@ describe('drill return flow', () => {
       }),
     );
     expect(playerMistakeHtml).toContain('>重练<');
+
+    // 5. 破题卡「请佐为细讲」构造的提问选项携带 targetMoveNum，且非一选好手不会虚报全额挽回
+    const altSolvedBrief: LiveMistakeSolvedBrief = buildLiveMistakeSolvedBrief({
+      drill: buildLiveMistakeSession({
+        gameId: 'g_alt',
+        gameTitle: '人机对弈 (7级)',
+        mistakeNodeId: playerMove3.id,
+        parentNodeId: playerMove3.parent!.id,
+        fact: { ...aiInaccuracyFact, moveNum: 3, mover: 'black', playedCoord: 'D15', ptLoss: 6.0 },
+      }),
+      solvedCoord: 'C14',
+      quality: 'good',
+      tryFact: { ...aiInaccuracyFact, moveNum: 3, mover: 'black', playedCoord: 'C14', ptLoss: 1.5 },
+      explanation: buildFullExplanation19({
+        moveNum: 3,
+        playedCoord: 'D15',
+        expectedCoord: 'E14',
+        ptLoss: 6.0,
+        gradeLabelZh: '失误',
+        fact: { ...aiInaccuracyFact, moveNum: 3, mover: 'black', playedCoord: 'D15', ptLoss: 6.0 },
+      }),
+    });
+    const detailCall = buildSolvedBriefDetailQuestion(altSolvedBrief);
+    expect(detailCall.opts).toEqual({ targetMoveNum: 3 });
+    expect(detailCall.label).toContain('第 3 手 C14');
+
+    const altHtml = renderToStaticMarkup(
+      React.createElement(MistakeSolvedBriefCard, {
+        brief: altSolvedBrief,
+        onAskCoachDetail: noop,
+        onClose: noop,
+      }),
+    );
+    expect(altHtml).toContain('>挽回约 4.5 目<');
+    expect(altHtml).not.toContain('>挽回约 6.0 目<');
+
+    // 6. 从历史会话恢复的旧回复不应自动触发 5.2s 全盘十字准星
+    expect(
+      shouldAutoFlashWhisperSpotlight({
+        source: 'message',
+        coord: 'Q16',
+        moveNum: 40,
+        currentDepth: 40,
+        studyMode: false,
+        isRestoredHistory: true,
+      }),
+    ).toBe(false);
   });
 });

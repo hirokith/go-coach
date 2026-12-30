@@ -1140,7 +1140,19 @@ export function selectBotMoveForKyu19(args: {
         m.prob >= probCutoff &&
         !(isIsolatedFirstLinePoint19(board, m.move) && m.prob < 0.03),
     );
-  const pool = filteredPool.length > 0 ? filteredPool : legalPolicyMoves.slice(0, 4);
+  const safeFallback = legalPolicyMoves.filter(
+    (m) => !(isIsolatedFirstLinePoint19(board, m.move) && m.prob < 0.03),
+  );
+  const basePool =
+    filteredPool.length > 0
+      ? filteredPool
+      : safeFallback.length > 0
+        ? safeFallback.slice(0, 4)
+        : legalPolicyMoves.slice(0, 4);
+  const pool =
+    board.moveCount > 100 && passProb >= probCutoff
+      ? [...basePool, { move: PASS, prob: passProb }]
+      : basePool;
   const temp = Math.max(0.45, Math.min(1.65, 0.6 + Math.max(0, params.kyu) * 0.115));
   const weights = pool.map((m) => Math.pow(m.prob, 1 / temp));
   let r = rand() * weights.reduce((sum, w) => sum + w, 0);

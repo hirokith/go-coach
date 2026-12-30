@@ -463,7 +463,10 @@ export default function App() {
 
   useEffect(() => {
     const engine = engineRef.current;
-    if (!engine) return;
+    if (!engine) {
+      setEngineError('当前浏览器暂不支持本地对弈引擎，请更换新版浏览器打开');
+      return;
+    }
     const unsubscribe = engine.onProgress((p) => {
       setBootProgress((prev) => applyModelProgressToBootState(prev, p));
     });
@@ -785,7 +788,6 @@ export default function App() {
     currentKyuRef,
     abortAiInFlight,
     bumpTree,
-    showToast,
     getCurrentGameTitle,
     setActiveView,
     setActiveFact,
@@ -1377,7 +1379,7 @@ export default function App() {
           progress={bootProgress}
           error={engineError}
           retrying={bootRetrying}
-          onRetry={() => void startDualEngineBoot(false)}
+          onRetry={() => void startDualEngineBoot(true)}
         />
       </div>
     );
