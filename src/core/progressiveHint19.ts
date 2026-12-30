@@ -8,7 +8,7 @@
  * - 判定通过不限于一选：允许符合对应级段位标准的好手通过
  */
 import type { BoardRegion19, MoveFactSheet } from '../../shared/types';
-import { kyuToCoachTier } from '../../shared/types';
+import { formatRefutationClauseZh, kyuToCoachTier } from '../../shared/types';
 import { type Board19, coordToPt, PASS } from './board19';
 import { describeImmediateTacticZh, REGION_ZH, regionOf19 } from './explain19';
 
@@ -274,12 +274,12 @@ export function buildDirectionHint19(args: {
     }
   }
 
-  // 优先级 2：对落子前盘面模拟正解的即时战术特征
+  // 优先级 2：对落子前盘面模拟正解的即时正面战术特征
   if (!detailZh && bestPt !== null && bestPt !== PASS && beforeBoard.isLegal(bestPt)) {
     const afterBoard = beforeBoard.clone();
     afterBoard.play(bestPt);
     const bestTactic = describeImmediateTacticZh(beforeBoard, afterBoard, bestPt);
-    const bestTags = new Set(bestTactic.tags);
+    const bestTags = new Set(bestTactic.positiveTags);
 
     if (bestTags.has('double_atari')) {
       detailZh = '局部藏着双打吃机会，留意对方气紧的两块棋';
@@ -289,7 +289,7 @@ export function buildDirectionHint19(args: {
       detailZh = `留意${regionZh}对方棋形的断点，考虑直接分断作战`;
     } else if (bestTags.has('atari') || bestTags.has('ladder_works')) {
       detailZh = '可以借打吃向对方施压，掌握局部主动权';
-    } else if (bestTags.has('connect') && !bestTags.has('redundant_connect')) {
+    } else if (bestTags.has('connect')) {
       detailZh = '优先把己方分散的棋块稳妥联络，消除断点隐患';
     }
   }
@@ -366,12 +366,7 @@ export function buildFullExplanation19(args: {
     }
   }
   if (fact?.refutation) {
-    const cons = fact.refutation.consequenceZh.trim();
-    const replyLine =
-      cons.includes(fact.refutation.replyCoord) || cons.includes('反击')
-        ? `对手可紧接着${cons}`
-        : `对手可紧接着在 ${fact.refutation.replyCoord} 反击，${cons}`;
-    pushBad(replyLine);
+    pushBad(formatRefutationClauseZh(fact.refutation, '对手可紧接着'));
   }
   if (whyPlayedBadZh.length === 0) {
     pushBad(fact?.tacticalNotesZh[0]);

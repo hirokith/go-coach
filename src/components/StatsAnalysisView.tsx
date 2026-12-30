@@ -15,7 +15,11 @@ import {
 } from '../../shared/types';
 import { Button } from './ui/TouchControls';
 import type { RecentGameEntry } from '../core/gameRouter';
-import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import {
+  formatTacticalTagZh,
+  type MistakeDrillItem,
+  sortMistakesByPriority,
+} from '../core/mistakeBook';
 
 export interface StatsAnalysisViewProps {
   profile: PlayerProfileState;
@@ -88,8 +92,9 @@ export function StatsAnalysisView({
     totalFinished > 0 ? Math.round((profile.wins / totalFinished) * 100) : 0;
 
   const drillStats = useMemo(() => {
-    const unsolved = mistakes.filter((m) => m.solvedCount === 0);
-    const mastered = mistakes.filter((m) => m.solvedCount > 0);
+    const prioritized = sortMistakesByPriority(mistakes);
+    const unsolved = prioritized.filter((m) => m.solvedCount === 0);
+    const mastered = prioritized.filter((m) => m.solvedCount > 0);
     const masteryPct =
       mistakes.length > 0 ? Math.round((mastered.length / mistakes.length) * 100) : 0;
 
@@ -131,49 +136,49 @@ export function StatsAnalysisView({
 
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="go-card-lit rounded-2xl p-4">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--go-text-2)]">
-            <Award className="h-3.5 w-3.5 text-[var(--go-accent)]" /> 当前棋力段位
+          <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--go-text-2)]">
+            <Award className="h-4 w-4 text-[var(--go-accent)]" /> 当前棋力段位
           </div>
           <div className="mt-2 text-2xl font-bold text-[var(--go-text-1)]">{rankText}</div>
-          <div className="mt-1 text-[11px] text-[var(--go-text-3)]">
+          <div className="mt-1 text-xs text-[var(--go-text-3)]">
             {describeChineseRankStage(profile.currentKyu)} · 最高 {bestRankText}
           </div>
         </div>
 
         <div className="go-card rounded-2xl p-4">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--go-text-2)]">
-            <TrendingUp className="h-3.5 w-3.5 text-emerald-400" /> 累计完赛战绩
+          <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--go-text-2)]">
+            <TrendingUp className="h-4 w-4 text-emerald-400" /> 累计完赛战绩
           </div>
           <div className="mt-2 text-2xl font-bold text-[var(--go-text-1)] tabular-nums">
             {profile.wins}胜 {profile.losses}负
           </div>
-          <div className="mt-1 text-[11px] text-[var(--go-text-3)] tabular-nums">
+          <div className="mt-1 text-xs text-[var(--go-text-3)] tabular-nums">
             {totalFinished > 0 ? `综合胜率 ${winRatePct}%` : '完成一局点目或认输后自动计入'}
             {profile.streak > 1 ? ` · 当前 ${profile.streak} 连胜` : ''}
           </div>
         </div>
 
         <div className="go-card rounded-2xl p-4">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--go-text-2)]">
-            <CheckCircle2 className="h-3.5 w-3.5 text-[var(--go-badge-emerald-text)]" /> 错题攻克进度
+          <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--go-text-2)]">
+            <CheckCircle2 className="h-4 w-4 text-[var(--go-badge-emerald-text)]" /> 错题攻克进度
           </div>
           <div className="mt-2 text-2xl font-bold text-[var(--go-text-1)] tabular-nums">
             {drillStats.mastered.length}{' '}
             <span className="text-sm font-normal text-[var(--go-text-3)]">/ {mistakes.length} 题</span>
           </div>
-          <div className="mt-1 text-[11px] text-[var(--go-text-3)] tabular-nums">
+          <div className="mt-1 text-xs text-[var(--go-text-3)] tabular-nums">
             掌握率 {drillStats.masteryPct}% · 待攻克 {drillStats.unsolved.length} 题
           </div>
         </div>
 
         <div className="go-card rounded-2xl p-4">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--go-text-2)]">
-            <BookOpen className="h-3.5 w-3.5 text-sky-400" /> 棋谱沉淀总量
+          <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--go-text-2)]">
+            <BookOpen className="h-4 w-4 text-sky-400" /> 棋谱沉淀总量
           </div>
           <div className="mt-2 text-2xl font-bold text-[var(--go-text-1)] tabular-nums">
             {games.length} <span className="text-sm font-normal text-[var(--go-text-3)]">局</span>
           </div>
-          <div className="mt-1 text-[11px] text-[var(--go-text-3)] tabular-nums">
+          <div className="mt-1 text-xs text-[var(--go-text-3)] tabular-nums">
             累计行棋 {totalMovesPlayed} 手
           </div>
         </div>
@@ -183,21 +188,21 @@ export function StatsAnalysisView({
         <div className="go-card flex flex-col justify-between rounded-2xl p-5">
           <div>
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[var(--go-text-1)]">高频失误棋理分布</h2>
+              <h2 className="text-base font-bold text-[var(--go-text-1)]">高频失误棋理分布</h2>
               <button
                 type="button"
                 onClick={onOpenDrills}
-                className="text-xs font-medium text-[var(--go-accent-text)] hover:underline"
+                className="text-sm font-medium text-[var(--go-accent-text)] hover:underline"
               >
                 进入错题试炼
               </button>
             </div>
-            <p className="mt-1 text-xs text-[var(--go-text-2)]">
-              统计对局中亏损 ≥ 2 目的失误类型，优先消除排名前两项即可明显减少无谓亏损
+            <p className="mt-1 text-sm text-[var(--go-text-2)]">
+              统计对局中的关键失误类型，优先消除排名前两项即可明显减少无谓亏损
             </p>
 
             {drillStats.sortedTags.length === 0 ? (
-              <div className="go-subcard mt-6 rounded-xl px-4 py-10 text-center text-xs text-[var(--go-text-3)]">
+              <div className="go-subcard mt-6 rounded-xl px-4 py-10 text-center text-sm text-[var(--go-text-3)]">
                 暂无失误标签统计，完成对局或点击「整盘复盘」后将自动生成棋理画像。
               </div>
             ) : (
@@ -208,8 +213,8 @@ export function StatsAnalysisView({
                     drillStats.unsolved.find((m) => m.tacticalTags.includes(tag)) ??
                     mistakes.find((m) => m.tacticalTags.includes(tag));
                   return (
-                    <div key={tag} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
+                    <div key={tag} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-sm">
                         <span className="font-semibold text-[var(--go-text-1)]">
                           {formatTacticalTagZh(tag)}
                         </span>
@@ -219,7 +224,7 @@ export function StatsAnalysisView({
                             <button
                               type="button"
                               onClick={() => onPracticeMistake(matchedDrill)}
-                              className="text-[11px] font-semibold text-[var(--go-accent-text)] hover:underline"
+                              className="text-xs font-semibold text-[var(--go-accent-text)] hover:underline"
                             >
                               专项重练
                             </button>
@@ -259,11 +264,11 @@ export function StatsAnalysisView({
         <div className="go-card flex flex-col justify-between rounded-2xl p-5">
           <div>
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[var(--go-text-1)]">19 路五阶成长路线</h2>
+              <h2 className="text-base font-bold text-[var(--go-text-1)]">19 路五阶成长路线</h2>
               <button
                 type="button"
                 onClick={onOpenGames}
-                className="text-xs font-medium text-[var(--go-text-2)] hover:text-[var(--go-text-1)]"
+                className="text-sm font-medium text-[var(--go-text-2)] hover:text-[var(--go-text-1)]"
               >
                 历史棋谱 ({games.length})
               </button>
@@ -278,7 +283,7 @@ export function StatsAnalysisView({
                   <div
                     key={st.title}
                     className={[
-                      'flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs transition',
+                      'flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition',
                       isCurrent
                         ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)]'
                         : isPassed
@@ -289,14 +294,14 @@ export function StatsAnalysisView({
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-[var(--go-text-1)]">{st.title}</span>
-                        <span className="text-[11px] text-[var(--go-text-3)]">{st.rangeLabel}</span>
+                        <span className="text-xs text-[var(--go-text-3)]">{st.rangeLabel}</span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[var(--go-text-2)]">{st.focusZh}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-[var(--go-text-2)]">{st.focusZh}</p>
                     </div>
 
                     <span
                       className={[
-                        'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                        'shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold',
                         isCurrent
                           ? 'go-btn-primary'
                           : isPassed
@@ -312,8 +317,8 @@ export function StatsAnalysisView({
             </div>
           </div>
 
-          <div className="mt-4 flex items-center gap-2 text-[11px] text-[var(--go-text-3)]">
-            <Target className="h-3.5 w-3.5 shrink-0 text-[var(--go-accent)]" />
+          <div className="mt-4 flex items-center gap-2 text-xs text-[var(--go-text-3)]">
+            <Target className="h-4 w-4 shrink-0 text-[var(--go-accent)]" />
             <span>每赢下一盘同级陪练即可稳步晋升，连负或大比分失利时会自动回调至舒适档位。</span>
           </div>
         </div>

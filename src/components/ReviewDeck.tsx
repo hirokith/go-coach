@@ -136,7 +136,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
     <div className="shrink-0 border-b border-[var(--go-line)] bg-[var(--go-surface-2)]/55 px-4 py-2.5">
       {chartData && (
         <div ref={chartWrapRef}>
-          <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--go-text-2)]">
+          <div className="mb-1 flex items-center justify-between text-xs text-[var(--go-text-2)]">
             <span>{playerColor === 'black' ? '黑方' : '白方'}胜率走势</span>
             {inspectedPoint && (!presentationOpen || hoverMove !== null) && (
               <span className="font-mono tabular-nums text-[var(--go-accent-text)]">
@@ -277,7 +277,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
       )}
 
       {keyMoments.length > 0 && !presentationOpen && (
-        <div className={`${chartData ? 'mt-2' : ''} flex items-center justify-between gap-2 text-xs`}>
+        <div className={`${chartData ? 'mt-2' : ''} flex items-center justify-between gap-2 text-sm`}>
           <div className="flex min-w-0 items-center gap-2.5 overflow-x-auto">
             {keyMoments.map((km, idx) => (
               <button
@@ -296,7 +296,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
             variant="primary"
             size="sm"
             onClick={() => onOpenMomentSlide(defaultMomentIdx)}
-            className="px-2.5 text-[11px]"
+            className="px-2.5 text-xs"
           >
             <Play className="h-2.5 w-2.5 fill-current" />
             <span>棋盘幻灯</span>

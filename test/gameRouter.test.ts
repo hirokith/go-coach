@@ -87,7 +87,7 @@ describe('前端全路由解析与生成 (/, /g/:id, /review/:id?m=, /games, /dr
     expect(parseAppRoute('/unknown')).toBeNull();
   });
 
-  it('错题本仅收录亏损 ≥ 2.0 目的失误手并映射中文棋理标签', () => {
+  it('错题本仅收录达标的高价值失误手并映射中文棋理标签', () => {
     expect(formatTacticalTagZh('self_atari')).toBe('自撞一气');
     expect(formatTacticalTagZh('empty_triangle')).toBe('空三角愚形');
 

@@ -23,6 +23,7 @@ import {
   FileUp,
   Flag,
   Flame,
+  Hash,
   Lasso,
   LayoutGrid,
   Lightbulb,
@@ -64,12 +65,13 @@ import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import type { ActiveScoringState } from '../core/workbenchHelpers';
 import type { TerritoryJudgment19, WinratePoint19 } from '../engine/mcts19';
 import type { PresentationPlaybackState } from '../hooks/usePresentationSlides';
+import type { AiPassNotice } from '../hooks/useGamePlayActions';
 import { Board19Svg } from './Board19Svg';
 import { BoardScoringOverlay } from './BoardScoringOverlay';
 import { BoardTacticalCard } from './BoardTacticalCard';
 import { CoachPanel, type ReviewTaskProgress } from './CoachPanel';
-import { MistakeRetryCard } from './MistakeRetryCard';
-import type { DrillSessionState } from '../core/drillSession';
+import { MistakeRetryCard, MistakeSolvedBriefCard } from './MistakeRetryCard';
+import type { DrillSessionState, LiveMistakeSolvedBrief } from '../core/drillSession';
 import {
   DIRECTION_HINT_THRESHOLD,
   REVEAL_ANSWER_THRESHOLD,
@@ -119,6 +121,46 @@ export function isMoveFreshForTableWhisper(args: {
   }
   // 人机对弈中，仅当前刚落下的手或 AI 刚应完的上一手（玩家刚下的那一手）有效；玩家继续落下一手即翻篇过期
   return moveNum === currentDepth || moveNum === currentDepth - 1;
+}
+
+/** 仅在非正面评价（缓手/问题手/恶手）时为坐镇条解析定位坐标；best/good 肯定简评不亮全盘十字准星 */
+export function resolveFactWhisperCoord(args: {
+  grade: MoveFactSheet['grade'];
+  text: string;
+  bestCoord: string;
+  playedCoord: string;
+}): string | null {
+  if (args.grade === 'best' || args.grade === 'good') return null;
+  const textCoord = extractFirstGoCoord(args.text);
+  if (textCoord) return textCoord;
+  if (args.bestCoord && args.bestCoord !== 'PASS' && args.bestCoord !== args.playedCoord) {
+    return args.bestCoord;
+  }
+  return null;
+}
+
+export type TableWhisperSource = 'message' | 'fact';
+
+/**
+ * 判定坐镇条是否允许自动触发 5.2 秒全盘十字聚光灯：
+ * - 仅复盘模式当前手（source === 'fact' && studyMode）或刚主动提问的当前手回复（source === 'message'）允许自动闪烁；
+ * - 实战对弈中 AI 落子后浮现的上一手简评（moveNum < currentDepth）或普通对弈自动简评绝不自动抢焦点。
+ */
+export function shouldAutoFlashWhisperSpotlight(args: {
+  source: TableWhisperSource;
+  coord: string | null;
+  moveNum: number;
+  currentDepth: number;
+  studyMode: boolean;
+  isRestoredHistory?: boolean;
+}): boolean {
+  if (!args.coord || args.currentDepth <= 0 || args.moveNum !== args.currentDepth) {
+    return false;
+  }
+  if (args.source === 'message') {
+    return !args.isRestoredHistory;
+  }
+  return args.studyMode;
 }
 
 export interface TacticalOverlayState {
@@ -205,6 +247,8 @@ export interface GameTableViewProps {
   drillState: DrillSessionState | null;
   drillDisplayBoard: Board19 | null;
   drillDisplayLastMove: number;
+  liveSolvedBrief?: LiveMistakeSolvedBrief | null;
+  onDismissLiveSolvedBrief?: () => void;
   unsolvedMistakeCount: number;
   prevDrillMistake: MistakeDrillItem | null;
   nextDrillMistake: MistakeDrillItem | null;
@@ -270,7 +314,11 @@ export interface GameTableViewProps {
   onJumpToNode: (nodeId: string, demo?: BoardDemoInstruction) => void;
   onCoachJumpToMoveNumber: (targetMove: number) => void;
   onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
-  onSendQuestion: (q: string, label?: string) => void;
+  onSendQuestion: (
+    q: string,
+    label?: string,
+    opts?: { targetMoveNum?: number },
+  ) => void;
   // 外观与声效
   themeMode: GoThemeMode;
   soundEnabled: boolean;
@@ -278,9 +326,31 @@ export interface GameTableViewProps {
   onToggleTheme: () => void;
   onToggleSound: () => void;
   onToggleBoardPerspective: () => void;
+  // 一键手数：moveNumbers 为当前盘面每颗子的手数，关闭时为 null
+  showMoveNumbers?: boolean;
+  moveNumbers?: ReadonlyMap<number, number> | null;
+  onToggleMoveNumbers?: () => void;
+  // AI 停一手后的点目提议
+  aiPassNotice?: AiPassNotice | null;
+  onDismissAiPassNotice?: () => void;
   // 保持兼容类型签名（由 App 层管理）
   onSelectSlide?: (idx: number) => void;
   onSelectBranch?: (key: PresentationBranchKey) => void;
+}
+
+export function buildSolvedBriefDetailQuestion(brief: LiveMistakeSolvedBrief): {
+  question: string;
+  label: string;
+  opts: { targetMoveNum: number };
+} {
+  const playedPart = brief.playedCoord ? `我原本下错了 ${brief.playedCoord}，` : '';
+  const bestPart =
+    brief.solvedCoord !== brief.expectedCoord ? `（佐为一选是 ${brief.expectedCoord}）` : '';
+  return {
+    question: `刚才第 ${brief.moveNum} 手${playedPart}改下 ${brief.solvedCoord}${bestPart} 化解了失误，请简要讲讲为什么这步棋好、以及原手为何吃亏。`,
+    label: `细讲第 ${brief.moveNum} 手 ${brief.solvedCoord}`,
+    opts: { targetMoveNum: brief.moveNum },
+  };
 }
 
 export const GameTableView: React.FC<GameTableViewProps> = ({
@@ -355,6 +425,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   drillState,
   drillDisplayBoard,
   drillDisplayLastMove,
+  liveSolvedBrief = null,
+  onDismissLiveSolvedBrief,
   unsolvedMistakeCount,
   prevDrillMistake,
   nextDrillMistake,
@@ -423,6 +495,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   onToggleTheme,
   onToggleSound,
   onToggleBoardPerspective,
+  showMoveNumbers = false,
+  moveNumbers = null,
+  onToggleMoveNumbers,
+  aiPassNotice = null,
+  onDismissAiPassNotice,
 }) => {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [endMenuOpen, setEndMenuOpen] = useState(false);
@@ -438,6 +515,22 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const rankRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const autoFlashedKeysRef = useRef<Set<string>>(new Set());
+  const restoredMessageIdsRef = useRef<Set<string>>(
+    new Set(
+      messages
+        .filter((m) => m.role === 'assistant' && m.status === 'done')
+        .map((m) => `msg_${m.id}`),
+    ),
+  );
+  const messageHistorySeedRef = useRef<{
+    gameId: string;
+    seeded: boolean;
+    openedAt: number;
+  }>({
+    gameId,
+    seeded: messages.length > 0,
+    openedAt: Date.now(),
+  });
 
   // VR 第一人称视线微视差（仅更新 CSS 变量 --vr-rx / --vr-ry，零 React state 渲染开销）
   useEffect(() => {
@@ -581,12 +674,20 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     if (freshActiveFact && (freshActiveFact.grade === 'mistake' || freshActiveFact.grade === 'blunder')) {
       return 'warning';
     }
-    if (freshActiveFact && (freshActiveFact.grade === 'best' || freshActiveFact.grade === 'good')) {
+    if (liveSolvedBrief || (freshActiveFact && freshActiveFact.grade === 'best')) {
       return 'brilliant';
     }
     if (speakingId) return 'speaking';
     return 'calm';
-  }, [aiThinking, analyzingMove, freshActiveFact, isCoachBusy, speakingId, tacticalOverlay]);
+  }, [
+    aiThinking,
+    analyzingMove,
+    freshActiveFact,
+    isCoachBusy,
+    liveSolvedBrief,
+    speakingId,
+    tacticalOverlay,
+  ]);
 
   // 弈灵角落精炼单句气泡（只在非抽屉打开且没有占用侧翼浮卡时展示，且严格过滤过期手数）
   const whisper = useMemo<{
@@ -594,25 +695,46 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     text: string;
     tone: 'normal' | 'warn';
     coord: string | null;
+    autoSpotlight: boolean;
   } | null>(() => {
-    if (coachDrawerOpen || setupDraft || drillState || tacticalOverlay) return null;
+    if (coachDrawerOpen || setupDraft || drillState || tacticalOverlay || liveSolvedBrief) return null;
     if (reviewTask && reviewTask.stage !== 'error') {
-      return { id: `task_${reviewTask.stage}`, text: reviewTask.detail, tone: 'normal', coord: null };
+      return {
+        id: `task_${reviewTask.stage}`,
+        text: reviewTask.detail,
+        tone: 'normal',
+        coord: null,
+        autoSpotlight: false,
+      };
     }
     if (aiThinking) {
-      return { id: 'ai_think', text: '佐为正在轻摇折扇推敲落点…', tone: 'normal', coord: null };
+      return {
+        id: 'ai_think',
+        text: '佐为正在轻摇折扇推敲落点…',
+        tone: 'normal',
+        coord: null,
+        autoSpotlight: false,
+      };
     }
     if (freshLastMessage) {
       const firstSentence =
         freshLastMessage.content.replace(/\*\*/g, '').split(/[。\n！!]/)[0]?.trim() ?? '';
       if (firstSentence.length >= 4) {
+        const coord =
+          extractFirstGoCoord(firstSentence) ??
+          extractFirstGoCoord(freshLastMessage.content.slice(0, 120));
         return {
           id: `msg_${freshLastMessage.id}`,
           text: firstSentence.length > 34 ? `${firstSentence.slice(0, 34)}…` : firstSentence,
           tone: 'normal',
-          coord:
-            extractFirstGoCoord(firstSentence) ??
-            extractFirstGoCoord(freshLastMessage.content.slice(0, 120)),
+          coord,
+          autoSpotlight: shouldAutoFlashWhisperSpotlight({
+            source: 'message',
+            coord,
+            moveNum: freshLastMessage.moveNum,
+            currentDepth,
+            studyMode,
+          }),
         };
       }
     }
@@ -627,32 +749,40 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           text: `小光，第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}，先想想有没有更好的下法`,
           tone: 'warn',
           coord: null,
+          autoSpotlight: false,
         };
       }
       const txt = `第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}：${briefReason}`;
-      const textCoord = extractFirstGoCoord(txt);
-      const fallbackCoord =
-        freshActiveFact.grade !== 'best' &&
-        freshActiveFact.grade !== 'good' &&
-        freshActiveFact.bestCoord !== 'PASS' &&
-        freshActiveFact.bestCoord !== freshActiveFact.playedCoord
-          ? freshActiveFact.bestCoord
-          : null;
+      const coord = resolveFactWhisperCoord({
+        grade: freshActiveFact.grade,
+        text: txt,
+        bestCoord: freshActiveFact.bestCoord,
+        playedCoord: freshActiveFact.playedCoord,
+      });
       return {
         id: `fact_${freshActiveFact.moveNum}_${freshActiveFact.playedCoord}`,
         text: txt.length > 34 ? `${txt.slice(0, 34)}…` : txt,
         tone: isBad ? 'warn' : 'normal',
-        coord: textCoord ?? fallbackCoord,
+        coord,
+        autoSpotlight: shouldAutoFlashWhisperSpotlight({
+          source: 'fact',
+          coord,
+          moveNum: freshActiveFact.moveNum,
+          currentDepth,
+          studyMode,
+        }),
       };
     }
     return null;
   }, [
     aiThinking,
     coachDrawerOpen,
+    currentDepth,
     drillState,
     freshActiveFact,
     freshLastMessage,
     isHumanVsHuman,
+    liveSolvedBrief,
     reviewTask,
     setupDraft,
     studyMode,
@@ -662,13 +792,38 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const showWhisper = Boolean(whisper && whisper.id !== dismissedWhisperId);
 
   const activeWhisperCoordKey =
-    showWhisper && whisper?.coord && !tacticalOverlay && !setupDraft && !isCountingConfirm
+    showWhisper &&
+    whisper?.autoSpotlight &&
+    whisper.coord &&
+    !tacticalOverlay &&
+    !setupDraft &&
+    !isCountingConfirm
       ? `${whisper.id}:${whisper.coord}`
       : null;
 
   useEffect(() => {
     autoFlashedKeysRef.current.clear();
+    if (messageHistorySeedRef.current.gameId !== gameId) {
+      restoredMessageIdsRef.current.clear();
+      messageHistorySeedRef.current = {
+        gameId,
+        seeded: false,
+        openedAt: Date.now(),
+      };
+    }
   }, [gameId]);
+
+  useEffect(() => {
+    const seed = messageHistorySeedRef.current;
+    if (seed.gameId === gameId && !seed.seeded && messages.length > 0) {
+      seed.seeded = true;
+      for (const m of messages) {
+        if (m.role === 'assistant' && m.status === 'done' && m.createdAt < seed.openedAt - 1500) {
+          restoredMessageIdsRef.current.add(`msg_${m.id}`);
+        }
+      }
+    }
+  }, [gameId, messages]);
 
   useEffect(() => {
     if (currentDepth === 0 || autoFlashedKeysRef.current.size > 200) {
@@ -677,7 +832,12 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   }, [currentDepth]);
 
   useEffect(() => {
-    if (!activeWhisperCoordKey || !whisper?.coord) {
+    if (
+      !activeWhisperCoordKey ||
+      !whisper?.autoSpotlight ||
+      !whisper.coord ||
+      restoredMessageIdsRef.current.has(whisper.id)
+    ) {
       setTransientSpotlight(null);
       return;
     }
@@ -722,7 +882,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     drillState?.mode === 'live_mistake' && drillState.status === 'revealed',
   );
 
-  // 桌面端右侧整栏全高佐为漫画大背景触发时机（进入失误反思/试改即以 calm 静候现身，满 3 遍切 hint，答对/揭晓切 praise/reveal；支招与战术浮卡同步联动）
+  // 桌面端右侧整栏全高佐为漫画大背景触发时机（进入失误反思/试改即以 calm 静候现身，满 3 遍切 hint，答对/破题切 praise，揭晓切 reveal；支招与战术浮卡同步联动）
   const saiBackdropTone: SaiSpiritTone | null = useMemo(() => {
     if (setupDraft || annotateMode || coachDrawerOpen) return null;
     if (tacticalOverlay) {
@@ -731,8 +891,23 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     if (drillState) {
       return resolveDrillSaiTone(drillState);
     }
+    if (!studyMode && liveSolvedBrief && !scoringState?.overlayVisible && !(judgmentOpen && judgmentData)) {
+      return 'praise';
+    }
     return null;
-  }, [annotateMode, coachDrawerOpen, drillState, isLiveMistakeReveal, setupDraft, tacticalOverlay]);
+  }, [
+    annotateMode,
+    coachDrawerOpen,
+    drillState,
+    isLiveMistakeReveal,
+    judgmentData,
+    judgmentOpen,
+    liveSolvedBrief,
+    scoringState?.overlayVisible,
+    setupDraft,
+    studyMode,
+    tacticalOverlay,
+  ]);
 
   const sidePanelContent =
     !annotateMode && tacticalOverlay ? (
@@ -826,10 +1001,21 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           onClose={onDismissJudgment}
         />
       </div>
+    ) : !annotateMode && !studyMode && liveSolvedBrief ? (
+      <MistakeSolvedBriefCard
+        brief={liveSolvedBrief}
+        onAskCoachDetail={() => {
+          onSetCoachDrawerOpen(true);
+          const detail = buildSolvedBriefDetailQuestion(liveSolvedBrief);
+          onSendQuestion(detail.question, detail.label, detail.opts);
+        }}
+        onClose={() => onDismissLiveSolvedBrief?.()}
+      />
     ) : null;
 
   const isUnstartedPlay = !studyMode && !isPlayFinished && !isCountingConfirm && !hasParent && !hasSetup;
   const showSetupBtn = (isHumanVsHuman || isUnstartedPlay) && !isPlayFinished;
+  const isBookDrill = Boolean(drillState && drillState.mode !== 'live_mistake');
 
   const renderWhisperText = (text: string) =>
     text.split(GO_COORD_SPLIT_RE).map((part, i) =>
@@ -851,7 +1037,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       className="relative flex min-h-0 w-full flex-1 flex-col gap-2 px-2.5 pt-[max(0.5rem,var(--app-safe-top))] pb-[max(0.5rem,var(--app-safe-bottom))] sm:px-4 lg:h-full lg:overflow-hidden lg:px-6 lg:py-2.5"
     >
       {/* 一、顶部悬浮交锋 HUD（乌木描金漆框 + 自定义段位玉牌） */}
-      <header className="go-lacquer-frame relative z-30 flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
+      <header className="go-lacquer-frame relative z-30 flex min-h-[52px] shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
         <CornerFiligree />
 
         {/* 左区：返回大厅 + 自定义段位腰牌弹出匣 */}
@@ -869,14 +1055,13 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
           <span className="hidden h-4 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
 
-          {drillState ? (
+          {isBookDrill && drillState ? (
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="go-seal shrink-0 px-1.5 py-0.5 text-[10px] font-bold">
-                {drillState.mode === 'live_mistake' ? '警策' : '破局'}
+              <span className="go-seal shrink-0 px-2 py-0.5 text-xs font-bold">
+                破局
               </span>
-              <span className="go-font-display truncate text-xs font-bold text-[var(--go-text-1)]">
+              <span className="go-font-display truncate text-sm font-bold text-[var(--go-text-1)]">
                 第 {drillState.mistakeMoveNum} 手
-                {drillState.mode === 'live_mistake' ? '试改' : ''}
               </span>
             </div>
           ) : !studyMode && !isHumanVsHuman ? (
@@ -905,17 +1090,17 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 >
                   <CornerFiligree />
                   <div className="mb-2 flex items-center justify-between px-0.5">
-                    <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">
+                    <span className="go-font-display text-sm font-bold text-[var(--go-text-1)]">
                       调整佐为指导棋力
                     </span>
-                    <span className="go-seal-gold rounded px-1.5 py-0.5 text-[10px] font-bold">
+                    <span className="go-seal-gold rounded px-2 py-0.5 text-xs font-bold">
                       {formatStandardRank(currentKyu)}
                     </span>
                   </div>
                   <div className="space-y-2">
                     {RANK_GROUPS.map((grp) => (
                       <div key={grp.label} className="flex items-start gap-1.5">
-                        <span className="go-font-display w-8 shrink-0 pt-1 text-[10.5px] font-semibold text-[var(--go-text-3)]">
+                        <span className="go-font-display w-9 shrink-0 pt-1 text-xs font-semibold text-[var(--go-text-3)]">
                           {grp.label}
                         </span>
                         <div className="grid flex-1 grid-cols-4 gap-1">
@@ -932,7 +1117,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                                   setRankMenuOpen(false);
                                 }}
                                 className={[
-                                  'go-font-display relative min-h-7 rounded-lg border px-1 text-[10.5px] font-semibold transition',
+                                  'go-font-display relative min-h-8 rounded-lg border px-1 text-xs font-semibold transition',
                                   selected
                                     ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
                                     : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-2)] hover:border-[var(--go-accent-border)] hover:text-[var(--go-text-1)]',
@@ -958,7 +1143,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         </div>
 
         {/* 中区：对称黑白交锋选手铭牌（近藤光 vs 藤原佐为 / 双人碁笥棋盒） */}
-        {!drillState && (
+        {!isBookDrill && (
           <div className="hidden items-center gap-2 lg:flex">
             <div className="w-[168px] shrink-0 xl:w-[182px]">
               <GoBowlBadge
@@ -992,70 +1177,68 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
         {/* 右区：模式切换 + 视角/日夜/声效 + 棋局菜单 */}
         <div className="flex shrink-0 items-center gap-1">
-          {drillState ? (
-            drillState.mode === 'live_mistake' ? null : (
-              <>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  disabled={!prevDrillMistake}
-                  onClick={() => prevDrillMistake && onOpenDrillMistake(prevDrillMistake)}
-                  aria-label="上一关"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">上一关</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  disabled={!nextDrillMistake}
-                  onClick={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
-                  aria-label="下一关"
-                >
-                  <span className="hidden sm:inline">下一关</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={drillState.returnTo ? onReturnFromDrill : onBackToDrillsBook}
-                >
-                  {drillState.returnTo
-                    ? drillState.returnTo.view === 'play'
-                      ? '回对局'
-                      : '回复盘'
-                    : '错题集'}
-                </Button>
-              </>
-            )
+          {isBookDrill && drillState ? (
+            <>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!prevDrillMistake}
+                onClick={() => prevDrillMistake && onOpenDrillMistake(prevDrillMistake)}
+                aria-label="上一关"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">上一关</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!nextDrillMistake}
+                onClick={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
+                aria-label="下一关"
+              >
+                <span className="hidden sm:inline">下一关</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={drillState.returnTo ? onReturnFromDrill : onBackToDrillsBook}
+              >
+                {drillState.returnTo
+                  ? drillState.returnTo.view === 'play'
+                    ? '回对局'
+                    : '回复盘'
+                  : '错题集'}
+              </Button>
+            </>
           ) : (
             <div className="go-segmented hidden items-center rounded-md p-0.5 sm:flex">
               <button
                 type="button"
                 onClick={onSwitchPlay}
                 className={[
-                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
+                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition',
                   !studyMode
                     ? 'go-segmented-active'
                     : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                 ].join(' ')}
               >
                 <TouchTarget axis="vertical" />
-                <Swords className="h-3 w-3" />
+                <Swords className="h-3.5 w-3.5" />
                 <span>对弈</span>
               </button>
               <button
                 type="button"
                 onClick={onSwitchReview}
                 className={[
-                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition',
+                  'go-font-display relative inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition',
                   studyMode
                     ? 'go-segmented-active'
                     : 'text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                 ].join(' ')}
               >
                 <TouchTarget axis="vertical" />
-                <BookOpen className="h-3 w-3" />
+                <BookOpen className="h-3.5 w-3.5" />
                 <span>复盘</span>
               </button>
             </div>
@@ -1077,6 +1260,17 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               ].join(' ')}
             />
           </IconButton>
+          {onToggleMoveNumbers && (
+            <IconButton
+              size="md"
+              onClick={onToggleMoveNumbers}
+              aria-pressed={showMoveNumbers}
+              title={showMoveNumbers ? '隐藏手数' : '显示手数'}
+              aria-label={showMoveNumbers ? '隐藏手数' : '显示手数'}
+            >
+              <Hash className={['h-4 w-4', showMoveNumbers ? 'text-[var(--go-accent)]' : ''].join(' ')} />
+            </IconButton>
+          )}
           <IconButton
             size="md"
             onClick={onToggleTheme}
@@ -1236,7 +1430,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       </header>
 
       {/* 窄屏/平板竖屏紧凑对峙条（lg 以下展示） */}
-      {!drillState && (
+      {!isBookDrill && (
         <div className="flex shrink-0 items-center justify-center gap-1.5 lg:hidden">
           <GoBowlBadge
             color={BLACK}
@@ -1248,7 +1442,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             thinking={blackActive && aiThinking}
             passed={blackPassed}
           />
-          <span className="go-seal-gold shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums">
+          <span className="go-seal-gold shrink-0 rounded px-2 py-0.5 text-xs font-bold tabular-nums">
             {setupDraft ? '摆子' : `${currentDepth}手`}
           </span>
           <GoBowlBadge
@@ -1289,6 +1483,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             interactive={setupDraft ? true : canHumanPlayNow}
             confirmTap={setupDraft ? false : confirmTap}
             showLiberties={showLiberties}
+            moveNumbers={setupPreviewBoard || drillDisplayBoard || drillState ? null : moveNumbers}
             hintCoord={setupDraft ? null : hintCoord}
             spotlightCoord={effectiveSpotlightCoord}
             demo={setupDraft ? null : boardDemo}
@@ -1296,6 +1491,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             onSelectTacticalOption={onSelectTacticalOption}
             onCommitTacticalMove={onCommitTacticalMove}
             onUndoAndPlayBest={onUndoAndPlayBest}
+            onDismissTacticalOverlay={onCloseTacticalOverlay}
             presentation={
               !setupDraft && !tacticalOverlay && presentationState && activePresentationBranch
                 ? {
@@ -1373,7 +1569,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           data-tactical-rail="true"
           data-sai-backdrop-active={saiBackdropTone ? 'true' : undefined}
           className={[
-            'relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[336px] lg:items-stretch lg:justify-end lg:gap-2.5 lg:pr-1.5 lg:pb-3.5 xl:w-[356px] xl:pr-2.5 xl:pb-4',
+            'relative z-20 flex w-full shrink-0 flex-col items-center gap-1.5 lg:h-full lg:w-[364px] lg:items-stretch lg:justify-end lg:gap-2.5 lg:pr-1.5 lg:pb-3.5 xl:w-[396px] xl:pr-2.5 xl:pb-4',
             saiBackdropTone ? 'lg:pt-[clamp(150px,25vh,236px)]' : '',
           ].join(' ')}
         >
@@ -1390,7 +1586,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               onMouseEnter={() => setWhisperHovered(true)}
               onMouseLeave={() => setWhisperHovered(false)}
               className={[
-                'go-lacquer-frame go-font-display relative z-10 hidden items-center gap-2.5 rounded-lg px-3 py-2 text-xs lg:flex',
+                'go-lacquer-frame go-font-display relative z-10 hidden items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-sm lg:flex',
                 showWhisper && whisper?.tone === 'warn'
                   ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
                   : 'text-[var(--go-text-1)]',
@@ -1438,7 +1634,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     type="button"
                     onClick={() => onOpenMomentSlide(idx)}
                     className={[
-                      'go-font-display relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums transition',
+                      'go-font-display relative inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold tabular-nums transition',
                       isActive
                         ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
                         : 'border-[var(--go-line)] bg-[var(--go-surface-glass)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
@@ -1455,6 +1651,38 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {/* AI 停一手后的点目提议（大局已定 / 引擎停一手），与停一手操作就近放在技能盘上方 */}
+          {aiPassNotice && !setupDraft && !drillState && (
+            <div
+              role="status"
+              data-ai-pass-notice={aiPassNotice.reason}
+              className="go-lacquer-frame go-font-display relative z-10 flex w-full max-w-md flex-col gap-2.5 rounded-lg px-3.5 py-3 lg:max-w-none"
+            >
+              <div className="flex items-start gap-2">
+                <Flag className="mt-0.5 h-4 w-4 shrink-0 text-[var(--go-accent)]" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-[var(--go-text-1)]">
+                    {aiPassNotice.reason === 'decided' ? '对方提议点目' : '对方停了一手'}
+                  </p>
+                  <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
+                    {aiPassNotice.reason === 'decided'
+                      ? '盘面差距已经拉开，胜负已分。你也停一手，就按中国规则数子结算；想下完也可以继续落子。'
+                      : '对方选择停了一手。你也停一手，就按中国规则数子结算；想下完也可以继续落子。'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="emerald" size="sm" onClick={onPass} className="flex-1 gap-1">
+                  <Calculator className="h-3.5 w-3.5" />
+                  <span>停一手，点目</span>
+                </Button>
+                <Button variant="ghost" size="sm" onClick={onDismissAiPassNotice} className="flex-1">
+                  继续下
+                </Button>
+              </div>
             </div>
           )}
 
@@ -1564,7 +1792,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                         保留原手继续
                       </Button>
                     ) : (
-                      <span className="go-font-display px-2 text-[11px] text-[var(--go-text-2)] lg:w-full lg:text-center">
+                      <span className="go-font-display px-2 text-xs text-[var(--go-text-2)] lg:w-full lg:text-center">
                         点击棋盘落子试改
                       </span>
                     ))}
@@ -1636,7 +1864,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                       className="h-2 w-full cursor-pointer accent-[var(--go-accent)] disabled:opacity-30"
                       aria-label="复盘手数进度条"
                     />
-                    <span className="go-font-display shrink-0 text-[11px] font-semibold text-[var(--go-text-2)] tabular-nums">
+                    <span className="go-font-display shrink-0 text-xs font-semibold text-[var(--go-text-2)] tabular-nums">
                       {currentDepth}/{totalMainLineMoves}
                     </span>
                   </div>
@@ -1838,7 +2066,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               onMouseEnter={() => setWhisperHovered(true)}
               onMouseLeave={() => setWhisperHovered(false)}
               className={[
-                'go-lacquer-frame go-font-display relative hidden max-w-[290px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs shadow-lg sm:flex',
+                'go-lacquer-frame go-font-display relative hidden max-w-[320px] items-center gap-2 rounded-lg px-3.5 py-2.5 text-sm shadow-lg sm:flex',
                 whisper.tone === 'warn'
                   ? 'border-rose-400/45 text-[var(--go-badge-rose-text)]'
                   : 'text-[var(--go-text-1)]',
@@ -1884,14 +2112,14 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           />
           <aside
             role="dialog"
-            aria-label={`${SAI_CHARACTER.nameZh} · 围棋导师`}
-            className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[356px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
+            aria-label={`${SAI_CHARACTER.nameZh}棋理对话`}
+            className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[396px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
           >
-            <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3 py-2">
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3.5 py-2.5">
               <div className="flex items-center gap-2">
                 <CharacterAvatar character="sai" mood={spiritMood} size="sm" decorative />
-                <span className="go-font-display text-xs font-bold text-[var(--go-text-1)]">
-                  {SAI_CHARACTER.nameZh} · 围棋导师
+                <span className="go-font-display text-sm font-bold text-[var(--go-text-1)]">
+                  {SAI_CHARACTER.nameZh}
                 </span>
               </div>
               <IconButton
@@ -1921,6 +2149,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 currentMoveNum={currentDepth}
                 totalMoves={totalMainLineMoves}
                 playerColor={playerColor}
+                studyMode={studyMode}
+                opponentMode={opponentMode}
                 activeSpotlightCoord={spotlightCoord}
                 presentationOpen={Boolean(tacticalOverlay || presentationState)}
                 activeSlideMoveNum={tacticalOverlay?.model.moveNum ?? activeSlideMoveNum}

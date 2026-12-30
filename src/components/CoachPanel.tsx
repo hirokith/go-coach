@@ -26,6 +26,7 @@ import type {
   BoardSelectionContext,
   KeyMomentItem,
   MoveFactSheet,
+  OpponentMode,
   PlayerColor,
 } from '../../shared/types';
 import { extractProseMoveNumbers19 } from '../core/presentation19';
@@ -61,6 +62,8 @@ export interface CoachPanelProps {
   currentMoveNum: number;
   totalMoves: number;
   playerColor: PlayerColor;
+  studyMode?: boolean;
+  opponentMode?: OpponentMode;
   activeSpotlightCoord: string | null;
   presentationOpen: boolean;
   activeSlideMoveNum: number | null;
@@ -91,8 +94,20 @@ export interface CoachPanelProps {
   onJumpToNode: (nodeId: string, demo?: BoardDemoInstruction) => void;
   onJumpToMoveNumber: (moveNum: number) => void;
   onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
-  onSendQuestion: (question: string, displayLabel?: string) => void;
+  onSendQuestion: (
+    question: string,
+    displayLabel?: string,
+    opts?: { targetMoveNum?: number },
+  ) => void;
   aiThinking?: boolean;
+}
+
+/** 抽屉顶部单手摘要：优先展示核心病因/价值（rootCauseZh），无时再回退局部战术描述，避免「缓手 -3.6目」下只写正面提子动作 */
+export function resolveCoachFactSummaryZh(fact: MoveFactSheet): string | null {
+  const root = fact.rootCauseZh?.trim();
+  const raw = root || fact.tacticalNotesZh[0]?.trim() || '';
+  if (!raw) return null;
+  return /[。！？!?]$/.test(raw) ? raw : `${raw}。`;
 }
 
 const GRADE_PILL_STYLE: Record<MoveFactSheet['grade'], string> = {
@@ -163,7 +178,7 @@ function renderInteractiveCoachText(
             opts.onSpotlightCoord(seg, opts.msg);
           }}
           className={[
-            'cursor-pointer font-mono text-[13px] font-semibold underline decoration-dotted underline-offset-4 transition',
+            'cursor-pointer font-mono text-[0.9375rem] font-semibold underline decoration-dotted underline-offset-4 transition',
             isLit
               ? 'rounded-xs bg-[var(--go-accent)] px-1 text-[var(--go-accent-ink)] decoration-transparent'
               : 'text-[var(--go-accent-text)] decoration-[var(--go-accent-border)] hover:brightness-110',
@@ -191,6 +206,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   currentMoveNum,
   totalMoves,
   playerColor,
+  studyMode = false,
+  opponentMode = 'ai',
   activeSpotlightCoord,
   presentationOpen,
   activeSlideMoveNum,
@@ -369,6 +386,14 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       latestFact.grade === 'mistake' ||
       latestFact.grade === 'blunder');
 
+  const canDrillLatestFact = Boolean(
+    isMistake &&
+      latestFact &&
+      (studyMode || opponentMode === 'human' || latestFact.mover === playerColor),
+  );
+
+  const latestFactSummaryZh = latestFact ? resolveCoachFactSummaryZh(latestFact) : null;
+
   const latestFactHasVariation = Boolean(
     latestFact &&
       (latestFact.bestPv.length > 0 || latestFact.playedPv.length > 0 || isMistake),
@@ -415,17 +440,17 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             <CharacterAvatar character="sai" mood={orbMood} size="sm" decorative />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="go-font-display text-[11.5px] font-semibold text-[var(--go-text-1)]">
+                <span className="go-font-display text-sm font-semibold text-[var(--go-text-1)]">
                   {SAI_CHARACTER.nameZh}
                 </span>
-                <span className="truncate text-[10.5px] text-[var(--go-text-3)]">{orbStatusZh}</span>
+                <span className="truncate text-xs text-[var(--go-text-3)]">{orbStatusZh}</span>
               </div>
             </div>
           </div>
           {latestFact && !hasVisualReviewDeck && (
             <span
               className={[
-                'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1',
+                'shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ring-1',
                 GRADE_PILL_STYLE[latestFact.grade],
               ].join(' ')}
             >
@@ -441,7 +466,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           <div className="flex items-center gap-2">
             <CharacterAvatar character="sai" mood={orbMood} size="sm" decorative />
             <h2 className="go-font-display text-sm font-semibold text-[var(--go-text-1)]">
-              {SAI_CHARACTER.nameZh} · 围棋导师
+              {SAI_CHARACTER.nameZh}
             </h2>
           </div>
 
@@ -481,7 +506,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
           {authRequired && (
-            <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-[11.5px] leading-snug text-[var(--go-accent-text)]">
+            <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--go-accent-text)]">
               <span className="min-w-0 flex-1">
                 访问口令未填写或不正确，暂使用本地引擎复盘；填写正确口令后可启用云端 AI 深度讲评。
               </span>
@@ -511,74 +536,73 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             />
           ) : (
             latestFact && (
-              <div className="border-b border-[var(--go-line)] bg-[var(--go-surface-2)]/65 px-3.5 py-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-[var(--go-text-2)]">
-                      第 {latestFact.moveNum} 手 ({latestFact.playedCoord})
-                    </span>
-                    <span
-                      className={[
-                        'rounded-full px-2 py-0.5 text-xs font-semibold ring-1',
-                        GRADE_PILL_STYLE[latestFact.grade],
-                      ].join(' ')}
-                    >
-                      {latestFact.gradeLabelZh}
-                      {latestFact.ptLoss >= 1 ? ` · -${latestFact.ptLoss}目` : ''}
-                    </span>
-                  </div>
+              <div className="space-y-2 border-b border-[var(--go-line)] bg-[var(--go-surface-2)]/65 px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="go-font-display text-sm font-semibold text-[var(--go-text-1)] tabular-nums">
+                    第 {latestFact.moveNum} 手 ({latestFact.playedCoord})
+                  </span>
+                  <span
+                    className={[
+                      'shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 tabular-nums',
+                      GRADE_PILL_STYLE[latestFact.grade],
+                    ].join(' ')}
+                  >
+                    {latestFact.gradeLabelZh}
+                    {latestFact.ptLoss >= 1 ? ` · -${latestFact.ptLoss}目` : ''}
+                  </span>
+                </div>
 
-                  <div className="flex items-center gap-1.5">
-                    {latestFactHasVariation && !hideLatestFactSolution && (
+                {hideLatestFactSolution ? (
+                  <p className="text-sm leading-relaxed text-[var(--go-text-2)] [text-wrap:pretty]">
+                    当前正在自主试改这一手，完成尝试或跳过后可查看详细棋理。
+                  </p>
+                ) : (
+                  latestFactSummaryZh && (
+                    <p className="text-sm leading-relaxed text-[var(--go-text-2)] [text-wrap:pretty]">
+                      {latestFactSummaryZh}
+                    </p>
+                  )
+                )}
+
+                {!hideLatestFactSolution && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {latestFactHasVariation && (
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="secondary"
+                        size="xs"
                         onClick={onOpenLatestFactPresentation}
-                        className="px-2 font-semibold text-[var(--go-text-1)]"
+                        className="gap-1 px-2.5 font-medium"
                         title="在左侧棋盘上逐手播放预期变化"
                       >
                         <Play className="h-3 w-3 fill-current" />
                         <span>推演</span>
                       </Button>
                     )}
-                    {isMistake && !hideLatestFactSolution && (
+                    {canDrillLatestFact && (
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="secondary"
+                        size="xs"
                         onClick={onStartDrill}
-                        className="px-2 font-semibold text-[var(--go-badge-emerald-text)]"
+                        className="gap-1 px-2.5 font-medium text-[var(--go-badge-emerald-text)]"
                       >
-                        <RotateCcw className="h-3.5 w-3.5" />
+                        <RotateCcw className="h-3 w-3" />
                         <span>重练</span>
                       </Button>
                     )}
-                    {!hideLatestFactSolution && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={isCoachBusy}
-                        onClick={() => {
-                          isGameSummaryFlowRef.current = false;
-                          stickToBottomRef.current = true;
-                          onAskMoveWhy();
-                        }}
-                      >
-                        讲这手
-                      </Button>
-                    )}
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={isCoachBusy}
+                      onClick={() => {
+                        isGameSummaryFlowRef.current = false;
+                        stickToBottomRef.current = true;
+                        onAskMoveWhy();
+                      }}
+                      className="px-2.5 font-medium"
+                    >
+                      讲这手
+                    </Button>
                   </div>
-                </div>
-
-                {hideLatestFactSolution ? (
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
-                    当前正在自主试改这一手，完成尝试或跳过后可查看详细棋理。
-                  </p>
-                ) : (
-                  latestFact.tacticalNotesZh.length > 0 && (
-                    <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
-                      {latestFact.tacticalNotesZh.slice(0, 2).join('；')}。
-                    </p>
-                  )
                 )}
               </div>
             )
@@ -593,10 +617,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               ].join(' ')}
             >
               <SaiSpiritFigure variant="empty_stage" tone="calm" className="mb-2" />
-              <p className="go-font-display text-sm font-medium text-[var(--go-text-1)]">
+              <p className="go-font-display text-base font-medium text-[var(--go-text-1)]">
                 小光，落子开局吧，关键处我会在身旁为你支招
               </p>
-              <p className="mt-1 max-w-[260px] text-xs text-[var(--go-text-3)]">
+              <p className="mt-1.5 max-w-[280px] text-sm text-[var(--go-text-3)]">
                 看不清某块棋时，可点“圈选”画圈问佐为
               </p>
             </div>
@@ -648,7 +672,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   <div
                     onClick={() => !isSpoilerMasked && m.nodeId && onJumpToNode(m.nodeId, m.demo)}
                     className={[
-                      'group max-w-[94%] rounded-2xl border px-3.5 py-2.5 text-sm leading-relaxed transition',
+                      'group max-w-[94%] rounded-2xl border px-4 py-3 text-[0.9375rem] leading-[1.7] transition [text-wrap:pretty]',
                       isSpoilerMasked ? 'cursor-default' : 'cursor-pointer',
                       isUser
                         ? 'border-[var(--go-bubble-user-border)] bg-[var(--go-bubble-user-bg)] text-white'
@@ -657,12 +681,12 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                           : 'border-[var(--go-line)] bg-[var(--go-bubble-ai-bg)] text-[var(--go-text-1)] hover:border-[var(--go-line-strong)]',
                     ].join(' ')}
                   >
-                    <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-[var(--go-text-3)]">
+                    <div className="mb-1.5 flex items-center justify-between gap-3 text-xs text-[var(--go-text-3)]">
                       <span
                         className={`inline-flex items-center gap-1.5 ${isUser ? 'text-[var(--go-accent-text)]' : isError ? 'text-[var(--go-badge-rose-text)]' : ''}`}
                       >
                         {isError ? (
-                          <AlertCircle className="h-3 w-3" />
+                          <AlertCircle className="h-3.5 w-3.5" />
                         ) : (
                           <CharacterAvatar
                             character={isUser ? 'hikaru' : 'sai'}
@@ -678,7 +702,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         · 第 {m.moveNum} 手
                       </span>
                       {isLastPending && !m.content && elapsedSec >= 1 ? (
-                        <span className="font-mono text-[11px] text-[var(--go-text-3)]">{elapsedSec}s</span>
+                        <span className="font-mono text-xs text-[var(--go-text-3)]">{elapsedSec}s</span>
                       ) : !isSpoilerMasked && !isUser && speechSupported && m.content ? (
                         <button
                           type="button"
@@ -717,7 +741,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
                     <div className="whitespace-pre-wrap">
                       {isSpoilerMasked ? (
-                        <span className="text-xs text-[var(--go-text-3)]">
+                        <span className="text-sm text-[var(--go-text-3)]">
                           该手正在自主试改中，完成尝试或跳过后恢复展示历史讲评。
                         </span>
                       ) : m.content ? (
@@ -731,15 +755,15 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                                 onOpenMovePresentation,
                               })}
                           {isLastPending && runningToolLabel && (
-                            <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--go-line)] pt-1.5 text-xs text-[var(--go-text-2)]">
-                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--go-accent)]" />
+                            <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--go-line)] pt-2 text-sm text-[var(--go-text-2)]">
+                              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--go-accent)]" />
                               <span>{runningToolLabel}</span>
                             </div>
                           )}
                         </>
                       ) : isLastPending ? (
-                        <span className="inline-flex items-center gap-2 text-xs text-[var(--go-text-2)]">
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--go-accent)]" />
+                        <span className="inline-flex items-center gap-2 text-sm text-[var(--go-text-2)]">
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--go-accent)]" />
                           <span>{pendingStatusText}</span>
                         </span>
                       ) : (
@@ -770,15 +794,15 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
           {showStandalonePreBubble && reviewTask && (
             <div className="flex flex-col items-start">
-              <div className="w-full max-w-[94%] rounded-2xl border border-[var(--go-line)] bg-[var(--go-bubble-ai-bg)] px-3.5 py-2.5 text-xs text-[var(--go-text-1)]">
-                <div className="mb-1.5 flex items-center justify-between gap-3 text-[11px] text-[var(--go-text-3)]">
+              <div className="w-full max-w-[94%] rounded-2xl border border-[var(--go-line)] bg-[var(--go-bubble-ai-bg)] px-4 py-3 text-sm text-[var(--go-text-1)]">
+                <div className="mb-1.5 flex items-center justify-between gap-3 text-xs text-[var(--go-text-3)]">
                   <span>
                     {SAI_CHARACTER.nameZh} · {reviewTask.kind === 'game_summary' ? '整盘复盘' : '单手分析'}
                   </span>
                   {elapsedSec >= 1 && <span className="font-mono">{elapsedSec}s</span>}
                 </div>
                 <div className="flex items-center gap-2 text-[var(--go-text-2)]">
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--go-accent)]" />
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--go-accent)]" />
                   <span>{reviewTask.detail}</span>
                 </div>
                 {reviewTask.kind === 'game_summary' && reviewTask.stage !== 'waiting_coach' && (
@@ -798,10 +822,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
           {showStandaloneErrorBubble && reviewTask && (
             <div className="flex flex-col items-start">
-              <div className="w-full max-w-[94%] rounded-2xl border border-rose-500/35 bg-rose-500/12 px-3.5 py-2.5 text-xs text-[var(--go-text-1)]">
+              <div className="w-full max-w-[94%] rounded-2xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-sm text-[var(--go-text-1)]">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-1.5">
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--go-badge-rose-text)]" />
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--go-badge-rose-text)]" />
                     <div className="leading-relaxed">{reviewTask.error || reviewTask.detail}</div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -812,7 +836,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         if (reviewTask.kind === 'game_summary') onRequestGameSummary();
                         else onAskMoveWhy();
                       }}
-                      className="relative inline-flex min-h-8 items-center rounded-lg bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                      className="relative inline-flex min-h-8 items-center rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-500"
                     >
                       <TouchTarget axis="vertical" />
                       重试
@@ -848,7 +872,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         <div className="shrink-0 border-t border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-semibold text-[var(--go-badge-sky-text)]">
+              <span className="truncate text-sm font-semibold text-[var(--go-badge-sky-text)]">
                 已圈选：{selectionContext.summaryZh}
               </span>
               <div className="flex shrink-0 items-center gap-2">
@@ -856,7 +880,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   <button
                     type="button"
                     onClick={onToggleAnnotateMode}
-                    className="relative inline-flex min-h-8 items-center rounded-lg border border-sky-500/35 bg-[var(--go-surface-1)] px-2.5 text-[11px] font-medium text-[var(--go-badge-sky-text)] hover:bg-sky-500/15"
+                    className="relative inline-flex min-h-8 items-center rounded-lg border border-sky-500/35 bg-[var(--go-surface-1)] px-2.5 text-xs font-medium text-[var(--go-badge-sky-text)] hover:bg-sky-500/15"
                   >
                     <TouchTarget axis="vertical" />
                     调整
@@ -882,7 +906,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     stickToBottomRef.current = true;
                     onSendQuestion(chip.question, chip.label);
                   }}
-                  className="inline-flex min-h-9 items-center rounded-full border border-sky-500/30 bg-[var(--go-surface-1)] px-3 text-xs font-medium text-[var(--go-text-1)] transition hover:border-sky-400 hover:bg-sky-500/20"
+                  className="inline-flex min-h-9 items-center rounded-full border border-sky-500/30 bg-[var(--go-surface-1)] px-3.5 text-sm font-medium text-[var(--go-text-1)] transition hover:border-sky-400 hover:bg-sky-500/20"
                 >
                   {chip.label}
                 </button>
@@ -904,7 +928,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             type="button"
             onClick={onToggleAnnotateMode}
             className={[
-              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition any-pointer-coarse:h-10',
+              'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-sm font-medium transition',
               annotateMode
                 ? 'bg-sky-500 font-semibold text-white shadow-xs hover:bg-sky-400'
                 : selectionContext
@@ -913,7 +937,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             ].join(' ')}
             title="在棋盘上画圈或点选区域提问"
           >
-            <Lasso className="h-3.5 w-3.5" />
+            <Lasso className="h-4 w-4" />
             <span>{annotateMode ? '圈选中' : '圈选'}</span>
           </button>
 
@@ -926,13 +950,13 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 ? '直接点上方问题，或补充想问的话...'
                 : '圈选棋盘，或直接问佐为...'
             }
-            className="go-input min-h-9 min-w-0 flex-1 rounded-xl px-3 text-sm any-pointer-coarse:min-h-10"
+            className="go-input min-h-10 min-w-0 flex-1 rounded-xl px-3 text-base"
           />
 
           <button
             type="submit"
             disabled={!questionText.trim() && !selectionContext}
-            className="go-btn-primary grid h-9 w-9 shrink-0 place-items-center rounded-xl transition disabled:opacity-30 any-pointer-coarse:h-10 any-pointer-coarse:w-10"
+            className="go-btn-primary grid h-10 w-10 shrink-0 place-items-center rounded-xl transition disabled:opacity-30"
             aria-label="发送问题"
           >
             <Send className="h-4 w-4" />

@@ -4,6 +4,7 @@ import { buildDrillSolutionSlide19 } from '../src/core/presentation19';
 import { GameTree19 } from '../src/core/sgf';
 import {
   deriveFinishedScoringFromTree,
+  formatCompactResultZh,
   formatGameRuleSummary,
   goToMainLineMove,
   splitProseSectionForMove,
@@ -15,6 +16,9 @@ describe('workbenchHelpers', () => {
     expect(formatGameRuleSummary(0, 6.5)).toBe('黑贴 6.5 目');
     expect(formatGameRuleSummary(3, 0.5)).toBe('让 3 子 · 黑贴 0.5 目');
     expect(formatGameRuleSummary(4)).toBe('让 4 子 · 黑贴 0.5 目');
+    expect(formatCompactResultZh('黑胜 235.5 目（中国规则贴 7.5 目）')).toBe('黑胜 235.5 目');
+    expect(formatCompactResultZh('黑胜 12.5 目（中国规则贴 -0.5 目）')).toBe('黑胜 12.5 目');
+    expect(formatCompactResultZh('白胜 2.5 目')).toBe('白胜 2.5 目');
   });
 
   it('deriveFinishedScoringFromTree 识别未终局、中盘胜与数子胜', () => {
@@ -33,7 +37,7 @@ describe('workbenchHelpers', () => {
     scoreTree.info.RE = 'W+2.5';
     const scoreState = deriveFinishedScoringFromTree(scoreTree);
     expect(scoreState?.mode).toBe('finished');
-    expect(scoreState?.headlineZh).toBe('白胜 2.5 目（中国规则贴 7.5 目）');
+    expect(scoreState?.headlineZh).toBe('白胜 2.5 目');
     expect(scoreState?.score).not.toBeNull();
   });
 

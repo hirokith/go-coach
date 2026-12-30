@@ -280,7 +280,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={[
-              'shrink-0 px-1.5 py-0.5 text-[10px] font-bold',
+              'shrink-0 px-2 py-0.5 text-xs font-bold',
               mode === 'judgment'
                 ? 'go-seal-gold'
                 : mode === 'confirming'
@@ -317,12 +317,12 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
               {headlineZh}
             </p>
             {judgmentLoading || judgment.fromEngine ? (
-              <span className="go-seal-gold go-font-display shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums">
+              <span className="go-seal-gold go-font-display shrink-0 rounded px-2 py-0.5 text-xs tabular-nums">
                 {judgmentLoading ? '推算中' : `黑 ${judgment.blackWinratePct}%`}
               </span>
             ) : (
               <span
-                className="go-font-display shrink-0 rounded border border-[var(--go-line)] bg-[var(--go-surface-2)] px-1.5 py-0.5 text-[10px] text-[var(--go-text-3)]"
+                className="go-font-display shrink-0 rounded border border-[var(--go-line)] bg-[var(--go-surface-2)] px-2 py-0.5 text-xs text-[var(--go-text-3)]"
                 title="按当前盘面粗略估算"
               >
                 初估
@@ -337,7 +337,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             />
           </div>
 
-          <div className="go-font-display mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-[var(--go-text-2)] tabular-nums">
+          <div className="go-font-display mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-sm text-[var(--go-text-2)] tabular-nums">
             <span>
               ● 黑 {judgment.blackEst}
               <span className="text-[var(--go-text-3)]">（空 {judgment.firmBlackTerritory}）</span>
@@ -348,12 +348,12 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             </span>
           </div>
 
-          <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-[var(--go-text-3)]">
+          <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-[var(--go-text-3)]">
             <span className="truncate">
               {sublineZh ?? `贴 ${judgment.komi} 目${judgment.bonus > 0 ? `（让子还 ${judgment.bonus}）` : ''}`}
             </span>
             {canEnterCounting && onEnterCounting && (
-              <Button variant="secondary" size="sm" onClick={onEnterCounting} className="px-2.5 text-[11px]">
+              <Button variant="secondary" size="sm" onClick={onEnterCounting} className="px-2.5 text-xs">
                 <Calculator className="h-3.5 w-3.5 text-emerald-400" />
                 <span>点目结算</span>
               </Button>
@@ -383,13 +383,13 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             )}
 
             <div className="min-w-0 flex-1">
-              <p className="go-font-display text-[17px] leading-snug font-bold tracking-wide text-[var(--go-text-1)]">
+              <p className="go-font-display text-lg leading-snug font-bold tracking-wide text-[var(--go-text-1)]">
                 {heroTitleZh}
               </p>
               {moodSublineZh && (
                 <p
                   className={[
-                    'mt-1 text-[11px] leading-relaxed',
+                    'mt-1 text-sm leading-relaxed',
                     isHumanVsAi && isPlayerWin
                       ? 'text-[var(--go-accent-text)]'
                       : 'text-[var(--go-text-2)]',
@@ -423,7 +423,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65',
                   ].join(' ')}
                 >
-                  <span className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-[11px] text-[var(--go-text-2)]">
+                  <span className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-xs text-[var(--go-text-2)]">
                     {isHumanVsAi ? (
                       <CharacterAvatar
                         character={blackIsPlayer ? 'hikaru' : 'sai'}
@@ -456,7 +456,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65',
                   ].join(' ')}
                 >
-                  <span className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-[11px] text-[var(--go-text-2)]">
+                  <span className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-xs text-[var(--go-text-2)]">
                     {isHumanVsAi ? (
                       <CharacterAvatar
                         character={whiteIsPlayer ? 'hikaru' : 'sai'}

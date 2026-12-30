@@ -1,17 +1,10 @@
 /**
  * 19 路国内标准级段位（25级 ~ 6段）自适应升降级与本土化棋力标定参数
  *
- * 解决欧美 OGS/KaTrain 级位比国内少儿考级/野狐紧 5~6.5 级的问题：
- * 先通过 `chineseKyuToOgsEffectiveKyu` 换算为等效 OGS 级位再计算视野抽样数 `nMoves`：
- * - 国内 25级 (空盘): 仅看 2 个点（零基础启蒙）
- * - 国内 20级 (空盘): 仅看 4 个点（吃子入门）
- * - 国内 15级 (空盘): 仅看 ~8 个点（刚上 19 路新手，经常漏看大场与定式）
- * - 国内 10级 (空盘): 看 ~22 个点
- * - 国内 5级  (空盘): 看 ~52 个点
- * - 国内 1段  (空盘): 看 ~108 个点
+ * 将国内少儿考级/野狐段位换算为 KataGo `humanv0` 拟真人类策略网档位（rank_18k ~ rank_2k），
+ * 10级~25级由本土启蒙行为模型接管，3段~6段走深度 MCTS 树搜索。
  */
 import {
-  BOARD_AREA_19,
   chineseKyuToOgsEffectiveKyu,
   clampKyu,
   formatStandardRank,
@@ -27,29 +20,6 @@ export interface RankBotParams {
   label: string;
   humanSlProfile: string;
   visits: number;
-}
-
-export function computeKaTrainCalibratedPickN19(chineseKyu: number, legalCount: number): number {
-  if (legalCount <= 1) return 1;
-  const kyuRank = chineseKyuToOgsEffectiveKyu(chineseKyu);
-  const boardSquares = BOARD_AREA_19; // 361
-  const normLegMoves = legalCount / boardSquares;
-
-  const origCalibAveModRank =
-    0.063015 + (0.7624 * boardSquares) / Math.pow(10, -0.05737 * kyuRank + 1.9482);
-
-  const exponentTerm =
-    3.002 * normLegMoves * normLegMoves - normLegMoves - 0.034889 * kyuRank - 0.5097;
-
-  const modifiedCalibAveModRank =
-    (0.3931 +
-      0.6559 * normLegMoves * Math.exp(-1 * exponentTerm * exponentTerm) -
-      0.01093 * kyuRank) *
-    origCalibAveModRank;
-
-  const denominator = Math.max(0.25, 1.31165 * (modifiedCalibAveModRank + 1) - 0.082653);
-  const nMoves = Math.round((boardSquares * normLegMoves) / denominator);
-  return Math.max(2, Math.min(legalCount, nMoves));
 }
 
 export function getRankBotParams(kyu: number): RankBotParams {

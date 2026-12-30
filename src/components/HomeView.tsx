@@ -41,9 +41,9 @@ import {
 } from '../../shared/types';
 import { playUiTick } from '../core/gameSound';
 import type { RecentGameEntry } from '../core/gameRouter';
-import type { MistakeDrillItem } from '../core/mistakeBook';
+import { type MistakeDrillItem, sortMistakesByPriority } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
-import { formatGameRuleSummary } from '../core/workbenchHelpers';
+import { formatCompactResultZh, formatGameRuleSummary } from '../core/workbenchHelpers';
 import { BrandLogoIcon } from './BrandLogoIcon';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { CornerFiligree } from './ui/GameModalShell';
@@ -96,12 +96,16 @@ export function HomeView(props: HomeViewProps) {
     );
   }, [props.recentGames]);
 
-  const unsolvedMistakes = useMemo(
-    () => props.mistakes.filter((m) => m.solvedCount === 0),
+  const prioritizedMistakes = useMemo(
+    () => sortMistakesByPriority(props.mistakes),
     [props.mistakes],
   );
-  const masteredCount = props.mistakes.length - unsolvedMistakes.length;
-  const nextDrill = unsolvedMistakes[0] ?? props.mistakes[0] ?? null;
+  const unsolvedMistakes = useMemo(
+    () => prioritizedMistakes.filter((m) => m.solvedCount === 0),
+    [prioritizedMistakes],
+  );
+  const masteredCount = prioritizedMistakes.length - unsolvedMistakes.length;
+  const nextDrill = unsolvedMistakes[0] ?? prioritizedMistakes[0] ?? null;
 
   const rankText = formatStandardRank(props.profile.currentKyu);
   const nextTargetKyu = clampKyu(Math.max(STRONGEST_KYU, props.profile.currentKyu - 1));
@@ -142,7 +146,7 @@ export function HomeView(props: HomeViewProps) {
                 弈境
               </h1>
             </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--go-text-3)]">
+            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-[var(--go-text-3)]">
               <span className="go-font-display font-bold text-[var(--go-accent-text)] tabular-nums">
                 {rankText}
               </span>
@@ -176,7 +180,7 @@ export function HomeView(props: HomeViewProps) {
             <Target className="h-3.5 w-3.5 text-rose-400" />
             <span>错题集</span>
             {unsolvedMistakes.length > 0 && (
-              <span className="go-seal px-1.5 py-0.5 text-[10px] font-bold tabular-nums">
+              <span className="go-seal px-1.5 py-0.5 text-xs font-bold tabular-nums">
                 {unsolvedMistakes.length}
               </span>
             )}
@@ -297,7 +301,7 @@ export function HomeView(props: HomeViewProps) {
                 <span className="go-font-brush text-4xl leading-none tracking-wide text-[var(--go-accent-text)]">
                   {formatStandardRank(draftKyu)}
                 </span>
-                <span className="go-font-display mt-1 text-[11px] text-[var(--go-text-3)]">
+                <span className="go-font-display mt-1 text-xs text-[var(--go-text-3)]">
                   {describeChineseRankStage(draftKyu)}
                 </span>
               </div>
@@ -341,7 +345,7 @@ export function HomeView(props: HomeViewProps) {
                       setDraftColor(item.value);
                     }}
                     className={[
-                      'go-font-display relative flex min-h-9 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150',
+                      'go-font-display relative flex min-h-10 items-center justify-center gap-1.5 rounded-md border text-xs transition-all duration-150 sm:text-sm',
                       selected
                         ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68)]'
                         : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.28)] hover:border-[var(--go-accent-border)]',
@@ -390,7 +394,7 @@ export function HomeView(props: HomeViewProps) {
                 <h2 className="go-font-display truncate text-xl font-bold tracking-wide text-[var(--go-text-1)]">
                   {featuredGame.title}
                 </h2>
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--go-text-2)]">
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-[var(--go-text-2)]">
                   <span className="go-font-display tabular-nums">第 {featuredGame.moveCount} 手</span>
                   <span className="text-[var(--go-line-strong)]">|</span>
                   <span>
@@ -403,7 +407,7 @@ export function HomeView(props: HomeViewProps) {
                 </div>
                 {featuredGame.resultZh && (
                   <p className="go-font-display mt-1.5 text-sm font-bold text-[var(--go-badge-emerald-text)]">
-                    {featuredGame.resultZh}
+                    {formatCompactResultZh(featuredGame.resultZh)}
                   </p>
                 )}
 
@@ -463,7 +467,7 @@ export function HomeView(props: HomeViewProps) {
                 <h2 className="go-font-display text-xl font-bold text-[var(--go-text-1)]">
                   榧木棋案已备好
                 </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--go-text-2)]">
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--go-text-2)]">
                   从左侧开始你的第一局对弈。
                 </p>
               </div>
@@ -484,7 +488,7 @@ export function HomeView(props: HomeViewProps) {
               <h3 className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
                 双人博弈与摆题沙盒
               </h3>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
+              <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
                 同屏面对面手谈，或自由摆设死活与定式局面。
               </p>
             </div>
@@ -544,9 +548,9 @@ export function HomeView(props: HomeViewProps) {
                   </span>
                 )}
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--go-text-2)]">
+              <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
                 {nextDrill
-                  ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手（失 ${nextDrill.ptLoss} 目）`
+                  ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手（${nextDrill.gradeLabelZh} · 失 ${nextDrill.ptLoss.toFixed(1)} 目）`
                   : '实战中的关键失误会自动收录于此，供随时重练。'}
               </p>
             </div>

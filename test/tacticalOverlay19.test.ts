@@ -5,10 +5,12 @@ import type { MoveFactSheet } from '../shared/types';
 import {
   Board19Svg,
   resolveTacticalBoardClickAction,
+  shouldUpdateBoardHover,
 } from '../src/components/Board19Svg';
+import { BoardTacticalCard } from '../src/components/BoardTacticalCard';
 import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
 import type { PositionAnalysis19 } from '../src/core/explain19';
-import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
+import { buildSlideFromBoardDemo19, buildSlideFromFactSheet19 } from '../src/core/presentation19';
 import {
   buildDirectionHint19,
   buildFullExplanation19,
@@ -17,6 +19,7 @@ import {
   buildTacticalOverlayFromAnalysis19,
   buildTacticalOverlayFromDrill19,
   buildTacticalOverlayFromFact19,
+  buildTacticalOverlayFromSlide19,
 } from '../src/core/tacticalOverlay19';
 
 function createEmptyAnalysis(coords: Array<{ c: string; pv: string[]; wr: number; lead: number; visits: number; prior: number }>): PositionAnalysis19 {
@@ -154,6 +157,24 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
     expect(factModel.options[1]!.tag).toBe('实');
     expect(factModel.options[1]!.metaBadgeZh).toBe('亏 -8.5目');
     expect(factModel.options[1]!.steps[1]!.badgeZh).toBe('反击');
+    expect(factModel.options[1]!.headlineZh).toContain('对手可在 Q16 抢占右上角大场');
+
+    // consequenceZh 已含反击坐标时不重复拼接
+    const dedupModel = buildTacticalOverlayFromFact19({
+      id: 'alert_dedup',
+      source: 'mistake_alert',
+      baseBoard: board,
+      fact: {
+        ...fact,
+        refutation: {
+          replyCoord: 'Q16',
+          consequenceZh: '在 Q16 抢占要点反击',
+          pv: ['Q16'],
+        },
+      },
+    });
+    expect(dedupModel?.options[1]?.headlineZh).toContain('对手可在 Q16 抢占要点反击');
+    expect(dedupModel?.options[1]?.headlineZh).not.toMatch(/Q16.*Q16/);
 
     const hint = buildDirectionHint19({
       beforeBoard: board,
@@ -496,5 +517,175 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
       }),
     );
     expect(territoryHtml).not.toContain('go-impact-ripple');
+  });
+
+  it('demo 推演态点击棋盘返回 dismiss 避免锁死，卡片显示“收起推演”且解析区采用 15px 护眼排版', () => {
+    const board = new Board19();
+    const demoSlide = buildSlideFromBoardDemo19({
+      id: 'demo_79',
+      moveNum: 79,
+      baseBoard: board,
+      demo: {
+        moves: ['L12', 'L14'],
+        highlights: [{ coord: 'L12', tone: 'good', label: '推荐' }],
+      },
+    });
+    expect(demoSlide).not.toBeNull();
+    const demoModel = buildTacticalOverlayFromSlide19(demoSlide!);
+    expect(demoModel).not.toBeNull();
+    expect(demoModel!.source).toBe('demo');
+    expect(demoModel!.moveNum).toBe(79);
+
+    const opt = demoModel!.options[0]!;
+    // 点击棋盘任意空白交叉点（非分支锚点）应 dismiss 退出推演，而非 noop 死锁
+    expect(
+      resolveTacticalBoardClickAction({
+        source: 'demo',
+        activeOption: opt,
+        inactiveOptions: [],
+        clickedPt: coordToPt('D4')!,
+        canAdoptMistakeBest: true,
+      }),
+    ).toEqual({ type: 'dismiss' });
+
+    const demoCardHtml = renderToStaticMarkup(
+      React.createElement(BoardTacticalCard, {
+        model: demoModel!,
+        activeOptionId: opt.id,
+        highlightedStep: null,
+        onSelectOption: () => {},
+        onHighlightStep: () => {},
+        onAskCoachDetail: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(demoCardHtml).toContain('收起推演');
+    expect(demoCardHtml).not.toContain('请佐为细讲');
+
+    // 带完整三段式 explanation 的揭晓解析卡：合并冗余顶盒并采用 15px (0.9375rem) 正文与 14px 手顺
+    const fact: MoveFactSheet = {
+      moveNum: 79,
+      mover: 'black',
+      playerRankLabel: '15级',
+      coachTier: 'beginner',
+      phase: 'middlegame',
+      playedCoord: 'N6',
+      bestCoord: 'L12',
+      grade: 'blunder',
+      gradeLabelZh: '恶手',
+      ptLoss: 12.0,
+      wrLossPct: 30,
+      blackWinrateAfter: 25,
+      blackScoreLeadAfter: -12.0,
+      playedPv: ['S7'],
+      bestPv: ['L12', 'L14'],
+      tacticalTags: [],
+      tacticalNotesZh: [],
+      refutation: {
+        replyCoord: 'S7',
+        consequenceZh: '打吃己方 S6 的 1 子（剩 1 口气）',
+        pv: ['S7'],
+      },
+    };
+    const explanation = buildFullExplanation19({
+      moveNum: 79,
+      playedCoord: 'N6',
+      expectedCoord: 'L12',
+      fact,
+    });
+    const revealModel = buildTacticalOverlayFromFact19({
+      id: 'reveal_79',
+      source: 'mistake_alert',
+      baseBoard: board,
+      fact,
+      explanation,
+    })!;
+    const revealHtml = renderToStaticMarkup(
+      React.createElement(BoardTacticalCard, {
+        model: revealModel,
+        activeOptionId: revealModel.defaultOptionId,
+        highlightedStep: null,
+        isLiveMistakeReveal: true,
+        onSelectOption: () => {},
+        onHighlightStep: () => {},
+        onAskCoachDetail: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(revealHtml).toContain('打吃己方 S6 的 1 子');
+    expect(revealHtml).not.toMatch(/text-\[(?:9|10|11)(?:\.\d+)?px\]/);
+    // 精准锁死解析正文 <ul> 为 15px (text-[0.9375rem])，防止退化回 text-xs / text-[12px]
+    const ulClasses = [...revealHtml.matchAll(/<ul class="([^"]+)"/g)].map((m) => m[1]!);
+    expect(ulClasses.length).toBeGreaterThanOrEqual(2);
+    for (const cls of ulClasses) {
+      expect(cls).toContain('text-[0.9375rem]');
+      expect(cls).not.toMatch(/\btext-(?:xs|\[\d+(?:\.\d+)?px\])\b/);
+    }
+    // 精准锁死“变化手顺”步骤按钮为 14px (text-sm) 且序号云子为 24px (h-6 w-6)
+    const seqIdx = revealHtml.indexOf('变化手顺');
+    expect(seqIdx).toBeGreaterThan(-1);
+    const seqSlice = revealHtml.slice(seqIdx);
+    const stepButtonClasses = [...seqSlice.matchAll(/<button[^>]*class="([^"]*text-left[^"]*)"/g)].map(
+      (m) => m[1]!,
+    );
+    expect(stepButtonClasses.length).toBeGreaterThanOrEqual(1);
+    for (const cls of stepButtonClasses) {
+      expect(cls).toContain('text-sm');
+      expect(cls).not.toMatch(/\btext-(?:xs|\[\d+(?:\.\d+)?px\])\b/);
+    }
+    expect(seqSlice).toContain('h-6 w-6');
+  });
+
+  it('shouldUpdateBoardHover 仅允许桌面鼠标在未锁定交互态下更新悬停预览，阻断触屏与锁定态虚影', () => {
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'mouse',
+        annotateMode: false,
+        interactive: true,
+        isPreviewLocked: false,
+      }),
+    ).toBe(true);
+    // 触屏与手写笔不得写入 hoverPt
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'touch',
+        annotateMode: false,
+        interactive: true,
+        isPreviewLocked: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'pen',
+        annotateMode: false,
+        interactive: true,
+        isPreviewLocked: false,
+      }),
+    ).toBe(false);
+    // 正解浮卡锁定、AI 思考或圈选模式期间不写入悬停点
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'mouse',
+        annotateMode: false,
+        interactive: true,
+        isPreviewLocked: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'mouse',
+        annotateMode: false,
+        interactive: false,
+        isPreviewLocked: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldUpdateBoardHover({
+        pointerType: 'mouse',
+        annotateMode: true,
+        interactive: true,
+        isPreviewLocked: false,
+      }),
+    ).toBe(false);
   });
 });

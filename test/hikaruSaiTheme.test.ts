@@ -570,6 +570,33 @@ describe('《棋魂》近藤光与藤原佐为角色主题', () => {
     expect(tableTrying0Html).toContain('data-sai-spirit="rail_backdrop"');
     expect(tableTrying0Html).toContain('data-tone="calm"');
     expect(tableTrying0Html).toContain('lg:pt-[clamp(150px,25vh,236px)]');
+
+    // 回归：实战失误试改（live_mistake）期间顶栏保持稳定与最小高度，不隐藏对峙条与模式切换
+    const liveMistakeTableHtml = renderTable({
+      drillState: { ...baseDrill, mode: 'live_mistake', wrongAttemptCount: 0 },
+    });
+    expect(liveMistakeTableHtml).toContain('<header');
+    expect(liveMistakeTableHtml).toContain('min-h-[52px]');
+    expect(liveMistakeTableHtml).toContain('指导棋 · 15级');
+    expect(liveMistakeTableHtml.match(/data-character-avatar="hikaru"/g) ?? []).toHaveLength(2);
+    const compactBarIdx = liveMistakeTableHtml.indexOf(
+      'flex shrink-0 items-center justify-center gap-1.5 lg:hidden',
+    );
+    expect(compactBarIdx).toBeGreaterThan(-1);
+    const compactBarSlice = liveMistakeTableHtml.slice(compactBarIdx, compactBarIdx + 3500);
+    expect(compactBarSlice).toContain('data-character-avatar="hikaru"');
+    expect(compactBarSlice).toContain('data-character-avatar="sai"');
+    expect(liveMistakeTableHtml).toContain('对弈');
+    expect(liveMistakeTableHtml).toContain('复盘');
+    expect(liveMistakeTableHtml).not.toContain('手试改');
+
+    const bookDrillTableHtml = renderTable({
+      drillState: { ...baseDrill, mode: 'book_drill', wrongAttemptCount: 0 },
+    });
+    expect(bookDrillTableHtml).toContain('min-h-[52px]');
+    expect(bookDrillTableHtml).toContain('破局');
+    expect(bookDrillTableHtml).toContain('上一关');
+    expect(bookDrillTableHtml).toContain('下一关');
     const tableHint3Html = renderTable({
       drillState: {
         ...baseDrill,

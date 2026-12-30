@@ -3,6 +3,7 @@ export type BoardPerspective = 'pedestal' | 'tilt';
 
 const THEME_STORAGE_KEY = 'go-coach:theme';
 const PERSPECTIVE_STORAGE_KEY = 'go-coach:board-perspective';
+const MOVE_NUMBERS_STORAGE_KEY = 'go-coach:show-move-numbers';
 
 const THEME_COLOR_META: Record<GoThemeMode, string> = {
   night: '#07080b',
@@ -48,6 +49,22 @@ export function loadBoardPerspective(): BoardPerspective {
 export function saveBoardPerspective(perspective: BoardPerspective): void {
   try {
     localStorage.setItem(PERSPECTIVE_STORAGE_KEY, perspective);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadShowMoveNumbers(): boolean {
+  try {
+    return localStorage.getItem(MOVE_NUMBERS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveShowMoveNumbers(show: boolean): void {
+  try {
+    localStorage.setItem(MOVE_NUMBERS_STORAGE_KEY, show ? '1' : '0');
   } catch {
     // ignore storage errors
   }

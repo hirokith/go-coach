@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
+import {
+  type BoardDemoInstruction,
+  formatRefutationClauseZh,
+  type KeyMomentItem,
+  type MoveFactSheet,
+} from '../../shared/types';
 import {
   buildLiveMistakeSession,
+  buildLiveMistakeSolvedBrief,
   type DrillSessionState,
+  extractChosenGoodMoveNoteZh,
+  type LiveMistakeSolvedBrief,
 } from '../core/drillSession';
 import { BLACK, type Board19, coordToPt, PASS, ptToCoord } from '../core/board19';
 import { buildMoveFactSheet19 } from '../core/explain19';
@@ -13,6 +21,7 @@ import {
   buildMistakeId,
   markMistakeSolved,
   type MistakeDrillItem,
+  sortMistakesByPriority,
 } from '../core/mistakeBook';
 import {
   buildDrillSolutionSlide19,
@@ -48,7 +57,6 @@ export interface UseDrillSessionOptions {
   currentKyuRef: MutableRefObject<number>;
   abortAiInFlight: () => void;
   bumpTree: () => void;
-  showToast: (msg: string) => void;
   getCurrentGameTitle: (isReview: boolean, kyu: number) => string;
   setActiveView: Dispatch<SetStateAction<AppRouteView>>;
   setActiveFact: Dispatch<SetStateAction<MoveFactSheet | null>>;
@@ -65,6 +73,7 @@ export interface UseDrillSessionOptions {
   ) => void;
   onRevealOverlay?: (state: DrillSessionState) => void;
   onAdoptLiveMistakeMove?: (parentNodeId: string, chosenPt: number, isFromReveal: boolean) => boolean;
+  onLiveMistakeSolved?: (brief: LiveMistakeSolvedBrief) => void;
   onKeepOriginalLiveMistake?: (mistakeNodeId: string) => void;
 }
 
@@ -91,7 +100,6 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     currentKyuRef,
     abortAiInFlight,
     bumpTree,
-    showToast,
     getCurrentGameTitle,
     setActiveView,
     setActiveFact,
@@ -104,6 +112,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     launchPresentationSlides,
     onRevealOverlay,
     onAdoptLiveMistakeMove,
+    onLiveMistakeSolved,
     onKeepOriginalLiveMistake,
   } = opts;
 
@@ -126,11 +135,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     [treeRef],
   );
 
-  const orderedDrillQueue = useMemo(() => {
-    const unsolved = mistakes.filter((m) => m.solvedCount === 0);
-    const mastered = mistakes.filter((m) => m.solvedCount > 0);
-    return [...unsolved, ...mastered];
-  }, [mistakes]);
+  const orderedDrillQueue = useMemo(
+    () => sortMistakesByPriority(mistakes),
+    [mistakes],
+  );
 
   const currentDrillId = drillState
     ? buildMistakeId(drillState.mistakeGameId, drillState.mistakeMoveNum)
@@ -189,7 +197,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           deepFact.bestCoord !== 'PASS' ? deepFact.bestCoord : prev.expectedCoord;
         const nextTriedCoords = prev.triedCoords.filter((c) => c !== nextExpected);
         const noteZh = deepFact.refutation?.consequenceZh
-          ? `实战走 ${deepFact.playedCoord} 后，对方可${deepFact.refutation.consequenceZh}`
+          ? `实战走 ${deepFact.playedCoord} 后，${formatRefutationClauseZh(deepFact.refutation, '对方可')}`
           : deepFact.tacticalNotesZh[0] ?? prev.noteZh;
         const nextDirectionHint =
           prev.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
@@ -430,6 +438,18 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       });
 
       if (evalRes.accepted) {
+        const solvedQuality: 'best' | 'good' = evalRes.quality === 'best' ? 'best' : 'good';
+        const explanation = buildFullExplanation19({
+          moveNum: latest.mistakeMoveNum,
+          playedCoord: latest.playedCoord,
+          expectedCoord: latest.expectedCoord,
+          ptLoss: latest.ptLoss,
+          gradeLabelZh: latest.gradeLabelZh,
+          fact: latest.factSheet,
+          noteZh: latest.noteZh,
+          tacticalTags: latest.tacticalTags,
+        });
+
         if (latest.mode === 'live_mistake' && onAdoptLiveMistakeMove) {
           const adopted = onAdoptLiveMistakeMove(latest.parentNodeId, p, false);
           if (!adopted) {
@@ -445,12 +465,14 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           setDrillState(null);
           setPresentationState(null);
           setBoardDemo(null);
-          showToast(
-            evalRes.quality === 'best'
-              ? `漂亮，小光！${coord} 正是最佳一选，已落子继续`
-              : evalRes.quality === 'good' && coord !== latest.expectedCoord
-                ? `好手！${coord} 已化解失误，直接继续（一选 ${latest.expectedCoord}）`
-                : `好手！${coord} 已化解失误，已落子继续`,
+          onLiveMistakeSolved?.(
+            buildLiveMistakeSolvedBrief({
+              drill: latest,
+              solvedCoord: coord,
+              quality: solvedQuality,
+              tryFact,
+              explanation,
+            }),
           );
           return;
         }
@@ -458,34 +480,26 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         const solvedMistakes = markMistakeSolved(latest.mistakeGameId, latest.mistakeMoveNum);
         setMistakes(solvedMistakes);
         setHintCoord(null);
-        const explanation = buildFullExplanation19({
-          moveNum: latest.mistakeMoveNum,
-          playedCoord: latest.playedCoord,
-          expectedCoord: latest.expectedCoord,
-          ptLoss: latest.ptLoss,
-          gradeLabelZh: latest.gradeLabelZh,
-          fact: latest.factSheet,
-          noteZh: latest.noteZh,
-          tacticalTags: latest.tacticalTags,
-        });
+        const solvedMoveNoteZh = extractChosenGoodMoveNoteZh(
+          coord,
+          latest.expectedCoord,
+          tryFact,
+          explanation,
+        );
         setDrillState((prev) =>
           prev
             ? {
                 ...prev,
                 status: 'solved',
                 solvedCoord: coord,
-                solvedQuality: evalRes.quality === 'best' ? 'best' : 'good',
+                solvedQuality,
                 solvedPtLoss: evalRes.ptLoss,
+                ...(solvedMoveNoteZh ? { solvedMoveNoteZh } : {}),
                 evaluatingAttempt: false,
                 explanation,
                 feedback: evalRes.feedbackZh,
               }
             : null,
-        );
-        showToast(
-          evalRes.quality === 'best'
-            ? `太棒了！${coord} 正是最佳一选`
-            : `好手！${coord} 已化解失误`,
         );
         return;
       }
@@ -525,7 +539,6 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         };
         setHintCoord(null);
         setDrillState(revealedState);
-        showToast(`已尝试 ${REVEAL_ANSWER_THRESHOLD} 遍，为你揭晓正解与完整原因`);
         onRevealOverlay?.(revealedState);
         return;
       }
@@ -554,11 +567,6 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
               }
             : null,
         );
-        if (nextWrongCount === DIRECTION_HINT_THRESHOLD) {
-          showToast(
-            `已试 ${DIRECTION_HINT_THRESHOLD} 遍，为你点亮方向提示：关注${directionHint.regionZh}`,
-          );
-        }
         return;
       }
 
@@ -581,13 +589,13 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       engineReady,
       engineRef,
       onAdoptLiveMistakeMove,
+      onLiveMistakeSolved,
       onRevealOverlay,
       resolveParentNode,
       setBoardDemo,
       setHintCoord,
       setMistakes,
       setPresentationState,
-      showToast,
       treeRef,
     ],
   );
@@ -889,7 +897,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       if (!nd || !nd.parent) return;
 
       const noteZh = targetFact.refutation?.consequenceZh
-        ? `实战走 ${targetFact.playedCoord} 后，对方可${targetFact.refutation.consequenceZh}`
+        ? `实战走 ${targetFact.playedCoord} 后，${formatRefutationClauseZh(targetFact.refutation, '对方可')}`
         : targetFact.tacticalNotesZh[0];
 
       enterDrillAtNode(
@@ -941,7 +949,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
 
       setActiveFact(moment.factSheet);
       const noteZh = moment.factSheet.refutation?.consequenceZh
-        ? `实战走 ${moment.factSheet.playedCoord} 后，对方可${moment.factSheet.refutation.consequenceZh}`
+        ? `实战走 ${moment.factSheet.playedCoord} 后，${formatRefutationClauseZh(moment.factSheet.refutation, '对方可')}`
         : moment.factSheet.tacticalNotesZh[0];
 
       enterDrillAtNode(

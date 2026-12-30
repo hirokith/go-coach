@@ -35,7 +35,7 @@ import {
   createSetupDraftFromTree,
   type SetupTool,
 } from '../core/setup19';
-import { GameTree19, ILLEGAL_REASON_ZH } from '../core/sgf';
+import { GameTree19, hasPassedInLine19, ILLEGAL_REASON_ZH } from '../core/sgf';
 import {
   type ActiveScoringState,
   buildSnapshotSignature,
@@ -46,7 +46,12 @@ import {
   hydrateTreeFromLocal,
 } from '../core/workbenchHelpers';
 import type { EngineReadyStatus, KataGoClient19 } from '../engine/client';
-import { estimateDeadStones19, shouldAiResign19, type WinratePoint19 } from '../engine/mcts19';
+import {
+  estimateDeadStones19,
+  shouldAiRequestCounting19,
+  shouldAiResign19,
+  type WinratePoint19,
+} from '../engine/mcts19';
 import type { EvaluateMoveNodeFn } from './useCoachActions';
 
 export interface FinalizeSettlementArgs {
@@ -58,6 +63,12 @@ export interface FinalizeSettlementArgs {
   deadStones?: Set<number>;
   score?: (ScoringBreakdown & { owner: Int8Array }) | null;
   recordRankOutcome?: boolean;
+}
+
+/** AI 停一手后给玩家的提示：decided = 大局已定提议点目，settled = 官子已收完 */
+export interface AiPassNotice {
+  nodeId: string;
+  reason: 'decided' | 'settled';
 }
 
 export const AI_MIN_THINK_MS = 650;
@@ -194,6 +205,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   } = opts;
 
   const [awaitingMistakeGate, setAwaitingMistakeGate] = useState(false);
+  const [aiPassNotice, setAiPassNotice] = useState<AiPassNotice | null>(null);
+  const dismissAiPassNotice = useCallback(() => setAiPassNotice(null), []);
   const awaitingMistakeGateNodeIdRef = useRef<string | null>(null);
   const clearMistakeGate = useCallback(() => {
     awaitingMistakeGateNodeIdRef.current = null;
@@ -271,14 +284,22 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         return;
       }
 
+      const requestCounting = shouldAiRequestCounting19({
+        board: targetNode.board,
+        kyu,
+        analysis,
+        aiHasPassed: hasPassedInLine19(targetNode, expectedAiColor),
+      });
+      const finalMove = requestCounting ? PASS : move;
+
       const prevAiCaptures = tree.board.captures[expectedAiColor];
-      const child = tree.play(move);
+      const child = tree.play(finalMove);
       aiInFlightNodeIdRef.current = null;
       setAiThinking(false);
       bumpTree();
 
       if (child) {
-        if (move === PASS) {
+        if (finalMove === PASS) {
           playPassTone();
         } else {
           const capturedDelta = Math.max(0, tree.board.captures[expectedAiColor] - prevAiCaptures);
@@ -300,8 +321,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         }
 
         syncGame({ sgf: tree.toSGF(), playerColor, opponentMode: 'ai', currentKyu: kyu });
-        if (move === PASS) {
-          showToast('AI 判断官子已收完，选择停一手（点下方“停一手”或“结束 → 点目结算”即可终局）');
+        if (finalMove === PASS) {
+          setAiPassNotice({ nodeId: child.id, reason: requestCounting ? 'decided' : 'settled' });
         }
       }
     } catch (err) {
@@ -1126,6 +1147,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   return {
+    aiPassNotice,
+    dismissAiPassNotice,
     handlePlayPoint,
     handlePass,
     handleUndo,

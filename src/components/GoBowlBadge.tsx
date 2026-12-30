@@ -53,13 +53,13 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
     <div
       aria-current={active ? 'true' : undefined}
       className={[
-        'relative flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-2.5 py-1 transition-all duration-300',
+        'relative flex min-h-8 min-w-0 flex-1 items-center justify-between gap-1.5 overflow-hidden rounded-md border px-2 py-1 transition-all duration-300 sm:gap-2 sm:px-2.5',
         active
           ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] shadow-[0_0_20px_-10px_rgba(255,168,72,0.55),inset_0_1px_0_rgba(255,232,186,0.16)]'
           : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/85',
       ].join(' ')}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
         {avatarCharacter ? (
           <CharacterAvatar
             character={avatarCharacter}
@@ -134,7 +134,7 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
         )}
         <span
           className={[
-            'go-font-display truncate text-xs font-bold tracking-wider sm:text-[13px]',
+            'go-font-display truncate text-xs font-bold tracking-wider sm:text-sm',
             active ? 'text-[var(--go-accent-text)]' : 'text-[var(--go-text-1)]',
           ].join(' ')}
         >
@@ -142,13 +142,13 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
         </span>
 
         {passed ? (
-          <span className="go-seal shrink-0 px-1 py-0.5 text-[9.5px] font-bold">停手</span>
+          <span className="go-seal shrink-0 px-1 py-0.5 text-[10px] font-bold sm:px-1.5 sm:text-xs">停手</span>
         ) : thinking ? (
-          <span className="go-font-display shrink-0 text-[10.5px] text-[var(--go-badge-sky-text)]">
+          <span className="go-font-display shrink-0 text-[11px] text-[var(--go-badge-sky-text)] sm:text-xs">
             思索…
           </span>
         ) : subtitle ? (
-          <span className="go-font-display truncate text-[10.5px] text-[var(--go-text-3)]">
+          <span className="go-font-display truncate text-[11px] text-[var(--go-text-3)] sm:text-xs">
             {subtitle}
           </span>
         ) : null}
@@ -157,7 +157,7 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
 
       <span
         className={[
-          'go-font-display shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] leading-none font-bold tabular-nums',
+          'go-font-display shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] leading-none font-bold tabular-nums sm:px-2 sm:text-xs',
           bumping
             ? 'go-cap-bump border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent)]'
             : captures > 0

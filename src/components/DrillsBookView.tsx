@@ -8,7 +8,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { PlayerProfileState } from '../../shared/types';
-import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import {
+  formatTacticalTagZh,
+  type MistakeDrillItem,
+  sortMistakesByPriority,
+} from '../core/mistakeBook';
 import { sanitizeNoCoords } from '../core/progressiveHint19';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { YiLingSigilIcon } from './ui/GoIcons';
@@ -24,9 +28,11 @@ export interface DrillsBookViewProps {
 }
 
 type DrillFilter = 'all' | 'unsolved' | 'severe' | 'mastered';
+type DrillSort = 'priority' | 'recent';
 
 export function DrillsBookView(props: DrillsBookViewProps) {
   const [filter, setFilter] = useState<DrillFilter>('all');
+  const [sortBy, setSortBy] = useState<DrillSort>('priority');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
 
   const stats = useMemo(() => {
@@ -50,20 +56,27 @@ export function DrillsBookView(props: DrillsBookViewProps) {
     return { unsolved, mastered, severe, topTags };
   }, [props.mistakes, props.profile.mistakeTagCounts]);
 
+  const orderedMistakes = useMemo(() => {
+    if (sortBy === 'recent') {
+      return [...props.mistakes].sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+    return sortMistakesByPriority(props.mistakes);
+  }, [props.mistakes, sortBy]);
+
   const filteredMistakes = useMemo(() => {
-    return props.mistakes.filter((m) => {
+    return orderedMistakes.filter((m) => {
       if (filter === 'unsolved' && m.solvedCount > 0) return false;
       if (filter === 'mastered' && m.solvedCount === 0) return false;
       if (filter === 'severe' && m.ptLoss < 5.0) return false;
       if (selectedTag && !m.tacticalTags.includes(selectedTag)) return false;
       return true;
     });
-  }, [filter, props.mistakes, selectedTag]);
+  }, [filter, orderedMistakes, selectedTag]);
 
-  const firstUnsolved = useMemo(
-    () => props.mistakes.find((m) => m.solvedCount === 0) ?? props.mistakes[0] ?? null,
-    [props.mistakes],
-  );
+  const firstUnsolved = useMemo(() => {
+    const prioritized = sortMistakesByPriority(props.mistakes);
+    return prioritized.find((m) => m.solvedCount === 0) ?? prioritized[0] ?? null;
+  }, [props.mistakes]);
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-6 sm:px-8">
@@ -97,7 +110,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                 type="button"
                 onClick={() => setFilter(tab.key)}
                 className={[
-                  'inline-flex min-h-9 items-center rounded-full px-3.5 text-xs font-semibold transition',
+                  'inline-flex min-h-9 items-center rounded-full px-3.5 text-sm font-semibold transition',
                   active
                     ? 'go-btn-primary'
                     : 'border border-[var(--go-line)] bg-[var(--go-surface-2)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
@@ -109,9 +122,37 @@ export function DrillsBookView(props: DrillsBookViewProps) {
           })}
         </div>
 
+        <div
+          role="group"
+          aria-label="错题排序方式"
+          className="inline-flex items-center rounded-full border border-[var(--go-line)] bg-[var(--go-surface-2)] p-0.5 text-xs"
+        >
+          {(
+            [
+              { key: 'priority', label: '按重要度' },
+              { key: 'recent', label: '按最新' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={sortBy === opt.key}
+              onClick={() => setSortBy(opt.key)}
+              className={[
+                'relative min-h-8 any-pointer-coarse:min-h-9 rounded-full px-3 font-medium transition',
+                sortBy === opt.key
+                  ? 'bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                  : 'text-[var(--go-text-3)] hover:text-[var(--go-text-1)]',
+              ].join(' ')}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         {stats.topTags.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-[var(--go-text-3)]">薄弱项筛选：</span>
+            <span className="text-xs font-medium text-[var(--go-text-3)]">薄弱项筛选：</span>
             {stats.topTags.map(([tag]) => {
               const active = selectedTag === tag;
               return (
@@ -120,7 +161,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                   type="button"
                   onClick={() => setSelectedTag(active ? null : tag)}
                   className={[
-                    'inline-flex min-h-8 items-center rounded-lg px-2.5 text-[11px] font-medium transition',
+                    'inline-flex min-h-8 items-center rounded-lg px-2.5 text-xs font-medium transition',
                     active
                       ? 'go-btn-primary'
                       : 'bg-[var(--go-badge-soft-bg)] text-[var(--go-badge-soft-text)] hover:brightness-110',
@@ -137,11 +178,11 @@ export function DrillsBookView(props: DrillsBookViewProps) {
       {filteredMistakes.length === 0 ? (
         <div className="go-card flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-16 text-center">
           <YiLingSigilIcon className="h-9 w-9 text-[var(--go-accent)]/75" />
-          <p className="mt-3 text-sm font-medium text-[var(--go-text-1)]">
+          <p className="mt-3 text-base font-medium text-[var(--go-text-1)]">
             {props.mistakes.length === 0 ? '还没有收录到实战错题' : '当前筛选条件下没有错题'}
           </p>
-          <p className="mt-1 text-xs text-[var(--go-text-3)]">
-            在对弈落子或点击“整盘复盘”后，亏损超过 2 目的失误手会自动整理到这里供反复练习
+          <p className="mt-1 text-sm text-[var(--go-text-3)]">
+            在对弈落子或点击“整盘复盘”后，胜负未定阶段亏损 ≥ 4 目或严重影响胜负的关键失误会自动精选到这里
           </p>
           <Button variant="primary" size="md" onClick={props.onBackToBoard} className="mt-4">
             返回主厅开局
@@ -170,7 +211,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span
                         className={[
-                          'rounded-md px-2 py-0.5 text-[11px] font-semibold',
+                          'rounded-md px-2 py-0.5 text-xs font-semibold',
                           isSevere
                             ? 'bg-[var(--go-badge-rose-bg)] text-[var(--go-badge-rose-text)]'
                             : 'bg-[var(--go-badge-soft-bg)] text-[var(--go-badge-soft-text)]',
@@ -180,21 +221,21 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                       </span>
 
                       {solved ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--go-badge-emerald-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--go-badge-emerald-text)]">
-                          <CheckCircle2 className="h-3 w-3" /> 已掌握
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--go-badge-emerald-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--go-badge-emerald-text)]">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> 已掌握
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--go-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--go-text-3)]">
-                          <Target className="h-3 w-3" /> 待攻克
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--go-surface-2)] px-2.5 py-0.5 text-xs font-medium text-[var(--go-text-3)]">
+                          <Target className="h-3.5 w-3.5" /> 待攻克
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-1.5 truncate text-sm font-bold text-[var(--go-text-1)]">
+                    <div className="mt-1.5 truncate text-base font-bold text-[var(--go-text-1)]">
                       {item.gameTitle} · 第 {item.moveNum} 手
                     </div>
 
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--go-text-2)]">
+                    <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-[var(--go-text-2)]">
                       {item.noteZh
                         ? solved
                           ? item.noteZh
@@ -206,18 +247,18 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                     </p>
 
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-md bg-[var(--go-badge-rose-bg)] px-2 py-0.5 font-mono text-[11px] text-[var(--go-badge-rose-text)]">
+                      <span className="rounded-md bg-[var(--go-badge-rose-bg)] px-2 py-0.5 font-mono text-xs text-[var(--go-badge-rose-text)]">
                         实战 {item.playedCoord}
                       </span>
                       {solved && (
-                        <span className="rounded-md bg-[var(--go-badge-emerald-bg)] px-2 py-0.5 font-mono text-[11px] text-[var(--go-badge-emerald-text)]">
+                        <span className="rounded-md bg-[var(--go-badge-emerald-bg)] px-2 py-0.5 font-mono text-xs text-[var(--go-badge-emerald-text)]">
                           正解 {item.bestCoord}
                         </span>
                       )}
                       {item.tacticalTags.slice(0, 2).map((t) => (
                         <span
                           key={t}
-                          className="rounded-md bg-[var(--go-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--go-text-2)]"
+                          className="rounded-md bg-[var(--go-surface-2)] px-2 py-0.5 text-xs font-medium text-[var(--go-text-2)]"
                         >
                           {formatTacticalTagZh(t)}
                         </span>

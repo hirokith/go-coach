@@ -130,9 +130,9 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
           <>
             {/* 立体段位步进坛 + 五阶境界直达 */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between text-sm">
                 <span className="go-font-display font-semibold text-[var(--go-text-2)]">佐为指导棋力</span>
-                <span className="text-[11px] text-[var(--go-text-3)]">
+                <span className="text-xs text-[var(--go-text-3)]">
                   {describeChineseRankStage(draftKyu)}
                 </span>
               </div>
@@ -209,7 +209,7 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
                         setDraftColor(item.value);
                       }}
                       className={[
-                        'go-font-display relative flex min-h-11 flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-[11px] transition-all duration-150',
+                        'go-font-display relative flex min-h-11 flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-xs transition-all duration-150',
                         selected
                           ? 'border-[var(--go-accent-border)] bg-[linear-gradient(180deg,rgba(255,190,94,0.28),rgba(180,92,16,0.2))] font-bold text-[var(--go-accent-text)] shadow-[0_2px_0_rgba(120,56,10,0.68),0_0_14px_-4px_rgba(255,168,72,0.5)]'
                           : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 font-medium text-[var(--go-text-2)] shadow-[0_2px_0_rgba(0,0,0,0.3)] hover:border-[var(--go-accent-border)]',
@@ -239,11 +239,11 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
 
         {/* 让子令牌阵 */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center justify-between text-sm">
             <span className="go-font-display font-semibold text-[var(--go-text-2)]">
               让子规制（十九路）
             </span>
-            <span className="text-[11px] text-[var(--go-text-3)]">
+            <span className="text-xs text-[var(--go-text-3)]">
               {draftHandicap >= 2 ? `让 ${draftHandicap} 子 · 贴 0.5 目` : '分先 · 黑贴 7.5 目'}
             </span>
           </div>

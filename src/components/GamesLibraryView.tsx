@@ -13,6 +13,7 @@ import {
 import { formatStandardRank } from '../../shared/types';
 import { buildGamePath, buildReviewPath, type RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
+import { formatCompactResultZh } from '../core/workbenchHelpers';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { Button, IconButton } from './ui/TouchControls';
 
@@ -135,7 +136,7 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={[
-                          'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold',
+                          'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold',
                           g.studyMode
                             ? 'bg-[var(--go-badge-sky-bg)] text-[var(--go-badge-sky-text)]'
                             : isOngoing
@@ -144,16 +145,16 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                         ].join(' ')}
                       >
                         {g.studyMode ? (
-                          <BookOpen className="h-3 w-3" />
+                          <BookOpen className="h-3.5 w-3.5" />
                         ) : (
-                          <Swords className="h-3 w-3" />
+                          <Swords className="h-3.5 w-3.5" />
                         )}
                         {g.studyMode ? '打谱复盘' : isOngoing ? '进行中' : '已完赛'}
                       </span>
-                      <span className="truncate text-sm font-bold text-[var(--go-text-1)]">{g.title}</span>
+                      <span className="truncate text-base font-bold text-[var(--go-text-1)]">{g.title}</span>
                     </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--go-text-2)]">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--go-text-2)]">
                       <span>第 {g.moveCount} 手</span>
                       {g.opponentMode === 'human' ? (
                         <>
@@ -176,9 +177,11 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                       )}
                     </div>
 
-                    <div className="mt-1 truncate text-[11px] text-[var(--go-text-3)]">
+                    <div className="mt-1 truncate text-xs text-[var(--go-text-3)]">
                       {g.resultZh ? (
-                        <span className="font-medium text-[var(--go-badge-emerald-text)]">{g.resultZh}</span>
+                        <span className="font-medium text-[var(--go-badge-emerald-text)]">
+                          {formatCompactResultZh(g.resultZh)}
+                        </span>
                       ) : (
                         <span>更新于 {formatTimeAgo(g.updatedAt)}</span>
                       )}

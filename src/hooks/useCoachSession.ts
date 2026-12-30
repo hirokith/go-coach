@@ -32,7 +32,7 @@ export interface UseCoachSessionOptions {
     opponentMode?: OpponentMode;
     profile: PlayerProfileState;
   }) => void;
-  onBoardDemo?: (demo: BoardDemoInstruction) => void;
+  onBoardDemo?: (demo: BoardDemoInstruction, fallbackMoveNum?: number) => void;
   onAnalyzeVariationTool?: (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>;
   onAssistantMessageComplete?: (msg: ChatMessageRecord) => void;
 }
@@ -85,6 +85,9 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   activeGameIdRef.current = opts.gameId;
   const reconnectTimerRef = useRef<number | null>(null);
   const lastAskModeRef = useRef<CoachTriggerMode | null>(null);
+  const lastAskMoveNumRef = useRef<number | undefined>(undefined);
+  const messageMoveNumRef = useRef<Map<string, number>>(new Map());
+  const activeAssistantMoveNumRef = useRef<number | undefined>(undefined);
   const callbacksRef = useRef(opts);
   callbacksRef.current = opts;
 
@@ -158,6 +161,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
             }
             return localProf;
           });
+          messageMoveNumRef.current.clear();
+          for (const m of data.messages) {
+            messageMoveNumRef.current.set(m.id, m.moveNum);
+          }
           setMessages(data.messages);
           callbacksRef.current.onRemoteSessionHydrate?.({
             gameId: boundGameId,
@@ -179,6 +186,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'message_start') {
+          messageMoveNumRef.current.set(data.message.id, data.message.moveNum);
+          if (data.message.role === 'assistant') {
+            activeAssistantMoveNumRef.current = data.message.moveNum;
+          }
           setMessages((prev) => {
             const idx = prev.findIndex((m) => m.id === data.message.id);
             if (idx >= 0) {
@@ -202,6 +213,9 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
 
         if (data.type === 'message_done') {
           setRunningToolLabel(null);
+          const resolvedMoveNum =
+            messageMoveNumRef.current.get(data.messageId) ?? lastAskMoveNumRef.current;
+          messageMoveNumRef.current.delete(data.messageId);
           setMessages((prev) => {
             const next = prev.map((m) =>
               m.id === data.messageId
@@ -215,7 +229,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
             return next;
           });
           if (data.demo && lastAskModeRef.current !== 'game_summary') {
-            callbacksRef.current.onBoardDemo?.(data.demo);
+            callbacksRef.current.onBoardDemo?.(data.demo, resolvedMoveNum);
           }
           return;
         }
@@ -223,6 +237,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         if (data.type === 'message_error') {
           setRunningToolLabel(null);
           if (data.messageId) {
+            messageMoveNumRef.current.delete(data.messageId);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === data.messageId ? { ...m, content: m.content || data.error, status: 'error' } : m,
@@ -279,7 +294,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     const handleClientTool = async (callId: string, tool: ClientToolCallPayload) => {
       if (tool.name === 'demonstrate_on_board') {
         if (lastAskModeRef.current !== 'game_summary') {
-          callbacksRef.current.onBoardDemo?.(tool.args);
+          callbacksRef.current.onBoardDemo?.(
+            tool.args,
+            activeAssistantMoveNumRef.current ?? lastAskMoveNumRef.current,
+          );
         }
         return;
       }
@@ -357,6 +375,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       boardSelection?: BoardSelectionContext;
     }): boolean => {
       lastAskModeRef.current = args.mode;
+      lastAskMoveNumRef.current = args.moveNum;
       const requestId = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       return sendRaw({
         type: 'ask_coach',

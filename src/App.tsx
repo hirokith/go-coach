@@ -22,8 +22,21 @@ import type {
 import { formatStandardRank } from '../shared/types';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import type { ReviewTaskProgress } from './components/CoachPanel';
-import { buildDrillStateFromMistake, type DrillSessionState } from './core/drillSession';
+import {
+  buildDrillStateFromMistake,
+  type DrillSessionState,
+  type LiveMistakeSolvedBrief,
+  shouldKeepLiveSolvedBrief,
+} from './core/drillSession';
 import { DrillsBookView } from './components/DrillsBookView';
+import {
+  applyModelProgressToBootState,
+  type BootModelSlot,
+  createInitialEngineBootProgress,
+  EngineBootGate,
+  type EngineBootProgressState,
+  isDualEngineBootReady,
+} from './components/EngineBootGate';
 import {
   GameTableView,
   type TacticalOverlayState,
@@ -38,7 +51,7 @@ import { SgfImportModal } from './components/SgfImportModal';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
 import { CornerFiligree } from './components/ui/GameModalShell';
 import { Button, IconButton } from './components/ui/TouchControls';
-import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from './core/board19';
+import { BLACK, PASS, type StoneNumColor, WHITE } from './core/board19';
 import {
   type AppRouteView,
   loadRecentGames,
@@ -65,12 +78,14 @@ import {
   type BoardPerspective,
   type GoThemeMode,
   loadBoardPerspective,
+  loadShowMoveNumbers,
   loadThemeMode,
   saveBoardPerspective,
+  saveShowMoveNumbers,
   saveThemeMode,
 } from './core/theme';
 import { isSoundEnabled, playStoneClack, setSoundEnabled } from './core/gameSound';
-import { GameTree19 } from './core/sgf';
+import { buildMoveNumberMap19, GameTree19 } from './core/sgf';
 import {
   buildTacticalOverlayFromAnalysis19,
   buildTacticalOverlayFromDrill19,
@@ -134,6 +149,7 @@ export default function App() {
   const [, setMobileNavOpen] = useState(false);
   const [coachDrawerOpen, setCoachDrawerOpen] = useState(false);
   const [tacticalOverlay, setTacticalOverlay] = useState<TacticalOverlayState | null>(null);
+  const [liveSolvedBrief, setLiveSolvedBrief] = useState<LiveMistakeSolvedBrief | null>(null);
   const [hintLoading, setHintLoading] = useState(false);
   const [passcode, setPasscode] = useState<string>(() => {
     try {
@@ -155,6 +171,10 @@ export default function App() {
   const [selectedPoints, setSelectedPoints] = useState<number[]>([]);
   const [engineReady, setEngineReady] = useState<EngineReadyStatus | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [bootProgress, setBootProgress] = useState<EngineBootProgressState>(() =>
+    createInitialEngineBootProgress(),
+  );
+  const [bootRetrying, setBootRetrying] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
   const [analyzingMove, setAnalyzingMove] = useState(false);
   const [reviewTask, setReviewTask] = useState<ReviewTaskProgress | null>(null);
@@ -211,6 +231,14 @@ export default function App() {
   const handleChangePerspective = useCallback((next: BoardPerspective) => {
     saveBoardPerspective(next);
     setBoardPerspective(next);
+  }, []);
+
+  const [showMoveNumbers, setShowMoveNumbers] = useState<boolean>(() => loadShowMoveNumbers());
+  const handleToggleMoveNumbers = useCallback(() => {
+    setShowMoveNumbers((prev) => {
+      saveShowMoveNumbers(!prev);
+      return !prev;
+    });
   }, []);
 
   const treeRef = useRef<GameTree19>(initialHydration.tree);
@@ -276,7 +304,9 @@ export default function App() {
 
   // 解耦 Hook 间单向回调的 ref 桥
   const evaluateMoveNodeRef = useRef<EvaluateMoveNodeFn | null>(null);
-  const onBoardDemoRef = useRef<(demo: BoardDemoInstruction) => void>(() => {});
+  const onBoardDemoRef = useRef<(demo: BoardDemoInstruction, fallbackMoveNum?: number) => void>(
+    () => {},
+  );
   const onAnalyzeVariationToolRef = useRef<
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
   >(async () => ({ error: '棋力引擎准备中，请稍候' }));
@@ -305,6 +335,7 @@ export default function App() {
   const clearBoardOverlays = useCallback(() => {
     clearPresentationRef.current();
     setTacticalOverlay(null);
+    setLiveSolvedBrief(null);
     setBoardDemo(null);
     setHintCoord(null);
     setSpotlightCoord(null);
@@ -319,6 +350,7 @@ export default function App() {
       if (!meta?.keepPresentation) {
         clearPresentationRef.current();
       }
+      setLiveSolvedBrief(null);
       setHintCoord(null);
       setSpotlightCoord(null);
       setBoardDemo(null);
@@ -366,27 +398,83 @@ export default function App() {
   const speech = useSpeechSynthesis(false);
   const pwa = usePwa();
 
+  const dualEngineReady = isDualEngineBootReady(engineReady);
+
   useEffect(() => {
-    document.documentElement.classList.toggle('workbench-locked', isWorkbenchView);
+    document.documentElement.classList.toggle('workbench-locked', dualEngineReady && isWorkbenchView);
     if (!isWorkbenchView) {
       setCoachDrawerOpen(false);
     }
     return () => {
       document.documentElement.classList.remove('workbench-locked');
     };
-  }, [isWorkbenchView]);
+  }, [dualEngineReady, isWorkbenchView]);
+
+  const startDualEngineBoot = useCallback(async (resetWorker = false) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setBootRetrying(true);
+    setEngineError(null);
+    if (resetWorker) {
+      engine.dispose();
+      setEngineReady(null);
+      setBootProgress(createInitialEngineBootProgress());
+    }
+    try {
+      const status = await engine.init({ enableDualNet: true });
+      if (!isDualEngineBootReady(status)) {
+        setEngineReady(null);
+        setEngineError('分级陪练资源尚未就绪，请重新加载');
+        return;
+      }
+      setEngineReady(status);
+      setEngineError(null);
+    } catch (err) {
+      setEngineError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBootRetrying(false);
+    }
+  }, []);
+
+  const handleUploadModelFile = useCallback(
+    async (slot: BootModelSlot, file: File) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      try {
+        showToast(`正在解析并缓存 ${file.name}...`);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const status = await engine.uploadCustomModel(slot, bytes);
+        if (isDualEngineBootReady(status)) {
+          setEngineReady(status);
+          setEngineError(null);
+          showToast('模型导入并缓存成功！');
+        } else {
+          setEngineError(null);
+          void startDualEngineBoot(false);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '模型解析失败';
+        setEngineError(message);
+        showToast(message);
+      }
+    },
+    [showToast, startDualEngineBoot],
+  );
 
   useEffect(() => {
     const engine = engineRef.current;
-    if (!engine) return;
-    engine
-      .init()
-      .then((status) => {
-        setEngineReady(status);
-        setEngineError(null);
-      })
-      .catch((err) => setEngineError(err instanceof Error ? err.message : String(err)));
-  }, []);
+    if (!engine) {
+      setEngineError('当前浏览器暂不支持本地对弈引擎，请更换新版浏览器打开');
+      return;
+    }
+    const unsubscribe = engine.onProgress((p) => {
+      setBootProgress((prev) => applyModelProgressToBootState(prev, p));
+    });
+    void startDualEngineBoot(false);
+    return () => {
+      unsubscribe();
+    };
+  }, [startDualEngineBoot]);
 
   const handleInstallPwa = useCallback(async () => {
     const outcome = await pwa.installApp();
@@ -476,7 +564,7 @@ export default function App() {
         pendingRouteJumpRef.current = null;
       }
     },
-    onBoardDemo: (demo) => onBoardDemoRef.current(demo),
+    onBoardDemo: (demo, fallbackMoveNum) => onBoardDemoRef.current(demo, fallbackMoveNum),
     onAnalyzeVariationTool: (args) => onAnalyzeVariationToolRef.current(args),
     onAssistantMessageComplete: (msg) => {
       setReviewTask(null);
@@ -559,9 +647,9 @@ export default function App() {
     onBeforeLaunch: handleBeforeLaunchSlides,
   });
   clearPresentationRef.current = () => presentation.setPresentationState(null);
-  onBoardDemoRef.current = (demo) => {
+  onBoardDemoRef.current = (demo, fallbackMoveNum) => {
     if (drillStateRef.current) return;
-    presentation.openDemoAsPresentation(demo);
+    presentation.openDemoAsPresentation(demo, fallbackMoveNum);
   };
 
   const clearDrill = useCallback(() => setDrillStateRef.current(null), []);
@@ -700,7 +788,6 @@ export default function App() {
     currentKyuRef,
     abortAiInFlight,
     bumpTree,
-    showToast,
     getCurrentGameTitle,
     setActiveView,
     setActiveFact,
@@ -714,6 +801,7 @@ export default function App() {
     onRevealOverlay: (ds) => revealOverlayRef.current(ds),
     onAdoptLiveMistakeMove: (parentNodeId, chosenPt) =>
       handleAdoptLiveMistakeMove(parentNodeId, chosenPt),
+    onLiveMistakeSolved: (brief) => setLiveSolvedBrief(brief),
     onKeepOriginalLiveMistake: (mistakeNodeId) =>
       handleKeepOriginalLiveMistake(mistakeNodeId),
   });
@@ -835,8 +923,43 @@ export default function App() {
   const currentBoard = treeRef.current.board;
   const currentNode = treeRef.current.current;
   const totalMainLineMoves = Math.max(0, treeRef.current.mainLine(treeRef.current.root).length - 1);
+
+  // 实战破题简析卡在玩家落下一手、悔棋、切换对局或进入复盘/新试改时自动收起，交棒给日常坐镇条
+  useEffect(() => {
+    if (!liveSolvedBrief) return;
+    if (
+      drill.drillState ||
+      !shouldKeepLiveSolvedBrief({
+        brief: liveSolvedBrief,
+        gameId,
+        activeView,
+        studyMode,
+        currentDepth: currentNode.depth,
+        isHumanVsHuman: opponentMode === 'human',
+      })
+    ) {
+      setLiveSolvedBrief(null);
+    }
+  }, [
+    activeView,
+    currentNode.depth,
+    drill.drillState,
+    gameId,
+    liveSolvedBrief,
+    opponentMode,
+    studyMode,
+  ]);
   const isPlayFinished = !studyMode && !drill.drillState && scoring.scoringState?.mode === 'finished';
   const isCountingConfirm = !studyMode && scoring.scoringState?.mode === 'confirming';
+  const moveNumbers = useMemo(
+    () => (showMoveNumbers ? buildMoveNumberMap19(currentNode) : null),
+    [currentNode, showMoveNumbers],
+  );
+  // 只在 AI 停的那一手仍是当前手时展示；玩家继续落子、悔棋或终局后自然消失
+  const aiPassNotice =
+    !studyMode && !isPlayFinished && gameActions.aiPassNotice?.nodeId === currentNode.id
+      ? gameActions.aiPassNotice
+      : null;
   const setupPreviewBoard = useMemo(
     () => (setupDraft ? buildSetupPreviewBoard19(setupDraft) : null),
     [setupDraft],
@@ -956,7 +1079,7 @@ export default function App() {
     if (!engineReady) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void evaluateMoveNode(node.id, { fast: true }).then((fact) => {
+      void evaluateMoveNode(node.id, { fast: true, recordMistake: false }).then((fact) => {
         if (
           cancelled ||
           !fact ||
@@ -1091,17 +1214,18 @@ export default function App() {
       if (drill.drillState?.mode === 'live_mistake') {
         if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
           drill.setDrillState(null);
-          showToast(`已改下正解 ${ptToCoord(bestPt)}，继续对局`);
+          setLiveSolvedBrief(null);
         }
         return;
       }
       setTacticalOverlay(null);
+      setLiveSolvedBrief(null);
       gameActions.handleUndo();
       window.setTimeout(() => {
         gameActions.handlePlayPoint(bestPt);
       }, 60);
     },
-    [drill, gameActions, handleAdoptLiveMistakeMove, showToast],
+    [drill, gameActions, handleAdoptLiveMistakeMove],
   );
 
   const handleDrillRevealOverlay = useCallback(() => {
@@ -1246,6 +1370,20 @@ export default function App() {
       </div>
     </header>
   );
+
+  if (!dualEngineReady) {
+    return (
+      <div className="relative flex min-h-full flex-col bg-transparent text-[var(--go-text-1)]">
+        <AmbientLightCanvas theme={themeMode} />
+        <EngineBootGate
+          progress={bootProgress}
+          error={engineError}
+          retrying={bootRetrying}
+          onRetry={() => void startDualEngineBoot(true)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1467,6 +1605,8 @@ export default function App() {
             drillState={drill.drillState}
             drillDisplayBoard={drill.displayBoard}
             drillDisplayLastMove={drill.displayLastMove}
+            liveSolvedBrief={liveSolvedBrief}
+            onDismissLiveSolvedBrief={() => setLiveSolvedBrief(null)}
             unsolvedMistakeCount={drill.unsolvedMistakeCount}
             prevDrillMistake={drill.prevDrillMistake}
             nextDrillMistake={drill.nextDrillMistake}
@@ -1621,13 +1761,20 @@ export default function App() {
                 }
               }
             }}
-            onSendQuestion={(q, label) => void coachActions.handleSendQuestion(q, label)}
+            onSendQuestion={(q, label, qOpts) =>
+              void coachActions.handleSendQuestion(q, label, qOpts)
+            }
             themeMode={themeMode}
             soundEnabled={soundEnabled}
             boardPerspective={boardPerspective}
             onToggleTheme={handleToggleTheme}
             onToggleSound={handleToggleSound}
             onToggleBoardPerspective={handleTogglePerspective}
+            showMoveNumbers={showMoveNumbers}
+            moveNumbers={moveNumbers}
+            onToggleMoveNumbers={handleToggleMoveNumbers}
+            aiPassNotice={aiPassNotice}
+            onDismissAiPassNotice={gameActions.dismissAiPassNotice}
           />
         )}
       </div>
@@ -1745,23 +1892,12 @@ export default function App() {
             showToast(err instanceof Error ? err.message : '模型加载失败');
           }
         }}
-        onUploadModelFile={async (slot, file) => {
-          const engine = engineRef.current;
-          if (!engine) return;
-          try {
-            showToast(`正在解析并缓存 ${file.name}...`);
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            const status = await engine.uploadCustomModel(slot, bytes);
-            setEngineReady(status);
-            setEngineError(null);
-            showToast('模型导入并缓存成功！');
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : '模型解析失败');
-          }
-        }}
+        onUploadModelFile={(slot, file) => void handleUploadModelFile(slot, file)}
         onClearModelCache={async () => {
           await clearCachedModels();
-          showToast('本地 OPFS / IndexedDB 模型缓存已清空');
+          setSettingsOpen(false);
+          showToast('本地模型缓存已清空，正在重新准备双核引擎');
+          void startDualEngineBoot(true);
         }}
       />
     </div>

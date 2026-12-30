@@ -273,15 +273,26 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
         },
       );
       post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'compiling_gpu' } });
-      const parsedMain = parseKataGoModel(mainBytes);
-      mainNet = new KataGoTfNet19(parsedMain);
-      mainEval = await warmUpNet(mainNet, gpu, 'main');
-      post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
+      try {
+        const parsedMain = parseKataGoModel(mainBytes);
+        mainNet = new KataGoTfNet19(parsedMain);
+        mainEval = await warmUpNet(mainNet, gpu, 'main');
+        post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
+      } catch (err) {
+        mainNet?.dispose();
+        mainNet = null;
+        mainEval = null;
+        throw err;
+      }
+    } else {
+      post({
+        type: 'progress',
+        progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready', fromCache: true },
+      });
     }
 
-    const wantDual =
-      (msg.enableDualNet ?? shouldEnableDualNetByDefault()) ||
-      (await hasCachedModel(HUMAN_B18_CACHE_KEY));
+    const requireDual = msg.enableDualNet ?? shouldEnableDualNetByDefault();
+    const wantDual = requireDual || (await hasCachedModel(HUMAN_B18_CACHE_KEY));
     if (wantDual && !humanNet) {
       try {
         const humanBytes = await loadOrDownloadModelBytes(
@@ -296,10 +307,19 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
         humanNet = new KataGoTfNet19(parsedHuman);
         humanEval = await warmUpNet(humanNet, gpu, 'human');
         post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready' } });
-      } catch {
+      } catch (err) {
+        humanNet?.dispose();
         humanNet = null;
         humanEval = null;
+        if (requireDual) {
+          throw err;
+        }
       }
+    } else if (humanNet) {
+      post({
+        type: 'progress',
+        progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready', fromCache: true },
+      });
     }
   })();
 
@@ -355,10 +375,12 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
       mainNet?.dispose();
       mainNet = new KataGoTfNet19(parsed);
       mainEval = await warmUpNet(mainNet, gpu, 'main');
+      post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
     } else {
       humanNet?.dispose();
       humanNet = new KataGoTfNet19(parsed);
-      humanEval = await warmUpNet(humanNet, gpu);
+      humanEval = await warmUpNet(humanNet, gpu, 'human');
+      post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready' } });
     }
 
     post({

@@ -5,7 +5,7 @@
  * 生成自然中文简评与棋盘动态摆图指令 (`BoardDemoInstruction`)，绝不反复弹出配置报错刷屏。
  */
 import type { ClientToServerMessage } from '../shared/protocol';
-import type { BoardDemoInstruction } from '../shared/types';
+import { type BoardDemoInstruction, formatRefutationClauseZh } from '../shared/types';
 
 export function buildLocalFallbackCoachReply(
   msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>,
@@ -17,14 +17,20 @@ export function buildLocalFallbackCoachReply(
       const cf = sel.candidateMoveFact;
       const notes = cf.tacticalNotesZh.length > 0 ? `${cf.tacticalNotesZh.join('；')}。` : '';
       if (cf.grade === 'best' || cf.grade === 'good') {
+        const openingText =
+          cf.grade === 'best'
+            ? `小光，你选的 ${cf.playedCoord} 正是${cf.gradeLabelZh}！`
+            : `小光，你选的 ${cf.playedCoord} 下法较为${cf.gradeLabelZh}。`;
         return {
-          text: `小光，你选的 ${cf.playedCoord} 是${cf.gradeLabelZh}！${notes}${
+          text: `${openingText}${notes}${
             cf.playedPv.length > 0 ? `后续预期应对大致为：${cf.playedPv.slice(0, 4).join(' → ')}。` : ''
           }`,
           demo: {
             fromNodeId: msg.nodeId,
             moves: [cf.playedCoord, ...cf.playedPv.slice(0, 3)],
-            highlights: [{ coord: cf.playedCoord, tone: 'good', label: '好点' }],
+            highlights: [
+              { coord: cf.playedCoord, tone: 'good', label: cf.grade === 'best' ? '最佳' : '稳健' },
+            ],
           },
         };
       }
@@ -138,16 +144,14 @@ export function buildLocalFallbackCoachReply(
         const refutPart = f.refutation
           ? (() => {
               const r = f.refutation;
-              const body = r.consequenceZh.includes(r.replyCoord)
-                ? r.consequenceZh
-                : `在 ${r.replyCoord} ${r.consequenceZh}`;
+              const body = formatRefutationClauseZh(r, '可紧接着');
               const pvSuffix =
                 r.pv.length > 1
                   ? body.includes('（')
                     ? `，后续参考 ${r.pv.slice(0, 3).join(' → ')}`
                     : `（后续参考 ${r.pv.slice(0, 3).join(' → ')}）`
                   : '';
-              return ` 对手惩罚：可紧接着${body}${pvSuffix}。`;
+              return ` 对手惩罚：${body}${pvSuffix}。`;
             })()
           : '';
         const bestWhy =
@@ -194,15 +198,21 @@ export function buildLocalFallbackCoachReply(
       ? `这步棋在${f.areaPurpose.regionZh}起到“${f.areaPurpose.kindZh}”作用（约 +${f.areaPurpose.gainPts} 目）。`
       : '';
 
-    if (f.grade === 'best' || f.grade === 'good') {
+    if (f.grade === 'best') {
       return {
-        text: `小光，第 ${f.moveNum} 手 (${f.playedCoord}) 下得极好，属于${f.gradeLabelZh}！${notes}${area}`,
+        text: `小光，第 ${f.moveNum} 手 (${f.playedCoord}) 下得非常精准，属于${f.gradeLabelZh}！${notes}${area}`,
+      };
+    }
+
+    if (f.grade === 'good') {
+      return {
+        text: `小光，第 ${f.moveNum} 手 (${f.playedCoord}) 行棋较为${f.gradeLabelZh}。${notes}${area}`,
       };
     }
 
     const rootCause = f.rootCauseZh ? `${f.rootCauseZh}。` : notes;
     const refut = f.refutation
-      ? `实战走后对手可紧接着在 ${f.refutation.replyCoord}（${f.refutation.consequenceZh}）。`
+      ? `实战走后${formatRefutationClauseZh(f.refutation, '对手可紧接着')}。`
       : '';
     const bestWhy =
       f.bestMoveNotesZh && f.bestMoveNotesZh.length > 0

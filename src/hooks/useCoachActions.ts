@@ -12,6 +12,7 @@ import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
+import { HIKARU_CHARACTER, SAI_CHARACTER } from '../core/characters';
 import {
   buildGameReviewOverview19,
   buildMoveFactSheet19,
@@ -23,7 +24,7 @@ import {
   type PresentationSlide,
 } from '../core/presentation19';
 import { buildBoardSelectionContext19 } from '../core/selection19';
-import type { GameTree19 } from '../core/sgf';
+import type { GameNode19, GameTree19 } from '../core/sgf';
 import {
   type ActiveScoringState,
   type FactCacheEntry,
@@ -41,8 +42,87 @@ export type EvaluateMoveNodeFn = (
     fast?: boolean;
     requireDeep?: boolean;
     withBestBranch?: boolean;
+    /** 为 false 时仅评估展示，不写入错题本（如复盘随手翻步预览） */
+    recordMistake?: boolean;
   },
 ) => Promise<MoveFactSheet | null>;
+
+const DEFAULT_SGF_PLAYER_NAMES = new Set(['', '黑方', '白方', HIKARU_CHARACTER.nameZh, SAI_CHARACTER.nameZh]);
+
+/**
+ * 判断一次节点评估是否应当尝试写入错题本：
+ * - 双人对弈或显式关闭（复盘翻步预览）不收录；
+ * - 本机人机对局（含切到复盘/全谱扫描）严格只收玩家执子方，不把 AI 的错手收进错题本；
+ * - 外部导入棋谱在主动精算（全谱扫描/讲这手）时允许收录高价值失误。
+ */
+export function shouldRecordEvaluatedNodeMistake(args: {
+  opponentMode: OpponentMode;
+  studyMode: boolean;
+  nodeColor: StoneNumColor | 0;
+  playerColor: PlayerColor;
+  sgfInfo?: Record<string, string>;
+  recordMistake?: boolean;
+}): boolean {
+  if (args.recordMistake === false) return false;
+  if (args.opponentMode === 'human') return false;
+  if (args.nodeColor !== BLACK && args.nodeColor !== WHITE) return false;
+
+  const playerNum: StoneNumColor = args.playerColor === 'black' ? BLACK : WHITE;
+  if (!args.studyMode) {
+    return args.nodeColor === playerNum;
+  }
+
+  const pb = (args.sgfInfo?.PB ?? '').trim();
+  const pw = (args.sgfInfo?.PW ?? '').trim();
+  if (pw === SAI_CHARACTER.nameZh) return args.nodeColor === BLACK;
+  if (pb === SAI_CHARACTER.nameZh) return args.nodeColor === WHITE;
+
+  const hasExternalMeta =
+    Boolean((args.sgfInfo?.EV ?? '').trim()) ||
+    Boolean((args.sgfInfo?.GN ?? '').trim()) ||
+    !DEFAULT_SGF_PLAYER_NAMES.has(pb) ||
+    !DEFAULT_SGF_PLAYER_NAMES.has(pw);
+
+  if (!hasExternalMeta) {
+    return args.nodeColor === playerNum;
+  }
+  return true;
+}
+
+/**
+ * 解析自由提问对应的目标手节点：
+ * 1. 若明确指定 `targetMoveNum`（如破题简析卡「请佐为细讲」指定第 71 手），优先沿当前分支/主线定位该手节点；
+ * 2. 若未圈选区域且处于人机对弈（非复盘）、当前树尾是 AI 刚落的应手，则默认锚定玩家刚落的那一手（`cur.parent`），
+ *    避免把 AI 的应手误评并覆写进顶部 `activeFact` 点评条。
+ */
+export function resolveQuestionTargetNode(args: {
+  tree: GameTree19;
+  targetMoveNum?: number;
+  hasSelection: boolean;
+  studyMode: boolean;
+  opponentMode: OpponentMode;
+  playerNumColor: StoneNumColor;
+}): GameNode19 {
+  const { tree, targetMoveNum, hasSelection, studyMode, opponentMode, playerNumColor } = args;
+  const cur = tree.current;
+  if (typeof targetMoveNum === 'number' && targetMoveNum >= 1) {
+    for (let nd: GameNode19 | null = cur; nd; nd = nd.parent) {
+      if (nd.depth === targetMoveNum) return nd;
+    }
+    const onMain = tree.mainLine(tree.root)[targetMoveNum];
+    if (onMain) return onMain;
+  }
+  if (
+    !hasSelection &&
+    !studyMode &&
+    opponentMode !== 'human' &&
+    cur.color !== playerNumColor &&
+    cur.parent?.parent
+  ) {
+    return cur.parent;
+  }
+  return cur;
+}
 
 type AskCoachFn = ReturnType<typeof useCoachSession>['askCoach'];
 
@@ -185,9 +265,14 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         }
 
         if (
-          opponentModeRef.current !== 'human' &&
-          (studyModeRef.current ||
-            node.color === (playerColorRef.current === 'black' ? BLACK : WHITE))
+          shouldRecordEvaluatedNodeMistake({
+            opponentMode: opponentModeRef.current,
+            studyMode: studyModeRef.current,
+            nodeColor: node.color,
+            playerColor: playerColorRef.current,
+            sgfInfo: tree.info,
+            recordMistake: evalOpts.recordMistake,
+          })
         ) {
           const updatedMistakes = recordMistakeFromFact({
             gameId,
@@ -333,23 +418,33 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
   const handleAskMoveWhy = useCallback(async () => {
     const tree = treeRef.current;
+    const activeDrill = drillStateRef.current;
+    const isLiveMistakeDrill = activeDrill?.mode === 'live_mistake';
+    const drillTargetNode =
+      isLiveMistakeDrill && activeDrill.mistakeNodeId
+        ? tree.findNodeById(activeDrill.mistakeNodeId)
+        : null;
     const rawCur = tree.current;
     const node =
-      !studyMode &&
+      drillTargetNode ??
+      (!studyMode &&
       opponentMode !== 'human' &&
       rawCur.color !== playerNumColor &&
       rawCur.parent?.parent
         ? rawCur.parent
         : rawCur.parent
           ? rawCur
-          : null;
+          : null);
     if (!node) {
       showToast('请先落子后再请老师点评');
       return;
     }
 
     const startedAt = Date.now();
-    onClearDrill();
+    // 实战失误反思/揭晓（live_mistake）期间保留试改会话，防止 AI 后台偷跑落子或用推演卡覆盖揭晓操作栏
+    if (!isLiveMistakeDrill) {
+      onClearDrill();
+    }
     setReviewTask({
       kind: 'move_review',
       stage: 'deep_checking',
@@ -606,11 +701,17 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   ]);
 
   const handleSendQuestion = useCallback(
-    async (question: string, displayLabel?: string) => {
+    async (
+      question: string,
+      displayLabel?: string,
+      questionOpts?: { targetMoveNum?: number },
+    ) => {
       const tree = treeRef.current;
       const cur = tree.current;
       const engine = engineRef.current;
-      const selSnapshot = [...selectedPoints];
+      const hasExplicitTargetMove =
+        typeof questionOpts?.targetMoveNum === 'number' && questionOpts.targetMoveNum >= 1;
+      const selSnapshot = hasExplicitTargetMove ? [] : [...selectedPoints];
       const kyu = currentKyuRef.current;
 
       setAnnotateMode(false);
@@ -658,15 +759,30 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         }
       }
 
+      const targetNode = resolveQuestionTargetNode({
+        tree,
+        targetMoveNum: questionOpts?.targetMoveNum,
+        hasSelection: selSnapshot.length > 0,
+        studyMode: studyModeRef.current,
+        opponentMode: opponentModeRef.current,
+        playerNumColor,
+      });
+      const isAiMoveInHumanVsAi =
+        !studyModeRef.current &&
+        opponentModeRef.current !== 'human' &&
+        targetNode.color !== playerNumColor;
+
       const fact =
-        !enrichedSelection && cur.parent
-          ? ((await evaluateMoveNode(cur.id)) ?? undefined)
-          : factsMapRef.current.get(cur.id)?.fact;
+        !enrichedSelection && targetNode.parent
+          ? ((await evaluateMoveNode(targetNode.id, {
+              silentActiveFact: isAiMoveInHumanVsAi,
+            })) ?? undefined)
+          : factsMapRef.current.get(targetNode.id)?.fact;
 
       const payload = {
         mode: 'free_question' as const,
-        nodeId: cur.id,
-        moveNum: cur.depth,
+        nodeId: targetNode.id,
+        moveNum: targetNode.depth,
         ...(fact ? { factSheet: fact } : {}),
         ...(enrichedSelection ? { boardSelection: enrichedSelection } : {}),
         question,
@@ -686,9 +802,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       engineRef,
       evaluateMoveNode,
       factsMapRef,
+      opponentModeRef,
+      playerNumColor,
       selectedPoints,
       setAnalyzingMove,
       setAnnotateMode,
+      studyModeRef,
       treeRef,
     ],
   );

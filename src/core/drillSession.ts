@@ -1,7 +1,7 @@
 /**
  * 错题闯关与对弈实时错手试改会话数据结构与初始化工厂
  */
-import type { MoveFactSheet, PlayerColor } from '../../shared/types';
+import { formatRefutationClauseZh, type MoveFactSheet, type PlayerColor } from '../../shared/types';
 import type { MistakeDrillItem } from './mistakeBook';
 import type { DirectionHintInfo, FullMistakeExplanation } from './progressiveHint19';
 
@@ -48,10 +48,99 @@ export interface DrillSessionState {
   explanation?: FullMistakeExplanation;
   solvedQuality?: 'best' | 'good';
   solvedPtLoss?: number;
+  solvedMoveNoteZh?: string;
   evaluatingAttempt?: boolean;
   attempts: DrillAttemptRecord[];
   feedback: string | null;
   solvedCoord?: string;
+}
+
+export interface LiveMistakeSolvedBrief {
+  gameId: string;
+  moveNum: number;
+  solvedCoord: string;
+  expectedCoord: string;
+  quality: 'best' | 'good';
+  headlineZh: string;
+  playedCoord?: string;
+  ptLoss?: number;
+  /** 玩家改下着法的自身亏损目数（最佳一选为 0；次选好手可能 > 0） */
+  solvedPtLoss?: number;
+  /** 玩家改下的是非一选稳健好手时，补充这手自身的即时亮点 */
+  chosenMoveNoteZh?: string;
+  explanation: FullMistakeExplanation;
+}
+
+/** 提取非一选稳健好手自身的简短亮点说明，避免与一选思路逐字重复 */
+export function extractChosenGoodMoveNoteZh(
+  solvedCoord: string,
+  expectedCoord: string,
+  tryFact: MoveFactSheet | null | undefined,
+  explanation: FullMistakeExplanation,
+): string | undefined {
+  if (solvedCoord === expectedCoord || !tryFact) return undefined;
+  const candidate =
+    tryFact.tacticalNotesZh[0]?.trim() ||
+    (tryFact.areaPurpose
+      ? `可在${tryFact.areaPurpose.regionZh}${tryFact.areaPurpose.kindZh}`
+      : '');
+  if (!candidate) return undefined;
+  if (explanation.whyBestGoodZh.some((line) => line === candidate || line.includes(candidate))) {
+    return undefined;
+  }
+  return candidate;
+}
+
+/** 由实战试改会话与评估结果构建右侧栏「破题简析卡」数据 */
+export function buildLiveMistakeSolvedBrief(args: {
+  drill: DrillSessionState;
+  solvedCoord: string;
+  quality: 'best' | 'good';
+  tryFact?: MoveFactSheet | null;
+  explanation: FullMistakeExplanation;
+}): LiveMistakeSolvedBrief {
+  const { drill, solvedCoord, quality, tryFact, explanation } = args;
+  const headlineZh =
+    quality === 'best'
+      ? `漂亮，小光！${solvedCoord} 正是最佳一选`
+      : `好手！${solvedCoord} 已化解失误`;
+  const chosenMoveNoteZh = extractChosenGoodMoveNoteZh(
+    solvedCoord,
+    drill.expectedCoord,
+    tryFact,
+    explanation,
+  );
+  const solvedPtLoss =
+    quality === 'best' ? 0 : tryFact?.ptLoss !== undefined ? tryFact.ptLoss : undefined;
+  return {
+    gameId: drill.mistakeGameId,
+    moveNum: drill.mistakeMoveNum,
+    solvedCoord,
+    expectedCoord: drill.expectedCoord,
+    quality,
+    headlineZh,
+    ...(drill.playedCoord ? { playedCoord: drill.playedCoord } : {}),
+    ...(drill.ptLoss !== undefined ? { ptLoss: drill.ptLoss } : {}),
+    ...(solvedPtLoss !== undefined ? { solvedPtLoss } : {}),
+    ...(chosenMoveNoteZh ? { chosenMoveNoteZh } : {}),
+    explanation,
+  };
+}
+
+/** 判定右侧「破题简析卡」在当前局面是否仍应保留：人机允许 AI 应完下一手，玩家再落子或悔棋/切模式即自动收起 */
+export function shouldKeepLiveSolvedBrief(args: {
+  brief: LiveMistakeSolvedBrief | null;
+  gameId: string;
+  activeView: string;
+  studyMode: boolean;
+  currentDepth: number;
+  isHumanVsHuman: boolean;
+}): boolean {
+  const { brief, gameId, activeView, studyMode, currentDepth, isHumanVsHuman } = args;
+  if (!brief) return false;
+  if (brief.gameId !== gameId || activeView !== 'play' || studyMode) return false;
+  const maxDepth = isHumanVsHuman ? brief.moveNum : brief.moveNum + 1;
+  return currentDepth >= brief.moveNum && currentDepth <= maxDepth;
 }
 
 export function buildDrillStateFromMistake(
@@ -92,7 +181,7 @@ export function buildLiveMistakeSession(args: {
 }): DrillSessionState {
   const { gameId, gameTitle, mistakeNodeId, parentNodeId, fact } = args;
   const noteZh = fact.refutation?.consequenceZh
-    ? `实战走 ${fact.playedCoord} 后，对方可${fact.refutation.consequenceZh}`
+    ? `实战走 ${fact.playedCoord} 后，${formatRefutationClauseZh(fact.refutation, '对方可')}`
     : fact.tacticalNotesZh[0];
 
   return {

@@ -248,11 +248,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 
         {/* 本地对弈引擎与模型缓存 */}
         <div className="space-y-2.5 border-t border-[var(--go-line)] pt-3.5">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center justify-between text-sm">
             <span className="go-font-display font-semibold text-[var(--go-text-2)]">
               本地对弈引擎
             </span>
-            <span className="go-font-display text-[11px] text-[var(--go-text-3)]">
+            <span className="go-font-display text-xs text-[var(--go-text-3)]">
               {engineSummary}
             </span>
           </div>
@@ -269,7 +269,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               <span>
                 {loadingHumanNet
                   ? '正在下载拟真棋风模型…'
-                  : '下载拟真棋风模型 (~94MB)'}
+                  : '下载拟真棋风模型 (~47MB)'}
               </span>
             </Button>
           )}

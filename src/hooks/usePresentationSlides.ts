@@ -98,9 +98,12 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
       const tree = treeRef.current;
       const startNode =
         (demo.fromNodeId ? tree.findNodeById(demo.fromNodeId) : null) ?? tree.current;
+      const inferredMoveNum =
+        fallbackMoveNum ??
+        (demo.moves.length > 0 ? startNode.depth + 1 : startNode.depth);
       const slide = buildSlideFromBoardDemo19({
         id: `demo_${startNode.id}_${Date.now()}`,
-        moveNum: fallbackMoveNum ?? startNode.depth,
+        moveNum: inferredMoveNum,
         baseBoard: startNode.board,
         demo,
       });
