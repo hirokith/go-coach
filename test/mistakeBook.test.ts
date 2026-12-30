@@ -366,6 +366,19 @@ describe('错题本局部合并、单局上限、重要度排序与存量净化'
     const loaded = loadMistakeBook();
     expect(loaded.map((x) => x.id)).toEqual(['g_legacy:87', 'g_done:42']);
     expect(localStorage.getItem('go-coach:mistake-book-purged-v2')).toBe('1');
+
+    // 验证畸形旧持久化记录不会导致排序或首页渲染崩溃
+    localStorage.setItem(
+      'go-coach:mistake-book-v1',
+      JSON.stringify([
+        { id: 'bad:1', gameId: 'bad', moveNum: 10, bestCoord: 'D4' }, // 缺 ptLoss
+        { id: 'partial:2', gameId: 'partial', moveNum: 55, bestCoord: 'Q16', ptLoss: 6.5 }, // 缺 tacticalTags
+      ]),
+    );
+    const normalized = loadMistakeBook();
+    expect(normalized.map((x) => x.id)).toEqual(['partial:2']);
+    expect(normalized[0]?.tacticalTags).toEqual([]);
+    expect(() => sortMistakesByPriority(normalized, now)).not.toThrow();
   });
 });
 

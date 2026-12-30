@@ -245,16 +245,76 @@ function readRawMistakeBook(): MistakeDrillItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (x): x is MistakeDrillItem =>
-          Boolean(x) &&
-          typeof x.id === 'string' &&
-          typeof x.gameId === 'string' &&
-          typeof x.moveNum === 'number' &&
-          typeof x.bestCoord === 'string',
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const out: MistakeDrillItem[] = [];
+    for (const rawItem of parsed) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const x = rawItem as Record<string, unknown>;
+      if (
+        typeof x.id !== 'string' ||
+        typeof x.gameId !== 'string' ||
+        typeof x.moveNum !== 'number' ||
+        !Number.isFinite(x.moveNum) ||
+        typeof x.bestCoord !== 'string' ||
+        typeof x.ptLoss !== 'number' ||
+        !Number.isFinite(x.ptLoss)
+      ) {
+        continue;
+      }
+      const tacticalTags = Array.isArray(x.tacticalTags)
+        ? x.tacticalTags.filter((t): t is string => typeof t === 'string')
+        : [];
+      const bestPv = Array.isArray(x.bestPv)
+        ? x.bestPv.filter((s): s is string => typeof s === 'string')
+        : [];
+      const playedPv = Array.isArray(x.playedPv)
+        ? x.playedPv.filter((s): s is string => typeof s === 'string')
+        : [];
+      const solvedCount =
+        typeof x.solvedCount === 'number' && Number.isFinite(x.solvedCount) && x.solvedCount > 0
+          ? Math.floor(x.solvedCount)
+          : 0;
+      const createdAt =
+        typeof x.createdAt === 'number' && Number.isFinite(x.createdAt) ? x.createdAt : 0;
+      const updatedAt =
+        typeof x.updatedAt === 'number' && Number.isFinite(x.updatedAt) ? x.updatedAt : createdAt;
+      const wrLossPct =
+        typeof x.wrLossPct === 'number' && Number.isFinite(x.wrLossPct) ? x.wrLossPct : undefined;
+      const phase =
+        x.phase === 'opening' || x.phase === 'middlegame' || x.phase === 'endgame'
+          ? x.phase
+          : undefined;
+      const grade: MoveGrade =
+        x.grade === 'best' ||
+        x.grade === 'good' ||
+        x.grade === 'inaccuracy' ||
+        x.grade === 'mistake' ||
+        x.grade === 'blunder'
+          ? x.grade
+          : 'mistake';
+      out.push({
+        id: x.id,
+        gameId: x.gameId,
+        gameTitle: typeof x.gameTitle === 'string' ? x.gameTitle : '对弈错题',
+        moveNum: x.moveNum,
+        mover: x.mover === 'white' ? 'white' : 'black',
+        playerRankLabel: typeof x.playerRankLabel === 'string' ? x.playerRankLabel : '',
+        grade,
+        gradeLabelZh: typeof x.gradeLabelZh === 'string' ? x.gradeLabelZh : '失误',
+        ptLoss: x.ptLoss,
+        ...(wrLossPct !== undefined ? { wrLossPct } : {}),
+        ...(phase !== undefined ? { phase } : {}),
+        playedCoord: typeof x.playedCoord === 'string' ? x.playedCoord : '',
+        bestCoord: x.bestCoord,
+        bestPv,
+        playedPv,
+        tacticalTags,
+        noteZh: typeof x.noteZh === 'string' ? x.noteZh : '',
+        solvedCount,
+        createdAt,
+        updatedAt,
+      });
+    }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
     return [];
   }

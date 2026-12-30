@@ -139,7 +139,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
               aria-pressed={sortBy === opt.key}
               onClick={() => setSortBy(opt.key)}
               className={[
-                'min-h-8 rounded-full px-3 font-medium transition',
+                'relative min-h-8 any-pointer-coarse:min-h-9 rounded-full px-3 font-medium transition',
                 sortBy === opt.key
                   ? 'bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
                   : 'text-[var(--go-text-3)] hover:text-[var(--go-text-1)]',
