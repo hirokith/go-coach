@@ -17,7 +17,7 @@ import {
   buildTerritoryJudgment19,
   estimateDeadStones19,
   type TerritoryJudgment19,
-} from '../engine/mcts19';
+} from '../engine/territory19';
 import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
 
 export interface UseScoringAndJudgmentOptions {

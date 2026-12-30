@@ -52,7 +52,7 @@ import {
   shouldAiRequestCounting19,
   shouldAiResign19,
   type WinratePoint19,
-} from '../engine/mcts19';
+} from '../engine/territory19';
 import type { EvaluateMoveNodeFn } from './useCoachActions';
 
 export interface FinalizeSettlementArgs {

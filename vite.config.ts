@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
 import {
   collectPrecacheUrls,
@@ -54,7 +55,7 @@ function externalizeOrtWasmAssetPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [externalizeOrtWasmAssetPlugin(), pwaServiceWorkerPlugin()],
+  plugins: [tailwindcss(), externalizeOrtWasmAssetPlugin(), pwaServiceWorkerPlugin()],
   worker: {
     format: 'es',
     plugins: () => [externalizeOrtWasmAssetPlugin()],
