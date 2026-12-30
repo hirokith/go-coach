@@ -502,7 +502,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
         setPendingPt(null);
       } else if (e.key === 'Enter') {
         if (
-          target &&
+          target instanceof Element &&
           (target.tagName === 'BUTTON' ||
             target.tagName === 'A' ||
             Boolean(target.closest('button, a, [role="button"]')))
