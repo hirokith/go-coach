@@ -254,6 +254,7 @@ function readRawMistakeBook(): MistakeDrillItem[] {
         typeof x.gameId !== 'string' ||
         typeof x.moveNum !== 'number' ||
         !Number.isFinite(x.moveNum) ||
+        (x.mover !== 'black' && x.mover !== 'white') ||
         typeof x.bestCoord !== 'string' ||
         typeof x.ptLoss !== 'number' ||
         !Number.isFinite(x.ptLoss)
@@ -296,7 +297,7 @@ function readRawMistakeBook(): MistakeDrillItem[] {
         gameId: x.gameId,
         gameTitle: typeof x.gameTitle === 'string' ? x.gameTitle : '对弈错题',
         moveNum: x.moveNum,
-        mover: x.mover === 'white' ? 'white' : 'black',
+        mover: x.mover,
         playerRankLabel: typeof x.playerRankLabel === 'string' ? x.playerRankLabel : '',
         grade,
         gradeLabelZh: typeof x.gradeLabelZh === 'string' ? x.gradeLabelZh : '失误',
