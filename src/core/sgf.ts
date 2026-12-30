@@ -60,6 +60,27 @@ export class GameNode19 {
   }
 }
 
+/** 当前盘面上每颗仍在的棋子对应的手数：同点提后复落取最新一手，让子与摆子不编号 */
+export function buildMoveNumberMap19(node: GameNode19): Map<number, number> {
+  const numbers = new Map<number, number>();
+  const seen = new Set<number>();
+  const color = node.board.color;
+  for (let n: GameNode19 | null = node; n?.parent; n = n.parent) {
+    if (n.move === PASS || seen.has(n.move)) continue;
+    seen.add(n.move);
+    if (color[n.move] === n.color) numbers.set(n.move, n.depth);
+  }
+  return numbers;
+}
+
+/** 当前分支里某一方是否已经停过一手 */
+export function hasPassedInLine19(node: GameNode19, color: StoneNumColor): boolean {
+  for (let n: GameNode19 | null = node; n?.parent; n = n.parent) {
+    if (n.move === PASS && n.color === color) return true;
+  }
+  return false;
+}
+
 const SGF_RECORD_INFO = ['BR', 'WR', 'EV', 'GN', 'DT', 'PC', 'RO', 'GC', 'SO', 'US', 'AN', 'CP'] as const;
 
 /**

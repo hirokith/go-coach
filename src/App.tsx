@@ -78,12 +78,14 @@ import {
   type BoardPerspective,
   type GoThemeMode,
   loadBoardPerspective,
+  loadShowMoveNumbers,
   loadThemeMode,
   saveBoardPerspective,
+  saveShowMoveNumbers,
   saveThemeMode,
 } from './core/theme';
 import { isSoundEnabled, playStoneClack, setSoundEnabled } from './core/gameSound';
-import { GameTree19 } from './core/sgf';
+import { buildMoveNumberMap19, GameTree19 } from './core/sgf';
 import {
   buildTacticalOverlayFromAnalysis19,
   buildTacticalOverlayFromDrill19,
@@ -229,6 +231,14 @@ export default function App() {
   const handleChangePerspective = useCallback((next: BoardPerspective) => {
     saveBoardPerspective(next);
     setBoardPerspective(next);
+  }, []);
+
+  const [showMoveNumbers, setShowMoveNumbers] = useState<boolean>(() => loadShowMoveNumbers());
+  const handleToggleMoveNumbers = useCallback(() => {
+    setShowMoveNumbers((prev) => {
+      saveShowMoveNumbers(!prev);
+      return !prev;
+    });
   }, []);
 
   const treeRef = useRef<GameTree19>(initialHydration.tree);
@@ -939,6 +949,15 @@ export default function App() {
   ]);
   const isPlayFinished = !studyMode && !drill.drillState && scoring.scoringState?.mode === 'finished';
   const isCountingConfirm = !studyMode && scoring.scoringState?.mode === 'confirming';
+  const moveNumbers = useMemo(
+    () => (showMoveNumbers ? buildMoveNumberMap19(currentNode) : null),
+    [currentNode, showMoveNumbers],
+  );
+  // 只在 AI 停的那一手仍是当前手时展示；玩家继续落子、悔棋或终局后自然消失
+  const aiPassNotice =
+    !studyMode && !isPlayFinished && gameActions.aiPassNotice?.nodeId === currentNode.id
+      ? gameActions.aiPassNotice
+      : null;
   const setupPreviewBoard = useMemo(
     () => (setupDraft ? buildSetupPreviewBoard19(setupDraft) : null),
     [setupDraft],
@@ -1749,6 +1768,11 @@ export default function App() {
             onToggleTheme={handleToggleTheme}
             onToggleSound={handleToggleSound}
             onToggleBoardPerspective={handleTogglePerspective}
+            showMoveNumbers={showMoveNumbers}
+            moveNumbers={moveNumbers}
+            onToggleMoveNumbers={handleToggleMoveNumbers}
+            aiPassNotice={aiPassNotice}
+            onDismissAiPassNotice={gameActions.dismissAiPassNotice}
           />
         )}
       </div>

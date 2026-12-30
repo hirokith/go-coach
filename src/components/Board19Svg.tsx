@@ -116,6 +116,8 @@ export interface Board19SvgProps {
   interactive: boolean;
   confirmTap: boolean;
   showLiberties: boolean;
+  /** 当前盘面每颗子的手数；为空时不显示 */
+  moveNumbers?: ReadonlyMap<number, number> | null;
   hintCoord?: string | null;
   spotlightCoord?: string | null;
   demo?: BoardDemoInstruction | null;
@@ -177,6 +179,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   interactive,
   confirmTap,
   showLiberties,
+  moveNumbers = null,
   hintCoord,
   spotlightCoord,
   demo,
@@ -284,6 +287,16 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
         ? renderBoard.lastMove
         : lastMove;
   const isSetupMode = setupTool !== null;
+  // 手数只标在实战盘面上；气数、支招/推演编号、点目形势与历史预演出现时隐藏，避免两套数字打架
+  const visibleMoveNumbers =
+    showLiberties ||
+    activeTactical ||
+    activePresentation ||
+    scoringView ||
+    territoryView ||
+    isLegacyHistoricalPreview
+      ? null
+      : moveNumbers;
   const isTacticalHint = activeTactical?.model.source === 'hint';
   const isPreviewLocked = Boolean(
     !isSetupMode &&
@@ -1340,7 +1353,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
             </g>
           )}
 
-          {/* 最新落子圆环标记与气数预警 */}
+          {/* 最新落子标记、手数与气数预警（手数在气数、推演、点目等各类数字标注出现时隐藏，避免叠字） */}
           <g pointerEvents="none">
             {POINTS.map((p) => {
               const c = renderBoard.color[p];
@@ -1350,12 +1363,13 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
               const isLast = p === effectiveLastMove;
               const libs = showLiberties ? libertyByHead.get(renderBoard.head[p]!) : undefined;
               const showLibertyNum = libs !== undefined && libs <= 3;
+              const moveNum = visibleMoveNumbers?.get(p);
               const markerColor =
                 c === WHITE ? '#cf3a3a' : isNight ? '#f05d54' : '#e04840';
 
               return (
                 <React.Fragment key={p}>
-                  {isLast && (
+                  {isLast && moveNum === undefined && (
                     <g data-last-move-marker="true">
                       {!showLibertyNum ? (
                         <circle cx={cx} cy={cy} r="6" fill={markerColor} />
@@ -1371,6 +1385,23 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
                         />
                       )}
                     </g>
+                  )}
+                  {moveNum !== undefined && (
+                    <text
+                      data-move-number={moveNum}
+                      x={cx}
+                      y={cy + 1}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontFamily="ui-sans-serif, system-ui, sans-serif"
+                      fontSize={moveNum >= 100 ? 15.5 : 18}
+                      fontWeight="600"
+                      letterSpacing={moveNum >= 100 ? -0.6 : 0}
+                      style={{ fontVariantNumeric: 'tabular-nums' }}
+                      fill={isLast ? markerColor : c === BLACK ? '#f5f5f4' : '#1c1917'}
+                    >
+                      {moveNum}
+                    </text>
                   )}
                   {showLibertyNum && (
                     <text

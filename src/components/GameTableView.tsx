@@ -23,6 +23,7 @@ import {
   FileUp,
   Flag,
   Flame,
+  Hash,
   Lasso,
   LayoutGrid,
   Lightbulb,
@@ -64,6 +65,7 @@ import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import type { ActiveScoringState } from '../core/workbenchHelpers';
 import type { TerritoryJudgment19, WinratePoint19 } from '../engine/mcts19';
 import type { PresentationPlaybackState } from '../hooks/usePresentationSlides';
+import type { AiPassNotice } from '../hooks/useGamePlayActions';
 import { Board19Svg } from './Board19Svg';
 import { BoardScoringOverlay } from './BoardScoringOverlay';
 import { BoardTacticalCard } from './BoardTacticalCard';
@@ -320,6 +322,13 @@ export interface GameTableViewProps {
   onToggleTheme: () => void;
   onToggleSound: () => void;
   onToggleBoardPerspective: () => void;
+  // 一键手数：moveNumbers 为当前盘面每颗子的手数，关闭时为 null
+  showMoveNumbers?: boolean;
+  moveNumbers?: ReadonlyMap<number, number> | null;
+  onToggleMoveNumbers?: () => void;
+  // AI 停一手后的点目提议
+  aiPassNotice?: AiPassNotice | null;
+  onDismissAiPassNotice?: () => void;
   // 保持兼容类型签名（由 App 层管理）
   onSelectSlide?: (idx: number) => void;
   onSelectBranch?: (key: PresentationBranchKey) => void;
@@ -467,6 +476,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   onToggleTheme,
   onToggleSound,
   onToggleBoardPerspective,
+  showMoveNumbers = false,
+  moveNumbers = null,
+  onToggleMoveNumbers,
+  aiPassNotice = null,
+  onDismissAiPassNotice,
 }) => {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [endMenuOpen, setEndMenuOpen] = useState(false);
@@ -1196,6 +1210,17 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               ].join(' ')}
             />
           </IconButton>
+          {onToggleMoveNumbers && (
+            <IconButton
+              size="md"
+              onClick={onToggleMoveNumbers}
+              aria-pressed={showMoveNumbers}
+              title={showMoveNumbers ? '隐藏手数' : '显示手数'}
+              aria-label={showMoveNumbers ? '隐藏手数' : '显示手数'}
+            >
+              <Hash className={['h-4 w-4', showMoveNumbers ? 'text-[var(--go-accent)]' : ''].join(' ')} />
+            </IconButton>
+          )}
           <IconButton
             size="md"
             onClick={onToggleTheme}
@@ -1408,6 +1433,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             interactive={setupDraft ? true : canHumanPlayNow}
             confirmTap={setupDraft ? false : confirmTap}
             showLiberties={showLiberties}
+            moveNumbers={setupPreviewBoard || drillDisplayBoard ? null : moveNumbers}
             hintCoord={setupDraft ? null : hintCoord}
             spotlightCoord={effectiveSpotlightCoord}
             demo={setupDraft ? null : boardDemo}
@@ -1575,6 +1601,38 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {/* AI 停一手后的点目提议（大局已定 / 官子已收完），与停一手操作就近放在技能盘上方 */}
+          {aiPassNotice && (
+            <div
+              role="status"
+              data-ai-pass-notice={aiPassNotice.reason}
+              className="go-lacquer-frame go-font-display relative z-10 flex w-full max-w-md flex-col gap-2.5 rounded-lg px-3.5 py-3 lg:max-w-none"
+            >
+              <div className="flex items-start gap-2">
+                <Flag className="mt-0.5 h-4 w-4 shrink-0 text-[var(--go-accent)]" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-[var(--go-text-1)]">
+                    {aiPassNotice.reason === 'decided' ? '对方提议点目' : '对方停了一手'}
+                  </p>
+                  <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
+                    {aiPassNotice.reason === 'decided'
+                      ? '盘面差距已经拉开，胜负已分。你也停一手，就按中国规则数子结算；想下完也可以继续落子。'
+                      : '官子已经收完。你也停一手，就按中国规则数子结算。'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="emerald" size="sm" onClick={onPass} className="flex-1 gap-1">
+                  <Calculator className="h-3.5 w-3.5" />
+                  <span>停一手，点目</span>
+                </Button>
+                <Button variant="ghost" size="sm" onClick={onDismissAiPassNotice} className="flex-1">
+                  继续下
+                </Button>
+              </div>
             </div>
           )}
 

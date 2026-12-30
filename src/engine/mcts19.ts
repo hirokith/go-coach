@@ -963,21 +963,34 @@ export function isTerritorySettledForPass19(
   return true;
 }
 
-/**
- * 中高段位（2级 ~ 6段）AI 在大局已定、胜率低于 1% 且目差落后超过 35 目时主动投子认输，避免无意义垃圾时间；
- * 初中级（25级 ~ 3级）AI 不提前认输，陪伴学棋者完整体验收官与点目数子。
- */
+/** 大局已定：110 手后轮到 AI 时，AI 胜率低于 1% 且落后至少 35 目 */
+function isGameDecidedAgainstAi19(board: Board19, analysis: PositionAnalysis19): boolean {
+  if (board.moveCount < 110) return false;
+  const aiWinrate = board.toPlay === BLACK ? analysis.blackWinrate : 1 - analysis.blackWinrate;
+  const aiLead = analysis.blackScoreLead * sign(board.toPlay);
+  return aiWinrate < 0.01 && aiLead <= -35;
+}
+
+/** 中高段位（2级 ~ 6段）大局已定时投子认输，避免无意义的垃圾时间 */
 export function shouldAiResign19(args: {
   board: Board19;
   kyu: number;
   analysis: PositionAnalysis19;
 }): boolean {
-  const { board, kyu, analysis } = args;
-  if (kyu > 2 || board.moveCount < 110) return false;
-  const s = sign(board.toPlay);
-  const aiWinrate = board.toPlay === BLACK ? analysis.blackWinrate : 1 - analysis.blackWinrate;
-  const aiLead = analysis.blackScoreLead * s;
-  return aiWinrate < 0.01 && aiLead <= -35;
+  return args.kyu <= 2 && isGameDecidedAgainstAi19(args.board, args.analysis);
+}
+
+/**
+ * 初中级（25级 ~ 3级）大局已定时不认输，而是停一手提议点目，让学棋者照样走完数子结算；
+ * 每条分支只提议一次：对手拒绝继续下后，AI 恢复正常应对。
+ */
+export function shouldAiRequestCounting19(args: {
+  board: Board19;
+  kyu: number;
+  analysis: PositionAnalysis19;
+  aiHasPassed: boolean;
+}): boolean {
+  return args.kyu > 2 && !args.aiHasPassed && isGameDecidedAgainstAi19(args.board, args.analysis);
 }
 
 /** 判定某落点是否为空旷无棋子相邻的孤立一路点（非官子/死活急所时绝不应在单网兜底中被抽中） */
