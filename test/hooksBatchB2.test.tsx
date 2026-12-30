@@ -233,7 +233,11 @@ describe('usePresentationSlides', () => {
       usePresentationSlides({
         treeRef: { current: tree },
         keyMomentsRef: { current: [km] },
-        factsMapRef: { current: new Map([[node.id, { fact, analysis: makeMockAnalysis() }]]) },
+        factsMapRef: {
+          current: new Map([
+            [node.id, { fact, analysis: makeMockAnalysis(), bestPrior: 0.35, isDeep: false }],
+          ]),
+        },
         studyModeRef: { current: true },
         evaluateMoveNodeRef: { current: null },
         engineReady: null,

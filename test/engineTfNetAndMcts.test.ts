@@ -216,7 +216,7 @@ describe('KataGoTfNet19 real CPU forward pass', () => {
     const spatial = new Float32Array(AREA * SPATIAL_CHANNELS);
     const global = new Float32Array(GLOBAL_CHANNELS);
     const meta = new Float32Array(192);
-    fillHumanSlMeta19('rank_15k', meta);
+    fillHumanSlMeta19('rank_15k', 'black', meta);
     const outputs = await net.evaluateBatch(spatial, global, [BLACK], meta);
     expect(outputs).toHaveLength(1);
     expect(outputs[0]!.policyLogits.length).toBe(AREA + 1);
@@ -259,7 +259,7 @@ describe('features19 & mcts19 comprehensive coverage', () => {
     expect(global.some((v) => v !== 0)).toBe(true);
 
     const meta = new Float32Array(192);
-    fillHumanSlMeta19('rank_15k', meta);
+    fillHumanSlMeta19('rank_15k', 'black', meta);
     expect(meta.length).toBe(192);
   });
 
@@ -313,9 +313,13 @@ describe('features19 & mcts19 comprehensive coverage', () => {
     expect(scanRes.curve.length).toBeGreaterThan(0);
     expect(scanProgress.length).toBeGreaterThan(0);
 
-    expect(typeof isTerritorySettledForPass19(built.board, new Float32Array(AREA).fill(0.95))).toBe(
-      'boolean',
-    );
+    expect(
+      typeof isTerritorySettledForPass19(
+        built.board,
+        new Float32Array(AREA).fill(0.95),
+        'proactive',
+      ),
+    ).toBe('boolean');
   });
 });
 

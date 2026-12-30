@@ -45,7 +45,7 @@ describe('useEngineBoot', () => {
     const clientModule = await import('../src/engine/client');
     const origProto = clientModule.KataGoClient19.prototype;
     vi.spyOn(origProto, 'onProgress').mockImplementation((cb) => {
-      progressListeners.push(cb);
+      progressListeners.push(cb as (p: unknown) => void);
       return () => {};
     });
     vi.spyOn(origProto, 'init').mockImplementation(initMock);
@@ -142,7 +142,7 @@ describe('useScoringAndJudgment', () => {
       gameId: 'g-score-1',
       playerColor: 'black' as const,
       playerNumColor: BLACK,
-      opponentModeRef: { current: 'ai' as const },
+      opponentModeRef: { current: 'ai' as 'ai' | 'human' },
       isWorkbenchView: true,
       boardVersion: 1,
       currentKyuRef: { current: 15 },

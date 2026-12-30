@@ -535,6 +535,126 @@ describe('GameCoachDO runtime flows', () => {
     expect(doneMsg?.content).toContain('推演完成，黑棋更优。');
     expect(db.prepare('SELECT call_id FROM pending_tool WHERE id = 1').get()).toBeUndefined();
   });
+
+  it('persists Gemini pending_tool and resumes cleanly on tool_result, including demonstrate_on_board', async () => {
+    let callCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        callCount++;
+        const sse =
+          callCount === 1
+            ? [
+                'data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"demonstrate_on_board","args":{"fromNodeId":"n1","moves":["Q16"]}}},{"functionCall":{"name":"analyze_variation","args":{"fromNodeId":"n1","moves":["Q16"],"reason":"test"}}}]}}]}',
+              ].join('\n\n') + '\n\n'
+            : [
+                'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Gemini 推演完毕。"}]}}]}',
+              ].join('\n\n') + '\n\n';
+        return new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+
+    const { db, sockets, instance, flush } = createDoHarness({
+      GEMINI_API_KEY: 'gm-secret-not-stored',
+    });
+    const ws = { send: vi.fn() } as unknown as WebSocket;
+    sockets.push(ws as unknown as { send: ReturnType<typeof vi.fn> });
+
+    await instance.webSocketMessage(
+      ws,
+      JSON.stringify({
+        type: 'ask_coach',
+        requestId: 'req-gm-tool',
+        mode: 'user_question',
+        nodeId: 'n1',
+        moveNum: 12,
+        question: 'Gemini 看看 Q16',
+        factSheet: makeFactSheet(),
+      }),
+    );
+    await flush();
+
+    const row = db.prepare('SELECT call_id, state_json FROM pending_tool WHERE id = 1').get() as {
+      call_id: string;
+      state_json: string;
+    };
+    expect(row.state_json).not.toContain('gm-secret-not-stored');
+
+    await instance.webSocketMessage(
+      ws,
+      JSON.stringify({
+        type: 'tool_result',
+        callId: row.call_id,
+        output: { blackWinrate: 0.6 },
+      }),
+    );
+    await flush();
+
+    const payloads = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
+      JSON.parse(String(c[0])),
+    );
+    expect(payloads.some((p) => p.type === 'message_done' && String(p.content).includes('Gemini'))).toBe(
+      true,
+    );
+  });
+
+  it('covers /r2-models hf/ and ort/ R2 hits and upstream streaming', async () => {
+    const bucket = makeFakeBucket({
+      'kokoro-v1.1-zh/config.json': '{"ok":true}',
+      'ort/ort-wasm-simd-threaded.asyncify.mjs': 'export default 1;',
+    });
+    const ctx = makeExecutionContext();
+    const env = {
+      ASSETS: undefined as unknown as Fetcher,
+      GAME_COACH_DO: {} as DurableObjectNamespace<GameCoachDO>,
+      MODEL_BUCKET: bucket as unknown as R2Bucket,
+    };
+
+    const hfHit = await worker.fetch(
+      new Request('https://example.test/r2-models/hf/onnx-community/Kokoro-82M-v1.1-zh-ONNX/resolve/main/config.json'),
+      env,
+      ctx as unknown as ExecutionContext,
+    );
+    expect(hfHit.status).toBe(200);
+
+    const ortHit = await worker.fetch(
+      new Request('https://example.test/r2-models/ort/ort-wasm-simd-threaded.asyncify.mjs'),
+      env,
+      ctx as unknown as ExecutionContext,
+    );
+    expect(ortHit.status).toBe(200);
+  });
+
+  it('falls back gracefully with diagnostic when upstream LLM returns HTTP 500', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('upstream error', { status: 500 })));
+    const { sockets, instance, flush } = createDoHarness({
+      OPENAI_API_KEY: 'sk-err-test',
+    });
+    const ws = { send: vi.fn() } as unknown as WebSocket;
+    sockets.push(ws as unknown as { send: ReturnType<typeof vi.fn> });
+
+    await instance.webSocketMessage(
+      ws,
+      JSON.stringify({
+        type: 'ask_coach',
+        requestId: 'req-llm-500',
+        mode: 'user_question',
+        nodeId: 'n1',
+        moveNum: 12,
+        question: '出错回退测试',
+        factSheet: makeFactSheet(),
+      }),
+    );
+    await flush();
+
+    const payloads = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
+      JSON.parse(String(c[0])),
+    );
+    expect(payloads.some((p) => p.type === 'message_done' || p.type === 'message_error')).toBe(true);
+  });
 });
 
 describe('worker/openaiResponses.ts & worker/localCoachFallback.ts', () => {

@@ -2,8 +2,8 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MoveFactSheet } from '../shared/types';
-import { BLACK, Board19, pt, WHITE } from '../src/core/board19';
-import { buildDrillStateFromMistake, type MistakeDrillItem } from '../src/core/mistakeBook';
+import { BLACK, Board19, pt } from '../src/core/board19';
+import type { MistakeDrillItem } from '../src/core/mistakeBook';
 import { GameTree19 } from '../src/core/sgf';
 import { Board19Svg } from '../src/components/Board19Svg';
 import { CoachPanel } from '../src/components/CoachPanel';
@@ -53,7 +53,7 @@ describe('CoachPanel rich interaction coverage', () => {
       tacticalTags: ['slow'],
       tacticalNotesZh: ['方向偏缓'],
       rootCauseZh: '忽略了右上角大场',
-    } as MoveFactSheet;
+    } as unknown as MoveFactSheet;
 
     render(
       <CoachPanel
@@ -247,7 +247,6 @@ describe('Board19Svg tactical, presentation, setup, and annotate stroke coverage
         interactive
         confirmTap={false}
         showLiberties={false}
-        setupMode
         drillPlayedCoord="D16"
         drillTriedCoords={['Q4']}
         onPlayPoint={onPlayPoint}
@@ -344,7 +343,7 @@ describe('useCoachSession tool calls, errors, 401 probe, and actions', () => {
         currentKyu: 15,
       });
       result.current.askCoach({
-        mode: 'user_question',
+        mode: 'free_question',
         nodeId: 'n1',
         moveNum: 1,
         question: 'hi',
@@ -408,7 +407,7 @@ describe('usePresentationSlides message/move presentation & selectBranch', () =>
       await result.current.handleOpenMovePresentation(2, msg);
     });
     act(() => {
-      result.current.selectBranch('played');
+      result.current.selectBranch('actual');
       result.current.selectBranch('best');
     });
     expect(result.current.presentationState).not.toBeNull();
@@ -435,7 +434,7 @@ describe('useDrillSession hint/reveal/retry/play coverage', () => {
       attempts: 0,
       createdAt: Date.now(),
       lastPracticedAt: null,
-    } as MistakeDrillItem;
+    } as unknown as MistakeDrillItem;
 
     const { result } = renderHook(() =>
       useDrillSession({
@@ -481,6 +480,6 @@ describe('useDrillSession hint/reveal/retry/play coverage', () => {
       result.current.handleDrillRetry();
       result.current.handleDrillPlayPoint(pt(15, 3));
     });
-    expect(buildDrillStateFromMistake).toBeUndefined;
+    expect(result.current.unsolvedMistakeCount).toBe(1);
   });
 });

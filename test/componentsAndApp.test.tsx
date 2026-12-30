@@ -458,9 +458,9 @@ describe('Focused component coverage', () => {
       deleteBuffer: () => {},
     };
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-      fakeGl as unknown as RenderingContext,
+      fakeGl as never,
     );
-    const { unmount } = render(<AmbientLightCanvas themeMode="night" />);
+    const { unmount } = render(<AmbientLightCanvas theme="night" />);
     window.dispatchEvent(new Event('resize'));
     window.dispatchEvent(new PointerEvent('pointermove', { clientX: 100, clientY: 100 }));
     unmount();
