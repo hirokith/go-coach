@@ -116,7 +116,7 @@ export function resolveLlmCandidates(
 }
 
 export function shouldFailoverToBackupProvider(errMsg: string): boolean {
-  return /HTTP (400|401|403|404|408|429|500|502|503|504|522|524)|timeout|timed out|超时|aborted|TimeoutError|fetch failed|network|insufficient_quota|credit_balance_exhausted|RESOURCE_EXHAUSTED|quota|rate limit|API key not valid/i.test(
+  return /HTTP (401|403|404|408|429|500|502|503|504|522|524)|timeout|timed out|超时|aborted|TimeoutError|fetch failed|network|insufficient_quota|credit_balance_exhausted|RESOURCE_EXHAUSTED|quota|rate limit|API key not valid/i.test(
     errMsg,
   );
 }

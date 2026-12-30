@@ -50,6 +50,8 @@ export interface UseScoringAndJudgmentOptions {
     mistakeTags: string[],
   ) => void;
   setProfile: Dispatch<SetStateAction<PlayerProfileState>>;
+  profile?: PlayerProfileState;
+  triggerLevelBanner?: (step: 'up' | 'down') => void;
   setRecentGames: Dispatch<SetStateAction<RecentGameEntry[]>>;
   setAnalyzingMove: Dispatch<SetStateAction<boolean>>;
   onClearBoardOverlays: () => void;
@@ -78,6 +80,8 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     syncGame,
     recordOutcome,
     setProfile,
+    profile,
+    triggerLevelBanner,
     setRecentGames,
     setAnalyzingMove,
     onClearBoardOverlays,
@@ -247,12 +251,23 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
           (v) => v.fact.tacticalTags,
         );
         recordOutcome(outcome, args.marginAbs, mistakeTags);
-        setProfile((prev) =>
-          applyGameOutcomeToProfile(prev, outcome, {
+        if (profile) {
+          const res = applyGameOutcomeToProfile(profile, outcome, {
             marginAbs: args.marginAbs,
             mistakeTags,
-          }).next,
-        );
+          });
+          setProfile(res.next);
+          if (res.step === 'up' || res.step === 'down') {
+            triggerLevelBanner?.(res.step);
+          }
+        } else {
+          setProfile((prev) =>
+            applyGameOutcomeToProfile(prev, outcome, {
+              marginAbs: args.marginAbs,
+              mistakeTags,
+            }).next,
+          );
+        }
       }
 
       setRecentGames(
@@ -284,12 +299,14 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       opponentModeRef,
       playerColor,
       playerNumColor,
+      profile,
       recordOutcome,
       setProfile,
       setRecentGames,
       settledGamesRef,
       syncGame,
       treeRef,
+      triggerLevelBanner,
     ],
   );
 

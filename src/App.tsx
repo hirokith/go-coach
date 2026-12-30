@@ -587,7 +587,7 @@ export default function App() {
   }, [session.messages]);
 
   currentKyuRef.current = session.profile.currentKyu;
-  const { syncGame, askCoach, recordOutcome, setProfile, setMessages } = session;
+  const { syncGame, askCoach, recordOutcome, setProfile, setMessages, triggerLevelBanner } = session;
 
   const scoring = useScoringAndJudgment({
     initialScoringState,
@@ -610,6 +610,8 @@ export default function App() {
     syncGame,
     recordOutcome,
     setProfile,
+    profile: session.profile,
+    triggerLevelBanner,
     setRecentGames,
     setAnalyzingMove,
     onClearBoardOverlays: clearBoardOverlays,

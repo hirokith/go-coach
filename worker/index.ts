@@ -14,6 +14,7 @@ import {
   resolveAllowedOrtPath,
 } from '../shared/kokoroModelKeys';
 import { isAllowedKataGoModelKey, resolveUpstreamModelStoreKey } from '../shared/modelKeys';
+import { checkFamilyPasscode } from './auth';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 import { handleYikeSgfRequest } from './yikeHandler';
 
@@ -154,16 +155,6 @@ function streamAndCacheTarget(
   }
 
   return new Response(body, { status: 200, headers });
-}
-
-function checkFamilyPasscode(request: Request, url: URL, env: WorkerEnv): boolean {
-  const expected = env.FAMILY_PASSCODE?.trim();
-  if (!expected) return true; // 未设置口令时默认放行（方便本地开发）
-
-  const authHeader = request.headers.get('Authorization');
-  if (authHeader === `Bearer ${expected}`) return true;
-  const queryCode = url.searchParams.get('passcode');
-  return queryCode === expected;
 }
 
 export default {
