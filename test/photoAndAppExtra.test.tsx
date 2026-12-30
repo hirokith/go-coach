@@ -171,15 +171,24 @@ describe('Venue views & dialog edge-case coverage', () => {
         onBackToBoard={vi.fn()}
       />,
     );
-    expect(screen.getByText(/15/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /立即闯关此题/ }));
+    expect(onPracticeMistake).toHaveBeenCalledWith(sampleMistake);
+    fireEvent.click(screen.getByRole('button', { name: /看正解推演/ }));
+    expect(onInspectSolution).toHaveBeenCalledWith(sampleMistake);
+    fireEvent.click(screen.getByRole('button', { name: '从错题本移除' }));
+    expect(onDeleteMistake).toHaveBeenCalledWith('mk-1');
 
+    fireEvent.click(screen.getByRole('button', { name: '已掌握 (0)' }));
+    expect(screen.getByText('当前筛选条件下没有错题')).toBeTruthy();
+
+    const onStatsStart = vi.fn();
     cleanup();
     render(
       <StatsAnalysisView
         profile={sampleProfile}
         games={[sampleGame]}
         mistakes={[sampleMistake]}
-        onStartNewGame={vi.fn()}
+        onStartNewGame={onStatsStart}
         onOpenDrills={vi.fn()}
         onPracticeMistake={onPracticeMistake}
         onOpenGames={vi.fn()}
@@ -188,5 +197,6 @@ describe('Venue views & dialog edge-case coverage', () => {
     act(() => {
       fireEvent.click(screen.getByRole('button', { name: '开启升降级对局' }));
     });
+    expect(onStatsStart).toHaveBeenCalledTimes(1);
   });
 });

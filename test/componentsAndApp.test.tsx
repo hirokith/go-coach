@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BLACK, Board19, pt, WHITE } from '../src/core/board19';
 import { STORAGE_KEYS } from '../src/platform/storage';
-import { AmbientLightCanvas } from '../src/components/AmbientLightCanvas';
 import { Board19Svg } from '../src/components/Board19Svg';
 import {
   createInitialEngineBootProgress,
@@ -198,7 +197,9 @@ describe('Full <App /> integration', () => {
 
     // Enter & cancel setup mode
     fireEvent.click(screen.getByRole('button', { name: '自由摆子' }));
+    expect(screen.getByText(/自由摆子中/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByText(/自由摆子中/)).toBeNull();
 
     // Open NewGameDialog from more menu and start human game
     fireEvent.click(screen.getByRole('button', { name: '更多棋局操作' }));
@@ -227,13 +228,15 @@ describe('Full <App /> integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '回到开局' }));
     fireEvent.click(screen.getByRole('button', { name: '跳至末手' }));
 
-    // Open counting & confirm score
+    // Open counting & confirm score / toggles
+    const prevTheme = document.documentElement.dataset.theme;
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '切换昼夜主题' }));
       fireEvent.click(screen.getByRole('button', { name: /显示手数|隐藏手数/ }));
       fireEvent.click(screen.getByRole('button', { name: '切换棋盘视角' }));
       fireEvent.click(screen.getByRole('button', { name: /落子音效/ }));
     });
+    expect(document.documentElement.dataset.theme).not.toBe(prevTheme);
   });
 });
 
@@ -371,8 +374,9 @@ describe('Focused component coverage', () => {
     fireEvent.pointerMove(svg, { clientX: 200, clientY: 44 });
     fireEvent.click(svg, { clientX: 200, clientY: 44 });
     const dot = svg.querySelector('g.cursor-pointer');
-    if (dot) fireEvent.click(dot);
-    expect(onJumpToMove.mock.calls.length + onOpenMomentSlide.mock.calls.length).toBeGreaterThan(0);
+    expect(dot).not.toBeNull();
+    fireEvent.click(dot!);
+    expect(onOpenMomentSlide).toHaveBeenCalledWith(0);
   });
 
   it('renders EngineBootGate across phases and retry state', () => {
@@ -420,49 +424,5 @@ describe('Focused component coverage', () => {
     fireEvent.click(screen.getByRole('button', { name: '导入' }));
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(onImportSgf).not.toHaveBeenCalled();
-  });
-
-  it('initializes and cleans up AmbientLightCanvas with mocked WebGL2 context', () => {
-    const fakeGl = {
-      VERTEX_SHADER: 1,
-      FRAGMENT_SHADER: 2,
-      COMPILE_STATUS: 3,
-      LINK_STATUS: 4,
-      ARRAY_BUFFER: 5,
-      STATIC_DRAW: 6,
-      FLOAT: 7,
-      TRIANGLE_STRIP: 8,
-      createShader: () => ({}),
-      shaderSource: () => {},
-      compileShader: () => {},
-      getShaderParameter: () => true,
-      createProgram: () => ({}),
-      attachShader: () => {},
-      bindAttribLocation: () => {},
-      linkProgram: () => {},
-      getProgramParameter: () => true,
-      useProgram: () => {},
-      createBuffer: () => ({}),
-      bindBuffer: () => {},
-      bufferData: () => {},
-      getAttribLocation: () => 0,
-      enableVertexAttribArray: () => {},
-      vertexAttribPointer: () => {},
-      getUniformLocation: () => ({}),
-      uniform2f: () => {},
-      uniform1f: () => {},
-      viewport: () => {},
-      drawArrays: () => {},
-      deleteProgram: () => {},
-      deleteShader: () => {},
-      deleteBuffer: () => {},
-    };
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-      fakeGl as never,
-    );
-    const { unmount } = render(<AmbientLightCanvas theme="night" />);
-    window.dispatchEvent(new Event('resize'));
-    window.dispatchEvent(new PointerEvent('pointermove', { clientX: 100, clientY: 100 }));
-    unmount();
   });
 });

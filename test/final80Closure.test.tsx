@@ -1,13 +1,12 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BLACK, pt, WHITE } from '../src/core/board19';
+import { BLACK, PASS, pt, WHITE } from '../src/core/board19';
 import { saveLocalGameSnapshot, upsertRecentGame } from '../src/core/gameRouter';
-import type { MistakeDrillItem } from '../src/core/mistakeBook';
 import { GameTree19 } from '../src/core/sgf';
 import { PhotoImportModal } from '../src/components/PhotoImportModal';
 import { KataGoClient19 } from '../src/engine/client';
-import { useDrillSession } from '../src/hooks/useDrillSession';
 import { useGamePlayActions } from '../src/hooks/useGamePlayActions';
 import { STORAGE_KEYS } from '../src/platform/storage';
 import App from '../src/App';
@@ -130,26 +129,43 @@ describe('Full <App /> endgame, setup commit, drills, games library & coach draw
       komi: 7.5,
       updatedAt: Date.now(),
     });
+    // Seed mistake on a separate gameId so deleting 'seed-g' does not cascade-delete it
+    const otherTree = new GameTree19();
+    otherTree.play(pt(3, 3));
+    otherTree.play(pt(15, 15));
+    otherTree.play(pt(3, 15));
+    saveLocalGameSnapshot('other-g', {
+      sgf: otherTree.toSGF(),
+      playerColor: 'black',
+      opponentMode: 'ai',
+      studyMode: false,
+      cursorDepth: 3,
+      updatedAt: Date.now(),
+    });
     localStorage.setItem(
       STORAGE_KEYS.mistakeBook,
       JSON.stringify([
         {
-          id: 'm-seed-1',
-          gameId: 'seed-g',
+          id: 'other-g:3',
+          gameId: 'other-g',
+          gameTitle: '复盘错题局',
           moveNum: 3,
-          sgfPrefix: '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese];B[pd];W[dd])',
-          playedCoord: 'D4',
-          bestCoord: 'Q16',
-          ptLoss: 4.5,
-          wrLossPct: 14,
-          bestPv: ['Q16', 'Q14'],
-          tacticalTags: ['slow'],
+          mover: 'black',
+          playerRankLabel: '15级',
           grade: 'mistake',
           gradeLabelZh: '问题手',
+          ptLoss: 4.5,
+          wrLossPct: 14,
+          phase: 'opening',
+          playedCoord: 'D4',
+          bestCoord: 'Q16',
+          bestPv: ['Q16', 'Q14'],
+          playedPv: ['D4'],
+          tacticalTags: ['slow'],
+          noteZh: '右上角为急所',
           solvedCount: 0,
-          attempts: 1,
           createdAt: Date.now(),
-          lastPracticedAt: null,
+          updatedAt: Date.now(),
         },
       ]),
     );
@@ -160,27 +176,23 @@ describe('Full <App /> endgame, setup commit, drills, games library & coach draw
       await Promise.resolve();
     });
 
-    // Open Games library -> review seed game
+    // Open Games library -> delete seed game
     fireEvent.click(screen.getByRole('button', { name: /战谱馆/ }));
     expect(screen.getAllByText('种子对局').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: '删除此局记录' }));
+    expect(screen.queryByText('种子对局')).toBeNull();
 
-    // Go back home -> Drills -> practice mistake -> back -> stats -> home
+    // Go back home -> Drills -> practice mistake -> back to home
     fireEvent.click(screen.getByRole('button', { name: '大厅' }));
     fireEvent.click(screen.getAllByRole('button', { name: /错题集/ })[0]!);
-    const practiceBtn = screen.queryByRole('button', { name: /重练|闯关/ });
-    if (practiceBtn) {
-      fireEvent.click(practiceBtn);
-      await act(async () => {
-        await Promise.resolve();
-      });
-    } else {
-      fireEvent.click(screen.getByRole('button', { name: '大厅' }));
-    }
+    fireEvent.click(screen.getByRole('button', { name: /立即闯关此题/ }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText('19路围棋棋盘')).toBeTruthy();
 
     // Start new AI game via Home -> play -> counting -> confirm -> summary
-    const homeBtn = screen.queryByRole('button', { name: '返回游戏大厅' });
-    if (homeBtn) fireEvent.click(homeBtn);
+    fireEvent.click(screen.getByRole('button', { name: '返回游戏大厅' }));
     fireEvent.click(screen.getByRole('button', { name: '开始对弈' }));
 
     const board = screen.getByLabelText('19路围棋棋盘');
@@ -198,22 +210,19 @@ describe('Full <App /> endgame, setup commit, drills, games library & coach draw
 
     // Setup mode: place stone & commit
     fireEvent.click(screen.getByRole('button', { name: '自由摆子' }));
+    expect(screen.getByText(/自由摆子中/)).toBeTruthy();
     fireEvent.click(board, { clientX: 512, clientY: 512 });
-    const commitBtn = screen.queryByRole('button', { name: /完成摆子|开始对弈|确认/ });
-    if (commitBtn) fireEvent.click(commitBtn);
+    fireEvent.click(screen.getByRole('button', { name: '完成摆子' }));
+    expect(screen.queryByText(/自由摆子中/)).toBeNull();
 
     // Open Coach Drawer & send question
-    const coachBtn = screen.queryByRole('button', { name: /召唤藤原佐为/ });
-    if (coachBtn) {
-      fireEvent.click(coachBtn);
-      const qInput = screen.queryByPlaceholderText(/问佐为|提问|输入/);
-      if (qInput) {
-        fireEvent.change(qInput, { target: { value: '这一手怎么样？' } });
-        fireEvent.submit(qInput.closest('form')!);
-      }
-      const closeDrawer = screen.queryByRole('button', { name: '收起佐为抽屉' });
-      if (closeDrawer) fireEvent.click(closeDrawer);
-    }
+    fireEvent.click(screen.getByRole('button', { name: '召唤藤原佐为' }));
+    expect(screen.getByRole('dialog', { name: '藤原佐为棋理对话' })).toBeTruthy();
+    const qInput = screen.getByPlaceholderText(/问佐为|提问|输入/);
+    fireEvent.change(qInput, { target: { value: '这一手怎么样？' } });
+    fireEvent.submit(qInput.closest('form')!);
+    fireEvent.click(screen.getByRole('button', { name: '收起佐为抽屉' }));
+    expect(screen.queryByRole('dialog', { name: '藤原佐为棋理对话' })).toBeNull();
 
     // Manual counting -> confirm score
     fireEvent.click(screen.getByRole('button', { name: '终局结算' }));
@@ -222,26 +231,19 @@ describe('Full <App /> endgame, setup commit, drills, games library & coach draw
       await Promise.resolve();
       await Promise.resolve();
     });
-    const confirmScore = screen.queryByRole('button', { name: '确认结算' });
-    if (confirmScore) {
-      fireEvent.click(confirmScore);
-      const summaryBtn = screen.queryByRole('button', { name: /整盘复盘/ });
-      if (summaryBtn) {
-        await act(async () => {
-          fireEvent.click(summaryBtn);
-          await Promise.resolve();
-        });
-      }
-    }
+    fireEvent.click(screen.getByRole('button', { name: '确认结算' }));
+    expect(screen.getByRole('region', { name: '对局结算结果' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /整盘复盘/ }));
+      await Promise.resolve();
+    });
 
     // Photo import modal from more menu
     fireEvent.click(screen.getByRole('button', { name: '更多棋局操作' }));
-    const photoItem = screen.queryByRole('menuitem', { name: /拍照识谱/ });
-    if (photoItem) {
-      fireEvent.click(photoItem);
-      expect(screen.getByRole('dialog', { name: '拍照导入棋谱' })).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
-    }
+    fireEvent.click(screen.getByRole('menuitem', { name: /拍照识谱/ }));
+    expect(screen.getByRole('dialog', { name: '拍照导入棋谱' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    expect(screen.queryByRole('dialog', { name: '拍照导入棋谱' })).toBeNull();
   });
 });
 
@@ -282,16 +284,23 @@ describe('PhotoImportModal recognition & import confirm', () => {
 });
 
 describe('useGamePlayActions AI reply & pass flows', () => {
-  it('plays against AI, receives AI reply, handles AI pass notice, and exports SGF', async () => {
+  it('plays against AI, verifies actual AI reply move, handles AI pass notice, and exports SGF', async () => {
     vi.useFakeTimers();
     const tree = new GameTree19();
     const currentKyuRef = { current: 15 };
     const opponentModeRef = { current: 'ai' as 'ai' | 'human' };
-    const engine = {
-      selectBotMove: vi.fn().mockResolvedValue({
+    const selectBotMove = vi
+      .fn()
+      .mockResolvedValueOnce({
         move: pt(15, 3),
         analysis: makeAnalysis(WHITE, pt(15, 3)),
-      }),
+      })
+      .mockResolvedValueOnce({
+        move: PASS,
+        analysis: makeAnalysis(WHITE, PASS),
+      });
+    const engine = {
+      selectBotMove,
       analyzeFourWay: vi.fn(() => ({
         id: 'fw_ai',
         promise: Promise.resolve({
@@ -304,9 +313,12 @@ describe('useGamePlayActions AI reply & pass flows', () => {
     } as unknown as KataGoClient19;
 
     const showToast = vi.fn();
-    const bumpTree = vi.fn();
-    const { result } = renderHook(() =>
-      useGamePlayActions({
+    const syncGame = vi.fn();
+    const aiInFlightNodeIdRef = { current: null as string | null };
+    const { result } = renderHook(() => {
+      const [boardVersion, setBoardVersion] = useState(0);
+      const [aiThinking, setAiThinking] = useState(false);
+      return useGamePlayActions({
         treeRef: { current: tree },
         engineRef: { current: engine },
         engineReady: { backend: 'mock', mainModelName: 'b18', humanModelName: 'h0' },
@@ -314,7 +326,7 @@ describe('useGamePlayActions AI reply & pass flows', () => {
         activeViewRef: { current: 'play' },
         studyMode: false,
         gameId: 'g-ai-test',
-        boardVersion: 0,
+        boardVersion,
         playerColor: 'black',
         playerNumColor: BLACK,
         opponentMode: 'ai',
@@ -324,9 +336,9 @@ describe('useGamePlayActions AI reply & pass flows', () => {
         setSetupDraft: vi.fn(),
         currentKyu: 15,
         currentKyuRef,
-        aiThinking: false,
-        setAiThinking: vi.fn(),
-        aiInFlightNodeIdRef: { current: null },
+        aiThinking,
+        setAiThinking,
+        aiInFlightNodeIdRef,
         aiEpochRef: { current: 0 },
         gameEpochRef: { current: 1 },
         beginGameSwitch: () => 2,
@@ -347,8 +359,8 @@ describe('useGamePlayActions AI reply & pass flows', () => {
         handleDrillPlayPoint: vi.fn(),
         evaluateMoveNode: vi.fn().mockResolvedValue(null),
         clearBoardOverlays: vi.fn(),
-        bumpTree,
-        syncGame: vi.fn(),
+        bumpTree: () => setBoardVersion((v) => v + 1),
+        syncGame,
         showToast,
         setActiveView: vi.fn(),
         setGameId: vi.fn(),
@@ -364,15 +376,46 @@ describe('useGamePlayActions AI reply & pass flows', () => {
         setMessages: vi.fn(),
         setRecentGames: vi.fn(),
         setMistakes: vi.fn(),
+      });
+    });
+
+    // Move 1 (Black D16) -> wait for mistake-check gate to clear -> AI replies Move 2 (White Q16)
+    await act(async () => {
+      result.current.handlePlayPoint(pt(3, 3));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(selectBotMove).toHaveBeenCalledTimes(1);
+    expect(tree.current.depth).toBe(2);
+    expect(tree.current.move).toBe(pt(15, 3));
+    expect(syncGame).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sgf: expect.stringContaining(';B[dd];W[pd]'),
       }),
     );
 
+    // Move 3 (Black D4) -> AI replies PASS -> aiPassNotice is raised
     await act(async () => {
-      result.current.handlePlayPoint(pt(3, 3));
+      result.current.handlePlayPoint(pt(3, 15));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
       await vi.runAllTimersAsync();
     });
-    expect(tree.current.depth).toBeGreaterThanOrEqual(1);
-    expect(bumpTree).toHaveBeenCalled();
+    expect(selectBotMove).toHaveBeenCalledTimes(2);
+    expect(tree.current.depth).toBe(4);
+    expect(tree.current.isPass).toBe(true);
+    expect(result.current.aiPassNotice).not.toBeNull();
+    expect(result.current.aiPassNotice!.reason).toBe('settled');
+
+    act(() => {
+      result.current.dismissAiPassNotice();
+    });
+    expect(result.current.aiPassNotice).toBeNull();
 
     // Export current SGF safely
     const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sgf');
@@ -381,78 +424,6 @@ describe('useGamePlayActions AI reply & pass flows', () => {
       result.current.handleExportCurrentSgf();
     });
     expect(createUrlSpy).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      result.current.dismissAiPassNotice();
-    });
-  });
-});
-
-describe('useDrillSession active drill play, hint, reveal, and retry', () => {
-  it('starts a book drill from mistake, tries wrong move, requests hint, reveals, retries, and solves', () => {
-    const tree = new GameTree19();
-    tree.play(pt(3, 3));
-    tree.play(pt(15, 15));
-    const mistake: MistakeDrillItem = {
-      id: 'dr-1',
-      gameId: 'g-dr',
-      moveNum: 2,
-      sgfPrefix: '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese];B[pd])',
-      playedCoord: 'D4',
-      bestCoord: 'Q16',
-      ptLoss: 5.0,
-      wrLossPct: 15,
-      bestPv: ['Q16', 'Q14'],
-      tacticalTags: ['slow'],
-      grade: 'mistake',
-      gradeLabelZh: '问题手',
-      solvedCount: 0,
-      attempts: 0,
-      createdAt: Date.now(),
-      lastPracticedAt: null,
-    } as unknown as MistakeDrillItem;
-
-    const { result } = renderHook(() =>
-      useDrillSession({
-        treeRef: { current: tree },
-        gameId: 'g-dr',
-        activeView: 'review',
-        studyMode: true,
-        opponentMode: 'ai',
-        playerNumColor: BLACK,
-        playerColor: 'black',
-        currentKyu: 15,
-        engineRef: { current: null },
-        engineReady: null,
-        factsMapRef: { current: new Map() },
-        mistakes: [mistake],
-        mistakesRef: { current: [mistake] },
-        setMistakes: vi.fn(),
-        setActiveFact: vi.fn(),
-        setBoardDemo: vi.fn(),
-        setSpotlightCoord: vi.fn(),
-        setPresentationState: vi.fn(),
-        setTacticalOverlay: vi.fn(),
-        setJudgmentOpen: vi.fn(),
-        setScoringState: vi.fn(),
-        setSetupDraft: vi.fn(),
-        setSelectedPoints: vi.fn(),
-        setAnnotateMode: vi.fn(),
-        setActiveView: vi.fn(),
-        setGameId: vi.fn(),
-        bumpTree: vi.fn(),
-        showToast: vi.fn(),
-        getCurrentGameTitle: () => '闯关',
-        abortAiInFlight: vi.fn(),
-        evaluateMoveNode: vi.fn().mockResolvedValue(null),
-        clearBoardOverlays: vi.fn(),
-        openBoardRoute: vi.fn(),
-      } as never),
-    );
-
-    act(() => {
-      result.current.handleStartDrill();
-    });
-    expect(result.current.unsolvedMistakeCount).toBe(1);
+    expect(createUrlSpy.mock.calls[0]![0]).toBeInstanceOf(Blob);
   });
 });

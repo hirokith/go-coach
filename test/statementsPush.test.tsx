@@ -12,8 +12,6 @@ import { useDrillSession } from '../src/hooks/useDrillSession';
 import { usePresentationSlides } from '../src/hooks/usePresentationSlides';
 import { useSpeechSynthesis } from '../src/hooks/useSpeechSynthesis';
 import { useWorkbenchNavigation } from '../src/hooks/useWorkbenchNavigation';
-import { KataGoClient19 } from '../src/engine/client';
-import App from '../src/App';
 
 beforeEach(() => {
   localStorage.clear();
@@ -235,97 +233,208 @@ describe('Board19Svg presentation, confirmTap two-tap, hover & Escape cancel', (
 });
 
 describe('useDrillSession book drill, wrong move, hint, reveal, retry, and return', () => {
-  it('runs a full book drill session end-to-end', () => {
+  it('runs a full book drill session and live-mistake session end-to-end with strict assertions', async () => {
     const mistake: MistakeDrillItem = {
-      id: 'dr-full-1',
+      id: 'g-dr-full:2',
       gameId: 'g-dr-full',
+      gameTitle: '闯关对局',
       moveNum: 2,
-      sgfPrefix: '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese];B[pd])',
-      playedCoord: 'D4',
-      bestCoord: 'Q16',
-      ptLoss: 5.0,
-      wrLossPct: 15,
-      bestPv: ['Q16', 'Q14'],
-      tacticalTags: ['slow'],
+      mover: 'white',
+      playerRankLabel: '15级',
       grade: 'mistake',
       gradeLabelZh: '问题手',
+      ptLoss: 5.0,
+      wrLossPct: 15,
+      phase: 'opening',
+      playedCoord: 'D4',
+      bestCoord: 'Q16',
+      bestPv: ['Q16', 'Q14'],
+      playedPv: ['D4'],
+      tacticalTags: ['slow'],
+      noteZh: '右上角 Q16 为当务之急',
       solvedCount: 0,
-      attempts: 0,
       createdAt: Date.now(),
-      lastPracticedAt: null,
-    } as unknown as MistakeDrillItem;
+      updatedAt: Date.now(),
+    };
 
-    const drillInit = buildDrillStateFromMistake(mistake, 'root');
-    const tree = new GameTree19();
-    tree.play(pt(15, 3));
+    const tree = GameTree19.fromSGF('(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese];B[dd];W[dp])');
+    const parentNode = tree.mainLine(tree.root)[1]!;
+    const mistakeNode = tree.mainLine(tree.root)[2]!;
+    const drillInit = {
+      ...buildDrillStateFromMistake(mistake, parentNode.id),
+      mistakeNodeId: mistakeNode.id,
+      returnTo: { view: 'review' as const, nodeId: mistakeNode.id, moveNum: 2 },
+    };
 
-    const showToast = vi.fn();
+    const setMistakes = vi.fn();
+    const setActiveView = vi.fn();
+    const launchPresentationSlides = vi.fn();
+    const onRevealOverlay = vi.fn();
+    const onAdoptLiveMistakeMove = vi.fn(() => true);
+    const onLiveMistakeSolved = vi.fn();
+    const onKeepOriginalLiveMistake = vi.fn();
+
     const { result } = renderHook(() =>
       useDrillSession({
+        initialDrillState: null,
+        mistakes: [mistake],
+        setMistakes,
         treeRef: { current: tree },
+        engineRef: { current: null },
+        engineReady: null,
+        evaluateMoveNodeRef: { current: null },
         gameId: 'g-dr-full',
         activeView: 'review',
         studyMode: true,
-        opponentMode: 'ai',
-        playerNumColor: WHITE,
-        playerColor: 'white',
-        currentKyu: 15,
-        currentKyuRef: { current: 15 },
-        engineRef: { current: null },
-        engineReady: null,
+        activeFact: null,
         factsMapRef: { current: new Map() },
-        mistakes: [mistake],
-        mistakesRef: { current: [mistake] },
-        setMistakes: vi.fn(),
+        presentationState: null,
+        currentKyuRef: { current: 15 },
+        abortAiInFlight: vi.fn(),
+        bumpTree: vi.fn(),
+        getCurrentGameTitle: () => '闯关对局',
+        setActiveView,
         setActiveFact: vi.fn(),
+        setPresentationState: vi.fn(),
         setBoardDemo: vi.fn(),
         setSpotlightCoord: vi.fn(),
-        setPresentationState: vi.fn(),
-        setTacticalOverlay: vi.fn(),
-        setJudgmentOpen: vi.fn(),
-        setScoringState: vi.fn(),
-        setSetupDraft: vi.fn(),
         setSelectedPoints: vi.fn(),
         setAnnotateMode: vi.fn(),
-        setActiveView: vi.fn(),
-        setGameId: vi.fn(),
-        bumpTree: vi.fn(),
-        showToast,
-        getCurrentGameTitle: () => '闯关',
-        abortAiInFlight: vi.fn(),
-        evaluateMoveNode: vi.fn().mockResolvedValue(null),
-        clearBoardOverlays: vi.fn(),
-        openBoardRoute: vi.fn(),
-      } as never),
+        launchPresentationSlides,
+        onRevealOverlay,
+        onAdoptLiveMistakeMove,
+        onLiveMistakeSolved,
+        onKeepOriginalLiveMistake,
+      }),
     );
 
     act(() => {
       result.current.setDrillState(drillInit);
     });
-    expect(result.current.drillState).not.toBeNull();
+    expect(result.current.drillState?.status).toBe('trying');
+    expect(result.current.unsolvedMistakeCount).toBe(1);
 
-    // Request hint
-    act(() => {
-      result.current.handleDrillHint();
+    // Three distinct wrong moves (NOT D4, which is the original blunder and ignored by count) unlock direction hint
+    await act(async () => {
+      await result.current.handleDrillPlayPoint(pt(15, 15));
     });
-    // Try wrong point
-    act(() => {
-      result.current.handleDrillPlayPoint(pt(3, 15));
+    await act(async () => {
+      await result.current.handleDrillPlayPoint(pt(10, 10));
     });
-    // Reveal & retry
+    await act(async () => {
+      await result.current.handleDrillPlayPoint(pt(9, 9));
+    });
+    expect(result.current.drillState?.wrongAttemptCount).toBe(3);
+    expect(result.current.drillState?.triedCoords).toHaveLength(3);
+    expect(result.current.drillState?.hintLevel).toBe(1);
+    expect(result.current.drillState?.directionHint).toBeDefined();
+    expect(JSON.stringify(result.current.drillState?.directionHint)).not.toContain('Q16');
+
+    // Reveal answer & open solution slide
     act(() => {
       result.current.handleDrillReveal();
+    });
+    expect(result.current.drillState?.status).toBe('revealed');
+    expect(result.current.drillState?.hintLevel).toBe(2);
+    expect(result.current.drillState?.explanation).toBeDefined();
+    expect(onRevealOverlay).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.handleDrillPlaySolution();
+    });
+    expect(launchPresentationSlides).toHaveBeenCalledTimes(1);
+    expect(launchPresentationSlides.mock.calls[0]![0]).toHaveLength(1);
+
+    // Retry resets attempt state
+    act(() => {
       result.current.handleDrillRetry();
     });
-    // Play correct move (Q16 = pt(15, 3))
-    act(() => {
-      result.current.handleDrillPlayPoint(pt(15, 3));
+    expect(result.current.drillState?.status).toBe('trying');
+    expect(result.current.drillState?.wrongAttemptCount).toBe(0);
+    expect(result.current.drillState?.triedCoords).toEqual([]);
+
+    // Play correct move Q16 = pt(15, 3)
+    await act(async () => {
+      await result.current.handleDrillPlayPoint(pt(15, 3));
     });
-    // Return from drill
+    expect(result.current.drillState?.status).toBe('solved');
+    expect(result.current.drillState?.solvedCoord).toBe('Q16');
+    expect(setMistakes).toHaveBeenCalledTimes(1);
+
+    // Return from drill restores review view and move depth
     act(() => {
       result.current.handleReturnFromDrill();
     });
-    expect(result.current.drillState).toBeDefined();
+    expect(result.current.drillState).toBeNull();
+    expect(setActiveView).toHaveBeenCalledWith('review');
+    expect(tree.current.depth).toBe(2);
+
+    // Live-mistake session: solve & adopt move
+    act(() => {
+      result.current.startLiveMistakeSession({
+        mistakeNodeId: mistakeNode.id,
+        parentNodeId: parentNode.id,
+        fact: {
+          moveNum: 2,
+          mover: 'white',
+          phase: 'opening',
+          playerRankLabel: '15级',
+          coachTier: 'beginner',
+          playedCoord: 'D4',
+          bestCoord: 'Q16',
+          grade: 'mistake',
+          gradeLabelZh: '问题手',
+          ptLoss: 5.0,
+          wrLossPct: 15,
+          blackWinrateAfter: 0.62,
+          blackScoreLeadAfter: 5.0,
+          playedPv: ['D4'],
+          bestPv: ['Q16', 'Q14'],
+          tacticalTags: ['slow'],
+          tacticalNotesZh: ['偏缓'],
+        },
+      });
+    });
+    expect(result.current.drillState?.mode).toBe('live_mistake');
+
+    await act(async () => {
+      await result.current.handleDrillPlayPoint(pt(15, 3));
+    });
+    expect(onAdoptLiveMistakeMove).toHaveBeenCalledWith(parentNode.id, pt(15, 3), false);
+    expect(onLiveMistakeSolved).toHaveBeenCalledTimes(1);
+    expect(result.current.drillState).toBeNull();
+
+    // Live-mistake session: keep original move
+    act(() => {
+      result.current.startLiveMistakeSession({
+        mistakeNodeId: mistakeNode.id,
+        parentNodeId: parentNode.id,
+        fact: {
+          moveNum: 2,
+          mover: 'white',
+          phase: 'opening',
+          playerRankLabel: '15级',
+          coachTier: 'beginner',
+          playedCoord: 'D4',
+          bestCoord: 'Q16',
+          grade: 'mistake',
+          gradeLabelZh: '问题手',
+          ptLoss: 5.0,
+          wrLossPct: 15,
+          blackWinrateAfter: 0.62,
+          blackScoreLeadAfter: 5.0,
+          playedPv: ['D4'],
+          bestPv: ['Q16', 'Q14'],
+          tacticalTags: ['slow'],
+          tacticalNotesZh: ['偏缓'],
+        },
+      });
+    });
+    act(() => {
+      result.current.handleKeepOriginalLiveMove();
+    });
+    expect(onKeepOriginalLiveMistake).toHaveBeenCalledWith(mistakeNode.id);
+    expect(result.current.drillState).toBeNull();
   });
 });
 
@@ -452,15 +561,18 @@ describe('App direct deep-link /games and resign flow', () => {
       updatedAt: Date.now(),
     });
     window.history.replaceState(null, '', '/games');
+    vi.resetModules();
+    const { default: FreshApp } = await import('../src/App');
+    const { KataGoClient19: FreshClient } = await import('../src/engine/client');
 
-    vi.spyOn(KataGoClient19.prototype, 'onProgress').mockReturnValue(() => {});
-    vi.spyOn(KataGoClient19.prototype, 'init').mockResolvedValue({
+    vi.spyOn(FreshClient.prototype, 'onProgress').mockReturnValue(() => {});
+    vi.spyOn(FreshClient.prototype, 'init').mockResolvedValue({
       backend: 'mock',
       mainModelName: 'b18',
       humanModelName: 'h0',
     });
 
-    render(<App />);
+    render(<FreshApp />);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -468,12 +580,10 @@ describe('App direct deep-link /games and resign flow', () => {
 
     expect(screen.getAllByText('双人对弈').length).toBeGreaterThan(0);
     // Open the human game and resign
-    const playBtn = screen.queryAllByRole('button', { name: /继续|进入|对弈|复盘/ })[0];
-    if (playBtn) {
-      fireEvent.click(playBtn);
-      fireEvent.click(screen.getByRole('button', { name: '终局结算' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: '认输结算' }));
-      expect(screen.getByRole('region', { name: '对局结算结果' })).toBeTruthy();
-    }
+    fireEvent.click(screen.getByRole('button', { name: /继续对弈/ }));
+    fireEvent.click(screen.getByRole('button', { name: '终局结算' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '认输结算' }));
+    const summaryRegion = screen.getByRole('region', { name: '对局结算结果' });
+    expect(summaryRegion.textContent).toContain('胜');
   });
 });

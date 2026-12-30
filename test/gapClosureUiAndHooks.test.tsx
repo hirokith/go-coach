@@ -3,12 +3,10 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MoveFactSheet } from '../shared/types';
 import { BLACK, Board19, pt } from '../src/core/board19';
-import type { MistakeDrillItem } from '../src/core/mistakeBook';
 import { GameTree19 } from '../src/core/sgf';
 import { Board19Svg } from '../src/components/Board19Svg';
 import { CoachPanel } from '../src/components/CoachPanel';
 import { useCoachSession } from '../src/hooks/useCoachSession';
-import { useDrillSession } from '../src/hooks/useDrillSession';
 import { usePresentationSlides } from '../src/hooks/usePresentationSlides';
 
 beforeEach(() => {
@@ -143,17 +141,27 @@ describe('CoachPanel rich interaction coverage', () => {
     fireEvent.submit(input.closest('form')!);
     expect(onSendQuestion).toHaveBeenCalledWith('下一手怎么走？', '下一手怎么走？');
 
-    // Click inline move/coord token in assistant prose if rendered
-    const moveBtn = screen.queryAllByRole('button', { name: /第 12 手|Q16/ })[0];
-    if (moveBtn) fireEvent.click(moveBtn);
+    // Click inline move token & coordinate token in assistant prose
+    fireEvent.click(screen.getByRole('button', { name: '第12手' }));
+    expect(onOpenMovePresentation).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ id: 'a1' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Q16' }));
+    expect(onSpotlightCoord).toHaveBeenCalledWith(
+      'Q16',
+      expect.objectContaining({ id: 'a1' }),
+    );
 
-    // Click replay demo button
-    const demoBtn = screen.queryAllByRole('button', { name: /推演|回放/ })[0];
-    if (demoBtn) fireEvent.click(demoBtn);
+    // Click replay presentation button
+    fireEvent.click(screen.getByRole('button', { name: /在棋盘上播放/ }));
+    expect(onOpenMessagePresentation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'a1' }),
+    );
 
     // Stop speaking button
-    const stopBtn = screen.queryByRole('button', { name: /停止朗读/ });
-    if (stopBtn) fireEvent.click(stopBtn);
+    fireEvent.click(screen.getByRole('button', { name: '停止朗读' }));
+    expect(onStopSpeaking).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -367,14 +375,35 @@ describe('usePresentationSlides message/move presentation & selectBranch', () =>
   it('opens presentation from prose message, move number, and switches branch', async () => {
     const tree = new GameTree19();
     tree.play(pt(3, 3));
-    tree.play(pt(15, 3));
+    const node2 = tree.play(pt(15, 3))!;
     tree.play(pt(3, 15));
+
+    const move2Fact: MoveFactSheet = {
+      moveNum: 2,
+      mover: 'white',
+      phase: 'opening',
+      playerRankLabel: '15级',
+      coachTier: 'beginner',
+      playedCoord: 'Q16',
+      bestCoord: 'D4',
+      grade: 'mistake',
+      gradeLabelZh: '问题手',
+      ptLoss: 4.2,
+      wrLossPct: 12,
+      blackWinrateAfter: 0.62,
+      blackScoreLeadAfter: 4.2,
+      playedPv: ['Q16', 'Q14'],
+      bestPv: ['D4', 'F4'],
+      tacticalTags: ['slow'],
+      tacticalNotesZh: ['偏缓'],
+    };
+    const factsMap = new Map([[node2.id, { fact: move2Fact, bestPrior: 0.4, isDeep: true }]]);
 
     const { result } = renderHook(() =>
       usePresentationSlides({
         treeRef: { current: tree },
         keyMomentsRef: { current: [] },
-        factsMapRef: { current: new Map() },
+        factsMapRef: { current: factsMap },
         studyModeRef: { current: true },
         evaluateMoveNodeRef: { current: null },
         engineReady: null,
@@ -408,78 +437,13 @@ describe('usePresentationSlides message/move presentation & selectBranch', () =>
     });
     act(() => {
       result.current.selectBranch('actual');
+    });
+    expect(result.current.presentationState!.branchKey).toBe('actual');
+    act(() => {
       result.current.selectBranch('best');
     });
     expect(result.current.presentationState).not.toBeNull();
-  });
-});
-
-describe('useDrillSession hint/reveal/retry/play coverage', () => {
-  it('handles drill lifecycle including hint, reveal, retry, wrong move, and correct move', () => {
-    const tree = new GameTree19();
-    tree.play(pt(3, 3));
-    const mistake: MistakeDrillItem = {
-      id: 'd1',
-      gameId: 'g-d',
-      moveNum: 2,
-      sgfPrefix: '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese];B[pd])',
-      playedCoord: 'D4',
-      bestCoord: 'Q16',
-      ptLoss: 4.5,
-      wrLossPct: 12,
-      bestPv: ['Q16', 'Q14'],
-      tags: ['slow'],
-      gradeLabelZh: '问题手',
-      solvedCount: 0,
-      attempts: 0,
-      createdAt: Date.now(),
-      lastPracticedAt: null,
-    } as unknown as MistakeDrillItem;
-
-    const { result } = renderHook(() =>
-      useDrillSession({
-        treeRef: { current: tree },
-        gameId: 'g-d',
-        activeView: 'play',
-        studyMode: false,
-        opponentMode: 'ai',
-        playerNumColor: BLACK,
-        playerColor: 'black',
-        currentKyu: 15,
-        engineRef: { current: null },
-        engineReady: null,
-        factsMapRef: { current: new Map() },
-        mistakes: [mistake],
-        mistakesRef: { current: [mistake] },
-        setMistakes: vi.fn(),
-        setActiveFact: vi.fn(),
-        setBoardDemo: vi.fn(),
-        setSpotlightCoord: vi.fn(),
-        setPresentationState: vi.fn(),
-        setTacticalOverlay: vi.fn(),
-        setJudgmentOpen: vi.fn(),
-        setScoringState: vi.fn(),
-        setSetupDraft: vi.fn(),
-        setSelectedPoints: vi.fn(),
-        setAnnotateMode: vi.fn(),
-        setActiveView: vi.fn(),
-        setGameId: vi.fn(),
-        bumpTree: vi.fn(),
-        showToast: vi.fn(),
-        getCurrentGameTitle: () => '练习',
-        abortAiInFlight: vi.fn(),
-        evaluateMoveNode: vi.fn().mockResolvedValue(null),
-        clearBoardOverlays: vi.fn(),
-        openBoardRoute: vi.fn(),
-      } as never),
-    );
-
-    act(() => {
-      result.current.handleDrillHint();
-      result.current.handleDrillReveal();
-      result.current.handleDrillRetry();
-      result.current.handleDrillPlayPoint(pt(15, 3));
-    });
-    expect(result.current.unsolvedMistakeCount).toBe(1);
+    expect(result.current.presentationState!.slides.length).toBeGreaterThanOrEqual(1);
+    expect(result.current.presentationState!.branchKey).toBe('best');
   });
 });

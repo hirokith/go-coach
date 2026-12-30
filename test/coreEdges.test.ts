@@ -34,14 +34,6 @@ import {
 } from '../src/core/selection19';
 import { applyGameOutcomeToProfile, getRankBotParams } from '../src/core/rankLadder';
 import {
-  playIllegalTap,
-  playPassTone,
-  playSettlementChime,
-  playStoneClack,
-  playUiTick,
-  setSoundEnabled,
-} from '../src/core/gameSound';
-import {
   describeChineseRankStage,
   formatStandardRank,
   kyuToCoachTier,
@@ -172,16 +164,21 @@ describe('explain19 regions, links, immediate tactics, and ownership ledger', ()
     b.play(pt(6, 6)); // B
     expect(linkThrough19(b, pt(6, 5), BLACK)).toBe('diagonal');
 
+    // White plays elsewhere so Black plays (5,6) forming a real empty triangle with (5,5) & (6,6)
+    b.play(pt(16, 16)); // W
     const after = b.clone();
-    after.play(pt(5, 6));
+    after.play(pt(5, 6)); // B empty triangle
     const tac = describeImmediateTacticZh(b, after, pt(5, 6));
-    expect(Array.isArray(tac.positiveTags)).toBe(true);
+    expect(tac.flawTags).toContain('empty_triangle');
 
-    const ownA = new Float32Array(361);
-    const ownB = new Float32Array(361);
-    for (let i = 0; i < 361; i++) {
-      ownA[i] = i < 180 ? 0.8 : -0.8;
-      ownB[i] = i < 160 ? 0.8 : -0.8;
+    const ownA = new Float32Array(361).fill(-0.8);
+    const ownB = new Float32Array(361).fill(-0.8);
+    // Create a contiguous 4x4 block in top-left where best retains ownership (+0.8) and played loses it (-0.8)
+    for (let y = 1; y <= 4; y++) {
+      for (let x = 1; x <= 4; x++) {
+        ownA[y * 19 + x] = 0.8;
+        ownB[y * 19 + x] = -0.8;
+      }
     }
     const ledger = buildOwnershipLedger19({
       beforeBoard: b,
@@ -209,7 +206,9 @@ describe('explain19 regions, links, immediate tactics, and ownership ledger', ()
       },
       topReplyMove: pt(15, 3),
     });
-    expect(Array.isArray(ledger.items)).toBe(true);
+    expect(ledger.totalDeltaPts).toBeGreaterThan(20);
+    expect(ledger.items.length).toBeGreaterThanOrEqual(1);
+    expect(ledger.items[0]!.pts).toBeGreaterThan(0);
   });
 });
 
@@ -301,17 +300,18 @@ describe('workbenchHelpers & SGF edge cases', () => {
     capAfter.play(pt(0, 1)); // W captures B at (0,0)
     const capRes = describeImmediateTacticZh(capBefore, capAfter, pt(0, 1));
     expect(capRes.capturedCount).toBe(1);
+    expect(capRes.positiveTags).toContain('capture');
 
-    // Self-atari & first-line crawl
+    // First-line crawl
     const crawlBefore = new Board19();
     crawlBefore.play(pt(5, 0)); // B on 1st line
     crawlBefore.play(pt(5, 1)); // W
     const crawlAfter = crawlBefore.clone();
     crawlAfter.play(pt(6, 0)); // B crawls on 1st line
     const crawlRes = describeImmediateTacticZh(crawlBefore, crawlAfter, pt(6, 0));
-    expect(Array.isArray(crawlRes.flawNotes)).toBe(true);
+    expect(crawlRes.flawTags).toContain('early_first_line');
 
-    // Empty triangle / tiger mouth
+    // Empty triangle
     const shapeB = new Board19();
     shapeB.play(pt(9, 9));
     shapeB.play(pt(3, 3));
@@ -320,7 +320,7 @@ describe('workbenchHelpers & SGF edge cases', () => {
     const shapeA = shapeB.clone();
     shapeA.play(pt(9, 10)); // empty triangle
     const shapeRes = describeImmediateTacticZh(shapeB, shapeA, pt(9, 10));
-    expect(Array.isArray(shapeRes.flawTags)).toBe(true);
+    expect(shapeRes.flawTags).toContain('empty_triangle');
   });
 
   it('covers all 9 progressive hint regions, explanations, retries, and perspective quad mapping', () => {
@@ -442,27 +442,31 @@ describe('workbenchHelpers & SGF edge cases', () => {
     expect(buildGamePath('abc', 5)).toContain('abc');
     expect(buildReviewPath('abc', 12, true)).toContain('/review/abc');
 
-    // Double atari & cut
+    // Real double atari: B1 at (4,5) has libs (5,5),(4,6); B2 at (6,5) has libs (5,5),(6,6)
     const da = new Board19();
-    da.play(pt(5, 5)); // B
-    da.play(pt(6, 5)); // W
-    da.play(pt(7, 5)); // B
-    da.play(pt(6, 6)); // W
-    da.play(pt(6, 4)); // B
-    da.play(pt(4, 5)); // W
-    da.play(pt(8, 5)); // B
+    da.play(pt(4, 5)); // B1
+    da.play(pt(3, 5)); // W
+    da.play(pt(6, 5)); // B2
+    da.play(pt(4, 4)); // W
+    da.play(pt(15, 15)); // B elsewhere
+    da.play(pt(7, 5)); // W
+    da.play(pt(15, 16)); // B elsewhere
+    da.play(pt(6, 4)); // W
+    da.play(pt(15, 17)); // B elsewhere
     const daAfter = da.clone();
-    daAfter.play(pt(6, 7)); // W
-    expect(Array.isArray(describeImmediateTacticZh(da, daAfter, pt(6, 7)).positiveTags)).toBe(true);
+    daAfter.play(pt(5, 5)); // W puts both B1 and B2 in atari simultaneously
+    expect(describeImmediateTacticZh(da, daAfter, pt(5, 5)).positiveTags).toContain('double_atari');
 
-    // Self-atari in corner
+    // Real self-atari in corner: W plays (1,0) surrounded by B at (2,0), (1,1), (0,1) -> only 1 lib (0,0)
     const sa2 = new Board19();
-    sa2.play(pt(1, 0)); // B
+    sa2.play(pt(2, 0)); // B
     sa2.play(pt(10, 10)); // W
-    sa2.play(pt(2, 1)); // B
+    sa2.play(pt(1, 1)); // B
+    sa2.play(pt(10, 11)); // W
+    sa2.play(pt(0, 1)); // B
     const sa2After = sa2.clone();
-    sa2After.play(pt(1, 1)); // W self-atari next to B
-    expect(Array.isArray(describeImmediateTacticZh(sa2, sa2After, pt(1, 1)).flawNotes)).toBe(true);
+    sa2After.play(pt(1, 0)); // W self-atari (1 lib left at 0,0)
+    expect(describeImmediateTacticZh(sa2, sa2After, pt(1, 0)).flawTags).toContain('self_atari');
 
     // Versioned storage + cross-tab subscription + orphan snapshot pruning
     const mem = new Map<string, string>();
@@ -542,7 +546,10 @@ describe('workbenchHelpers & SGF edge cases', () => {
       expect(staticSgf).toContain('AB[');
 
       const notes = parseSamePointAnnotations('12同5 20粘于7');
-      expect(notes.length).toBeGreaterThanOrEqual(0);
+      expect(notes).toEqual([
+        { moveNum: 12, refMoveNum: 5 },
+        { moveNum: 20, refMoveNum: 7 },
+      ]);
       const numbered = validateAndBuildNumberedKifuSgf19({
         stones: new Array(361).fill(null).map((_, i) => (i === 0 ? 'black' : i === 1 ? 'white' : null)),
         moveNumbers: new Map([
@@ -554,19 +561,19 @@ describe('workbenchHelpers & SGF edge cases', () => {
       });
       expect(numbered.sgf).toContain(';B[');
 
-      expect(describeChineseRankStage(25)).toBeTruthy();
-      expect(describeChineseRankStage(15)).toBeTruthy();
-      expect(describeChineseRankStage(8)).toBeTruthy();
-      expect(describeChineseRankStage(2)).toBeTruthy();
-      expect(describeChineseRankStage(-3)).toBeTruthy();
+      expect(describeChineseRankStage(25)).toBe('零基础启蒙');
+      expect(describeChineseRankStage(15)).toBe('刚入门·练吃子');
+      expect(describeChineseRankStage(8)).toBe('19路进阶');
+      expect(describeChineseRankStage(2)).toBe('冲段预备');
+      expect(describeChineseRankStage(-3)).toBe('业余高段');
       expect(formatStandardRank(1)).toBe('1级');
       expect(formatStandardRank(0)).toBe('1段');
       expect(kyuToCoachTier(20)).toBe('beginner');
       expect(kyuToCoachTier(6)).toBe('improving');
       expect(kyuToCoachTier(0)).toBe('strong');
       expect(kyuToCoachTier(-3)).toBe('strong');
-      expect(kyuToHumanSlProfile(15)).toContain('rank_');
-      expect(kyuToHumanSlProfile(-2)).toBeTruthy();
+      expect(kyuToHumanSlProfile(15)).toBe('rank_20k');
+      expect(kyuToHumanSlProfile(-2)).toMatch(/^rank_\d+d$/);
       expect(getRankBotParams(22).visits).toBeGreaterThan(0);
       expect(getRankBotParams(10).visits).toBeGreaterThan(0);
       expect(getRankBotParams(0).visits).toBeGreaterThan(0);
@@ -582,15 +589,6 @@ describe('workbenchHelpers & SGF edge cases', () => {
       expect(applyGameOutcomeToProfile(prof, 'win', { marginAbs: 10 }).next.wins).toBe(1);
       expect(applyGameOutcomeToProfile({ ...prof, streak: -1 }, 'loss').next.losses).toBe(1);
       expect(applyGameOutcomeToProfile(prof, 'draw').next.currentKyu).toBe(15);
-      setSoundEnabled(false);
-      playUiTick('switch');
-      playStoneClack(1);
-      playPassTone();
-      playIllegalTap();
-      playSettlementChime('win');
-      playSettlementChime('loss');
-      playSettlementChime('neutral');
-      setSoundEnabled(true);
 
       const recorded = recordMistakeFromFact({
         gameId: 'mb-1',
@@ -615,9 +613,10 @@ describe('workbenchHelpers & SGF edge cases', () => {
           tacticalNotesZh: ['大恶手'],
         },
       });
-      if (recorded) {
-        expect(sortMistakesByPriority(recorded).length).toBeGreaterThanOrEqual(1);
-      }
+      expect(recorded).not.toBeNull();
+      const sorted = sortMistakesByPriority(recorded!);
+      expect(sorted.length).toBeGreaterThanOrEqual(1);
+      expect(sorted[0]!.gameId).toBe('mb-1');
     } finally {
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: origStorage });
     }
