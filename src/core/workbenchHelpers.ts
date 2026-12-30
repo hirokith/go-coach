@@ -66,7 +66,7 @@ export function deriveFinishedScoringFromTree(tree: GameTree19): ActiveScoringSt
     const m = /^([BW])\+([0-9.]+)$/i.exec(re);
     if (m) {
       const isBlack = m[1]!.toUpperCase() === 'B';
-      headlineZh = `${isBlack ? '黑胜' : '白胜'} ${m[2]} 目（中国规则贴 ${tree.komi} 目）`;
+      headlineZh = `${isBlack ? '黑胜' : '白胜'} ${m[2]} 目`;
     }
   }
 
@@ -263,4 +263,9 @@ export function formatGameRuleSummary(handicap?: number, komi?: number): string 
     return `让 ${handicap} 子 · 黑贴 ${komi ?? 0.5} 目`;
   }
   return `黑贴 ${komi ?? 7.5} 目`;
+}
+
+/** 去除旧版缓存结果文案中冗余的「（中国规则贴 X 目）」后缀，避免与旁边的贴目规则重复展示 */
+export function formatCompactResultZh(resultZh: string): string {
+  return resultZh.replace(/\s*[（(]中国规则贴\s*[0-9.]+\s*目[）)]\s*$/, '').trim();
 }

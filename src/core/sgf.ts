@@ -235,9 +235,7 @@ export class GameTree19 {
     const absMargin = Math.abs(margin);
     const resultCode = margin === 0 ? '0' : `${margin > 0 ? 'B' : 'W'}+${absMargin}`;
     const resultZh =
-      margin === 0
-        ? '和棋'
-        : `${margin > 0 ? '黑胜' : '白胜'} ${absMargin} 目（中国规则贴 ${this.komi} 目）`;
+      margin === 0 ? '和棋' : `${margin > 0 ? '黑胜' : '白胜'} ${absMargin} 目`;
     return {
       black,
       white,

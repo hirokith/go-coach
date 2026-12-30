@@ -43,7 +43,7 @@ import { playUiTick } from '../core/gameSound';
 import type { RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
-import { formatGameRuleSummary } from '../core/workbenchHelpers';
+import { formatCompactResultZh, formatGameRuleSummary } from '../core/workbenchHelpers';
 import { BrandLogoIcon } from './BrandLogoIcon';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { CornerFiligree } from './ui/GameModalShell';
@@ -403,7 +403,7 @@ export function HomeView(props: HomeViewProps) {
                 </div>
                 {featuredGame.resultZh && (
                   <p className="go-font-display mt-1.5 text-sm font-bold text-[var(--go-badge-emerald-text)]">
-                    {featuredGame.resultZh}
+                    {formatCompactResultZh(featuredGame.resultZh)}
                   </p>
                 )}
 

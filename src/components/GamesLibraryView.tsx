@@ -13,6 +13,7 @@ import {
 import { formatStandardRank } from '../../shared/types';
 import { buildGamePath, buildReviewPath, type RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
+import { formatCompactResultZh } from '../core/workbenchHelpers';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { Button, IconButton } from './ui/TouchControls';
 
@@ -178,7 +179,9 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
 
                     <div className="mt-1 truncate text-xs text-[var(--go-text-3)]">
                       {g.resultZh ? (
-                        <span className="font-medium text-[var(--go-badge-emerald-text)]">{g.resultZh}</span>
+                        <span className="font-medium text-[var(--go-badge-emerald-text)]">
+                          {formatCompactResultZh(g.resultZh)}
+                        </span>
                       ) : (
                         <span>更新于 {formatTimeAgo(g.updatedAt)}</span>
                       )}
