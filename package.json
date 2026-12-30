@@ -20,9 +20,12 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "lint": "biome lint src shared worker test",
+    "lint": "biome lint src shared worker test e2e",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test:coverage && pnpm run build",
+    "check:all": "pnpm run check && pnpm run test:e2e",
     "deploy": "pnpm run typecheck && pnpm test && pnpm run build && wrangler deploy"
   },
   "dependencies": {
@@ -39,6 +42,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@cloudflare/workers-types": "^5.20261129.1",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.1.18",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.10.4",
