@@ -82,6 +82,7 @@ export interface UseWorkbenchNavigationOptions {
   judgmentOpen: boolean;
   setJudgmentOpen: Dispatch<SetStateAction<boolean>>;
   resetJudgmentForGameSwitch: () => void;
+  beginGameSwitch?: () => number;
   abortAiInFlight: () => void;
   clearBoardOverlays: () => void;
   bumpTree: () => void;
@@ -141,6 +142,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     judgmentOpen,
     setJudgmentOpen,
     resetJudgmentForGameSwitch,
+    beginGameSwitch,
     abortAiInFlight,
     clearBoardOverlays,
     bumpTree,
@@ -181,12 +183,16 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
 
       const switchingGame = targetGameId !== gameId;
       if (switchingGame) {
-        resetJudgmentForGameSwitch();
+        if (beginGameSwitch) {
+          beginGameSwitch();
+        } else {
+          resetJudgmentForGameSwitch();
+          factsMapRef.current.clear();
+          setActiveFact(null);
+          setKeyMoments([]);
+          setWinrateCurve([]);
+        }
         pendingInitialSyncGameRef.current = null;
-        factsMapRef.current.clear();
-        setActiveFact(null);
-        setKeyMoments([]);
-        setWinrateCurve([]);
 
         const hydrated = hydrateTreeFromLocal(targetGameId, moveNum ?? null, drillItem);
         treeRef.current = hydrated.tree;
@@ -296,6 +302,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       clearBoardOverlays,
       factsMapRef,
       gameId,
+      beginGameSwitch,
       lastSavedSgfRef,
       pendingInitialSyncGameRef,
       pendingRouteJumpRef,

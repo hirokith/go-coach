@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Moon,
@@ -176,7 +176,41 @@ export default function App() {
   );
   const [bootRetrying, setBootRetrying] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
-  const [analyzingMove, setAnalyzingMove] = useState(false);
+  const [analyzingCount, setAnalyzingCount] = useState(0);
+  const analyzingMove = analyzingCount > 0;
+  const setAnalyzingMove: Dispatch<SetStateAction<boolean>> = useCallback((action) => {
+    setAnalyzingCount((prev) => {
+      const next = typeof action === 'function' ? action(prev > 0) : action;
+      return next ? Math.max(1, prev) : Math.max(0, prev - 1);
+    });
+  }, []);
+  const beginAnalyzing = useCallback((delayMs = 0): (() => void) => {
+    let finished = false;
+    let started = false;
+    let timer: number | null = null;
+    if (delayMs > 0) {
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (finished) return;
+        started = true;
+        setAnalyzingCount((c) => c + 1);
+      }, delayMs);
+    } else {
+      started = true;
+      setAnalyzingCount((c) => c + 1);
+    }
+    return () => {
+      if (finished) return;
+      finished = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (started) {
+        setAnalyzingCount((c) => Math.max(0, c - 1));
+      }
+    };
+  }, []);
   const [reviewTask, setReviewTask] = useState<ReviewTaskProgress | null>(null);
   const [activeFact, setActiveFact] = useState<MoveFactSheet | null>(null);
   const [keyMoments, setKeyMoments] = useState<KeyMomentItem[]>([]);
@@ -248,6 +282,7 @@ export default function App() {
   }
   const aiInFlightNodeIdRef = useRef<string | null>(null);
   const aiEpochRef = useRef(0);
+  const gameEpochRef = useRef(0);
   const factsMapRef = useRef<Map<string, FactCacheEntry>>(new Map());
   const settledGamesRef = useRef<Set<string>>(
     new Set(
@@ -613,12 +648,30 @@ export default function App() {
     profile: session.profile,
     triggerLevelBanner,
     setRecentGames,
+    gameEpochRef,
+    beginAnalyzing,
     setAnalyzingMove,
     onClearBoardOverlays: clearBoardOverlays,
     onSnapshotSaved: handleSnapshotSaved,
   });
   setScoringStateRef.current = scoring.setScoringState;
   setJudgmentOpenRef.current = scoring.setJudgmentOpen;
+
+  const beginGameSwitch = useCallback(() => {
+    gameEpochRef.current += 1;
+    abortAiInFlight();
+    engineRef.current?.cancelActiveAnalyses();
+    clearBoardOverlays();
+    scoring.resetJudgmentForGameSwitch();
+    factsMapRef.current.clear();
+    setActiveFact(null);
+    setKeyMoments([]);
+    setWinrateCurve([]);
+    setSetupDraft(null);
+    setDrillStateRef.current(null);
+    setReviewTask(null);
+    return gameEpochRef.current;
+  }, [abortAiInFlight, clearBoardOverlays, scoring.resetJudgmentForGameSwitch]);
 
   const handleBeforeLaunchSlides = useCallback(
     (keepDrill: boolean) => {
@@ -716,6 +769,8 @@ export default function App() {
     setWinrateCurve,
     setMistakes,
     setReviewTask,
+    gameEpochRef,
+    beginAnalyzing,
     setAnalyzingMove,
     setAnnotateMode,
     onClearDrill: clearDrill,
@@ -833,6 +888,9 @@ export default function App() {
     setAiThinking,
     aiInFlightNodeIdRef,
     aiEpochRef,
+    gameEpochRef,
+    beginGameSwitch,
+    beginAnalyzing,
     abortAiInFlight,
     factsMapRef,
     settledGamesRef,
@@ -903,6 +961,7 @@ export default function App() {
     judgmentOpen: scoring.judgmentOpen,
     setJudgmentOpen: scoring.setJudgmentOpen,
     resetJudgmentForGameSwitch: scoring.resetJudgmentForGameSwitch,
+    beginGameSwitch,
     abortAiInFlight,
     clearBoardOverlays,
     bumpTree,

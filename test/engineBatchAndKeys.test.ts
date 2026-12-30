@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { isAllowedKataGoModelKey, resolveUpstreamModelStoreKey } from '../shared/modelKeys';
+import {
+  EngineRequestCancelledError,
+  isEngineCancelledError,
+  KataGoClient19,
+} from '../src/engine/client';
 import { DEFAULT_GPU_BATCH_BUCKETS, resolveEvalBatchRows } from '../src/engine/katagoTfNet';
 
 describe('引擎 Batch 分桶与 R2 模型键名保护', () => {
@@ -38,5 +43,49 @@ describe('引擎 Batch 分桶与 R2 模型键名保护', () => {
     expect(isAllowedKataGoModelKey('../secret.bin')).toBe(false);
     expect(isAllowedKataGoModelKey('arbitrary.bin')).toBe(false);
     expect(isAllowedKataGoModelKey('')).toBe(false);
+  });
+
+  it('KataGoClient19 完整支持取消语义、保留 init 与 worker.onerror 自动回收', async () => {
+    const err = new EngineRequestCancelledError('req_9');
+    expect(isEngineCancelledError(err)).toBe(true);
+    expect(isEngineCancelledError(new Error('other'))).toBe(false);
+
+    const posted: unknown[] = [];
+    let terminated = false;
+    let workerInstance: FakeWorker | null = null;
+    class FakeWorker {
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+      onmessageerror: ((ev: MessageEvent) => void) | null = null;
+      constructor() {
+        workerInstance = this;
+      }
+      postMessage(msg: unknown) {
+        posted.push(msg);
+      }
+      terminate() {
+        terminated = true;
+      }
+    }
+
+    const prevWorker = (globalThis as { Worker?: unknown }).Worker;
+    (globalThis as { Worker?: unknown }).Worker = FakeWorker;
+    try {
+      const client = new KataGoClient19();
+      const emptyRecipe = { setup: [], whiteFirst: false, moves: [], komi: 7.5, resetPasses: false };
+      const initPromise = client.init();
+      const analyzeReq = client.analyzePosition(emptyRecipe, 16);
+
+      client.cancelActiveAnalyses();
+      await expect(analyzeReq.promise).rejects.toSatisfy(isEngineCancelledError);
+      expect(posted.some((m) => (m as { type?: string }).type === 'cancel')).toBe(true);
+
+      // init 未被取消，worker.onerror 会拒绝所有挂起请求并重置 Worker
+      workerInstance!.onerror?.(new Event('error'));
+      await expect(initPromise).rejects.toThrow(/Worker 异常退出/);
+      expect(terminated).toBe(true);
+    } finally {
+      (globalThis as { Worker?: unknown }).Worker = prevWorker;
+    }
   });
 });

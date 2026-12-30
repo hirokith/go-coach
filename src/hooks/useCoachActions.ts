@@ -30,7 +30,7 @@ import {
   type FactCacheEntry,
   goToMainLineMove,
 } from '../core/workbenchHelpers';
-import type { EngineReadyStatus, KataGoClient19 } from '../engine/client';
+import { type EngineReadyStatus, isEngineCancelledError, type KataGoClient19 } from '../engine/client';
 import type { WinratePoint19 } from '../engine/mcts19';
 import type { useCoachSession } from './useCoachSession';
 
@@ -152,6 +152,8 @@ export interface UseCoachActionsOptions {
   setWinrateCurve: Dispatch<SetStateAction<WinratePoint19[]>>;
   setMistakes: Dispatch<SetStateAction<MistakeDrillItem[]>>;
   setReviewTask: Dispatch<SetStateAction<ReviewTaskProgress | null>>;
+  gameEpochRef?: MutableRefObject<number>;
+  beginAnalyzing?: (delayMs?: number) => () => void;
   setAnalyzingMove: Dispatch<SetStateAction<boolean>>;
   setAnnotateMode: Dispatch<SetStateAction<boolean>>;
   onClearDrill: () => void;
@@ -194,6 +196,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     setWinrateCurve,
     setMistakes,
     setReviewTask,
+    gameEpochRef,
+    beginAnalyzing,
     setAnalyzingMove,
     setAnnotateMode,
     onClearDrill,
@@ -228,7 +232,16 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       if (!node || !node.parent) return null;
 
       const useFast = Boolean(evalOpts.fast && !evalOpts.requireDeep);
-      const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 220);
+      const myGameEpoch = gameEpochRef?.current ?? 0;
+      const stopAnalyzing = beginAnalyzing
+        ? beginAnalyzing(220)
+        : (() => {
+            const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 220);
+            return () => {
+              window.clearTimeout(busyTimer);
+              setAnalyzingMove(false);
+            };
+          })();
       try {
         const kyu = currentKyuRef.current;
         const beforeRecipe = tree.recipe(node.parent);
@@ -242,6 +255,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           Boolean(!useFast && evalOpts.withBestBranch),
         );
         const reads = await promise;
+        if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+          return null;
+        }
         const fact = buildMoveFactSheet19({
           moveNum: node.depth,
           beforeNodeId: node.parent.id,
@@ -288,15 +304,16 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       } catch {
         return null;
       } finally {
-        window.clearTimeout(busyTimer);
-        setAnalyzingMove(false);
+        stopAnalyzing();
       }
     },
     [
+      beginAnalyzing,
       currentKyuRef,
       engineReady,
       engineRef,
       factsMapRef,
+      gameEpochRef,
       gameId,
       getCurrentGameTitle,
       onMoveFactReady,
@@ -441,6 +458,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     }
 
     const startedAt = Date.now();
+    const myGameEpoch = gameEpochRef?.current ?? 0;
     // 实战失误反思/揭晓（live_mistake）期间保留试改会话，防止 AI 后台偷跑落子或用推演卡覆盖揭晓操作栏
     if (!isLiveMistakeDrill) {
       onClearDrill();
@@ -462,6 +480,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         })) ??
         activeFact ??
         undefined;
+      if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+        return;
+      }
       if (fact && node.parent && !drillStateRef.current) {
         const slide = buildSlideFromFactSheet19({
           id: node.id,
@@ -496,6 +517,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         });
       }
     } catch (err) {
+      if (isEngineCancelledError(err)) return;
+      if (gameEpochRef && gameEpochRef.current !== myGameEpoch) return;
       setReviewTask({
         kind: 'move_review',
         stage: 'error',
@@ -511,6 +534,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     askCoach,
     drillStateRef,
     evaluateMoveNode,
+    gameEpochRef,
     launchPresentationSlides,
     onClearDrill,
     opponentMode,
@@ -547,6 +571,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     }
 
     const startedAt = Date.now();
+    const myGameEpoch = gameEpochRef?.current ?? 0;
     setReviewTask({
       kind: 'game_summary',
       stage: 'scanning',
@@ -565,6 +590,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         fullRecipe,
         targetColor,
         (completed, total) => {
+          if (gameEpochRef && gameEpochRef.current !== myGameEpoch) return;
           const ratio = total > 0 ? completed / total : 0;
           setReviewTask({
             kind: 'game_summary',
@@ -576,6 +602,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         },
       );
       const { candidates: cruxList, curve } = await scanPromise;
+      if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+        return;
+      }
       setWinrateCurve(curve);
 
       const pickedMoveNums: number[] = [];
@@ -591,6 +620,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         .filter((nd): nd is NonNullable<typeof nd> => Boolean(nd));
 
       for (let i = 0; i < suspectNodes.length; i++) {
+        if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+          return;
+        }
         const nd = suspectNodes[i]!;
         setReviewTask({
           kind: 'game_summary',
@@ -605,6 +637,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           visits: 32,
           withBestBranch: true,
         });
+      }
+      if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+        return;
       }
 
       const playerNodes = line.filter((n) => reviewBothSides || n.color === playerNumColor);
@@ -669,6 +704,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         });
       }
     } catch (err) {
+      if (isEngineCancelledError(err)) return;
+      if (gameEpochRef && gameEpochRef.current !== myGameEpoch) return;
       setReviewTask({
         kind: 'game_summary',
         stage: 'error',
@@ -688,6 +725,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     engineRef,
     evaluateMoveNode,
     factsMapRef,
+    gameEpochRef,
     keyMomentsRef,
     opponentMode,
     playerNumColor,
@@ -713,6 +751,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         typeof questionOpts?.targetMoveNum === 'number' && questionOpts.targetMoveNum >= 1;
       const selSnapshot = hasExplicitTargetMove ? [] : [...selectedPoints];
       const kyu = currentKyuRef.current;
+      const myGameEpoch = gameEpochRef?.current ?? 0;
 
       setAnnotateMode(false);
 
@@ -720,7 +759,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         selSnapshot.length > 0 ? buildBoardSelectionContext19(cur.board, selSnapshot) : null;
 
       if (selSnapshot.length > 0 && engine && engineReady) {
-        setAnalyzingMove(true);
+        const stopAnalyzing = beginAnalyzing
+          ? beginAnalyzing(0)
+          : (() => {
+              setAnalyzingMove(true);
+              return () => setAnalyzingMove(false);
+            })();
         try {
           const curRecipe = tree.recipe(cur);
           if (
@@ -731,6 +775,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
             const candPt = selSnapshot[0]!;
             const { promise } = engine.analyzeFourWay(curRecipe, candPt, 32, kyu);
             const reads = await promise;
+            if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+              return;
+            }
             const afterBoard = cur.board.clone();
             afterBoard.play(candPt);
             const candidateFact = buildMoveFactSheet19({
@@ -748,15 +795,23 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           } else {
             const { promise } = engine.analyzePosition(curRecipe, 32);
             const posAnalysis = await promise;
+            if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+              return;
+            }
             enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
               analysis: posAnalysis,
             });
           }
-        } catch {
+        } catch (err) {
+          if (isEngineCancelledError(err)) return;
           // 本地引擎繁忙时降级使用纯几何气数事实
         } finally {
-          setAnalyzingMove(false);
+          stopAnalyzing();
         }
+      }
+
+      if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+        return;
       }
 
       const targetNode = resolveQuestionTargetNode({
@@ -779,6 +834,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
             })) ?? undefined)
           : factsMapRef.current.get(targetNode.id)?.fact;
 
+      if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+        return;
+      }
+
       const payload = {
         mode: 'free_question' as const,
         nodeId: targetNode.id,
@@ -797,11 +856,13 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     [
       appendOfflineLocalReply,
       askCoach,
+      beginAnalyzing,
       currentKyuRef,
       engineReady,
       engineRef,
       evaluateMoveNode,
       factsMapRef,
+      gameEpochRef,
       opponentModeRef,
       playerNumColor,
       selectedPoints,

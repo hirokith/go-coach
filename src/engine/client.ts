@@ -14,7 +14,21 @@ export interface EngineReadyStatus {
   humanModelName: string | null;
 }
 
+export class EngineRequestCancelledError extends Error {
+  readonly requestId: string;
+  constructor(requestId: string) {
+    super(`引擎请求已取消 (${requestId})`);
+    this.name = 'EngineRequestCancelledError';
+    this.requestId = requestId;
+  }
+}
+
+export function isEngineCancelledError(err: unknown): boolean {
+  return err instanceof EngineRequestCancelledError || (err instanceof Error && err.name === 'EngineRequestCancelledError');
+}
+
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type EngineWorkerReqType = Exclude<EngineWorkerRequest['type'], 'cancel'>;
 
 export class KataGoClient19 {
   private worker: Worker | null = null;
@@ -22,6 +36,7 @@ export class KataGoClient19 {
   private pending = new Map<
     string,
     {
+      reqType: EngineWorkerReqType;
       resolve: (val: unknown) => void;
       reject: (err: Error) => void;
       onScanProgress?: (completed: number, total: number) => void;
@@ -29,9 +44,30 @@ export class KataGoClient19 {
   >();
   private progressListeners = new Set<(p: ModelLoadProgress) => void>();
 
+  private failAllPendingAndReset(err: Error): void {
+    const active = this.worker;
+    this.worker = null;
+    if (active) {
+      active.onmessage = null;
+      active.onerror = null;
+      active.onmessageerror = null;
+      active.terminate();
+    }
+    for (const entry of this.pending.values()) {
+      entry.reject(err);
+    }
+    this.pending.clear();
+  }
+
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
     const w = new Worker(new URL('./katagoWorker.ts', import.meta.url), { type: 'module' });
+    w.onerror = () => {
+      this.failAllPendingAndReset(new Error('对弈推理 Worker 异常退出，请重试'));
+    };
+    w.onmessageerror = () => {
+      this.failAllPendingAndReset(new Error('对弈推理 Worker 通信异常，请重试'));
+    };
     w.onmessage = (ev: MessageEvent<EngineWorkerResponse>) => {
       const msg = ev.data;
       if (msg.type === 'progress') {
@@ -40,6 +76,14 @@ export class KataGoClient19 {
       }
       if (msg.type === 'scan_progress') {
         this.pending.get(msg.id)?.onScanProgress?.(msg.completed, msg.total);
+        return;
+      }
+      if (msg.type === 'cancelled') {
+        const item = this.pending.get(msg.id);
+        if (item) {
+          this.pending.delete(msg.id);
+          item.reject(new EngineRequestCancelledError(msg.id));
+        }
         return;
       }
       if (msg.type === 'error') {
@@ -88,6 +132,7 @@ export class KataGoClient19 {
     const id = `req_${++this.reqCounter}`;
     const promise = new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
+        reqType: payload.type,
         resolve: (val) => resolve(val as T),
         reject,
         onScanProgress: callbacks?.onScanProgress,
@@ -157,16 +202,27 @@ export class KataGoClient19 {
   }
 
   cancel(targetId: string): void {
+    const item = this.pending.get(targetId);
+    if (item) {
+      this.pending.delete(targetId);
+      item.reject(new EngineRequestCancelledError(targetId));
+    }
     this.worker?.postMessage({ type: 'cancel', targetId } satisfies EngineWorkerRequest);
   }
 
-  dispose(): void {
-    this.worker?.terminate();
-    this.worker = null;
-    const err = new Error('对弈引擎已重置，请重试当前操作');
-    for (const entry of this.pending.values()) {
-      entry.reject(err);
+  cancelActiveAnalyses(): void {
+    const toCancel: string[] = [];
+    for (const [id, entry] of this.pending.entries()) {
+      if (entry.reqType !== 'init' && entry.reqType !== 'upload_model') {
+        toCancel.push(id);
+      }
     }
-    this.pending.clear();
+    for (const id of toCancel) {
+      this.cancel(id);
+    }
+  }
+
+  dispose(): void {
+    this.failAllPendingAndReset(new Error('对弈引擎已重置，请重试当前操作'));
   }
 }

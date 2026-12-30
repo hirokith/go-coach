@@ -130,6 +130,10 @@ export type EngineWorkerResponse =
       curve: WinratePoint19[];
     }
   | {
+      type: 'cancelled';
+      id: string;
+    }
+  | {
       type: 'error';
       id?: string;
       message: string;
@@ -349,8 +353,15 @@ self.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
     });
 };
 
+function consumeCancellation(id: string): boolean {
+  if (!cancelledIds.has(id)) return false;
+  cancelledIds.delete(id);
+  post({ type: 'cancelled', id });
+  return true;
+}
+
 async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
-  if ('id' in msg && cancelledIds.has(msg.id)) {
+  if ('id' in msg && consumeCancellation(msg.id)) {
     return;
   }
 
@@ -413,18 +424,23 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
       msg.id,
       params.kyu >= -1 ? msg.kyu : undefined,
     );
+    if (consumeCancellation(msg.id)) return;
     const chosen = selectBotMoveForKyu19({
       board: built.board,
       komi: msg.recipe.komi,
       kyu: msg.kyu,
       analysis,
     });
+    if (consumeCancellation(msg.id)) return;
+    cancelledIds.delete(msg.id);
     post({ type: 'bot_move_done', id: msg.id, move: chosen, analysis });
     return;
   }
 
   if (msg.type === 'analyze') {
     const analysis = await runSingleAnalysis(msg.recipe, msg.visits, msg.id, msg.kyu);
+    if (consumeCancellation(msg.id)) return;
+    cancelledIds.delete(msg.id);
     post({ type: 'analyze_done', id: msg.id, analysis });
     return;
   }
@@ -438,6 +454,8 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
       onProgress: (completed, total) => post({ type: 'scan_progress', id: msg.id, completed, total }),
       shouldAbort: () => cancelledIds.has(msg.id),
     });
+    if (consumeCancellation(msg.id)) return;
+    cancelledIds.delete(msg.id);
     post({ type: 'scan_game_crux_done', id: msg.id, candidates, curve });
     return;
   }
@@ -452,6 +470,8 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
         move: msg.move,
         evaluator: mainEval,
       });
+      if (consumeCancellation(msg.id)) return;
+      cancelledIds.delete(msg.id);
       post({
         type: 'four_way_done',
         id: msg.id,
@@ -484,7 +504,9 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
 
     const subVisits = Math.max(8, Math.round(msg.visits * 0.35));
     const before = await runSingleAnalysis(msg.beforeRecipe, msg.visits, msg.id);
+    if (consumeCancellation(msg.id)) return;
     const after = await runSingleAnalysis(afterRecipe, msg.visits, msg.id);
+    if (consumeCancellation(msg.id)) return;
 
     // 仅在关键手深算 / 弈灵细讲时启用等 visits 正解分支搜索，用于双分支归属权反事实对账
     let bestAfter: PositionAnalysis19 | null = null;
@@ -502,11 +524,15 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
         resetPasses: bestMove === PASS && beforeBuilt.board.passes >= 1,
       };
       bestAfter = await runSingleAnalysis(bestAfterRecipe, msg.visits, msg.id);
+      if (consumeCancellation(msg.id)) return;
     }
 
     const threat = msg.move !== PASS ? await runSingleAnalysis(threatRecipe, subVisits, msg.id) : null;
+    if (consumeCancellation(msg.id)) return;
     const baseline = msg.move !== PASS ? await runSingleAnalysis(baselineRecipe, subVisits, msg.id) : null;
+    if (consumeCancellation(msg.id)) return;
 
+    cancelledIds.delete(msg.id);
     post({
       type: 'four_way_done',
       id: msg.id,
