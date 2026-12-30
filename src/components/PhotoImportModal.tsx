@@ -1,7 +1,7 @@
 /**
  * 拍照识谱转 SGF 校准台弹窗（支持实体棋盘静态局面 & 印刷带手数棋谱双模式）
  */
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Check, Eraser, Image as ImageIcon, Wand2 } from 'lucide-react';
 import type { PlayerColor } from '../../shared/types';
 import { COLS_19, N, STAR_POINTS_19 } from '../core/board19';
@@ -79,11 +79,26 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
   const [issues, setIssues] = useState<KifuValidationIssue[]>([]);
   const [recognizing, setRecognizing] = useState(false);
 
+  const imageUrlRef = useRef<string | null>(null);
+  imageUrlRef.current = imageUrl;
+  useEffect(() => {
+    return () => {
+      if (imageUrlRef.current) {
+        URL.revokeObjectURL(imageUrlRef.current);
+        imageUrlRef.current = null;
+      }
+    };
+  }, []);
+
   if (!open) return null;
 
   const handleFile = (file: File | undefined) => {
     if (!file) return;
+    if (imageUrlRef.current) {
+      URL.revokeObjectURL(imageUrlRef.current);
+    }
     const url = URL.createObjectURL(file);
+    imageUrlRef.current = url;
     setImageUrl(url);
     setStatusText('请将四个蓝点拖到棋盘最外圈四个角点，再点击“自动识别”');
     setIssues([]);
@@ -153,22 +168,23 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
 
   const handleCellClick = (idx: number) => {
     if (tool === 'number') {
-      setMoveNumbers((prev) => {
-        const next = new Map(prev);
-        if (next.get(idx) === nextNumberToAssign - 1) {
-          next.delete(idx);
-          setNextNumberToAssign((n) => Math.max(1, n - 1));
-        } else {
-          next.set(idx, nextNumberToAssign);
-          setStones((sPrev) => {
-            const copy = [...sPrev];
-            if (!copy[idx]) copy[idx] = nextNumberToAssign % 2 === 1 ? 'black' : 'white';
-            return copy;
-          });
-          setNextNumberToAssign((n) => n + 1);
-        }
-        return next;
-      });
+      const prevAssigned = moveNumbers.get(idx);
+      const next = new Map(moveNumbers);
+      if (prevAssigned === nextNumberToAssign - 1) {
+        next.delete(idx);
+        setMoveNumbers(next);
+        setNextNumberToAssign((n) => Math.max(1, n - 1));
+      } else {
+        const assigned = nextNumberToAssign;
+        next.set(idx, assigned);
+        setMoveNumbers(next);
+        setStones((sPrev) => {
+          const copy = [...sPrev];
+          if (!copy[idx]) copy[idx] = assigned % 2 === 1 ? 'black' : 'white';
+          return copy;
+        });
+        setNextNumberToAssign(assigned + 1);
+      }
       return;
     }
 
@@ -276,7 +292,13 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                   onPointerMove={(e) => {
                     if (draggingCorner !== null) handleCornerDrag(draggingCorner, e.clientX, e.clientY);
                   }}
-                  onPointerUp={() => setDraggingCorner(null)}
+                  onPointerUp={(e) => {
+                    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    setDraggingCorner(null);
+                  }}
+                  onPointerCancel={() => setDraggingCorner(null)}
                 >
                   <img
                     ref={imgRef}
@@ -306,7 +328,14 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                         type="button"
                         onPointerDown={(e) => {
                           e.preventDefault();
+                          e.currentTarget.setPointerCapture?.(e.pointerId);
                           setDraggingCorner(idx);
+                        }}
+                        onPointerUp={(e) => {
+                          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                            e.currentTarget.releasePointerCapture(e.pointerId);
+                          }
+                          setDraggingCorner(null);
                         }}
                         style={{
                           left: `${(c.x / naturalSize.w) * 100}%`,

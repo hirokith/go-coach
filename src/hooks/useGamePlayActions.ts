@@ -12,6 +12,7 @@ import { clampKyu, formatStandardRank } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
+import { deriveBoardMode } from '../core/boardMode';
 import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
 import { getSgfPlayerNames } from '../core/characters';
 import { playIllegalTap, playPassTone, playStoneClack } from '../core/gameSound';
@@ -138,7 +139,7 @@ export interface UseGamePlayActionsOptions {
   setActiveFact: Dispatch<SetStateAction<MoveFactSheet | null>>;
   setKeyMoments: Dispatch<SetStateAction<KeyMomentItem[]>>;
   setWinrateCurve: Dispatch<SetStateAction<WinratePoint19[]>>;
-  setHintCoord: Dispatch<SetStateAction<string | null>>;
+  setHintCoord?: Dispatch<SetStateAction<string | null>>;
   setSpotlightCoord: Dispatch<SetStateAction<string | null>>;
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>;
   setReviewTask: Dispatch<SetStateAction<ReviewTaskProgress | null>>;
@@ -198,7 +199,6 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     setPlayerColor,
     setActiveFact,
     setWinrateCurve,
-    setHintCoord,
     setSpotlightCoord,
     setMobileNavOpen,
     setReviewTask,
@@ -409,12 +409,19 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         return;
       }
 
-      if (aiThinking || aiInFlightNodeIdRef.current !== null) return;
-      if (scoringStateRef.current !== null && !studyMode && !drillState) return;
       const tree = treeRef.current;
       const isHumanVsHuman = opponentModeRef.current === 'human';
-
-      if (!studyMode && !isHumanVsHuman && !drillState && tree.toPlay !== playerNumColor) return;
+      const boardMode = deriveBoardMode({
+        setupActive: false,
+        studyMode,
+        opponentMode: opponentModeRef.current,
+        scoringMode: scoringStateRef.current?.mode ?? null,
+        drillStatus: drillState?.status ?? null,
+        toPlay: tree.toPlay,
+        playerNumColor,
+        aiBusy: aiThinking || aiInFlightNodeIdRef.current !== null,
+      });
+      if (!boardMode.canHumanPlay) return;
 
       clearBoardOverlays();
 
@@ -490,11 +497,18 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   const handlePass = useCallback(async () => {
-    if (setupDraft !== null) return;
-    if (aiThinking || aiInFlightNodeIdRef.current !== null) return;
-    if (scoringStateRef.current !== null && !studyMode && !drillState) return;
     const isHumanVsHuman = opponentModeRef.current === 'human';
-    if (!studyMode && !isHumanVsHuman && !drillState && treeRef.current.toPlay !== playerNumColor) {
+    const boardMode = deriveBoardMode({
+      setupActive: setupDraft !== null,
+      studyMode,
+      opponentMode: opponentModeRef.current,
+      scoringMode: scoringStateRef.current?.mode ?? null,
+      drillStatus: drillState?.status ?? null,
+      toPlay: treeRef.current.toPlay,
+      playerNumColor,
+      aiBusy: aiThinking || aiInFlightNodeIdRef.current !== null,
+    });
+    if (!boardMode.canPass) {
       return;
     }
 
@@ -649,25 +663,6 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     },
     [bumpTree, clearBoardOverlays, factsMapRef, setActiveFact, setDrillState, treeRef],
   );
-
-  const handleHint = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine || !engineReady) {
-      showToast('引擎仍在准备中，请稍候');
-      return;
-    }
-    const { promise } = engine.analyzePosition(
-      treeRef.current.recipe(treeRef.current.current),
-      32,
-    );
-    const an = await promise;
-    const top = an.moves[0];
-    if (top && top.move !== PASS) {
-      const c = ptToCoord(top.move);
-      setHintCoord(c);
-      showToast(`佐为轻点选点：${c}`);
-    }
-  }, [currentKyuRef, engineReady, engineRef, setHintCoord, showToast, treeRef]);
 
   const handleStartNewGame = useCallback(
     (startOpts: {
@@ -1133,7 +1128,6 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     handleUndo,
     handleStepBy,
     handleJumpMoveNumber,
-    handleHint,
     handleStartNewGame,
     handleEnterSetupMode,
     handleChangeSetupTool,

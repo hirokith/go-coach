@@ -63,7 +63,7 @@ export interface UseDrillSessionOptions {
   setActiveFact: Dispatch<SetStateAction<MoveFactSheet | null>>;
   setPresentationState: Dispatch<SetStateAction<PresentationPlaybackState | null>>;
   setBoardDemo: Dispatch<SetStateAction<BoardDemoInstruction | null>>;
-  setHintCoord: Dispatch<SetStateAction<string | null>>;
+  setHintCoord?: Dispatch<SetStateAction<string | null>>;
   setSpotlightCoord: Dispatch<SetStateAction<string | null>>;
   setSelectedPoints: Dispatch<SetStateAction<number[]>>;
   setAnnotateMode: Dispatch<SetStateAction<boolean>>;
@@ -460,7 +460,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           playDrillFeedback(true);
           const solvedMistakes = markMistakeSolved(latest.mistakeGameId, latest.mistakeMoveNum);
           setMistakes(solvedMistakes);
-          setHintCoord(null);
+          setHintCoord?.(null);
           attemptEpochRef.current += 1;
           evaluatingRef.current = false;
           setDrillState(null);
@@ -480,7 +480,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         playDrillFeedback(true);
         const solvedMistakes = markMistakeSolved(latest.mistakeGameId, latest.mistakeMoveNum);
         setMistakes(solvedMistakes);
-        setHintCoord(null);
+        setHintCoord?.(null);
         const solvedMoveNoteZh = extractChosenGoodMoveNoteZh(
           coord,
           latest.expectedCoord,
@@ -538,7 +538,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           evaluatingAttempt: false,
           feedback: `已尝试 ${REVEAL_ANSWER_THRESHOLD} 遍，为你揭晓正解 ${latest.expectedCoord} 与完整原因`,
         };
-        setHintCoord(null);
+        setHintCoord?.(null);
         setDrillState(revealedState);
         onRevealOverlay?.(revealedState);
         return;
@@ -644,7 +644,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       explanation,
       evaluatingAttempt: false,
     };
-    setHintCoord(null);
+    setHintCoord?.(null);
     setDrillState(nextRevealed);
     onRevealOverlay?.(nextRevealed);
   }, [onRevealOverlay, setHintCoord]);
@@ -655,7 +655,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     if (!drillStateRef.current) return;
     setPresentationState(null);
     setBoardDemo(null);
-    setHintCoord(null);
+    setHintCoord?.(null);
     setSpotlightCoord(null);
     setSelectedPoints([]);
     setDrillState((prev) =>
@@ -694,7 +694,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       noteZh: current.noteZh,
     });
     if (!slide) return;
-    setHintCoord(null);
+    setHintCoord?.(null);
     launchPresentationSlides([slide], 0, { keepDrill: true });
   }, [launchPresentationSlides, resolveParentNode, setHintCoord, treeRef]);
 
@@ -706,7 +706,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     const targetMove = current.mistakeMoveNum;
     const targetGame = current.mistakeGameId;
     setDrillState(null);
-    setHintCoord(null);
+    setHintCoord?.(null);
     setPresentationState(null);
     setBoardDemo(null);
     goToMainLineMove(treeRef.current, targetMove);
@@ -734,7 +734,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     const tree = treeRef.current;
     const targetGame = current.mistakeGameId;
     setDrillState(null);
-    setHintCoord(null);
+    setHintCoord?.(null);
     setPresentationState(null);
     setBoardDemo(null);
     setSpotlightCoord(null);
@@ -792,7 +792,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       evaluatingRef.current = false;
       setPresentationState(null);
       setBoardDemo(null);
-      setHintCoord(null);
+      setHintCoord?.(null);
       setSpotlightCoord(null);
       setSelectedPoints([]);
       setAnnotateMode(false);
@@ -826,7 +826,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     evaluatingRef.current = false;
     const mistakeNodeId = current.mistakeNodeId ?? treeRef.current.current.id;
     setDrillState(null);
-    setHintCoord(null);
+    setHintCoord?.(null);
     setPresentationState(null);
     setBoardDemo(null);
     onKeepOriginalLiveMistake?.(mistakeNodeId);
@@ -854,7 +854,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       if (parentNd) tree.goTo(parentNd);
       setPresentationState(null);
       setBoardDemo(null);
-      setHintCoord(null);
+      setHintCoord?.(null);
       setSpotlightCoord(null);
       setSelectedPoints([]);
       setAnnotateMode(false);

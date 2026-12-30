@@ -22,6 +22,7 @@ import type {
 import { formatStandardRank } from '../shared/types';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import type { ReviewTaskProgress } from './components/CoachPanel';
+import { deriveBoardMode } from './core/boardMode';
 import {
   buildDrillStateFromMistake,
   type DrillSessionState,
@@ -216,13 +217,13 @@ export default function App() {
   const [keyMoments, setKeyMoments] = useState<KeyMomentItem[]>([]);
   const [winrateCurve, setWinrateCurve] = useState<WinratePoint19[]>([]);
   const [boardDemo, setBoardDemo] = useState<BoardDemoInstruction | null>(null);
-  const [hintCoord, setHintCoord] = useState<string | null>(null);
   const [spotlightCoord, setSpotlightCoord] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [photoModalOpen, setPhotoModalOpen] = useState(false);
-  const [sgfImportOpen, setSgfImportOpen] = useState(false);
-  const [newGameOpen, setNewGameOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [openDialog, setOpenDialog] = useState<'new_game' | 'settings' | 'sgf_import' | 'photo_import' | null>(null);
+  const photoModalOpen = openDialog === 'photo_import';
+  const sgfImportOpen = openDialog === 'sgf_import';
+  const newGameOpen = openDialog === 'new_game';
+  const settingsOpen = openDialog === 'settings';
   const [themeMode, setThemeMode] = useState<GoThemeMode>(() => loadThemeMode());
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
   const [boardPerspective, setBoardPerspective] = useState<BoardPerspective>(() =>
@@ -372,7 +373,6 @@ export default function App() {
     setTacticalOverlay(null);
     setLiveSolvedBrief(null);
     setBoardDemo(null);
-    setHintCoord(null);
     setSpotlightCoord(null);
     setSelectedPoints([]);
     setAnnotateMode(false);
@@ -386,7 +386,6 @@ export default function App() {
         clearPresentationRef.current();
       }
       setLiveSolvedBrief(null);
-      setHintCoord(null);
       setSpotlightCoord(null);
       setBoardDemo(null);
       setAnnotateMode(false);
@@ -850,7 +849,6 @@ export default function App() {
     setActiveFact,
     setPresentationState: presentation.setPresentationState,
     setBoardDemo,
-    setHintCoord,
     setSpotlightCoord,
     setSelectedPoints,
     setAnnotateMode,
@@ -916,7 +914,6 @@ export default function App() {
     setActiveFact,
     setKeyMoments,
     setWinrateCurve,
-    setHintCoord,
     setSpotlightCoord,
     setMobileNavOpen,
     setReviewTask,
@@ -985,33 +982,31 @@ export default function App() {
   const currentNode = treeRef.current.current;
   const totalMainLineMoves = Math.max(0, treeRef.current.mainLine(treeRef.current.root).length - 1);
 
-  // 实战破题简析卡在玩家落下一手、悔棋、切换对局或进入复盘/新试改时自动收起，交棒给日常坐镇条
-  useEffect(() => {
-    if (!liveSolvedBrief) return;
-    if (
-      drill.drillState ||
-      !shouldKeepLiveSolvedBrief({
-        brief: liveSolvedBrief,
-        gameId,
-        activeView,
-        studyMode,
-        currentDepth: currentNode.depth,
-        isHumanVsHuman: opponentMode === 'human',
-      })
-    ) {
-      setLiveSolvedBrief(null);
-    }
-  }, [
-    activeView,
-    currentNode.depth,
-    drill.drillState,
-    gameId,
-    liveSolvedBrief,
-    opponentMode,
+  // 实战破题简析卡派生显示：玩家落下一手、悔棋、切局或进入复盘/试改时自动收起，交棒日常坐镇条
+  const visibleLiveSolvedBrief =
+    !drill.drillState &&
+    shouldKeepLiveSolvedBrief({
+      brief: liveSolvedBrief,
+      gameId,
+      activeView,
+      studyMode,
+      currentDepth: currentNode.depth,
+      isHumanVsHuman: opponentMode === 'human',
+    })
+      ? liveSolvedBrief
+      : null;
+  const boardModeState = deriveBoardMode({
+    setupActive: Boolean(setupDraft),
     studyMode,
-  ]);
-  const isPlayFinished = !studyMode && !drill.drillState && scoring.scoringState?.mode === 'finished';
-  const isCountingConfirm = !studyMode && scoring.scoringState?.mode === 'confirming';
+    opponentMode,
+    scoringMode: scoring.scoringState?.mode ?? null,
+    drillStatus: drill.drillState?.status ?? null,
+    toPlay: currentBoard.toPlay,
+    playerNumColor,
+    aiBusy: aiThinking,
+  });
+  const isPlayFinished = boardModeState.isPlayFinished;
+  const isCountingConfirm = boardModeState.isCountingConfirm;
   const moveNumbers = useMemo(
     () => (showMoveNumbers ? buildMoveNumberMap19(currentNode) : null),
     [currentNode, showMoveNumbers],
@@ -1029,14 +1024,7 @@ export default function App() {
     () => (setupDraft ? countSetupDraftStones(setupDraft.stones) : { black: 0, white: 0 }),
     [setupDraft],
   );
-  const canHumanPlayNow =
-    Boolean(setupDraft) ||
-    (!aiThinking &&
-      !isCountingConfirm &&
-      !isPlayFinished &&
-      (drill.drillState
-        ? drill.drillState.status === 'trying'
-        : studyMode || opponentMode === 'human' || currentBoard.toPlay === playerNumColor));
+  const canHumanPlayNow = boardModeState.canHumanPlay;
 
   const liveSelectionContext = useMemo(
     () => (selectedPoints.length > 0 ? buildBoardSelectionContext19(currentBoard, selectedPoints) : null),
@@ -1422,7 +1410,7 @@ export default function App() {
           </IconButton>
           <IconButton
             size="md"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => setOpenDialog('settings')}
             aria-label="系统设置"
           >
             <Settings className="h-4 w-4" />
@@ -1475,13 +1463,13 @@ export default function App() {
             onInstallPwa={() => void handleInstallPwa()}
             onToggleTheme={handleToggleTheme}
             onToggleSound={handleToggleSound}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => setOpenDialog('settings')}
             onStartQuickGame={gameActions.handleStartNewGame}
             onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
             onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
             onPracticeMistake={nav.openDrillMistake}
-            onOpenPhotoImport={() => setPhotoModalOpen(true)}
-            onImportSgfClick={() => setSgfImportOpen(true)}
+            onOpenPhotoImport={() => setOpenDialog('photo_import')}
+            onImportSgfClick={() => setOpenDialog('sgf_import')}
             onOpenGamesLibrary={() => nav.openStandalonePage('games')}
             onOpenDrillsBook={() => nav.openStandalonePage('drills')}
             onOpenStats={() => nav.openStandalonePage('stats')}
@@ -1497,9 +1485,9 @@ export default function App() {
               mistakes={mistakes}
               onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
               onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
-              onStartNewGame={() => setNewGameOpen(true)}
-              onImportSgfClick={() => setSgfImportOpen(true)}
-              onOpenPhotoImport={() => setPhotoModalOpen(true)}
+              onStartNewGame={() => setOpenDialog('new_game')}
+              onImportSgfClick={() => setOpenDialog('sgf_import')}
+              onOpenPhotoImport={() => setOpenDialog('photo_import')}
               onExportGameSgf={gameActions.handleExportSavedGameSgf}
               onCopyGameLink={async (path, label) => {
                 const fullUrl = `${window.location.origin}${path}`;
@@ -1552,7 +1540,7 @@ export default function App() {
               profile={session.profile}
               games={recentGames}
               mistakes={mistakes}
-              onStartNewGame={() => setNewGameOpen(true)}
+              onStartNewGame={() => setOpenDialog('new_game')}
               onOpenDrills={() => nav.openStandalonePage('drills')}
               onPracticeMistake={nav.openDrillMistake}
               onOpenGames={() => nav.openStandalonePage('games')}
@@ -1596,7 +1584,7 @@ export default function App() {
             canHumanPlayNow={canHumanPlayNow}
             confirmTap={confirmTap}
             showLiberties={showLiberties}
-            hintCoord={hintCoord}
+            hintCoord={null}
             hintLoading={hintLoading}
             spotlightCoord={spotlightCoord}
             boardDemo={boardDemo}
@@ -1666,7 +1654,7 @@ export default function App() {
             drillState={drill.drillState}
             drillDisplayBoard={drill.displayBoard}
             drillDisplayLastMove={drill.displayLastMove}
-            liveSolvedBrief={liveSolvedBrief}
+            liveSolvedBrief={visibleLiveSolvedBrief}
             onDismissLiveSolvedBrief={() => setLiveSolvedBrief(null)}
             unsolvedMistakeCount={drill.unsolvedMistakeCount}
             prevDrillMistake={drill.prevDrillMistake}
@@ -1694,8 +1682,8 @@ export default function App() {
               })
             }
             onExportSgf={gameActions.handleExportCurrentSgf}
-            onImportSgfClick={() => setSgfImportOpen(true)}
-            onOpenPhotoImport={() => setPhotoModalOpen(true)}
+            onImportSgfClick={() => setOpenDialog('sgf_import')}
+            onOpenPhotoImport={() => setOpenDialog('photo_import')}
             onShareLink={async () => {
               try {
                 await navigator.clipboard.writeText(window.location.href);
@@ -1708,8 +1696,8 @@ export default function App() {
                 showToast(`当前链接：${window.location.pathname}${window.location.search}`);
               }
             }}
-            onOpenNewGame={() => setNewGameOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenNewGame={() => setOpenDialog('new_game')}
+            onOpenSettings={() => setOpenDialog('settings')}
             onPlayPoint={gameActions.handlePlayPoint}
             onChangeSelectedPoints={(pts) => {
               presentation.setPresentationState(null);
@@ -1864,7 +1852,7 @@ export default function App() {
 
       <PhotoImportModal
         open={photoModalOpen}
-        onClose={() => setPhotoModalOpen(false)}
+        onClose={() => setOpenDialog(null)}
         onImportSgf={(sgf, importMode) =>
           gameActions.handleImportSgfText(sgf, importMode === 'numbered')
         }
@@ -1873,7 +1861,7 @@ export default function App() {
       <SgfImportModal
         open={sgfImportOpen}
         passcode={passcode}
-        onClose={() => setSgfImportOpen(false)}
+        onClose={() => setOpenDialog(null)}
         onImportSgf={(sgf) => gameActions.handleImportSgfText(sgf, true)}
       />
 
@@ -1882,7 +1870,7 @@ export default function App() {
         currentKyu={session.profile.currentKyu}
         playerColor={playerColor}
         handicap={treeRef.current.handicap}
-        onClose={() => setNewGameOpen(false)}
+        onClose={() => setOpenDialog(null)}
         onStartNewGame={gameActions.handleStartNewGame}
       />
 
@@ -1924,7 +1912,7 @@ export default function App() {
               : '已就绪'
             : '准备中…'
         }
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => setOpenDialog(null)}
         onInstallPwa={() => void handleInstallPwa()}
         onApplyPwaUpdate={pwa.applyUpdate}
         onChangePasscode={(val) => {
@@ -1956,7 +1944,7 @@ export default function App() {
         onUploadModelFile={(slot, file) => void handleUploadModelFile(slot, file)}
         onClearModelCache={async () => {
           await clearCachedModels();
-          setSettingsOpen(false);
+          setOpenDialog(null);
           showToast('本地模型缓存已清空，正在重新准备双核引擎');
           void startDualEngineBoot(true);
         }}

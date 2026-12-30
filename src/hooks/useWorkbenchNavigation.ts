@@ -120,7 +120,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     setupDraft,
     setSetupDraft,
     currentKyu,
-    recentGames,
     mistakesRef,
     factsMapRef,
     settledGamesRef,
@@ -147,7 +146,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     clearBoardOverlays,
     bumpTree,
     getCurrentGameTitle,
-    handleStartNewGame,
     setActiveView,
     setGameId,
     setPlayerColor,
@@ -365,20 +363,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     },
     [openBoardRoute],
   );
-
-  const handleNavigateSidebarPlay = useCallback(() => {
-    if (activeView === 'play') return;
-    const ongoing = recentGames.find((g) => !g.studyMode && !g.resultZh);
-    if (ongoing) {
-      openBoardRoute({ view: 'play', targetGameId: ongoing.gameId });
-      return;
-    }
-    if (!treeRef.current.info.RE && !treeRef.current.isOver()) {
-      openBoardRoute({ view: 'play', targetGameId: gameId });
-      return;
-    }
-    handleStartNewGame({ kyu: currentKyu, playerColor: 'black', handicap: 0 });
-  }, [activeView, currentKyu, gameId, handleStartNewGame, openBoardRoute, recentGames, treeRef]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -624,6 +608,5 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     openBoardRoute,
     openStandalonePage,
     openDrillMistake,
-    handleNavigateSidebarPlay,
   };
 }
