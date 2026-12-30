@@ -2,6 +2,7 @@ import type { MoveFactSheet, OpponentMode, PlayerColor } from '../../shared/type
 import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
 import type { EngineReadyStatus } from '../engine/client';
 import type { ModelLoadProgress } from '../engine/modelCache';
+import { BLACK, type StoneNumColor, WHITE } from './board19';
 import { loadLocalGameSnapshot, loadRecentGames } from './gameRouter';
 import type { MistakeDrillItem } from './mistakeBook';
 import { GameTree19 } from './sgf';
@@ -20,6 +21,7 @@ export interface ActiveScoringState {
   overlayVisible: boolean;
   headlineZh: string;
   sublineZh?: string;
+  winner?: StoneNumColor | 0;
   deadStones: Set<number>;
   score: (ScoringBreakdown & { owner: Int8Array }) | null;
 }
@@ -53,6 +55,7 @@ export function deriveFinishedScoringFromTree(tree: GameTree19): ActiveScoringSt
       mode: 'finished',
       overlayVisible: false,
       headlineZh: `${isBlack ? '黑' : '白'}中盘胜`,
+      winner: isBlack ? BLACK : WHITE,
       deadStones: new Set<number>(),
       score: null,
     };
@@ -60,13 +63,16 @@ export function deriveFinishedScoringFromTree(tree: GameTree19): ActiveScoringSt
 
   const sc = tree.scoreChinese(new Set<number>());
   let headlineZh = sc.resultZh;
+  let winner: StoneNumColor | 0 = sc.winner;
   if (re === '0' || /^draw$/i.test(re)) {
     headlineZh = '和棋';
+    winner = 0;
   } else {
     const m = /^([BW])\+([0-9.]+)$/i.exec(re);
     if (m) {
       const isBlack = m[1]!.toUpperCase() === 'B';
       headlineZh = `${isBlack ? '黑胜' : '白胜'} ${m[2]} 目`;
+      winner = isBlack ? BLACK : WHITE;
     }
   }
 
@@ -74,8 +80,9 @@ export function deriveFinishedScoringFromTree(tree: GameTree19): ActiveScoringSt
     mode: 'finished',
     overlayVisible: false,
     headlineZh,
+    winner,
     deadStones: new Set<number>(),
-    score: { ...sc, deadCount: 0 },
+    score: { ...sc, winner, deadCount: 0 },
   };
 }
 

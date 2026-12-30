@@ -21,6 +21,7 @@ import {
   deleteLocalGame,
   loadLocalGameSnapshot,
   loadRecentGames,
+  pruneOrphanGameSnapshots,
   pushAppRoute,
   type RecentGameEntry,
   saveLocalGameSnapshot,
@@ -692,14 +693,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       setSetupDraft(startOpts.enterSetup ? createSetupDraftFromTree(nextTree) : null);
       const sgf = nextTree.toSGF();
       const now = Date.now();
-      saveLocalGameSnapshot(newId, {
-        sgf,
-        playerColor: startOpts.playerColor,
-        opponentMode: nextMode,
-        studyMode: false,
-        cursorDepth: 0,
-        updatedAt: now,
-      });
+      pruneOrphanGameSnapshots(new Set([newId]));
+      if (startOpts.handicap >= 2 || nextMode === 'human' || startOpts.enterSetup) {
+        saveLocalGameSnapshot(newId, {
+          sgf,
+          playerColor: startOpts.playerColor,
+          opponentMode: nextMode,
+          studyMode: false,
+          cursorDepth: 0,
+          updatedAt: now,
+        });
+      }
       lastSavedSgfRef.current.set(
         newId,
         buildSnapshotSignature({

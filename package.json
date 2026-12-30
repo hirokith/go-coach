@@ -21,8 +21,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
+    "lint": "biome lint src shared worker test",
     "test": "vitest run",
-    "deploy": "pnpm run build && wrangler deploy --keep-vars"
+    "deploy": "pnpm run typecheck && pnpm test && pnpm run build && wrangler deploy"
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
@@ -36,6 +37,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@cloudflare/workers-types": "^5.20261129.1",
     "@tailwindcss/cli": "^4.1.18",
     "@types/node": "^24.10.4",

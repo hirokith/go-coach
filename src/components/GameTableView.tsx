@@ -977,6 +977,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           playerNumColor={playerNumColor}
           headlineZh={scoringState.headlineZh}
           sublineZh={scoringState.sublineZh}
+          winner={scoringState.winner}
           score={scoringState.score}
           onConfirmScore={onConfirmManualScore}
           onCancelConfirm={onCancelConfirmScore}

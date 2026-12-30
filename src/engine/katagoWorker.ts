@@ -35,6 +35,7 @@ import {
   HUMAN_B18_CACHE_KEY,
   loadOrDownloadModelBytes,
   MAIN_B18_CACHE_KEY,
+  maybeGunzipWeights,
   type ModelLoadProgress,
   saveCustomModelToCache,
   shouldEnableDualNetByDefault,
@@ -368,18 +369,28 @@ async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
   if (msg.type === 'upload_model') {
     const { gpu } = activeBackend ? { gpu: activeBackend === 'webgpu' || activeBackend === 'webgl' } : await selectBestTfBackend();
     const key = msg.slot === 'main' ? MAIN_B18_CACHE_KEY : HUMAN_B18_CACHE_KEY;
-    const unpacked = await saveCustomModelToCache(key, msg.bytes);
+    const unpacked = maybeGunzipWeights(msg.bytes);
     const parsed = parseKataGoModel(unpacked);
 
+    const nextNet = new KataGoTfNet19(parsed);
+    let nextEval: BatchedNetEvaluator19;
+    try {
+      nextEval = await warmUpNet(nextNet, gpu, msg.slot);
+    } catch (err) {
+      nextNet.dispose();
+      throw err;
+    }
+
+    await saveCustomModelToCache(key, msg.bytes);
     if (msg.slot === 'main') {
       mainNet?.dispose();
-      mainNet = new KataGoTfNet19(parsed);
-      mainEval = await warmUpNet(mainNet, gpu, 'main');
+      mainNet = nextNet;
+      mainEval = nextEval;
       post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
     } else {
       humanNet?.dispose();
-      humanNet = new KataGoTfNet19(parsed);
-      humanEval = await warmUpNet(humanNet, gpu, 'human');
+      humanNet = nextNet;
+      humanEval = nextEval;
       post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready' } });
     }
 

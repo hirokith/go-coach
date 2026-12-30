@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveUpstreamModelStoreKey } from '../shared/modelKeys';
+import { isAllowedKataGoModelKey, resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { DEFAULT_GPU_BATCH_BUCKETS, resolveEvalBatchRows } from '../src/engine/katagoTfNet';
 
 describe('引擎 Batch 分桶与 R2 模型键名保护', () => {
@@ -27,5 +27,16 @@ describe('引擎 Batch 分桶与 R2 模型键名保护', () => {
     expect(resolveUpstreamModelStoreKey('kata1-b18c384nbt.bin.gz')).toBe(
       'kata1-b18c384nbt.bin.gz',
     );
+  });
+
+  it('isAllowedKataGoModelKey 仅放行 4 个官方 KataGo 模型键', () => {
+    expect(isAllowedKataGoModelKey('kata1-b18c384nbt.f16.bin.gz')).toBe(true);
+    expect(isAllowedKataGoModelKey('kata1-b18c384nbt.bin.gz')).toBe(true);
+    expect(isAllowedKataGoModelKey('b18c384nbt-humanv0.f16.bin.gz')).toBe(true);
+    expect(isAllowedKataGoModelKey('b18c384nbt-humanv0.bin.gz')).toBe(true);
+    expect(isAllowedKataGoModelKey('yike/123.sgf')).toBe(false);
+    expect(isAllowedKataGoModelKey('../secret.bin')).toBe(false);
+    expect(isAllowedKataGoModelKey('arbitrary.bin')).toBe(false);
+    expect(isAllowedKataGoModelKey('')).toBe(false);
   });
 });

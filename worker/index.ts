@@ -13,7 +13,7 @@ import {
   resolveAllowedKokoroHfPath,
   resolveAllowedOrtPath,
 } from '../shared/kokoroModelKeys';
-import { resolveUpstreamModelStoreKey } from '../shared/modelKeys';
+import { isAllowedKataGoModelKey, resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 import { handleYikeSgfRequest } from './yikeHandler';
 
@@ -319,6 +319,13 @@ export default {
         }
 
         return streamAndCacheTarget(upstreamRes, ortTarget, env.MODEL_BUCKET, ctx);
+      }
+
+      if (!isAllowedKataGoModelKey(key)) {
+        return new Response('Forbidden model key', {
+          status: 403,
+          headers: buildProxyErrorHeaders(),
+        });
       }
 
       if (env.MODEL_BUCKET) {

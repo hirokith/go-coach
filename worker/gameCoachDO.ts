@@ -189,7 +189,14 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     this.ensureSchema();
     const rows = this.ctx.storage.sql
       .exec(
-        'SELECT id, game_id, node_id, move_num, role, content, status, demo_json, created_at FROM ui_messages ORDER BY created_at ASC LIMIT 200',
+        `SELECT id, game_id, node_id, move_num, role, content, status, demo_json, created_at
+         FROM (
+           SELECT id, game_id, node_id, move_num, role, content, status, demo_json, created_at
+           FROM ui_messages
+           ORDER BY created_at DESC
+           LIMIT 200
+         )
+         ORDER BY created_at ASC`,
       )
       .toArray() as Array<Record<string, unknown>>;
 

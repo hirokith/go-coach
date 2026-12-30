@@ -305,6 +305,29 @@ export function loadRecentGames(): RecentGameEntry[] {
   }
 }
 
+export function pruneOrphanGameSnapshots(keepGameIds?: ReadonlySet<string>): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const knownIds = new Set(loadRecentGames().map((x) => x.gameId));
+    if (keepGameIds) {
+      for (const id of keepGameIds) knownIds.add(id);
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(GAME_SGF_PREFIX)) continue;
+      const gameId = key.slice(GAME_SGF_PREFIX.length);
+      if (!knownIds.has(gameId)) keysToRemove.push(key);
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
+    return keysToRemove.length;
+  } catch {
+    return 0;
+  }
+}
+
 export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
   const existing = loadRecentGames();
   const prev = existing.find((x) => x.gameId === entry.gameId);
@@ -338,6 +361,7 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
       for (const evicted of allSorted.slice(MAX_RECENT_GAMES)) {
         localStorage.removeItem(`${GAME_SGF_PREFIX}${evicted.gameId}`);
       }
+      pruneOrphanGameSnapshots(new Set([entry.gameId]));
     } catch {
       // ignore
     }

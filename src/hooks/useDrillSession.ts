@@ -7,6 +7,7 @@ import {
   type MoveFactSheet,
 } from '../../shared/types';
 import {
+  buildInitialTopCoords,
   buildLiveMistakeSession,
   buildLiveMistakeSolvedBrief,
   type DrillSessionState,
@@ -227,7 +228,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           factSheet: deepFact,
           expectedCoord: nextExpected,
           triedCoords: nextTriedCoords,
-          topCoords: [nextExpected, ...deepFact.bestPv.slice(0, 1)],
+          topCoords: buildInitialTopCoords(nextExpected, deepFact.bestPv),
           bestPv: deepFact.bestPv.length > 0 ? deepFact.bestPv : prev.bestPv,
           playedPv: deepFact.playedPv.length > 0 ? deepFact.playedPv : prev.playedPv,
           ptLoss: deepFact.ptLoss,
@@ -910,7 +911,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           gameTitle: getCurrentGameTitle(studyMode, currentKyuRef.current),
           mover: targetFact.mover,
           expectedCoord: targetFact.bestCoord,
-          topCoords: [targetFact.bestCoord, ...targetFact.bestPv.slice(0, 1)],
+          topCoords: buildInitialTopCoords(targetFact.bestCoord, targetFact.bestPv),
           playedCoord: targetFact.playedCoord !== 'PASS' ? targetFact.playedCoord : undefined,
           bestPv: targetFact.bestPv,
           playedPv: targetFact.playedPv,
@@ -962,7 +963,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           gameTitle: getCurrentGameTitle(studyMode, currentKyuRef.current),
           mover: moment.factSheet.mover,
           expectedCoord: moment.bestCoord,
-          topCoords: [moment.bestCoord, ...moment.factSheet.bestPv.slice(0, 1)],
+          topCoords: buildInitialTopCoords(moment.bestCoord, moment.factSheet.bestPv),
           playedCoord:
             moment.factSheet.playedCoord !== 'PASS' ? moment.factSheet.playedCoord : undefined,
           bestPv: moment.factSheet.bestPv,

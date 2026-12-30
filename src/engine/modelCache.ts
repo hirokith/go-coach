@@ -121,6 +121,7 @@ async function writeToOpfs(key: string, data: Uint8Array): Promise<boolean> {
     // Web Worker 环境优先走 createSyncAccessHandle（Safari / iPadOS 原生支持且速度最快）
     if (typeof fh.createSyncAccessHandle === 'function') {
       let syncHandle: SyncAccessHandleLike | null = null;
+      let complete = false;
       try {
         syncHandle = await fh.createSyncAccessHandle();
         syncHandle.truncate(0);
@@ -132,23 +133,35 @@ async function writeToOpfs(key: string, data: Uint8Array): Promise<boolean> {
           offset += written;
         }
         syncHandle.flush();
-        return offset === data.byteLength;
+        complete = offset === data.byteLength;
+        return complete;
       } finally {
         try {
           syncHandle?.close();
         } catch {
           // ignore
         }
+        if (!complete) {
+          await dir.removeEntry(`${key}.bin.gz`).catch(() => {});
+        }
       }
     }
 
     if (typeof fh.createWritable === 'function') {
-      const writable = await fh.createWritable();
-      await writable.write(
-        data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer,
-      );
-      await writable.close();
-      return true;
+      let complete = false;
+      try {
+        const writable = await fh.createWritable();
+        await writable.write(
+          data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer,
+        );
+        await writable.close();
+        complete = true;
+        return true;
+      } finally {
+        if (!complete) {
+          await dir.removeEntry(`${key}.bin.gz`).catch(() => {});
+        }
+      }
     }
 
     return false;
@@ -319,6 +332,50 @@ export async function saveCustomModelToCache(key: string, rawBytes: Uint8Array):
   return unpacked;
 }
 
+export async function evictPersistedModel(key: string): Promise<void> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('katago-models', { create: false });
+      await dir.removeEntry(`${key}.bin.gz`).catch(() => {});
+      await dir.removeEntry(`${key}.bin`).catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof caches !== 'undefined') {
+      const cache = await caches.open(CACHE_API_NAME);
+      await cache.delete(cacheRequestUrl(key)).catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const db = await openModelsIdb();
+    const meta = await new Promise<{ totalBytes: number; chunks: number } | null>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(`${key}:meta`);
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => resolve(null);
+    });
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      store.delete(`${key}:meta`);
+      const chunks = meta?.chunks ?? 0;
+      for (let i = 0; i < chunks; i++) {
+        store.delete(`${key}:part:${i}`);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
+
 export async function clearCachedModels(): Promise<void> {
   try {
     if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
@@ -409,10 +466,15 @@ export async function loadOrDownloadModelBytes(
       totalBytes: cachedRaw.byteLength,
       fromCache: true,
     });
-    const unpackedCached = maybeGunzipWeights(cachedRaw);
-    if (unpackedCached.byteLength >= 4096 && unpackedCached[0] !== 0x3c) {
-      return unpackedCached;
+    try {
+      const unpackedCached = maybeGunzipWeights(cachedRaw);
+      if (unpackedCached.byteLength >= 4096 && unpackedCached[0] !== 0x3c) {
+        return unpackedCached;
+      }
+    } catch {
+      // 缓存分片损坏或截断，清除后重新下载自愈
     }
+    await evictPersistedModel(key);
   }
 
   let lastErr: unknown = null;

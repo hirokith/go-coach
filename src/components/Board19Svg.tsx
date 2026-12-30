@@ -217,6 +217,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   const [poppedStonePt, setPoppedStonePt] = useState<number | null>(null);
   const prevBoardSnapshotRef = useRef<{ board: Board19; colors: Int8Array } | null>(null);
   const fxIdRef = useRef(0);
+  const fxTimersRef = useRef<Set<number>>(new Set());
   const corner00Ref = useRef<SVGCircleElement | null>(null);
   const corner10Ref = useRef<SVGCircleElement | null>(null);
   const corner11Ref = useRef<SVGCircleElement | null>(null);
@@ -316,21 +317,30 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     lastScrubSnapshotRef.current = null;
   }, [board, interactive, annotateMode, isPreviewLocked, isSetupMode]);
 
+  const fxSuppressed = Boolean(
+    activeTactical ||
+      activePresentation ||
+      scoringView ||
+      territoryView ||
+      isSetupMode ||
+      isLegacyHistoricalPreview,
+  );
+
+  useEffect(() => {
+    const timers = fxTimersRef.current;
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+      timers.clear();
+    };
+  }, []);
+
   // 监测常规单手落子与提子，驱动 60fps 落子弹簧微弹、钨丝金扩散波纹与提子消散残影
   useEffect(() => {
     const prev = prevBoardSnapshotRef.current;
     const nextColors = new Int8Array(renderBoard.color);
     prevBoardSnapshotRef.current = { board: renderBoard, colors: nextColors };
 
-    if (
-      !prev ||
-      activeTactical ||
-      activePresentation ||
-      scoringView ||
-      territoryView ||
-      isSetupMode ||
-      isLegacyHistoricalPreview
-    ) {
+    if (!prev || fxSuppressed) {
       return;
     }
 
@@ -352,14 +362,21 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     setPoppedStonePt(placedPt);
     setRipples((cur) => [...cur.slice(-3), { id: rippleId, pt: placedPt }]);
 
-    const rippleTimer = window.setTimeout(() => {
+    const scheduleFxTimer = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        fxTimersRef.current.delete(id);
+        fn();
+      }, ms);
+      fxTimersRef.current.add(id);
+    };
+
+    scheduleFxTimer(() => {
       setRipples((cur) => cur.filter((r) => r.id !== rippleId));
     }, 1150);
-    const popTimer = window.setTimeout(() => {
+    scheduleFxTimer(() => {
       setPoppedStonePt((cur) => (cur === placedPt ? null : cur));
     }, 280);
 
-    let vanishTimer: number | null = null;
     if (removed.length > 0 && removed.length <= 24) {
       const batchId = ++fxIdRef.current;
       const batch = removed.map((r, i) => ({
@@ -369,25 +386,11 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       }));
       const batchIds = new Set(batch.map((b) => b.id));
       setVanishStones((cur) => [...cur, ...batch]);
-      vanishTimer = window.setTimeout(() => {
+      scheduleFxTimer(() => {
         setVanishStones((cur) => cur.filter((v) => !batchIds.has(v.id)));
       }, 360);
     }
-
-    return () => {
-      window.clearTimeout(rippleTimer);
-      window.clearTimeout(popTimer);
-      if (vanishTimer !== null) window.clearTimeout(vanishTimer);
-    };
-  }, [
-    renderBoard,
-    activeTactical,
-    activePresentation,
-    scoringView,
-    territoryView,
-    isSetupMode,
-    isLegacyHistoricalPreview,
-  ]);
+  }, [renderBoard, fxSuppressed]);
 
   useEffect(() => {
     if (annotateMode || isPreviewLocked || !interactive || pendingPt === null) return;

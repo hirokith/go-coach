@@ -207,6 +207,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         overlayVisible: true,
         headlineZh: args.resultZh,
         ...(args.sublineZh ? { sublineZh: args.sublineZh } : {}),
+        winner: args.winner,
         deadStones: args.deadStones ?? new Set<number>(),
         score: args.score ?? null,
       });
@@ -320,6 +321,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       overlayVisible: true,
       headlineZh: sc.resultZh,
       sublineZh: '轻点棋盘上的棋块可手动切换死子/活棋，核对无误后点击“确认终局结算”',
+      winner: sc.winner,
       deadStones: dead,
       score: { ...sc, deadCount: dead.size },
     });
@@ -342,6 +344,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         return {
           ...prev,
           headlineZh: sc.resultZh,
+          winner: sc.winner,
           deadStones: nextDead,
           score: { ...sc, deadCount: nextDead.size },
         };

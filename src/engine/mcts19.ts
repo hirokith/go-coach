@@ -1070,7 +1070,12 @@ export function selectBotMoveForKyu19(args: {
       if ((hp[i] ?? 0) > maxH) maxH = hp[i]!;
     }
     const cutoff = maxH * 0.01;
-    const bestLead = top.blackScoreLead * s;
+    const searchedMoves = analysis.moves.filter((m) => m.visits > 0);
+    const searchedByMove = new Map(searchedMoves.map((m) => [m.move, m]));
+    const bestSearchedLead =
+      searchedMoves.length > 0
+        ? Math.max(...searchedMoves.map((m) => m.blackScoreLead * s))
+        : top.blackScoreLead * s;
     const temp = params.kyu >= 5 ? 0.98 : board.moveCount < 24 ? 0.85 : 0.72;
 
     for (let i = 0; i < AREA; i++) {
@@ -1078,10 +1083,10 @@ export function selectBotMoveForKyu19(args: {
       if (prob < cutoff) continue;
       const p = POINTS[i]!;
       if (board.color[p] !== EMPTY || !board.isLegal(p)) continue;
-      const searched = analysis.moves.find((m) => m.move === p);
+      const searched = searchedByMove.get(p);
       let penalty = 1;
-      if (searched && params.kyu <= 0) {
-        const loss = Math.max(0, bestLead - searched.blackScoreLead * s);
+      if (params.kyu <= 0 && searched && searched.visits > 0 && searchedMoves.length >= 2) {
+        const loss = Math.max(0, bestSearchedLead - searched.blackScoreLead * s);
         penalty = Math.exp(-loss / 6.0);
       }
       candidates.push({ move: p, weight: Math.pow(prob, 1 / temp) * penalty });

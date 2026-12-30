@@ -143,6 +143,12 @@ export function shouldKeepLiveSolvedBrief(args: {
   return currentDepth >= brief.moveNum && currentDepth <= maxDepth;
 }
 
+export function buildInitialTopCoords(primary: string, pv?: readonly string[]): string[] {
+  if (primary) return [primary];
+  const fallback = pv?.[0];
+  return fallback ? [fallback] : [];
+}
+
 export function buildDrillStateFromMistake(
   item: MistakeDrillItem,
   parentNodeId: string,
@@ -155,7 +161,7 @@ export function buildDrillStateFromMistake(
     gameTitle: item.gameTitle,
     mover: item.mover,
     expectedCoord: item.bestCoord,
-    topCoords: [item.bestCoord, ...item.bestPv.slice(0, 1)],
+    topCoords: buildInitialTopCoords(item.bestCoord, item.bestPv),
     playedCoord: item.playedCoord,
     bestPv: item.bestPv,
     playedPv: item.playedPv,
@@ -193,7 +199,7 @@ export function buildLiveMistakeSession(args: {
     gameTitle,
     mover: fact.mover,
     expectedCoord: fact.bestCoord,
-    topCoords: [fact.bestCoord, ...fact.bestPv.slice(0, 1)],
+    topCoords: buildInitialTopCoords(fact.bestCoord, fact.bestPv),
     ...(fact.playedCoord !== 'PASS' ? { playedCoord: fact.playedCoord } : {}),
     bestPv: fact.bestPv,
     playedPv: fact.playedPv,
