@@ -1740,7 +1740,9 @@ export default function App() {
                 }
               }
             }}
-            onSendQuestion={(q, label) => void coachActions.handleSendQuestion(q, label)}
+            onSendQuestion={(q, label, qOpts) =>
+              void coachActions.handleSendQuestion(q, label, qOpts)
+            }
             themeMode={themeMode}
             soundEnabled={soundEnabled}
             boardPerspective={boardPerspective}

@@ -23,7 +23,7 @@ import {
   type PresentationSlide,
 } from '../core/presentation19';
 import { buildBoardSelectionContext19 } from '../core/selection19';
-import type { GameTree19 } from '../core/sgf';
+import type { GameNode19, GameTree19 } from '../core/sgf';
 import {
   type ActiveScoringState,
   type FactCacheEntry,
@@ -43,6 +43,41 @@ export type EvaluateMoveNodeFn = (
     withBestBranch?: boolean;
   },
 ) => Promise<MoveFactSheet | null>;
+
+/**
+ * 解析自由提问对应的目标手节点：
+ * 1. 若明确指定 `targetMoveNum`（如破题简析卡「请佐为细讲」指定第 71 手），优先沿当前分支/主线定位该手节点；
+ * 2. 若未圈选区域且处于人机对弈（非复盘）、当前树尾是 AI 刚落的应手，则默认锚定玩家刚落的那一手（`cur.parent`），
+ *    避免把 AI 的应手误评并覆写进顶部 `activeFact` 点评条。
+ */
+export function resolveQuestionTargetNode(args: {
+  tree: GameTree19;
+  targetMoveNum?: number;
+  hasSelection: boolean;
+  studyMode: boolean;
+  opponentMode: OpponentMode;
+  playerNumColor: StoneNumColor;
+}): GameNode19 {
+  const { tree, targetMoveNum, hasSelection, studyMode, opponentMode, playerNumColor } = args;
+  const cur = tree.current;
+  if (typeof targetMoveNum === 'number' && targetMoveNum >= 1) {
+    for (let nd: GameNode19 | null = cur; nd; nd = nd.parent) {
+      if (nd.depth === targetMoveNum) return nd;
+    }
+    const onMain = tree.mainLine(tree.root)[targetMoveNum];
+    if (onMain) return onMain;
+  }
+  if (
+    !hasSelection &&
+    !studyMode &&
+    opponentMode !== 'human' &&
+    cur.color !== playerNumColor &&
+    cur.parent?.parent
+  ) {
+    return cur.parent;
+  }
+  return cur;
+}
 
 type AskCoachFn = ReturnType<typeof useCoachSession>['askCoach'];
 
@@ -616,7 +651,11 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   ]);
 
   const handleSendQuestion = useCallback(
-    async (question: string, displayLabel?: string) => {
+    async (
+      question: string,
+      displayLabel?: string,
+      questionOpts?: { targetMoveNum?: number },
+    ) => {
       const tree = treeRef.current;
       const cur = tree.current;
       const engine = engineRef.current;
@@ -668,15 +707,30 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         }
       }
 
+      const targetNode = resolveQuestionTargetNode({
+        tree,
+        targetMoveNum: questionOpts?.targetMoveNum,
+        hasSelection: selSnapshot.length > 0,
+        studyMode: studyModeRef.current,
+        opponentMode: opponentModeRef.current,
+        playerNumColor,
+      });
+      const isAiMoveInHumanVsAi =
+        !studyModeRef.current &&
+        opponentModeRef.current !== 'human' &&
+        targetNode.color !== playerNumColor;
+
       const fact =
-        !enrichedSelection && cur.parent
-          ? ((await evaluateMoveNode(cur.id)) ?? undefined)
-          : factsMapRef.current.get(cur.id)?.fact;
+        !enrichedSelection && targetNode.parent
+          ? ((await evaluateMoveNode(targetNode.id, {
+              silentActiveFact: isAiMoveInHumanVsAi,
+            })) ?? undefined)
+          : factsMapRef.current.get(targetNode.id)?.fact;
 
       const payload = {
         mode: 'free_question' as const,
-        nodeId: cur.id,
-        moveNum: cur.depth,
+        nodeId: targetNode.id,
+        moveNum: targetNode.depth,
         ...(fact ? { factSheet: fact } : {}),
         ...(enrichedSelection ? { boardSelection: enrichedSelection } : {}),
         question,
@@ -696,9 +750,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       engineRef,
       evaluateMoveNode,
       factsMapRef,
+      opponentModeRef,
+      playerNumColor,
       selectedPoints,
       setAnalyzingMove,
       setAnnotateMode,
+      studyModeRef,
       treeRef,
     ],
   );

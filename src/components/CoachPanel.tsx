@@ -26,6 +26,7 @@ import type {
   BoardSelectionContext,
   KeyMomentItem,
   MoveFactSheet,
+  OpponentMode,
   PlayerColor,
 } from '../../shared/types';
 import { extractProseMoveNumbers19 } from '../core/presentation19';
@@ -61,6 +62,8 @@ export interface CoachPanelProps {
   currentMoveNum: number;
   totalMoves: number;
   playerColor: PlayerColor;
+  studyMode?: boolean;
+  opponentMode?: OpponentMode;
   activeSpotlightCoord: string | null;
   presentationOpen: boolean;
   activeSlideMoveNum: number | null;
@@ -91,8 +94,20 @@ export interface CoachPanelProps {
   onJumpToNode: (nodeId: string, demo?: BoardDemoInstruction) => void;
   onJumpToMoveNumber: (moveNum: number) => void;
   onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
-  onSendQuestion: (question: string, displayLabel?: string) => void;
+  onSendQuestion: (
+    question: string,
+    displayLabel?: string,
+    opts?: { targetMoveNum?: number },
+  ) => void;
   aiThinking?: boolean;
+}
+
+/** 抽屉顶部单手摘要：优先展示核心病因/价值（rootCauseZh），无时再回退局部战术描述，避免「缓手 -3.6目」下只写正面提子动作 */
+export function resolveCoachFactSummaryZh(fact: MoveFactSheet): string | null {
+  const root = fact.rootCauseZh?.trim();
+  const raw = root || fact.tacticalNotesZh[0]?.trim() || '';
+  if (!raw) return null;
+  return /[。！？!?]$/.test(raw) ? raw : `${raw}。`;
 }
 
 const GRADE_PILL_STYLE: Record<MoveFactSheet['grade'], string> = {
@@ -191,6 +206,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   currentMoveNum,
   totalMoves,
   playerColor,
+  studyMode = false,
+  opponentMode = 'ai',
   activeSpotlightCoord,
   presentationOpen,
   activeSlideMoveNum,
@@ -369,6 +386,14 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       latestFact.grade === 'mistake' ||
       latestFact.grade === 'blunder');
 
+  const canDrillLatestFact = Boolean(
+    isMistake &&
+      latestFact &&
+      (studyMode || opponentMode === 'human' || latestFact.mover === playerColor),
+  );
+
+  const latestFactSummaryZh = latestFact ? resolveCoachFactSummaryZh(latestFact) : null;
+
   const latestFactHasVariation = Boolean(
     latestFact &&
       (latestFact.bestPv.length > 0 || latestFact.playedPv.length > 0 || isMistake),
@@ -511,74 +536,73 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             />
           ) : (
             latestFact && (
-              <div className="border-b border-[var(--go-line)] bg-[var(--go-surface-2)]/65 px-3.5 py-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-[var(--go-text-2)]">
-                      第 {latestFact.moveNum} 手 ({latestFact.playedCoord})
-                    </span>
-                    <span
-                      className={[
-                        'rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1',
-                        GRADE_PILL_STYLE[latestFact.grade],
-                      ].join(' ')}
-                    >
-                      {latestFact.gradeLabelZh}
-                      {latestFact.ptLoss >= 1 ? ` · -${latestFact.ptLoss}目` : ''}
-                    </span>
-                  </div>
+              <div className="space-y-2 border-b border-[var(--go-line)] bg-[var(--go-surface-2)]/65 px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="go-font-display text-sm font-semibold text-[var(--go-text-1)] tabular-nums">
+                    第 {latestFact.moveNum} 手 ({latestFact.playedCoord})
+                  </span>
+                  <span
+                    className={[
+                      'shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 tabular-nums',
+                      GRADE_PILL_STYLE[latestFact.grade],
+                    ].join(' ')}
+                  >
+                    {latestFact.gradeLabelZh}
+                    {latestFact.ptLoss >= 1 ? ` · -${latestFact.ptLoss}目` : ''}
+                  </span>
+                </div>
 
-                  <div className="flex items-center gap-1.5">
-                    {latestFactHasVariation && !hideLatestFactSolution && (
+                {hideLatestFactSolution ? (
+                  <p className="text-sm leading-relaxed text-[var(--go-text-2)] [text-wrap:pretty]">
+                    当前正在自主试改这一手，完成尝试或跳过后可查看详细棋理。
+                  </p>
+                ) : (
+                  latestFactSummaryZh && (
+                    <p className="text-sm leading-relaxed text-[var(--go-text-2)] [text-wrap:pretty]">
+                      {latestFactSummaryZh}
+                    </p>
+                  )
+                )}
+
+                {!hideLatestFactSolution && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {latestFactHasVariation && (
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="secondary"
+                        size="xs"
                         onClick={onOpenLatestFactPresentation}
-                        className="px-2 font-semibold text-[var(--go-text-1)]"
+                        className="gap-1 px-2.5 font-medium"
                         title="在左侧棋盘上逐手播放预期变化"
                       >
                         <Play className="h-3 w-3 fill-current" />
                         <span>推演</span>
                       </Button>
                     )}
-                    {isMistake && !hideLatestFactSolution && (
+                    {canDrillLatestFact && (
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="secondary"
+                        size="xs"
                         onClick={onStartDrill}
-                        className="px-2 font-semibold text-[var(--go-badge-emerald-text)]"
+                        className="gap-1 px-2.5 font-medium text-[var(--go-badge-emerald-text)]"
                       >
-                        <RotateCcw className="h-3.5 w-3.5" />
+                        <RotateCcw className="h-3 w-3" />
                         <span>重练</span>
                       </Button>
                     )}
-                    {!hideLatestFactSolution && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={isCoachBusy}
-                        onClick={() => {
-                          isGameSummaryFlowRef.current = false;
-                          stickToBottomRef.current = true;
-                          onAskMoveWhy();
-                        }}
-                      >
-                        讲这手
-                      </Button>
-                    )}
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={isCoachBusy}
+                      onClick={() => {
+                        isGameSummaryFlowRef.current = false;
+                        stickToBottomRef.current = true;
+                        onAskMoveWhy();
+                      }}
+                      className="px-2.5 font-medium"
+                    >
+                      讲这手
+                    </Button>
                   </div>
-                </div>
-
-                {hideLatestFactSolution ? (
-                  <p className="mt-1.5 text-sm leading-relaxed text-[var(--go-text-2)]">
-                    当前正在自主试改这一手，完成尝试或跳过后可查看详细棋理。
-                  </p>
-                ) : (
-                  latestFact.tacticalNotesZh.length > 0 && (
-                    <p className="mt-1.5 text-sm leading-relaxed text-[var(--go-text-2)]">
-                      {latestFact.tacticalNotesZh.slice(0, 2).join('；')}。
-                    </p>
-                  )
                 )}
               </div>
             )

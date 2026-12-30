@@ -308,7 +308,11 @@ export interface GameTableViewProps {
   onJumpToNode: (nodeId: string, demo?: BoardDemoInstruction) => void;
   onCoachJumpToMoveNumber: (targetMove: number) => void;
   onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
-  onSendQuestion: (q: string, label?: string) => void;
+  onSendQuestion: (
+    q: string,
+    label?: string,
+    opts?: { targetMoveNum?: number },
+  ) => void;
   // 外观与声效
   themeMode: GoThemeMode;
   soundEnabled: boolean;
@@ -938,6 +942,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           onSendQuestion(
             `刚才第 ${liveSolvedBrief.moveNum} 手${playedPart}改下 ${liveSolvedBrief.solvedCoord}${bestPart} 化解了失误，请简要讲讲为什么这步棋好、以及原手为何吃亏。`,
             `细讲第 ${liveSolvedBrief.moveNum} 手 ${liveSolvedBrief.solvedCoord}`,
+            { targetMoveNum: liveSolvedBrief.moveNum },
           );
         }}
         onClose={() => onDismissLiveSolvedBrief?.()}
@@ -2036,6 +2041,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 currentMoveNum={currentDepth}
                 totalMoves={totalMainLineMoves}
                 playerColor={playerColor}
+                studyMode={studyMode}
+                opponentMode={opponentMode}
                 activeSpotlightCoord={spotlightCoord}
                 presentationOpen={Boolean(tacticalOverlay || presentationState)}
                 activeSlideMoveNum={tacticalOverlay?.model.moveNum ?? activeSlideMoveNum}

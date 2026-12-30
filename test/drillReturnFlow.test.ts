@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { BoardDemoInstruction, MoveFactSheet, PlayerColor } from '../shared/types';
 import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
-import { CoachPanel } from '../src/components/CoachPanel';
+import { CoachPanel, resolveCoachFactSummaryZh } from '../src/components/CoachPanel';
 import { GameTableView } from '../src/components/GameTableView';
 import { MistakeRetryCard, MistakeSolvedBriefCard } from '../src/components/MistakeRetryCard';
 import { BLACK, Board19, coordToPt, PASS, WHITE } from '../src/core/board19';
@@ -23,7 +23,7 @@ import type { MistakeDrillItem } from '../src/core/mistakeBook';
 import { buildSlideFromFactSheet19 } from '../src/core/presentation19';
 import { GameTree19 } from '../src/core/sgf';
 import type { ActiveScoringState, FactCacheEntry } from '../src/core/workbenchHelpers';
-import { useCoachActions } from '../src/hooks/useCoachActions';
+import { resolveQuestionTargetNode, useCoachActions } from '../src/hooks/useCoachActions';
 import { useDrillSession } from '../src/hooks/useDrillSession';
 import {
   type PresentationPlaybackState,
@@ -1450,5 +1450,171 @@ describe('drill return flow', () => {
     expect(tableHtml).toContain('data-sai-spirit="rail_backdrop" data-tone="praise"');
     // 破题简析卡展示时，坐镇条退回静默伴弈态，不重复刷第 129 手截断简评
     expect(tableHtml).not.toContain('第129手 最佳选点');
+  });
+
+  it('细讲提问精准锚定目标手数，不误评 AI 应手；抽屉顶条优先展示核心病因且不对 AI 棋显示重练', () => {
+    const tree = new GameTree19({ komi: 7.5 });
+    tree.play(coordToPt('D4')!); // 1 黑
+    tree.play(coordToPt('Q16')!); // 2 白
+    const playerMove3 = tree.play(coordToPt('D15')!)!; // 3 黑（玩家刚改对的手）
+    const aiReply4 = tree.play(coordToPt('F15')!)!; // 4 白（AI 紧接着应的手）
+
+    // 1. 明确指定 targetMoveNum=3（破题卡点「请佐为细讲」），即使 AI 已落第 4 手也精准锚定第 3 手
+    expect(
+      resolveQuestionTargetNode({
+        tree,
+        targetMoveNum: 3,
+        hasSelection: false,
+        studyMode: false,
+        opponentMode: 'ai',
+        playerNumColor: BLACK,
+      }).id,
+    ).toBe(playerMove3.id);
+
+    // 2. 人机实战无圈选自由提问，当前树尾是 AI 第 4 手时自动回退锚定玩家第 3 手
+    expect(
+      resolveQuestionTargetNode({
+        tree,
+        hasSelection: false,
+        studyMode: false,
+        opponentMode: 'ai',
+        playerNumColor: BLACK,
+      }).id,
+    ).toBe(playerMove3.id);
+
+    // 3. 圈选局部提问或复盘/双人模式保留当前最新局面节点
+    expect(
+      resolveQuestionTargetNode({
+        tree,
+        hasSelection: true,
+        studyMode: false,
+        opponentMode: 'ai',
+        playerNumColor: BLACK,
+      }).id,
+    ).toBe(aiReply4.id);
+    expect(
+      resolveQuestionTargetNode({
+        tree,
+        hasSelection: false,
+        studyMode: true,
+        opponentMode: 'ai',
+        playerNumColor: BLACK,
+      }).id,
+    ).toBe(aiReply4.id);
+
+    // 4. 抽屉顶条摘要优先展示 rootCauseZh，不把「缓手 -3.6目」错配成正面提子动作；且不对 AI 的棋显示「重练」
+    const aiInaccuracyFact: MoveFactSheet = {
+      ...createSampleFact(playerMove3.id),
+      moveNum: 4,
+      mover: 'white',
+      playedCoord: 'F15',
+      bestCoord: 'E14',
+      grade: 'inaccuracy',
+      gradeLabelZh: '缓手',
+      ptLoss: 3.6,
+      rootCauseZh: '忽略左上角 E14 断点，被黑棋抢先反击（约亏 3.6 目）',
+      tacticalNotesZh: ['提掉对方 1 颗棋子（位于 F14 一带）'],
+    };
+    expect(resolveCoachFactSummaryZh(aiInaccuracyFact)).toBe(
+      '忽略左上角 E14 断点，被黑棋抢先反击（约亏 3.6 目）。',
+    );
+
+    const noop = () => {};
+    const aiFactHtml = renderToStaticMarkup(
+      React.createElement(CoachPanel, {
+        embedded: true,
+        hideHeader: true,
+        connected: true,
+        llmConfigured: true,
+        messages: [],
+        latestFact: aiInaccuracyFact,
+        keyMoments: [],
+        winrateCurve: [],
+        currentMoveNum: 4,
+        totalMoves: 4,
+        playerColor: 'black',
+        studyMode: false,
+        opponentMode: 'ai',
+        activeSpotlightCoord: null,
+        presentationOpen: false,
+        activeSlideMoveNum: null,
+        analyzingMove: false,
+        reviewTask: null,
+        runningToolLabel: null,
+        speechSupported: false,
+        autoSpeak: false,
+        speakingId: null,
+        annotateMode: false,
+        selectionContext: null,
+        onDismissReviewError: noop,
+        onToggleAnnotateMode: noop,
+        onClearSelection: noop,
+        onToggleAutoSpeak: noop,
+        onSpeakMessage: noop,
+        onStopSpeaking: noop,
+        onStartDrill: noop,
+        onOpenLatestFactPresentation: noop,
+        onOpenMomentSlide: noop,
+        onOpenMovePresentation: noop,
+        onOpenMessagePresentation: noop,
+        onAskMoveWhy: noop,
+        onRequestGameSummary: noop,
+        onJumpToNode: noop,
+        onJumpToMoveNumber: noop,
+        onSpotlightCoord: noop,
+        onSendQuestion: noop,
+      }),
+    );
+    expect(aiFactHtml).toContain('忽略左上角 E14 断点');
+    expect(aiFactHtml).not.toContain('提掉对方 1 颗棋子');
+    expect(aiFactHtml).not.toContain('>重练<');
+
+    // 玩家己方错手则正常保留「重练」
+    const playerMistakeHtml = renderToStaticMarkup(
+      React.createElement(CoachPanel, {
+        embedded: true,
+        hideHeader: true,
+        connected: true,
+        llmConfigured: true,
+        messages: [],
+        latestFact: { ...aiInaccuracyFact, moveNum: 3, mover: 'black', playedCoord: 'D15' },
+        keyMoments: [],
+        winrateCurve: [],
+        currentMoveNum: 4,
+        totalMoves: 4,
+        playerColor: 'black',
+        studyMode: false,
+        opponentMode: 'ai',
+        activeSpotlightCoord: null,
+        presentationOpen: false,
+        activeSlideMoveNum: null,
+        analyzingMove: false,
+        reviewTask: null,
+        runningToolLabel: null,
+        speechSupported: false,
+        autoSpeak: false,
+        speakingId: null,
+        annotateMode: false,
+        selectionContext: null,
+        onDismissReviewError: noop,
+        onToggleAnnotateMode: noop,
+        onClearSelection: noop,
+        onToggleAutoSpeak: noop,
+        onSpeakMessage: noop,
+        onStopSpeaking: noop,
+        onStartDrill: noop,
+        onOpenLatestFactPresentation: noop,
+        onOpenMomentSlide: noop,
+        onOpenMovePresentation: noop,
+        onOpenMessagePresentation: noop,
+        onAskMoveWhy: noop,
+        onRequestGameSummary: noop,
+        onJumpToNode: noop,
+        onJumpToMoveNumber: noop,
+        onSpotlightCoord: noop,
+        onSendQuestion: noop,
+      }),
+    );
+    expect(playerMistakeHtml).toContain('>重练<');
   });
 });
