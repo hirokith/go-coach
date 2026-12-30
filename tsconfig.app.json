@@ -18,5 +18,5 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src", "shared", "test"],
-  "exclude": ["test/gameCoachDo.test.ts"]
+  "exclude": ["test/gameCoachDo.test.ts", "test/*.worker.test.ts"]
 }
