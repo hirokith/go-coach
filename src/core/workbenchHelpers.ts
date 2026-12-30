@@ -1,5 +1,5 @@
 import type { MoveFactSheet, OpponentMode, PlayerColor } from '../../shared/types';
-import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
+import type { ScoringBreakdown } from './scoringTypes';
 import type { EngineReadyStatus } from '../engine/client';
 import type { ModelLoadProgress } from '../engine/modelCache';
 import { BLACK, type StoneNumColor, WHITE } from './board19';

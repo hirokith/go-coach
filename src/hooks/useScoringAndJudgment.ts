@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
+import type { ScoringBreakdown } from '../core/scoringTypes';
 import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
 import { playSettlementChime } from '../core/gameSound';
 import {

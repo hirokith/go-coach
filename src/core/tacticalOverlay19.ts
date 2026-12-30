@@ -235,6 +235,40 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
   };
 }
 
+function buildOptionFromFrames(args: {
+  id: string;
+  tag: TacticalOptionTag;
+  tabLabelZh: string;
+  metaBadgeZh?: string;
+  tone: TacticalOptionTone;
+  headlineZh: string;
+  baseBoard: Board19;
+  frames: PresentationStepFrame[];
+  canCommitMove?: boolean;
+}): TacticalOptionBranch | null {
+  if (args.frames.length === 0) return null;
+  const steps = framesToStepItems(args.frames);
+  const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(
+    args.baseBoard,
+    args.frames,
+  );
+  return {
+    id: args.id,
+    tag: args.tag,
+    tabLabelZh: args.tabLabelZh,
+    ...(args.metaBadgeZh ? { metaBadgeZh: args.metaBadgeZh } : {}),
+    tone: args.tone,
+    anchorPt: args.frames[0]!.pt,
+    anchorCoord: args.frames[0]!.coord,
+    headlineZh: args.headlineZh,
+    baseBoard: args.baseBoard,
+    steps,
+    allCapturedPoints,
+    allAtariPoints,
+    canCommitMove: args.canCommitMove ?? false,
+  };
+}
+
 /**
  * 由四路对比事实表（MoveFactSheet）构建「推荐正解 ⇄ 实战变化」静态数字对比模型
  */
@@ -283,28 +317,17 @@ export function buildTacticalOverlayFromFact19(opts: {
       maxSteps: 5,
     });
 
-    if (bestFrames.length > 0) {
-      const steps = framesToStepItems(bestFrames);
-      const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(
-        baseBoard,
-        bestFrames,
-      );
-      options.push({
-        id: 'best',
-        tag: '正',
-        tabLabelZh: '✦ 推荐正解',
-        ...(fact.ptLoss >= 0.8 ? { metaBadgeZh: `挽回 +${fact.ptLoss}目` } : {}),
-        tone: 'good',
-        anchorPt: bestFrames[0]!.pt,
-        anchorCoord: bestFrames[0]!.coord,
-        headlineZh: firstBestWhy,
-        baseBoard,
-        steps,
-        allCapturedPoints,
-        allAtariPoints,
-        canCommitMove: false,
-      });
-    }
+    const bestOpt = buildOptionFromFrames({
+      id: 'best',
+      tag: '正',
+      tabLabelZh: '✦ 推荐正解',
+      ...(fact.ptLoss >= 0.8 ? { metaBadgeZh: `挽回 +${fact.ptLoss}目` } : {}),
+      tone: 'good',
+      headlineZh: firstBestWhy,
+      baseBoard,
+      frames: bestFrames,
+    });
+    if (bestOpt) options.push(bestOpt);
   }
 
   if (
@@ -343,31 +366,19 @@ export function buildTacticalOverlayFromFact19(opts: {
       maxSteps: 5,
     });
 
-    if (actualFrames.length > 0) {
-      const steps = framesToStepItems(actualFrames);
-      const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(
-        baseBoard,
-        actualFrames,
-      );
-      const headlineZh = fact.refutation
+    const actualOpt = buildOptionFromFrames({
+      id: 'actual',
+      tag: '实',
+      tabLabelZh: hasDivergence || fact.ptLoss >= 1.2 ? '⚠ 实战变化' : '实战进程',
+      ...(fact.ptLoss >= 0.8 ? { metaBadgeZh: `亏 -${fact.ptLoss}目` } : {}),
+      tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'alt',
+      headlineZh: fact.refutation
         ? `${firstActualWhy}；${formatRefutationClauseZh(fact.refutation, '对手可')}`
-        : firstActualWhy;
-      options.push({
-        id: 'actual',
-        tag: '实',
-        tabLabelZh: hasDivergence || fact.ptLoss >= 1.2 ? '⚠ 实战变化' : '实战进程',
-        ...(fact.ptLoss >= 0.8 ? { metaBadgeZh: `亏 -${fact.ptLoss}目` } : {}),
-        tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'alt',
-        anchorPt: actualFrames[0]!.pt,
-        anchorCoord: actualFrames[0]!.coord,
-        headlineZh,
-        baseBoard,
-        steps,
-        allCapturedPoints,
-        allAtariPoints,
-        canCommitMove: false,
-      });
-    }
+        : firstActualWhy,
+      baseBoard,
+      frames: actualFrames,
+    });
+    if (actualOpt) options.push(actualOpt);
   }
 
   if (options.length === 0) return null;
@@ -422,28 +433,20 @@ export function buildTacticalOverlayFromDrill19(opts: {
       },
       maxSteps: 5,
     });
-    if (bestFrames.length > 0) {
-      const steps = framesToStepItems(bestFrames);
-      const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(
-        baseBoard,
-        bestFrames,
-      );
-      options.push({
-        id: 'best',
-        tag: '正',
-        tabLabelZh: '✦ 正解变化',
-        ...(drill.ptLoss && drill.ptLoss >= 1 ? { metaBadgeZh: `+${drill.ptLoss}目` } : {}),
-        tone: 'good',
-        anchorPt: bestFrames[0]!.pt,
-        anchorCoord: bestFrames[0]!.coord,
-        headlineZh: steps[0]?.summaryZh ?? `推荐落点 ${bestFrames[0]!.coord}`,
-        baseBoard,
-        steps,
-        allCapturedPoints,
-        allAtariPoints,
-        canCommitMove: false,
-      });
-    }
+    const bestOpt = buildOptionFromFrames({
+      id: 'best',
+      tag: '正',
+      tabLabelZh: '✦ 正解变化',
+      ...(drill.ptLoss && drill.ptLoss >= 1 ? { metaBadgeZh: `+${drill.ptLoss}目` } : {}),
+      tone: 'good',
+      headlineZh:
+        bestFrames.length > 0
+          ? (framesToStepItems(bestFrames)[0]?.summaryZh ?? `推荐落点 ${bestFrames[0]!.coord}`)
+          : '',
+      baseBoard,
+      frames: bestFrames,
+    });
+    if (bestOpt) options.push(bestOpt);
   }
 
   if (
@@ -464,28 +467,20 @@ export function buildTacticalOverlayFromDrill19(opts: {
       },
       maxSteps: 5,
     });
-    if (actualFrames.length > 0) {
-      const steps = framesToStepItems(actualFrames);
-      const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(
-        baseBoard,
-        actualFrames,
-      );
-      options.push({
-        id: 'actual',
-        tag: '实',
-        tabLabelZh: '⚠ 实战误着',
-        ...(drill.ptLoss && drill.ptLoss >= 1 ? { metaBadgeZh: `-${drill.ptLoss}目` } : {}),
-        tone: 'bad',
-        anchorPt: actualFrames[0]!.pt,
-        anchorCoord: actualFrames[0]!.coord,
-        headlineZh: drill.noteZh ?? steps[0]?.summaryZh ?? `实战落点 ${drill.playedCoord}`,
-        baseBoard,
-        steps,
-        allCapturedPoints,
-        allAtariPoints,
-        canCommitMove: false,
-      });
-    }
+    const actualOpt = buildOptionFromFrames({
+      id: 'actual',
+      tag: '实',
+      tabLabelZh: '⚠ 实战误着',
+      ...(drill.ptLoss && drill.ptLoss >= 1 ? { metaBadgeZh: `-${drill.ptLoss}目` } : {}),
+      tone: 'bad',
+      headlineZh:
+        drill.noteZh ??
+        (actualFrames.length > 0 ? framesToStepItems(actualFrames)[0]?.summaryZh : undefined) ??
+        `实战落点 ${drill.playedCoord}`,
+      baseBoard,
+      frames: actualFrames,
+    });
+    if (actualOpt) options.push(actualOpt);
   }
 
   if (options.length === 0) return null;

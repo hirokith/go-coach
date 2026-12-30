@@ -11,7 +11,7 @@ import type {
 import { clampKyu, formatStandardRank } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
-import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
+import type { ScoringBreakdown } from '../core/scoringTypes';
 import { deriveBoardMode } from '../core/boardMode';
 import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
 import { getSgfPlayerNames } from '../core/characters';

@@ -17,17 +17,8 @@ import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton } from './ui/TouchControls';
 
-export interface ScoringBreakdown {
-  black: number;
-  white: number;
-  komi: number;
-  bonus: number;
-  margin: number;
-  winner: StoneNumColor | 0;
-  resultCode: string;
-  resultZh: string;
-  deadCount: number;
-}
+import type { ScoringBreakdown } from '../core/scoringTypes';
+export type { ScoringBreakdown };
 
 export interface BoardScoringOverlayProps {
   mode: 'judgment' | 'confirming' | 'finished';
