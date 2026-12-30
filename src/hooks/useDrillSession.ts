@@ -21,6 +21,7 @@ import {
   buildMistakeId,
   markMistakeSolved,
   type MistakeDrillItem,
+  sortMistakesByPriority,
 } from '../core/mistakeBook';
 import {
   buildDrillSolutionSlide19,
@@ -135,11 +136,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     [treeRef],
   );
 
-  const orderedDrillQueue = useMemo(() => {
-    const unsolved = mistakes.filter((m) => m.solvedCount === 0);
-    const mastered = mistakes.filter((m) => m.solvedCount > 0);
-    return [...unsolved, ...mastered];
-  }, [mistakes]);
+  const orderedDrillQueue = useMemo(
+    () => sortMistakesByPriority(mistakes),
+    [mistakes],
+  );
 
   const currentDrillId = drillState
     ? buildMistakeId(drillState.mistakeGameId, drillState.mistakeMoveNum)

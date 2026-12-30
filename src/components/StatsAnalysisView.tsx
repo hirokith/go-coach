@@ -15,7 +15,11 @@ import {
 } from '../../shared/types';
 import { Button } from './ui/TouchControls';
 import type { RecentGameEntry } from '../core/gameRouter';
-import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import {
+  formatTacticalTagZh,
+  type MistakeDrillItem,
+  sortMistakesByPriority,
+} from '../core/mistakeBook';
 
 export interface StatsAnalysisViewProps {
   profile: PlayerProfileState;
@@ -88,8 +92,9 @@ export function StatsAnalysisView({
     totalFinished > 0 ? Math.round((profile.wins / totalFinished) * 100) : 0;
 
   const drillStats = useMemo(() => {
-    const unsolved = mistakes.filter((m) => m.solvedCount === 0);
-    const mastered = mistakes.filter((m) => m.solvedCount > 0);
+    const prioritized = sortMistakesByPriority(mistakes);
+    const unsolved = prioritized.filter((m) => m.solvedCount === 0);
+    const mastered = prioritized.filter((m) => m.solvedCount > 0);
     const masteryPct =
       mistakes.length > 0 ? Math.round((mastered.length / mistakes.length) * 100) : 0;
 
@@ -193,7 +198,7 @@ export function StatsAnalysisView({
               </button>
             </div>
             <p className="mt-1 text-sm text-[var(--go-text-2)]">
-              统计对局中亏损 ≥ 2 目的失误类型，优先消除排名前两项即可明显减少无谓亏损
+              统计对局中的关键失误类型，优先消除排名前两项即可明显减少无谓亏损
             </p>
 
             {drillStats.sortedTags.length === 0 ? (

@@ -41,7 +41,7 @@ import {
 } from '../../shared/types';
 import { playUiTick } from '../core/gameSound';
 import type { RecentGameEntry } from '../core/gameRouter';
-import type { MistakeDrillItem } from '../core/mistakeBook';
+import { type MistakeDrillItem, sortMistakesByPriority } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
 import { formatCompactResultZh, formatGameRuleSummary } from '../core/workbenchHelpers';
 import { BrandLogoIcon } from './BrandLogoIcon';
@@ -96,12 +96,16 @@ export function HomeView(props: HomeViewProps) {
     );
   }, [props.recentGames]);
 
-  const unsolvedMistakes = useMemo(
-    () => props.mistakes.filter((m) => m.solvedCount === 0),
+  const prioritizedMistakes = useMemo(
+    () => sortMistakesByPriority(props.mistakes),
     [props.mistakes],
   );
-  const masteredCount = props.mistakes.length - unsolvedMistakes.length;
-  const nextDrill = unsolvedMistakes[0] ?? props.mistakes[0] ?? null;
+  const unsolvedMistakes = useMemo(
+    () => prioritizedMistakes.filter((m) => m.solvedCount === 0),
+    [prioritizedMistakes],
+  );
+  const masteredCount = prioritizedMistakes.length - unsolvedMistakes.length;
+  const nextDrill = unsolvedMistakes[0] ?? prioritizedMistakes[0] ?? null;
 
   const rankText = formatStandardRank(props.profile.currentKyu);
   const nextTargetKyu = clampKyu(Math.max(STRONGEST_KYU, props.profile.currentKyu - 1));
@@ -546,7 +550,7 @@ export function HomeView(props: HomeViewProps) {
               </div>
               <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
                 {nextDrill
-                  ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手（失 ${nextDrill.ptLoss} 目）`
+                  ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手（${nextDrill.gradeLabelZh} · 失 ${nextDrill.ptLoss.toFixed(1)} 目）`
                   : '实战中的关键失误会自动收录于此，供随时重练。'}
               </p>
             </div>

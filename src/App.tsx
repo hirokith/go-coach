@@ -1077,7 +1077,7 @@ export default function App() {
     if (!engineReady) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void evaluateMoveNode(node.id, { fast: true }).then((fact) => {
+      void evaluateMoveNode(node.id, { fast: true, recordMistake: false }).then((fact) => {
         if (
           cancelled ||
           !fact ||

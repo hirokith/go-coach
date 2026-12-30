@@ -12,6 +12,7 @@ import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
+import { HIKARU_CHARACTER, SAI_CHARACTER } from '../core/characters';
 import {
   buildGameReviewOverview19,
   buildMoveFactSheet19,
@@ -41,8 +42,52 @@ export type EvaluateMoveNodeFn = (
     fast?: boolean;
     requireDeep?: boolean;
     withBestBranch?: boolean;
+    /** 为 false 时仅评估展示，不写入错题本（如复盘随手翻步预览） */
+    recordMistake?: boolean;
   },
 ) => Promise<MoveFactSheet | null>;
+
+const DEFAULT_SGF_PLAYER_NAMES = new Set(['', '黑方', '白方', HIKARU_CHARACTER.nameZh, SAI_CHARACTER.nameZh]);
+
+/**
+ * 判断一次节点评估是否应当尝试写入错题本：
+ * - 双人对弈或显式关闭（复盘翻步预览）不收录；
+ * - 本机人机对局（含切到复盘/全谱扫描）严格只收玩家执子方，不把 AI 的错手收进错题本；
+ * - 外部导入棋谱在主动精算（全谱扫描/讲这手）时允许收录高价值失误。
+ */
+export function shouldRecordEvaluatedNodeMistake(args: {
+  opponentMode: OpponentMode;
+  studyMode: boolean;
+  nodeColor: StoneNumColor | 0;
+  playerColor: PlayerColor;
+  sgfInfo?: Record<string, string>;
+  recordMistake?: boolean;
+}): boolean {
+  if (args.recordMistake === false) return false;
+  if (args.opponentMode === 'human') return false;
+  if (args.nodeColor !== BLACK && args.nodeColor !== WHITE) return false;
+
+  const playerNum: StoneNumColor = args.playerColor === 'black' ? BLACK : WHITE;
+  if (!args.studyMode) {
+    return args.nodeColor === playerNum;
+  }
+
+  const pb = (args.sgfInfo?.PB ?? '').trim();
+  const pw = (args.sgfInfo?.PW ?? '').trim();
+  if (pw === SAI_CHARACTER.nameZh) return args.nodeColor === BLACK;
+  if (pb === SAI_CHARACTER.nameZh) return args.nodeColor === WHITE;
+
+  const hasExternalMeta =
+    Boolean((args.sgfInfo?.EV ?? '').trim()) ||
+    Boolean((args.sgfInfo?.GN ?? '').trim()) ||
+    !DEFAULT_SGF_PLAYER_NAMES.has(pb) ||
+    !DEFAULT_SGF_PLAYER_NAMES.has(pw);
+
+  if (!hasExternalMeta) {
+    return args.nodeColor === playerNum;
+  }
+  return true;
+}
 
 /**
  * 解析自由提问对应的目标手节点：
@@ -220,9 +265,14 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         }
 
         if (
-          opponentModeRef.current !== 'human' &&
-          (studyModeRef.current ||
-            node.color === (playerColorRef.current === 'black' ? BLACK : WHITE))
+          shouldRecordEvaluatedNodeMistake({
+            opponentMode: opponentModeRef.current,
+            studyMode: studyModeRef.current,
+            nodeColor: node.color,
+            playerColor: playerColorRef.current,
+            sgfInfo: tree.info,
+            recordMistake: evalOpts.recordMistake,
+          })
         ) {
           const updatedMistakes = recordMistakeFromFact({
             gameId,

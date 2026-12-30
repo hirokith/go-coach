@@ -8,7 +8,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { PlayerProfileState } from '../../shared/types';
-import { formatTacticalTagZh, type MistakeDrillItem } from '../core/mistakeBook';
+import {
+  formatTacticalTagZh,
+  type MistakeDrillItem,
+  sortMistakesByPriority,
+} from '../core/mistakeBook';
 import { sanitizeNoCoords } from '../core/progressiveHint19';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { YiLingSigilIcon } from './ui/GoIcons';
@@ -24,9 +28,11 @@ export interface DrillsBookViewProps {
 }
 
 type DrillFilter = 'all' | 'unsolved' | 'severe' | 'mastered';
+type DrillSort = 'priority' | 'recent';
 
 export function DrillsBookView(props: DrillsBookViewProps) {
   const [filter, setFilter] = useState<DrillFilter>('all');
+  const [sortBy, setSortBy] = useState<DrillSort>('priority');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
 
   const stats = useMemo(() => {
@@ -50,20 +56,27 @@ export function DrillsBookView(props: DrillsBookViewProps) {
     return { unsolved, mastered, severe, topTags };
   }, [props.mistakes, props.profile.mistakeTagCounts]);
 
+  const orderedMistakes = useMemo(() => {
+    if (sortBy === 'recent') {
+      return [...props.mistakes].sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+    return sortMistakesByPriority(props.mistakes);
+  }, [props.mistakes, sortBy]);
+
   const filteredMistakes = useMemo(() => {
-    return props.mistakes.filter((m) => {
+    return orderedMistakes.filter((m) => {
       if (filter === 'unsolved' && m.solvedCount > 0) return false;
       if (filter === 'mastered' && m.solvedCount === 0) return false;
       if (filter === 'severe' && m.ptLoss < 5.0) return false;
       if (selectedTag && !m.tacticalTags.includes(selectedTag)) return false;
       return true;
     });
-  }, [filter, props.mistakes, selectedTag]);
+  }, [filter, orderedMistakes, selectedTag]);
 
-  const firstUnsolved = useMemo(
-    () => props.mistakes.find((m) => m.solvedCount === 0) ?? props.mistakes[0] ?? null,
-    [props.mistakes],
-  );
+  const firstUnsolved = useMemo(() => {
+    const prioritized = sortMistakesByPriority(props.mistakes);
+    return prioritized.find((m) => m.solvedCount === 0) ?? prioritized[0] ?? null;
+  }, [props.mistakes]);
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-6 sm:px-8">
@@ -109,6 +122,34 @@ export function DrillsBookView(props: DrillsBookViewProps) {
           })}
         </div>
 
+        <div
+          role="group"
+          aria-label="错题排序方式"
+          className="inline-flex items-center rounded-full border border-[var(--go-line)] bg-[var(--go-surface-2)] p-0.5 text-xs"
+        >
+          {(
+            [
+              { key: 'priority', label: '按重要度' },
+              { key: 'recent', label: '按最新' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={sortBy === opt.key}
+              onClick={() => setSortBy(opt.key)}
+              className={[
+                'min-h-8 rounded-full px-3 font-medium transition',
+                sortBy === opt.key
+                  ? 'bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                  : 'text-[var(--go-text-3)] hover:text-[var(--go-text-1)]',
+              ].join(' ')}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         {stats.topTags.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-medium text-[var(--go-text-3)]">薄弱项筛选：</span>
@@ -141,7 +182,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
             {props.mistakes.length === 0 ? '还没有收录到实战错题' : '当前筛选条件下没有错题'}
           </p>
           <p className="mt-1 text-sm text-[var(--go-text-3)]">
-            在对弈落子或点击“整盘复盘”后，亏损超过 2 目的失误手会自动整理到这里供反复练习
+            在对弈落子或点击“整盘复盘”后，胜负未定阶段亏损 ≥ 4 目或严重影响胜负的关键失误会自动精选到这里
           </p>
           <Button variant="primary" size="md" onClick={props.onBackToBoard} className="mt-4">
             返回主厅开局
