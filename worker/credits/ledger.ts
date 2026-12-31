@@ -252,13 +252,79 @@ export async function grantCredits(
   },
 ): Promise<{ grantId: string; wallet: WalletRow; duplicate: boolean }> {
   const now = args.now ?? Date.now();
-  await ensureWalletRow(db, args.userId, now);
+  const grantId = generateId('grt');
+  const ledgerId = generateId('led');
+  const deltaGrant = args.bucket === 'grant' ? args.amount : 0;
+  const deltaPaid = args.bucket === 'paid' ? args.amount : 0;
+  const metaJson = JSON.stringify(args.meta ?? {});
 
-  const existing = await db
-    .prepare('SELECT id FROM credit_ledger WHERE idempotency_key = ?')
-    .bind(args.idempotencyKey)
-    .first<{ id: string }>();
-  if (existing) {
+  // 单一 D1 原子批次：幂等校验、发放批次、钱包更新与流水入账同事务执行，杜绝重复加余额
+  let results: D1Result[];
+  try {
+    results = await db.batch([
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO credit_wallets (user_id, grant_balance, paid_balance, reserved_balance, updated_at)
+           VALUES (?, 0, 0, 0, ?)`,
+        )
+        .bind(args.userId, now),
+      db
+        .prepare(
+          `INSERT INTO credit_grants (id, user_id, source_type, source_ref, bucket, initial_amount, remaining_amount, expires_at, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE NOT EXISTS (SELECT 1 FROM credit_ledger WHERE idempotency_key = ?)`,
+        )
+        .bind(
+          grantId,
+          args.userId,
+          args.sourceType,
+          args.sourceRef,
+          args.bucket,
+          args.amount,
+          args.amount,
+          args.expiresAt ?? null,
+          now,
+          args.idempotencyKey,
+        ),
+      db
+        .prepare(
+          `UPDATE credit_wallets
+           SET grant_balance = grant_balance + ?,
+               paid_balance = paid_balance + ?,
+               updated_at = ?
+           WHERE user_id = ?
+             AND EXISTS (SELECT 1 FROM credit_grants WHERE id = ?)`,
+        )
+        .bind(deltaGrant, deltaPaid, now, args.userId, grantId),
+      db
+        .prepare(
+          `INSERT INTO credit_ledger (
+             id, user_id, idempotency_key, kind, delta_grant, delta_paid, delta_reserved,
+             balance_after_available, ref_type, ref_id, meta_json, created_at
+           )
+           SELECT ?, ?, ?, ?, ?, ?, 0,
+                  MAX(0, grant_balance + paid_balance - reserved_balance),
+                  ?, ?, ?, ?
+           FROM credit_wallets
+           WHERE user_id = ?
+             AND EXISTS (SELECT 1 FROM credit_grants WHERE id = ?)`,
+        )
+        .bind(
+          ledgerId,
+          args.userId,
+          args.idempotencyKey,
+          args.kind ?? 'grant',
+          deltaGrant,
+          deltaPaid,
+          args.sourceType,
+          args.sourceRef,
+          metaJson,
+          now,
+          args.userId,
+          grantId,
+        ),
+    ]);
+  } catch {
     return {
       grantId: args.sourceRef,
       wallet: await ensureWalletRow(db, args.userId, now),
@@ -266,65 +332,11 @@ export async function grantCredits(
     };
   }
 
-  const grantId = generateId('grt');
-  await db
-    .prepare(
-      `INSERT INTO credit_grants (id, user_id, source_type, source_ref, bucket, initial_amount, remaining_amount, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      grantId,
-      args.userId,
-      args.sourceType,
-      args.sourceRef,
-      args.bucket,
-      args.amount,
-      args.amount,
-      args.expiresAt ?? null,
-      now,
-    )
-    .run();
-
-  if (args.bucket === 'grant') {
-    await db
-      .prepare(
-        'UPDATE credit_wallets SET grant_balance = grant_balance + ?, updated_at = ? WHERE user_id = ?',
-      )
-      .bind(args.amount, now, args.userId)
-      .run();
-  } else {
-    await db
-      .prepare(
-        'UPDATE credit_wallets SET paid_balance = paid_balance + ?, updated_at = ? WHERE user_id = ?',
-      )
-      .bind(args.amount, now, args.userId)
-      .run();
-  }
-
+  const inserted = (results[3]?.meta?.changes ?? 0) === 1;
   const wallet = await ensureWalletRow(db, args.userId, now);
-  const avail = Math.max(0, wallet.grant_balance + wallet.paid_balance - wallet.reserved_balance);
-
-  await db
-    .prepare(
-      `INSERT INTO credit_ledger (
-         id, user_id, idempotency_key, kind, delta_grant, delta_paid, delta_reserved,
-         balance_after_available, ref_type, ref_id, meta_json, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      generateId('led'),
-      args.userId,
-      args.idempotencyKey,
-      args.kind ?? 'grant',
-      args.bucket === 'grant' ? args.amount : 0,
-      args.bucket === 'paid' ? args.amount : 0,
-      avail,
-      args.sourceType,
-      args.sourceRef,
-      JSON.stringify(args.meta ?? {}),
-      now,
-    )
-    .run();
+  if (!inserted) {
+    return { grantId: args.sourceRef, wallet, duplicate: true };
+  }
 
   return { grantId, wallet, duplicate: false };
 }

@@ -13,7 +13,6 @@ import {
   normalizeRedemptionCode,
 } from '../../shared/credits';
 import { generateId, sha256Hex } from '../auth/crypto';
-import { grantCredits } from './ledger';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -95,24 +94,80 @@ export async function redeemCodeForUser(
     return { ok: false, status: 400, error: '该兑换码已过期' };
   }
 
-  // 单条原子占坑：防并发抢最后一个名额发两次
-  const claimSeat = await db
-    .prepare(
-      `UPDATE redemption_codes
-       SET redeemed_count = redeemed_count + 1
-       WHERE id = ?
-         AND status = 'active'
-         AND redeemed_count < max_redemptions
-         AND (starts_at IS NULL OR starts_at <= ?)
-         AND (expires_at IS NULL OR expires_at > ?)
-         AND NOT EXISTS (
-           SELECT 1 FROM redemption_claims WHERE code_id = ? AND user_id = ?
-         )`,
-    )
-    .bind(row.id, now, now, row.id, args.userId)
-    .run();
+  const grantId = generateId('grt');
+  const claimId = generateId('clm');
+  const ledgerId = generateId('led');
+  const grantExpiresAt =
+    row.grant_ttl_days && row.grant_ttl_days > 0 ? now + row.grant_ttl_days * DAY_MS : null;
+  const idempotencyKey = `redeem:${row.id}:${args.userId}`;
+  const metaJson = JSON.stringify({ batchName: row.batch_name, codePrefix: row.code_prefix });
 
-  if ((claimSeat.meta?.changes ?? 0) !== 1) {
+  // 单一 D1 原子批次（同一 SQLite 事务）：条件占位、领取记录、发放批次、钱包与流水全成或全回滚
+  let batchResults: D1Result[];
+  try {
+    batchResults = await db.batch([
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO credit_wallets (user_id, grant_balance, paid_balance, reserved_balance, updated_at)
+           VALUES (?, 0, 0, 0, ?)`,
+        )
+        .bind(args.userId, now),
+      db
+        .prepare(
+          `INSERT INTO credit_grants (
+             id, user_id, source_type, source_ref, bucket, initial_amount, remaining_amount, expires_at, created_at
+           )
+           SELECT ?, ?, 'redeem_code', id, 'grant', credit_amount, credit_amount, ?, ?
+           FROM redemption_codes
+           WHERE id = ?
+             AND status = 'active'
+             AND redeemed_count < max_redemptions
+             AND (starts_at IS NULL OR starts_at <= ?)
+             AND (expires_at IS NULL OR expires_at > ?)
+             AND NOT EXISTS (
+               SELECT 1 FROM redemption_claims WHERE code_id = ? AND user_id = ?
+             )`,
+        )
+        .bind(grantId, args.userId, grantExpiresAt, now, row.id, now, now, row.id, args.userId),
+      db
+        .prepare(
+          `INSERT INTO redemption_claims (id, code_id, user_id, grant_id, created_at)
+           SELECT ?, ?, ?, ?, ?
+           WHERE EXISTS (SELECT 1 FROM credit_grants WHERE id = ?)`,
+        )
+        .bind(claimId, row.id, args.userId, grantId, now, grantId),
+      db
+        .prepare(
+          `UPDATE redemption_codes
+           SET redeemed_count = redeemed_count + 1
+           WHERE id = ?
+             AND EXISTS (SELECT 1 FROM redemption_claims WHERE id = ?)`,
+        )
+        .bind(row.id, claimId),
+      db
+        .prepare(
+          `UPDATE credit_wallets
+           SET grant_balance = grant_balance + ?, updated_at = ?
+           WHERE user_id = ?
+             AND EXISTS (SELECT 1 FROM redemption_claims WHERE id = ?)`,
+        )
+        .bind(row.credit_amount, now, args.userId, claimId),
+      db
+        .prepare(
+          `INSERT INTO credit_ledger (
+             id, user_id, idempotency_key, kind, delta_grant, delta_paid, delta_reserved,
+             balance_after_available, ref_type, ref_id, meta_json, created_at
+           )
+           SELECT ?, ?, ?, 'redeem', ?, 0, 0,
+                  MAX(0, grant_balance + paid_balance - reserved_balance),
+                  'redeem_code', ?, ?, ?
+           FROM credit_wallets
+           WHERE user_id = ?
+             AND EXISTS (SELECT 1 FROM redemption_claims WHERE id = ?)`,
+        )
+        .bind(ledgerId, args.userId, idempotencyKey, row.credit_amount, row.id, metaJson, now, args.userId, claimId),
+    ]);
+  } catch {
     const alreadyClaimed = await db
       .prepare('SELECT id FROM redemption_claims WHERE code_id = ? AND user_id = ?')
       .bind(row.id, args.userId)
@@ -123,46 +178,28 @@ export async function redeemCodeForUser(
     return { ok: false, status: 409, error: '该兑换码已被领完' };
   }
 
-  const claimId = generateId('clm');
-  const grantExpiresAt =
-    row.grant_ttl_days && row.grant_ttl_days > 0 ? now + row.grant_ttl_days * DAY_MS : null;
-
-  // 先用占位 grant_id 写入 claim 以触发 UNIQUE(code_id, user_id) 互斥
-  const grantRes = await grantCredits(db, {
-    userId: args.userId,
-    bucket: 'grant',
-    amount: row.credit_amount,
-    sourceType: 'redeem_code',
-    sourceRef: row.id,
-    expiresAt: grantExpiresAt,
-    idempotencyKey: `redeem:${row.id}:${args.userId}`,
-    kind: 'redeem',
-    meta: { batchName: row.batch_name, codePrefix: row.code_prefix },
-    now,
-  });
-
-  if (grantRes.duplicate) {
-    await db
-      .prepare('UPDATE redemption_codes SET redeemed_count = MAX(0, redeemed_count - 1) WHERE id = ?')
+  if ((batchResults[2]?.meta?.changes ?? 0) !== 1) {
+    const alreadyClaimed = await db
+      .prepare('SELECT id FROM redemption_claims WHERE code_id = ? AND user_id = ?')
+      .bind(row.id, args.userId)
+      .first<{ id: string }>();
+    if (alreadyClaimed) {
+      return { ok: false, status: 409, error: '你已经兑换过此兑换码' };
+    }
+    const latest = await db
+      .prepare('SELECT status, starts_at, expires_at FROM redemption_codes WHERE id = ?')
       .bind(row.id)
-      .run();
-    return { ok: false, status: 409, error: '你已经兑换过此兑换码' };
-  }
-
-  try {
-    await db
-      .prepare(
-        `INSERT INTO redemption_claims (id, code_id, user_id, grant_id, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .bind(claimId, row.id, args.userId, grantRes.grantId, now)
-      .run();
-  } catch {
-    await db
-      .prepare('UPDATE redemption_codes SET redeemed_count = MAX(0, redeemed_count - 1) WHERE id = ?')
-      .bind(row.id)
-      .run();
-    return { ok: false, status: 409, error: '你已经兑换过此兑换码' };
+      .first<{ status: string; starts_at: number | null; expires_at: number | null }>();
+    if (latest && latest.status !== 'active') {
+      return { ok: false, status: 400, error: '该兑换码已停用' };
+    }
+    if (latest?.starts_at !== null && latest?.starts_at !== undefined && latest.starts_at > now) {
+      return { ok: false, status: 400, error: '该兑换码尚未到可用时间' };
+    }
+    if (latest?.expires_at !== null && latest?.expires_at !== undefined && latest.expires_at <= now) {
+      return { ok: false, status: 400, error: '该兑换码已过期' };
+    }
+    return { ok: false, status: 409, error: '该兑换码已被领完' };
   }
 
   return {

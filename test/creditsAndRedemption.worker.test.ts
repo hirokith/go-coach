@@ -47,37 +47,75 @@ const MIGRATION_0002 = readFileSync(
   'utf-8',
 );
 
-function createMemoryD1() {
+const STMT_SPEC = Symbol('stmtSpec');
+
+interface MockStmtSpec {
+  sql: string;
+  bound: Array<string | number | bigint | Uint8Array | null>;
+}
+
+function createMemoryD1(opts: { readDelayMs?: number } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
   sqlite.exec(MIGRATION_0001);
   sqlite.exec(MIGRATION_0002);
+  const readDelayMs = opts.readDelayMs ?? 0;
 
-  const makeStmt = (sql: string, bound: unknown[] = []) => ({
-    bind: (...params: unknown[]) => makeStmt(sql, params),
-    first: async <T = unknown>() => {
-      const row = sqlite
-        .prepare(sql)
-        .get(...(bound as Array<string | number | bigint | Uint8Array | null>));
-      return (row ?? null) as T | null;
-    },
-    run: async () => {
-      const res = sqlite
-        .prepare(sql)
-        .run(...(bound as Array<string | number | bigint | Uint8Array | null>));
-      return { success: true, meta: { changes: Number(res.changes ?? 0) } };
-    },
-    all: async <T = unknown>() => {
-      const results = sqlite
-        .prepare(sql)
-        .all(...(bound as Array<string | number | bigint | Uint8Array | null>));
-      return { results: results as T[] };
-    },
-  });
+  const sleepRead = async () => {
+    if (readDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, readDelayMs));
+    }
+  };
+
+  const makeStmt = (sql: string, bound: unknown[] = []) => {
+    const spec: MockStmtSpec = {
+      sql,
+      bound: bound as Array<string | number | bigint | Uint8Array | null>,
+    };
+    return {
+      [STMT_SPEC]: spec,
+      bind: (...params: unknown[]) => makeStmt(sql, params),
+      first: async <T = unknown>() => {
+        await sleepRead();
+        const row = sqlite.prepare(sql).get(...spec.bound);
+        return (row ?? null) as T | null;
+      },
+      run: async () => {
+        const res = sqlite.prepare(sql).run(...spec.bound);
+        return { success: true, meta: { changes: Number(res.changes ?? 0) } };
+      },
+      all: async <T = unknown>() => {
+        await sleepRead();
+        const results = sqlite.prepare(sql).all(...spec.bound);
+        return { results: results as T[] };
+      },
+    };
+  };
 
   return {
     sqlite,
-    db: { prepare: (sql: string) => makeStmt(sql) } as unknown as D1Database,
+    db: {
+      prepare: (sql: string) => makeStmt(sql),
+      batch: async (stmts: Array<{ [STMT_SPEC]: MockStmtSpec }>) => {
+        sqlite.exec('BEGIN IMMEDIATE');
+        try {
+          const out = stmts.map((stmt) => {
+            const { sql, bound } = stmt[STMT_SPEC];
+            const res = sqlite.prepare(sql).run(...bound);
+            return {
+              success: true,
+              meta: { changes: Number(res.changes ?? 0) },
+              results: [],
+            };
+          });
+          sqlite.exec('COMMIT');
+          return out;
+        } catch (err) {
+          sqlite.exec('ROLLBACK');
+          throw err;
+        }
+      },
+    } as unknown as D1Database,
   };
 }
 
@@ -714,5 +752,124 @@ describe('Credit ledger & redemption codes', () => {
     expect(adminMsgs.some((m) => m.type === 'message_done')).toBe(true);
     const adminWallet = await getWalletSummary(db, 'u_admin', true);
     expect(adminWallet.recentLedger.some((l) => l.kind === 'ai_usage_unlimited')).toBe(true);
+  });
+
+  it('prevents duplicate credits on same-user concurrent multi-seat promo redemption with delayed reads', async () => {
+    const { sqlite, db } = createMemoryD1({ readDelayMs: 5 });
+    seedUser(sqlite, 'u_same', 'same@qq.com');
+    const now = Date.now();
+
+    const created = await createRedemptionCodes(
+      db,
+      {
+        mode: 'custom',
+        customCode: 'PROMO100',
+        batchName: 'multi-seat',
+        creditAmount: 100,
+        maxRedemptions: 10,
+      },
+      now,
+    );
+    expect(created.ok).toBe(true);
+
+    const [r1, r2] = await Promise.all([
+      redeemCodeForUser(db, { userId: 'u_same', rawCode: 'PROMO100', now }),
+      redeemCodeForUser(db, { userId: 'u_same', rawCode: 'promo-100', now }),
+    ]);
+    const okCount = [r1, r2].filter((r) => r.ok).length;
+    const failResults = [r1, r2].filter((r) => !r.ok);
+    expect(okCount).toBe(1);
+    expect(failResults).toHaveLength(1);
+    expect(failResults[0]?.status).toBe(409);
+
+    const codeRow = sqlite
+      .prepare('SELECT redeemed_count FROM redemption_codes LIMIT 1')
+      .get() as { redeemed_count: number };
+    const claimCount = (
+      sqlite.prepare('SELECT COUNT(*) AS c FROM redemption_claims').get() as { c: number }
+    ).c;
+    const grantCount = (
+      sqlite.prepare('SELECT COUNT(*) AS c FROM credit_grants').get() as { c: number }
+    ).c;
+    const ledgerCount = (
+      sqlite.prepare('SELECT COUNT(*) AS c FROM credit_ledger').get() as { c: number }
+    ).c;
+    const walletRow = sqlite
+      .prepare('SELECT grant_balance FROM credit_wallets WHERE user_id = ?')
+      .get('u_same') as { grant_balance: number };
+
+    expect(codeRow.redeemed_count).toBe(1);
+    expect(claimCount).toBe(1);
+    expect(grantCount).toBe(1);
+    expect(ledgerCount).toBe(1);
+    expect(walletRow.grant_balance).toBe(100);
+  });
+
+  it('prevents duplicate balance on concurrent grantCredits with same idempotencyKey and rolls back batch on UNIQUE collision', async () => {
+    const { sqlite, db } = createMemoryD1({ readDelayMs: 5 });
+    seedUser(sqlite, 'u_dup', 'dup@qq.com');
+    const now = Date.now();
+
+    const [g1, g2] = await Promise.all([
+      grantCredits(db, {
+        userId: 'u_dup',
+        bucket: 'grant',
+        amount: 100,
+        sourceType: 'signup_bonus',
+        sourceRef: 'ref_1',
+        idempotencyKey: 'same_key',
+        now,
+      }),
+      grantCredits(db, {
+        userId: 'u_dup',
+        bucket: 'grant',
+        amount: 100,
+        sourceType: 'signup_bonus',
+        sourceRef: 'ref_1',
+        idempotencyKey: 'same_key',
+        now,
+      }),
+    ]);
+
+    expect([g1, g2].filter((g) => !g.duplicate)).toHaveLength(1);
+    expect([g1, g2].filter((g) => g.duplicate)).toHaveLength(1);
+    expect(
+      (sqlite.prepare('SELECT grant_balance FROM credit_wallets WHERE user_id = ?').get('u_dup') as {
+        grant_balance: number;
+      }).grant_balance,
+    ).toBe(100);
+    expect(
+      (sqlite.prepare('SELECT COUNT(*) AS c FROM credit_grants WHERE user_id = ?').get('u_dup') as {
+        c: number;
+      }).c,
+    ).toBe(1);
+    expect(
+      (sqlite.prepare('SELECT COUNT(*) AS c FROM credit_ledger WHERE user_id = ?').get('u_dup') as {
+        c: number;
+      }).c,
+    ).toBe(1);
+
+    // 强制触发 batch 内 UNIQUE 冲突，验证事务整体回滚不留半截余额
+    await expect(
+      db.batch([
+        db
+          .prepare('UPDATE credit_wallets SET grant_balance = grant_balance + 999 WHERE user_id = ?')
+          .bind('u_dup'),
+        db
+          .prepare(
+            `INSERT INTO credit_ledger (
+               id, user_id, idempotency_key, kind, delta_grant, delta_paid, delta_reserved,
+               balance_after_available, ref_type, ref_id, meta_json, created_at
+             ) VALUES (?, ?, ?, 'grant', 999, 0, 0, 1099, 'signup_bonus', 'bad', '{}', ?)`,
+          )
+          .bind('led_clash', 'u_dup', 'same_key', now),
+      ]),
+    ).rejects.toThrow();
+
+    expect(
+      (sqlite.prepare('SELECT grant_balance FROM credit_wallets WHERE user_id = ?').get('u_dup') as {
+        grant_balance: number;
+      }).grant_balance,
+    ).toBe(100);
   });
 });
