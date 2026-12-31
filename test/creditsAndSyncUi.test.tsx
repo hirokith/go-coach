@@ -416,4 +416,183 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     expect(result.current.status).toBe('synced');
     expect(readStorageString(STORAGE_KEYS.localDataOwner, '')).toBe('u_2');
   });
+
+  it('pushes only dirty field groups and preserves modification timestamps across retries', async () => {
+    const pushBodies: Array<Record<string, unknown>> = [];
+    let pushCall = 0;
+
+    const initialCloud: CloudSyncSnapshot = {
+      hasCloudData: true,
+      serverTime: 1000,
+      profile: {
+        profile: { currentKyu: 15, wins: 2, losses: 1, streak: 1, bestKyu: 14, mistakeTagCounts: {} },
+        updatedAt: 1000,
+      },
+      prefs: {
+        themeMode: 'night',
+        soundEnabled: true,
+        boardPerspective: 'tilt',
+        showMoveNumbers: false,
+        updatedAt: 1000,
+      },
+      games: [],
+      deletedGameIds: [],
+      mistakes: [],
+      deletedMistakeIds: [],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) return Response.json(initialCloud);
+        if (url.endsWith('/api/me/sync/push')) {
+          pushCall += 1;
+          pushBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          if (pushCall === 1) {
+            return Response.json({ error: 'temporary outage' }, { status: 500 });
+          }
+          return Response.json({ ...initialCloud, serverTime: 5000 });
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const baseProfile = {
+      currentKyu: 15,
+      wins: 2,
+      losses: 1,
+      streak: 1,
+      bestKyu: 14,
+      mistakeTagCounts: {},
+    };
+    const { result, rerender } = renderHook(
+      ({ soundEnabled }: { soundEnabled: boolean }) =>
+        useCloudSync({
+          userId: 'u_prefs_only',
+          authEnabled: true,
+          profile: baseProfile,
+          recentGames: [],
+          mistakes: [],
+          prefs: {
+            themeMode: 'night',
+            soundEnabled,
+            boardPerspective: 'tilt',
+            showMoveNumbers: false,
+          },
+          onApplyCloudSnapshot: () => {},
+        }),
+      { initialProps: { soundEnabled: true } },
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('synced'));
+
+    // 仅修改音效偏好：首次推送失败，检查未携带 profile/games/mistakes
+    rerender({ soundEnabled: false });
+    await act(async () => {
+      await result.current.pushNow();
+    });
+    expect(result.current.status).toBe('error');
+    expect(pushBodies).toHaveLength(1);
+    expect(pushBodies[0]?.profile).toBeUndefined();
+    expect(pushBodies[0]?.games).toBeUndefined();
+    expect(pushBodies[0]?.mistakes).toBeUndefined();
+    const firstTs = (pushBodies[0]?.prefs as { updatedAt: number } | undefined)?.updatedAt ?? 0;
+    expect(firstTs).toBeGreaterThan(0);
+
+    // 延迟后重试：updatedAt 必须保持首次修改时间不变，仍不上传未变更的 profile
+    await new Promise((r) => setTimeout(r, 25));
+    await act(async () => {
+      await result.current.pushNow();
+    });
+    expect(result.current.status).toBe('synced');
+    expect(pushBodies).toHaveLength(2);
+    expect(pushBodies[1]?.profile).toBeUndefined();
+    expect((pushBodies[1]?.prefs as { updatedAt: number } | undefined)?.updatedAt).toBe(firstTs);
+  });
+
+  it('isolates foreign account local cache and resets memory state instead of prompting guest import', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.localDataOwner, 'u_alice');
+    writeStorageJson(STORAGE_KEYS.recentGames, [
+      {
+        gameId: 'alice_g1',
+        title: 'Alice 对局',
+        kyu: 5,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        moveCount: 30,
+        updatedAt: 9000,
+      },
+    ]);
+    saveLocalGameSnapshot('alice_g1', {
+      sgf: '(;GM[1]FF[4]SZ[19];B[pd];W[dd])',
+      playerColor: 'black',
+      opponentMode: 'ai',
+      studyMode: false,
+      updatedAt: 9000,
+    });
+    writeStorageJson(STORAGE_KEYS.playerProfile, {
+      currentKyu: 5,
+      wins: 20,
+      losses: 3,
+      streak: 5,
+      bestKyu: 5,
+      mistakeTagCounts: {},
+    });
+
+    const pushSpy = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) {
+          return Response.json({
+            hasCloudData: false,
+            serverTime: 10000,
+            profile: null,
+            prefs: null,
+            games: [],
+            deletedGameIds: [],
+            mistakes: [],
+            deletedMistakeIds: [],
+          } satisfies CloudSyncSnapshot);
+        }
+        if (url.endsWith('/api/me/sync/push')) {
+          pushSpy();
+          return Response.json({});
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const onApply = vi.fn();
+    const { result } = renderHook(() =>
+      useCloudSync({
+        userId: 'u_bob',
+        authEnabled: true,
+        profile: { currentKyu: 5, wins: 20, losses: 3, streak: 5, bestKyu: 5, mistakeTagCounts: {} },
+        recentGames: [],
+        mistakes: [],
+        prefs: {
+          themeMode: 'night',
+          soundEnabled: true,
+          boardPerspective: 'tilt',
+          showMoveNumbers: false,
+        },
+        onApplyCloudSnapshot: onApply,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('synced'));
+    expect(result.current.pendingGuestImport).toBeNull();
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}alice_g1`)).toBeNull();
+    expect(window.localStorage.getItem(STORAGE_KEYS.recentGames)).toBeNull();
+    expect(readStorageString(STORAGE_KEYS.localDataOwner, '')).toBe('u_bob');
+    expect(onApply).toHaveBeenCalledWith({
+      profile: expect.objectContaining({ currentKyu: 15, wins: 0, losses: 0 }),
+      recentGames: [],
+      mistakes: [],
+    });
+  });
 });
