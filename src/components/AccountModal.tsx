@@ -33,11 +33,14 @@ import {
   type VerifyEmailOtpResponse,
 } from '../../shared/account';
 import {
+  ADMIN_CREDIT_AMOUNT_PRESETS,
   AI_CREDIT_COST,
   type AdminRedemptionCodeRow,
   type CreateRedemptionCodeRequest,
   type CreateRedemptionCodeResponse,
   type CreditWalletSummary,
+  DEFAULT_REDEMPTION_CREDIT_AMOUNT,
+  MAX_REDEMPTION_CREDIT_AMOUNT,
   type RedeemCodeResponse,
 } from '../../shared/credits';
 import { HIKARU_CHARACTER } from '../core/characters';
@@ -155,7 +158,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [adminMode, setAdminMode] = useState<'batch' | 'custom'>('batch');
   const [adminCustomCode, setAdminCustomCode] = useState('');
   const [adminCount, setAdminCount] = useState(5);
-  const [adminAmount, setAdminAmount] = useState(50);
+  const [adminAmount, setAdminAmount] = useState(DEFAULT_REDEMPTION_CREDIT_AMOUNT);
   const [adminMaxUse, setAdminMaxUse] = useState(10);
   const [adminBatchName, setAdminBatchName] = useState('内测发放');
   const [adminTtlDays, setAdminTtlDays] = useState('');
@@ -360,7 +363,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       const res = await onRedeemCode(trimmed);
       setRedeemInput('');
       setRedeemNotice(
-        `兑换成功！已到账 ${res.creditAmount} 积分，当前可用 ${res.wallet.availableBalance} 点`,
+        `兑换成功！已到账 ${res.creditAmount.toLocaleString('en-US')} 积分，当前可用 ${res.wallet.availableBalance.toLocaleString('en-US')} 点`,
       );
     } catch (err) {
       setRedeemError(err instanceof Error ? err.message : '兑换失败');
@@ -734,19 +737,19 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 <div className="grid grid-cols-3 gap-2 text-center">
                   <div className="rounded-lg border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 p-2.5">
                     <div className="go-font-display text-lg font-bold text-[var(--go-accent-text)] tabular-nums">
-                      {isUnlimited ? '∞' : (wallet?.availableBalance ?? 0)}
+                      {isUnlimited ? '∞' : (wallet?.availableBalance ?? 0).toLocaleString('en-US')}
                     </div>
                     <div className="text-[11px] text-[var(--go-text-3)]">可用积分</div>
                   </div>
                   <div className="rounded-lg border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 p-2.5">
                     <div className="go-font-display text-lg font-bold text-[var(--go-text-1)] tabular-nums">
-                      {wallet?.grantBalance ?? 0}
+                      {(wallet?.grantBalance ?? 0).toLocaleString('en-US')}
                     </div>
                     <div className="text-[11px] text-[var(--go-text-3)]">赠送 / 兑换</div>
                   </div>
                   <div className="rounded-lg border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 p-2.5">
                     <div className="go-font-display text-lg font-bold text-[var(--go-text-1)] tabular-nums">
-                      {wallet?.reservedBalance ?? 0}
+                      {(wallet?.reservedBalance ?? 0).toLocaleString('en-US')}
                     </div>
                     <div className="text-[11px] text-[var(--go-text-3)]">处理中冻结</div>
                   </div>
@@ -826,7 +829,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                                     : 'text-[var(--go-text-3)]',
                               ].join(' ')}
                             >
-                              {net > 0 ? `+${net}` : net}
+                              {net > 0 ? `+${net.toLocaleString('en-US')}` : net.toLocaleString('en-US')}
                             </span>
                           </li>
                         );
@@ -885,12 +888,31 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       <input
                         type="number"
                         min={1}
-                        max={100000}
+                        max={MAX_REDEMPTION_CREDIT_AMOUNT}
+                        step={10}
                         value={adminAmount}
                         onChange={(e) => setAdminAmount(Number(e.target.value))}
                         className="go-input w-full rounded px-2 py-1.5"
                       />
                     </label>
+                    <div className="col-span-2 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-[var(--go-text-3)]">快捷面额：</span>
+                      {ADMIN_CREDIT_AMOUNT_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setAdminAmount(preset)}
+                          className={[
+                            'rounded border px-2 py-0.5 text-[11px] font-medium tabular-nums transition',
+                            adminAmount === preset
+                              ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                              : 'border-[var(--go-line)] bg-[var(--go-surface-1)] text-[var(--go-text-2)] hover:border-[var(--go-accent-border)]',
+                          ].join(' ')}
+                        >
+                          {preset.toLocaleString('en-US')}
+                        </button>
+                      ))}
+                    </div>
                     {adminMode === 'batch' ? (
                       <label className="space-y-1">
                         <span className="text-[var(--go-text-3)]">生成数量（1–50）</span>
@@ -984,7 +1006,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                             {row.codePrefix}…
                           </span>{' '}
                           <span className="text-[var(--go-text-3)]">
-                            {row.batchName} · {row.creditAmount}点 · {row.redeemedCount}/{row.maxRedemptions}
+                            {row.batchName} · {row.creditAmount.toLocaleString('en-US')}点 · {row.redeemedCount}/{row.maxRedemptions}
                           </span>
                         </div>
                         {onToggleAdminCodeStatus && (

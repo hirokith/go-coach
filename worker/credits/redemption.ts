@@ -9,6 +9,7 @@
 import {
   type AdminRedemptionCodeRow,
   type CreateRedemptionCodeRequest,
+  MAX_REDEMPTION_CREDIT_AMOUNT,
   normalizeRedemptionCode,
 } from '../../shared/credits';
 import { generateId, sha256Hex } from '../auth/crypto';
@@ -182,8 +183,8 @@ export async function createRedemptionCodes(
 > {
   const batchName = (req.batchName ?? '').trim().slice(0, 60) || 'manual';
   const creditAmount = Math.floor(Number(req.creditAmount));
-  if (!Number.isFinite(creditAmount) || creditAmount < 1 || creditAmount > 100_000) {
-    return { ok: false, status: 400, error: '点数需在 1–100000 之间' };
+  if (!Number.isFinite(creditAmount) || creditAmount < 1 || creditAmount > MAX_REDEMPTION_CREDIT_AMOUNT) {
+    return { ok: false, status: 400, error: '点数需在 1–1000000 之间' };
   }
   const grantTtlDays =
     req.grantTtlDays !== null && req.grantTtlDays !== undefined && req.grantTtlDays > 0

@@ -2,12 +2,13 @@
  * Credit 积分钱包、兑换码核销与管理员发码 Hook
  */
 import { useCallback, useEffect, useState } from 'react';
-import type {
-  AdminRedemptionCodeRow,
-  CreateRedemptionCodeRequest,
-  CreateRedemptionCodeResponse,
-  CreditWalletSummary,
-  RedeemCodeResponse,
+import {
+  AI_CREDIT_COST,
+  type AdminRedemptionCodeRow,
+  type CreateRedemptionCodeRequest,
+  type CreateRedemptionCodeResponse,
+  type CreditWalletSummary,
+  type RedeemCodeResponse,
 } from '../../shared/credits';
 import { resolveApiUrl } from './useAuth';
 
@@ -78,7 +79,7 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
             reservedBalance: 0,
             availableBalance: available,
             isUnlimited,
-            pricing: { move_review: 1, free_question: 2, game_summary: 5 },
+            pricing: { ...AI_CREDIT_COST },
             recentLedger: [],
           },
     );

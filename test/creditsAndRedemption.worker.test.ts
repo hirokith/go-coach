@@ -34,6 +34,7 @@ import {
   setRedemptionCodeStatus,
 } from '../worker/credits/redemption';
 import type { WorkerEnv } from '../worker/gameCoachDO';
+import { formatCompactCreditsBadge, getCoachCreditCost } from '../shared/credits';
 import { streamGeminiResponses } from '../worker/geminiResponses';
 import { streamOpenAiResponses } from '../worker/openaiResponses';
 
@@ -554,6 +555,14 @@ describe('Credit ledger & redemption codes', () => {
   });
 
   it('gates GameCoachDO LLM calls via credits: fallback on 0, charge on success, refund on error, log unlimited', async () => {
+    expect(getCoachCreditCost('move_review')).toBe(10);
+    expect(getCoachCreditCost('free_question')).toBe(30);
+    expect(getCoachCreditCost('game_summary')).toBe(100);
+    expect(formatCompactCreditsBadge(500)).toBe('500点');
+    expect(formatCompactCreditsBadge(1000)).toBe('1,000点');
+    expect(formatCompactCreditsBadge(10000)).toBe('1万点');
+    expect(formatCompactCreditsBadge(12000)).toBe('1.2万点');
+
     const { sqlite, db } = createMemoryD1();
     seedUser(sqlite, 'u_zero', 'zero@qq.com');
     seedUser(sqlite, 'u_rich', 'rich@qq.com');
@@ -562,7 +571,7 @@ describe('Credit ledger & redemption codes', () => {
     await grantCredits(db, {
       userId: 'u_rich',
       bucket: 'grant',
-      amount: 10,
+      amount: 100,
       sourceType: 'signup_bonus',
       sourceRef: 's1',
       idempotencyKey: 's1',
@@ -657,7 +666,7 @@ describe('Credit ledger & redemption codes', () => {
     expect(errZero?.insufficientCredits).toBe(true);
     expect(zeroMsgs.some((m) => m.type === 'credits_updated' && m.available === 0)).toBe(true);
 
-    // 2. 充足积分用户：扣 2 点并下发 credits_updated
+    // 2. 充足积分用户：扣 30 点并下发 credits_updated
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -676,9 +685,9 @@ describe('Credit ledger & redemption codes', () => {
     const richMsgs = await runWsMessage('u_rich', false);
     expect(richMsgs.some((m) => m.type === 'message_done')).toBe(true);
     const richWalletAfter = await getWalletSummary(db, 'u_rich', false);
-    expect(richWalletAfter.availableBalance).toBe(8);
+    expect(richWalletAfter.availableBalance).toBe(70);
 
-    // 3. LLM 报错：自动退回预扣的 2 点
+    // 3. LLM 报错：自动退回预扣的 30 点
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response('upstream boom', { status: 500 })),
@@ -686,7 +695,7 @@ describe('Credit ledger & redemption codes', () => {
     const refundMsgs = await runWsMessage('u_rich', false);
     expect(refundMsgs.some((m) => m.type === 'message_error')).toBe(true);
     const richWalletRefunded = await getWalletSummary(db, 'u_rich', false);
-    expect(richWalletRefunded.availableBalance).toBe(8);
+    expect(richWalletRefunded.availableBalance).toBe(70);
 
     // 4. 管理员无限账号：不扣费但记 ai_usage_unlimited
     vi.stubGlobal(

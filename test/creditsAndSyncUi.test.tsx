@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthUserProfile } from '../shared/account';
-import type { CreditWalletSummary } from '../shared/credits';
+import { AI_CREDIT_COST, type CreditWalletSummary } from '../shared/credits';
 import type { CloudSyncSnapshot } from '../shared/sync';
 import { AccountModal } from '../src/components/AccountModal';
 import { GuestImportModal } from '../src/components/GuestImportModal';
@@ -44,7 +44,7 @@ const SAMPLE_WALLET: CreditWalletSummary = {
   reservedBalance: 2,
   availableBalance: 33,
   isUnlimited: false,
-  pricing: { move_review: 1, free_question: 2, game_summary: 5 },
+  pricing: { ...AI_CREDIT_COST },
   recentLedger: [
     {
       id: 'l_1',
@@ -206,8 +206,12 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     );
 
     await waitFor(() => expect(onLoadAdminCodes).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: '3,000' }));
     fireEvent.click(screen.getByRole('button', { name: /生成兑换码/ }));
     await waitFor(() => expect(onCreateAdminCodes).toHaveBeenCalledTimes(1));
+    expect(onCreateAdminCodes).toHaveBeenCalledWith(
+      expect.objectContaining({ creditAmount: 3000 }),
+    );
     expect(screen.getByText('GO-ABCD-EFGH')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '停用' }));

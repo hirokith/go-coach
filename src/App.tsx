@@ -19,6 +19,7 @@ import type {
   OpponentMode,
   PlayerColor,
 } from '../shared/types';
+import { formatCompactCreditsBadge } from '../shared/credits';
 import { formatStandardRank } from '../shared/types';
 import { AccountModal, type AccountModalTab } from './components/AccountModal';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
@@ -564,7 +565,7 @@ export default function App() {
     auth.user && (credits.wallet?.isUnlimited || auth.user.isUnlimitedAi)
       ? '无限'
       : auth.user && credits.wallet
-        ? `${credits.wallet.availableBalance}点`
+        ? formatCompactCreditsBadge(credits.wallet.availableBalance)
         : null;
 
   const scoring = useScoringAndJudgment({
