@@ -7,10 +7,9 @@ import type { PlayerColor } from '../../shared/types';
 import { BLACK, N, pt, ptToCoord, WHITE } from '../core/board19';
 import { GameTree19 } from '../core/sgf';
 import type { GridIntersectionPatch } from './homography';
-import {
-  type ClassifiedIntersection,
-  type DetectedStoneKind,
-  prepareStoneDigitPatchForOcr,
+import type {
+  ClassifiedIntersection,
+  DetectedStoneKind,
 } from './stoneClassifier';
 
 export interface NumberedIntersectionEntry {
@@ -175,63 +174,19 @@ export function validateAndBuildNumberedKifuSgf19(opts: {
   };
 }
 
-let cachedPaddleOcrInstance: any = null;
-
 /**
- * 尝试在浏览器端按需动态加载 `@paddleocr/paddleocr-js` 对反色增强后的棋子切片执行数字识别。
- * 若运行环境尚未安装或离线未缓存 OCR 模型，优雅返回空映射由用户点选或修正。
+ * 浏览器端手数识别占位入口：
+ * `@paddleocr/paddleocr-js` 未纳入本仓库依赖，直接返回 `interactive-fallback`
+ * 引导用户在交互式校准台点选补标手数（已移除死代码的 `new Function` 动态导入与 `any`）。
  */
 export async function recognizeStoneNumbersWithPaddleOcr(
-  patches: GridIntersectionPatch[],
+  _patches: GridIntersectionPatch[],
   classified: ClassifiedIntersection[],
-  onStatus?: (msg: string) => void,
+  _onStatus?: (msg: string) => void,
 ): Promise<{ moveNumbers: Map<number, number>; engineUsed: string }> {
-  const moveNumbers = new Map<number, number>();
   const candidates = classified.filter((c) => c.stone !== null && c.hasInnerGlyphCandidate);
-  if (candidates.length === 0) {
-    return { moveNumbers, engineUsed: 'none' };
-  }
-
-  try {
-    onStatus?.('正在加载浏览器端 PaddleOCR 轻量识别引擎...');
-    const dynamicImport = new Function('specifier', 'return import(specifier)') as (
-      s: string,
-    ) => Promise<any>;
-    const mod = await dynamicImport('@paddleocr/paddleocr-js');
-    if (!cachedPaddleOcrInstance && mod?.PaddleOCR?.create) {
-      cachedPaddleOcrInstance = await mod.PaddleOCR.create({ worker: true });
-      await cachedPaddleOcrInstance.initialize();
-    }
-
-    if (cachedPaddleOcrInstance && typeof document !== 'undefined') {
-      onStatus?.(`正在识别 ${candidates.length} 颗带手数棋子...`);
-      for (const item of candidates) {
-        const patch = patches[item.index]!;
-        const norm = prepareStoneDigitPatchForOcr(patch, item.stone!);
-        const canvas = document.createElement('canvas');
-        canvas.width = norm.width;
-        canvas.height = norm.height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) continue;
-        const imgData = new ImageData(new Uint8ClampedArray(norm.rgba), norm.width, norm.height);
-        ctx.putImageData(imgData, 0, 0);
-        const bitmap = await createImageBitmap(canvas);
-        const preds = await cachedPaddleOcrInstance.predict(bitmap);
-        bitmap.close();
-        const rawText = JSON.stringify(preds ?? '');
-        const digitMatch = /\b([1-9]\d{0,2})\b/.exec(rawText);
-        if (digitMatch) {
-          const num = Number.parseInt(digitMatch[1]!, 10);
-          if (num >= 1 && num <= 361) {
-            moveNumbers.set(item.index, num);
-          }
-        }
-      }
-      return { moveNumbers, engineUsed: 'paddleocr-js' };
-    }
-  } catch {
-    // 浏览器未安装或网络受限时静默回退至交互式手数标注台
-  }
-
-  return { moveNumbers, engineUsed: 'interactive-fallback' };
+  return {
+    moveNumbers: new Map<number, number>(),
+    engineUsed: candidates.length === 0 ? 'none' : 'interactive-fallback',
+  };
 }

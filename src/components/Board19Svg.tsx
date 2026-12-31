@@ -172,7 +172,98 @@ interface VanishStoneFx {
   color: StoneNumColor;
 }
 
-export const Board19Svg: React.FC<Board19SvgProps> = ({
+interface BoardStaticGridLayerProps {
+  isNight: boolean;
+  woodGrainPaths: ReadonlyArray<{ d: string; opacity: number; width: number }>;
+}
+
+const BoardStaticGridLayer: React.FC<BoardStaticGridLayerProps> = React.memo(
+  ({ isNight, woodGrainPaths }) => (
+    <>
+      <defs>
+        <linearGradient id="kayaWood" x1="0" y1="0" x2="1" y2="1">
+          {isNight ? (
+            <>
+              <stop offset="0%" stopColor="#eec884" />
+              <stop offset="48%" stopColor="#d9a659" />
+              <stop offset="100%" stopColor="#b8833b" />
+            </>
+          ) : (
+            <>
+              <stop offset="0%" stopColor="#e8c78a" />
+              <stop offset="52%" stopColor="#ddb46e" />
+              <stop offset="100%" stopColor="#cfa35a" />
+            </>
+          )}
+        </linearGradient>
+        <radialGradient id="overheadLampGlow" cx="48%" cy="28%" r="72%">
+          <stop offset="0%" stopColor="#fff3d6" stopOpacity={isNight ? 0.25 : 0.08} />
+          <stop offset="54%" stopColor="#ffb454" stopOpacity={isNight ? 0.06 : 0} />
+          <stop offset="100%" stopColor="#140b02" stopOpacity={isNight ? 0.2 : 0.03} />
+        </radialGradient>
+        <radialGradient id="blackStoneGrad" cx="34%" cy="30%" r="72%">
+          <stop offset="0%" stopColor="#6c7078" />
+          <stop offset="32%" stopColor="#25262a" />
+          <stop offset="100%" stopColor="#070709" />
+        </radialGradient>
+        <radialGradient id="whiteStoneGrad" cx="34%" cy="30%" r="76%">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="58%" stopColor="#f3efe7" />
+          <stop offset="100%" stopColor="#c1baa9" />
+        </radialGradient>
+        <filter id="stoneShadow" x="-28%" y="-28%" width="156%" height="156%">
+          <feDropShadow
+            dx="1.8"
+            dy="3.4"
+            stdDeviation={isNight ? '2.8' : '2.0'}
+            floodColor="#1e0e02"
+            floodOpacity={isNight ? 0.46 : 0.3}
+          />
+        </filter>
+      </defs>
+
+      {/* 榧木底板与木纹 */}
+      <rect width={VIEW_SIZE} height={VIEW_SIZE} rx="18" fill="url(#kayaWood)" />
+      <g pointerEvents="none">
+        {woodGrainPaths.map((g, idx) => (
+          <path
+            key={idx}
+            d={g.d}
+            stroke="#6b3f0f"
+            strokeOpacity={g.opacity}
+            strokeWidth={g.width}
+            fill="none"
+          />
+        ))}
+      </g>
+
+      {/* 19×19 网格线与加粗外框 */}
+      <g stroke="#3d2912" strokeWidth="1.55" strokeLinecap="square">
+        {Array.from({ length: N }, (_, i) => {
+          const coord = MARGIN + i * CELL;
+          return (
+            <React.Fragment key={i}>
+              <line x1={MARGIN} y1={coord} x2={VIEW_SIZE - MARGIN} y2={coord} />
+              <line x1={coord} y1={MARGIN} x2={coord} y2={VIEW_SIZE - MARGIN} />
+            </React.Fragment>
+          );
+        })}
+      </g>
+      <rect
+        x={MARGIN}
+        y={MARGIN}
+        width={VIEW_SIZE - 2 * MARGIN}
+        height={VIEW_SIZE - 2 * MARGIN}
+        fill="none"
+        stroke="#35220d"
+        strokeWidth="2.8"
+      />
+    </>
+  ),
+);
+BoardStaticGridLayer.displayName = 'BoardStaticGridLayer';
+
+const Board19SvgInner: React.FC<Board19SvgProps> = ({
   board,
   demoBaseBoard,
   lastMove,
@@ -217,6 +308,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
   const [poppedStonePt, setPoppedStonePt] = useState<number | null>(null);
   const prevBoardSnapshotRef = useRef<{ board: Board19; colors: Int8Array } | null>(null);
   const fxIdRef = useRef(0);
+  const fxTimersRef = useRef<Set<number>>(new Set());
   const corner00Ref = useRef<SVGCircleElement | null>(null);
   const corner10Ref = useRef<SVGCircleElement | null>(null);
   const corner11Ref = useRef<SVGCircleElement | null>(null);
@@ -316,21 +408,30 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     lastScrubSnapshotRef.current = null;
   }, [board, interactive, annotateMode, isPreviewLocked, isSetupMode]);
 
+  const fxSuppressed = Boolean(
+    activeTactical ||
+      activePresentation ||
+      scoringView ||
+      territoryView ||
+      isSetupMode ||
+      isLegacyHistoricalPreview,
+  );
+
+  useEffect(() => {
+    const timers = fxTimersRef.current;
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+      timers.clear();
+    };
+  }, []);
+
   // 监测常规单手落子与提子，驱动 60fps 落子弹簧微弹、钨丝金扩散波纹与提子消散残影
   useEffect(() => {
     const prev = prevBoardSnapshotRef.current;
     const nextColors = new Int8Array(renderBoard.color);
     prevBoardSnapshotRef.current = { board: renderBoard, colors: nextColors };
 
-    if (
-      !prev ||
-      activeTactical ||
-      activePresentation ||
-      scoringView ||
-      territoryView ||
-      isSetupMode ||
-      isLegacyHistoricalPreview
-    ) {
+    if (!prev || fxSuppressed) {
       return;
     }
 
@@ -352,14 +453,21 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     setPoppedStonePt(placedPt);
     setRipples((cur) => [...cur.slice(-3), { id: rippleId, pt: placedPt }]);
 
-    const rippleTimer = window.setTimeout(() => {
+    const scheduleFxTimer = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        fxTimersRef.current.delete(id);
+        fn();
+      }, ms);
+      fxTimersRef.current.add(id);
+    };
+
+    scheduleFxTimer(() => {
       setRipples((cur) => cur.filter((r) => r.id !== rippleId));
     }, 1150);
-    const popTimer = window.setTimeout(() => {
+    scheduleFxTimer(() => {
       setPoppedStonePt((cur) => (cur === placedPt ? null : cur));
     }, 280);
 
-    let vanishTimer: number | null = null;
     if (removed.length > 0 && removed.length <= 24) {
       const batchId = ++fxIdRef.current;
       const batch = removed.map((r, i) => ({
@@ -369,25 +477,11 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
       }));
       const batchIds = new Set(batch.map((b) => b.id));
       setVanishStones((cur) => [...cur, ...batch]);
-      vanishTimer = window.setTimeout(() => {
+      scheduleFxTimer(() => {
         setVanishStones((cur) => cur.filter((v) => !batchIds.has(v.id)));
       }, 360);
     }
-
-    return () => {
-      window.clearTimeout(rippleTimer);
-      window.clearTimeout(popTimer);
-      if (vanishTimer !== null) window.clearTimeout(vanishTimer);
-    };
-  }, [
-    renderBoard,
-    activeTactical,
-    activePresentation,
-    scoringView,
-    territoryView,
-    isSetupMode,
-    isLegacyHistoricalPreview,
-  ]);
+  }, [renderBoard, fxSuppressed]);
 
   useEffect(() => {
     if (annotateMode || isPreviewLocked || !interactive || pendingPt === null) return;
@@ -407,6 +501,14 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
         setHoverPt(null);
         setPendingPt(null);
       } else if (e.key === 'Enter') {
+        if (
+          target instanceof Element &&
+          (target.tagName === 'BUTTON' ||
+            target.tagName === 'A' ||
+            Boolean(target.closest('button, a, [role="button"]')))
+        ) {
+          return;
+        }
         e.preventDefault();
         const ptToPlay = pendingPt;
         setHoverPt(null);
@@ -965,84 +1067,7 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
           role="application"
           aria-label="19路围棋棋盘"
         >
-          <defs>
-            <linearGradient id="kayaWood" x1="0" y1="0" x2="1" y2="1">
-              {isNight ? (
-                <>
-                  <stop offset="0%" stopColor="#eec884" />
-                  <stop offset="48%" stopColor="#d9a659" />
-                  <stop offset="100%" stopColor="#b8833b" />
-                </>
-              ) : (
-                <>
-                  <stop offset="0%" stopColor="#e8c78a" />
-                  <stop offset="52%" stopColor="#ddb46e" />
-                  <stop offset="100%" stopColor="#cfa35a" />
-                </>
-              )}
-            </linearGradient>
-            <radialGradient id="overheadLampGlow" cx="48%" cy="28%" r="72%">
-              <stop offset="0%" stopColor="#fff3d6" stopOpacity={isNight ? 0.25 : 0.08} />
-              <stop offset="54%" stopColor="#ffb454" stopOpacity={isNight ? 0.06 : 0} />
-              <stop offset="100%" stopColor="#140b02" stopOpacity={isNight ? 0.2 : 0.03} />
-            </radialGradient>
-            <radialGradient id="blackStoneGrad" cx="34%" cy="30%" r="72%">
-              <stop offset="0%" stopColor="#6c7078" />
-              <stop offset="32%" stopColor="#25262a" />
-              <stop offset="100%" stopColor="#070709" />
-            </radialGradient>
-            <radialGradient id="whiteStoneGrad" cx="34%" cy="30%" r="76%">
-              <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="58%" stopColor="#f3efe7" />
-              <stop offset="100%" stopColor="#c1baa9" />
-            </radialGradient>
-            <filter id="stoneShadow" x="-28%" y="-28%" width="156%" height="156%">
-              <feDropShadow
-                dx="1.8"
-                dy="3.4"
-                stdDeviation={isNight ? '2.8' : '2.0'}
-                floodColor="#1e0e02"
-                floodOpacity={isNight ? 0.46 : 0.3}
-              />
-            </filter>
-          </defs>
-
-          {/* 榧木底板与木纹 */}
-          <rect width={VIEW_SIZE} height={VIEW_SIZE} rx="18" fill="url(#kayaWood)" />
-          <g pointerEvents="none">
-            {woodGrainPaths.map((g, idx) => (
-              <path
-                key={idx}
-                d={g.d}
-                stroke="#6b3f0f"
-                strokeOpacity={g.opacity}
-                strokeWidth={g.width}
-                fill="none"
-              />
-            ))}
-          </g>
-
-          {/* 19×19 网格线与加粗外框 */}
-          <g stroke="#3d2912" strokeWidth="1.55" strokeLinecap="square">
-            {Array.from({ length: N }, (_, i) => {
-              const coord = MARGIN + i * CELL;
-              return (
-                <React.Fragment key={i}>
-                  <line x1={MARGIN} y1={coord} x2={VIEW_SIZE - MARGIN} y2={coord} />
-                  <line x1={coord} y1={MARGIN} x2={coord} y2={VIEW_SIZE - MARGIN} />
-                </React.Fragment>
-              );
-            })}
-          </g>
-          <rect
-            x={MARGIN}
-            y={MARGIN}
-            width={VIEW_SIZE - 2 * MARGIN}
-            height={VIEW_SIZE - 2 * MARGIN}
-            fill="none"
-            stroke="#35220d"
-            strokeWidth="2.8"
-          />
+          <BoardStaticGridLayer isNight={isNight} woodGrainPaths={woodGrainPaths} />
 
           {/* 四角常驻几何锚点（用于 2.5D 透视下求解平面单应性逆矩阵，零视觉干扰） */}
           <g pointerEvents="none" aria-hidden="true">
@@ -2607,3 +2632,6 @@ export const Board19Svg: React.FC<Board19SvgProps> = ({
     </div>
   );
 };
+
+export const Board19Svg = React.memo(Board19SvgInner);
+Board19Svg.displayName = 'Board19Svg';

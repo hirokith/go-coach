@@ -11,7 +11,8 @@ import type {
 import { clampKyu, formatStandardRank } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
-import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
+import type { ScoringBreakdown } from '../core/scoringTypes';
+import { deriveBoardMode } from '../core/boardMode';
 import { BLACK, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
 import { getSgfPlayerNames } from '../core/characters';
 import { playIllegalTap, playPassTone, playStoneClack } from '../core/gameSound';
@@ -21,6 +22,7 @@ import {
   deleteLocalGame,
   loadLocalGameSnapshot,
   loadRecentGames,
+  pruneOrphanGameSnapshots,
   pushAppRoute,
   type RecentGameEntry,
   saveLocalGameSnapshot,
@@ -45,13 +47,13 @@ import {
   goToMainLineMove,
   hydrateTreeFromLocal,
 } from '../core/workbenchHelpers';
-import type { EngineReadyStatus, KataGoClient19 } from '../engine/client';
+import { type EngineReadyStatus, isEngineCancelledError, type KataGoClient19 } from '../engine/client';
 import {
   estimateDeadStones19,
   shouldAiRequestCounting19,
   shouldAiResign19,
   type WinratePoint19,
-} from '../engine/mcts19';
+} from '../engine/territory19';
 import type { EvaluateMoveNodeFn } from './useCoachActions';
 
 export interface FinalizeSettlementArgs {
@@ -100,6 +102,9 @@ export interface UseGamePlayActionsOptions {
   setAiThinking: Dispatch<SetStateAction<boolean>>;
   aiInFlightNodeIdRef: MutableRefObject<string | null>;
   aiEpochRef: MutableRefObject<number>;
+  gameEpochRef: MutableRefObject<number>;
+  beginGameSwitch: () => number;
+  beginAnalyzing: (delayMs?: number) => () => void;
   abortAiInFlight: () => void;
   factsMapRef: MutableRefObject<Map<string, FactCacheEntry>>;
   settledGamesRef: MutableRefObject<Set<string>>;
@@ -134,7 +139,7 @@ export interface UseGamePlayActionsOptions {
   setActiveFact: Dispatch<SetStateAction<MoveFactSheet | null>>;
   setKeyMoments: Dispatch<SetStateAction<KeyMomentItem[]>>;
   setWinrateCurve: Dispatch<SetStateAction<WinratePoint19[]>>;
-  setHintCoord: Dispatch<SetStateAction<string | null>>;
+  setHintCoord?: Dispatch<SetStateAction<string | null>>;
   setSpotlightCoord: Dispatch<SetStateAction<string | null>>;
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>;
   setReviewTask: Dispatch<SetStateAction<ReviewTaskProgress | null>>;
@@ -168,6 +173,9 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     setAiThinking,
     aiInFlightNodeIdRef,
     aiEpochRef,
+    gameEpochRef,
+    beginGameSwitch,
+    beginAnalyzing,
     abortAiInFlight,
     factsMapRef,
     settledGamesRef,
@@ -178,7 +186,6 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     scoringStateRef,
     setScoringState,
     finalizeGameSettlement,
-    resetJudgmentForGameSwitch,
     drillState,
     setDrillState,
     handleDrillPlayPoint,
@@ -191,9 +198,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     setGameId,
     setPlayerColor,
     setActiveFact,
-    setKeyMoments,
     setWinrateCurve,
-    setHintCoord,
     setSpotlightCoord,
     setMobileNavOpen,
     setReviewTask,
@@ -234,6 +239,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     const targetNodeId = targetNode.id;
     const expectedAiColor = tree.toPlay;
     const myEpoch = ++aiEpochRef.current;
+    const myGameEpoch = gameEpochRef.current;
     aiInFlightNodeIdRef.current = targetNodeId;
     setAiThinking(true);
 
@@ -241,6 +247,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       const kyu = currentKyuRef.current;
       const isStaleAiReply = () =>
         aiEpochRef.current !== myEpoch ||
+        gameEpochRef.current !== myGameEpoch ||
         aiInFlightNodeIdRef.current !== targetNodeId ||
         activeViewRef.current !== 'play' ||
         (opponentModeRef.current as OpponentMode) === 'human' ||
@@ -326,7 +333,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         }
       }
     } catch (err) {
-      if (aiEpochRef.current === myEpoch) {
+      if (isEngineCancelledError(err)) return;
+      if (aiEpochRef.current === myEpoch && gameEpochRef.current === myGameEpoch) {
         showToast(err instanceof Error ? err.message : 'AI 思考出错');
       }
     } finally {
@@ -346,6 +354,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     engineReady,
     engineRef,
     finalizeGameSettlement,
+    gameEpochRef,
     opponentModeRef,
     playerColor,
     playerNumColor,
@@ -400,12 +409,19 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         return;
       }
 
-      if (aiThinking || aiInFlightNodeIdRef.current !== null) return;
-      if (scoringStateRef.current !== null && !studyMode && !drillState) return;
       const tree = treeRef.current;
       const isHumanVsHuman = opponentModeRef.current === 'human';
-
-      if (!studyMode && !isHumanVsHuman && !drillState && tree.toPlay !== playerNumColor) return;
+      const boardMode = deriveBoardMode({
+        setupActive: false,
+        studyMode,
+        opponentMode: opponentModeRef.current,
+        scoringMode: scoringStateRef.current?.mode ?? null,
+        drillStatus: drillState?.status ?? null,
+        toPlay: tree.toPlay,
+        playerNumColor,
+        aiBusy: aiThinking || aiInFlightNodeIdRef.current !== null,
+      });
+      if (!boardMode.canHumanPlay) return;
 
       clearBoardOverlays();
 
@@ -481,11 +497,18 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   const handlePass = useCallback(async () => {
-    if (setupDraft !== null) return;
-    if (aiThinking || aiInFlightNodeIdRef.current !== null) return;
-    if (scoringStateRef.current !== null && !studyMode && !drillState) return;
     const isHumanVsHuman = opponentModeRef.current === 'human';
-    if (!studyMode && !isHumanVsHuman && !drillState && treeRef.current.toPlay !== playerNumColor) {
+    const boardMode = deriveBoardMode({
+      setupActive: setupDraft !== null,
+      studyMode,
+      opponentMode: opponentModeRef.current,
+      scoringMode: scoringStateRef.current?.mode ?? null,
+      drillStatus: drillState?.status ?? null,
+      toPlay: treeRef.current.toPlay,
+      playerNumColor,
+      aiBusy: aiThinking || aiInFlightNodeIdRef.current !== null,
+    });
+    if (!boardMode.canPass) {
       return;
     }
 
@@ -501,18 +524,25 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     if (!studyMode && tree.isOver()) {
       let dead = new Set<number>();
       const engine = engineRef.current;
+      const myGameEpoch = gameEpochRef.current;
       if (engine && engineReady) {
-        const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 180);
+        const stopAnalyzing = beginAnalyzing(180);
         try {
           const { promise } = engine.analyzePosition(tree.recipe(tree.current), 24);
           const an = await promise;
+          if (gameEpochRef.current !== myGameEpoch || treeRef.current !== tree) {
+            return;
+          }
           dead = estimateDeadStones19(tree.board, an.blackOwnership);
-        } catch {
+        } catch (err) {
+          if (isEngineCancelledError(err)) return;
           // 降级使用纯净空盘面数子
         } finally {
-          window.clearTimeout(busyTimer);
-          setAnalyzingMove(false);
+          stopAnalyzing();
         }
+      }
+      if (gameEpochRef.current !== myGameEpoch || treeRef.current !== tree) {
+        return;
       }
       const sc = tree.scoreChinese(dead);
       finalizeGameSettlement({
@@ -537,6 +567,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   }, [
     aiInFlightNodeIdRef,
     aiThinking,
+    beginAnalyzing,
     bumpTree,
     clearBoardOverlays,
     currentKyuRef,
@@ -544,6 +575,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     engineReady,
     engineRef,
     finalizeGameSettlement,
+    gameEpochRef,
     opponentModeRef,
     playerColor,
     playerNumColor,
@@ -632,25 +664,6 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     [bumpTree, clearBoardOverlays, factsMapRef, setActiveFact, setDrillState, treeRef],
   );
 
-  const handleHint = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine || !engineReady) {
-      showToast('引擎仍在准备中，请稍候');
-      return;
-    }
-    const { promise } = engine.analyzePosition(
-      treeRef.current.recipe(treeRef.current.current),
-      32,
-    );
-    const an = await promise;
-    const top = an.moves[0];
-    if (top && top.move !== PASS) {
-      const c = ptToCoord(top.move);
-      setHintCoord(c);
-      showToast(`佐为轻点选点：${c}`);
-    }
-  }, [currentKyuRef, engineReady, engineRef, setHintCoord, showToast, treeRef]);
-
   const handleStartNewGame = useCallback(
     (startOpts: {
       opponentMode?: OpponentMode;
@@ -660,21 +673,13 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       enterSetup?: boolean;
     }) => {
       clearMistakeGate();
-      abortAiInFlight();
+      beginGameSwitch();
       const nextMode: OpponentMode = startOpts.opponentMode === 'human' ? 'human' : 'ai';
       const newId = createGameId();
       pendingInitialSyncGameRef.current = newId;
       pendingRouteJumpRef.current = null;
-      factsMapRef.current.clear();
-      setActiveFact(null);
-      setKeyMoments([]);
-      setWinrateCurve([]);
       setScoringState(null);
-      resetJudgmentForGameSwitch();
-      clearBoardOverlays();
-      setDrillState(null);
       setMobileNavOpen(false);
-      setReviewTask(null);
       setOpponentMode(nextMode);
       opponentModeRef.current = nextMode;
       setPlayerColor(startOpts.playerColor);
@@ -692,14 +697,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       setSetupDraft(startOpts.enterSetup ? createSetupDraftFromTree(nextTree) : null);
       const sgf = nextTree.toSGF();
       const now = Date.now();
-      saveLocalGameSnapshot(newId, {
-        sgf,
-        playerColor: startOpts.playerColor,
-        opponentMode: nextMode,
-        studyMode: false,
-        cursorDepth: 0,
-        updatedAt: now,
-      });
+      pruneOrphanGameSnapshots(new Set([newId]));
+      if (startOpts.handicap >= 2 || nextMode === 'human' || startOpts.enterSetup) {
+        saveLocalGameSnapshot(newId, {
+          sgf,
+          playerColor: startOpts.playerColor,
+          opponentMode: nextMode,
+          studyMode: false,
+          cursorDepth: 0,
+          updatedAt: now,
+        });
+      }
       lastSavedSgfRef.current.set(
         newId,
         buildSnapshotSignature({
@@ -715,21 +723,15 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       bumpTree();
     },
     [
-      abortAiInFlight,
+      beginGameSwitch,
       bumpTree,
-      clearBoardOverlays,
       currentKyuRef,
-      factsMapRef,
       lastSavedSgfRef,
       opponentModeRef,
       pendingInitialSyncGameRef,
       pendingRouteJumpRef,
-      resetJudgmentForGameSwitch,
-      setActiveFact,
       setActiveView,
-      setDrillState,
       setGameId,
-      setKeyMoments,
       setMessages,
       setMobileNavOpen,
       setOpponentMode,
@@ -797,16 +799,9 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       return;
     }
 
-    abortAiInFlight();
-    clearBoardOverlays();
-    setDrillState(null);
-    setScoringState(null);
+    beginGameSwitch();
     settledGamesRef.current.delete(gameId);
-    resetJudgmentForGameSwitch();
-    factsMapRef.current.clear();
-    setActiveFact(null);
-    setKeyMoments([]);
-    setWinrateCurve([]);
+    setScoringState(null);
 
     const prevTree = treeRef.current;
     if (prevTree.info.GN) built.tree.info.GN = prevTree.info.GN;
@@ -867,19 +862,13 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     bumpTree();
     showToast(`已设为初始局面，${setupDraft.toPlay === 'white' ? '白先' : '黑先'}从第 0 手开始试下`);
   }, [
-    abortAiInFlight,
+    beginGameSwitch,
     bumpTree,
-    clearBoardOverlays,
     currentKyuRef,
-    factsMapRef,
     gameId,
     lastSavedSgfRef,
     opponentModeRef,
     playerColor,
-    resetJudgmentForGameSwitch,
-    setActiveFact,
-    setDrillState,
-    setKeyMoments,
     setRecentGames,
     setScoringState,
     setSetupDraft,
@@ -897,7 +886,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     (sgfText: string, asStudy = true) => {
       try {
         clearMistakeGate();
-        abortAiInFlight();
+        beginGameSwitch();
         const loaded = GameTree19.fromSGF(sgfText);
         if (!loaded.info.EV && !loaded.info.GN && loaded.info.PB && loaded.info.PW) {
           loaded.info.GN = `${loaded.info.PB} vs ${loaded.info.PW}`;
@@ -912,19 +901,10 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
 
         pendingInitialSyncGameRef.current = newId;
         pendingRouteJumpRef.current = null;
-        factsMapRef.current.clear();
-        setActiveFact(null);
-        setKeyMoments([]);
-        setWinrateCurve([]);
-        resetJudgmentForGameSwitch();
         const derivedScoring = asStudy ? null : deriveFinishedScoringFromTree(loaded);
         setScoringState(derivedScoring);
         if (derivedScoring) settledGamesRef.current.add(newId);
-        clearBoardOverlays();
-        setDrillState(null);
-        setSetupDraft(null);
         setMobileNavOpen(false);
-        setReviewTask(null);
         setMessages([]);
         setOpponentMode('ai');
         opponentModeRef.current = 'ai';
@@ -977,29 +957,21 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       }
     },
     [
-      abortAiInFlight,
+      beginGameSwitch,
       bumpTree,
-      clearBoardOverlays,
       currentKyu,
-      factsMapRef,
       lastSavedSgfRef,
       opponentModeRef,
       pendingInitialSyncGameRef,
       pendingRouteJumpRef,
       playerColor,
-      resetJudgmentForGameSwitch,
-      setActiveFact,
       setActiveView,
-      setDrillState,
       setGameId,
-      setKeyMoments,
       setMessages,
       setMobileNavOpen,
       setOpponentMode,
       setRecentGames,
-      setReviewTask,
       setScoringState,
-      setSetupDraft,
       settledGamesRef,
       showToast,
       treeRef,
@@ -1039,6 +1011,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       setMistakes(deleteMistakesByGame(targetGameId));
       lastSavedSgfRef.current.delete(targetGameId);
       if (targetGameId === gameId) {
+        beginGameSwitch();
         const fallback = nextGames[0];
         if (fallback) {
           const hydrated = hydrateTreeFromLocal(fallback.gameId, null, null);
@@ -1074,6 +1047,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       showToast('已删除该局棋谱记录');
     },
     [
+      beginGameSwitch,
       bumpTree,
       gameId,
       lastSavedSgfRef,
@@ -1154,7 +1128,6 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     handleUndo,
     handleStepBy,
     handleJumpMoveNumber,
-    handleHint,
     handleStartNewGame,
     handleEnterSetupMode,
     handleChangeSetupTool,

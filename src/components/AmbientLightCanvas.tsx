@@ -206,6 +206,7 @@ export const AmbientLightCanvas: React.FC<AmbientLightCanvasProps> = ({ theme })
       return;
     }
 
+    // biome-ignore lint/correctness/useHookAtTopLevel: WebGL API method, not a React hook
     gl.useProgram(prog);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);

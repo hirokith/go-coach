@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { coordToPt } from '../src/core/board19';
+import { BLACK, coordToPt, WHITE } from '../src/core/board19';
+import { buildInitialTopCoords } from '../src/core/drillSession';
 import { buildDrillSolutionSlide19 } from '../src/core/presentation19';
 import { GameTree19 } from '../src/core/sgf';
 import {
@@ -31,14 +32,26 @@ describe('workbenchHelpers', () => {
     const resignState = deriveFinishedScoringFromTree(resignTree);
     expect(resignState?.mode).toBe('finished');
     expect(resignState?.headlineZh).toBe('黑中盘胜');
+    expect(resignState?.winner).toBe(BLACK);
     expect(resignState?.score).toBeNull();
+
+    const whiteResignTree = new GameTree19({ komi: 7.5 });
+    whiteResignTree.info.RE = 'W+R';
+    expect(deriveFinishedScoringFromTree(whiteResignTree)?.winner).toBe(WHITE);
+
+    const drawTree = new GameTree19({ komi: 7.5 });
+    drawTree.info.RE = '0';
+    expect(deriveFinishedScoringFromTree(drawTree)?.winner).toBe(0);
 
     const scoreTree = new GameTree19({ komi: 7.5 });
     scoreTree.info.RE = 'W+2.5';
     const scoreState = deriveFinishedScoringFromTree(scoreTree);
     expect(scoreState?.mode).toBe('finished');
     expect(scoreState?.headlineZh).toBe('白胜 2.5 目');
+    expect(scoreState?.winner).toBe(WHITE);
     expect(scoreState?.score).not.toBeNull();
+    expect(buildInitialTopCoords('R4', ['R4', 'S3'])).toEqual(['R4']);
+    expect(buildInitialTopCoords('', ['D4', 'Q16'])).toEqual(['D4']);
   });
 
   it('goToMainLineMove 与 splitProseSectionForMove 行为准确', () => {

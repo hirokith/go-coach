@@ -17,5 +17,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "shared", "test"]
+  "include": ["src", "shared", "test"],
+  "exclude": ["test/gameCoachDo.test.ts", "test/*.worker.test.ts"]
 }

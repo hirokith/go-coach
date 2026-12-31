@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
@@ -66,6 +66,8 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
   } = opts;
 
   const [presentationState, setPresentationState] = useState<PresentationPlaybackState | null>(null);
+  const presentationStateRef = useRef<PresentationPlaybackState | null>(presentationState);
+  presentationStateRef.current = presentationState;
 
   const launchPresentationSlides = useCallback(
     (slides: PresentationSlide[], initialIdx = 0, launchOpts?: { keepDrill?: boolean }) => {
@@ -437,17 +439,19 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
 
   const selectSlide = useCallback(
     (idx: number) => {
+      const cur = presentationStateRef.current;
+      if (!cur) return;
+      const safeIdx = Math.max(0, Math.min(cur.slides.length - 1, idx));
+      const nextSlide = cur.slides[safeIdx]!;
+      const defaultBr =
+        nextSlide.branches.find((b) => b.key === nextSlide.defaultBranchKey) ??
+        nextSlide.branches[0]!;
+      if (studyMode && nextSlide.moveNum > 0) {
+        goToMainLineMove(treeRef.current, nextSlide.moveNum);
+        bumpTree();
+      }
       setPresentationState((prev) => {
         if (!prev) return null;
-        const safeIdx = Math.max(0, Math.min(prev.slides.length - 1, idx));
-        const nextSlide = prev.slides[safeIdx]!;
-        const defaultBr =
-          nextSlide.branches.find((b) => b.key === nextSlide.defaultBranchKey) ??
-          nextSlide.branches[0]!;
-        if (studyMode && nextSlide.moveNum > 0) {
-          goToMainLineMove(treeRef.current, nextSlide.moveNum);
-          bumpTree();
-        }
         return {
           ...prev,
           slideIdx: safeIdx,

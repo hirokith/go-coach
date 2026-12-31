@@ -82,6 +82,7 @@ export interface UseWorkbenchNavigationOptions {
   judgmentOpen: boolean;
   setJudgmentOpen: Dispatch<SetStateAction<boolean>>;
   resetJudgmentForGameSwitch: () => void;
+  beginGameSwitch?: () => number;
   abortAiInFlight: () => void;
   clearBoardOverlays: () => void;
   bumpTree: () => void;
@@ -119,7 +120,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     setupDraft,
     setSetupDraft,
     currentKyu,
-    recentGames,
     mistakesRef,
     factsMapRef,
     settledGamesRef,
@@ -141,11 +141,11 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     judgmentOpen,
     setJudgmentOpen,
     resetJudgmentForGameSwitch,
+    beginGameSwitch,
     abortAiInFlight,
     clearBoardOverlays,
     bumpTree,
     getCurrentGameTitle,
-    handleStartNewGame,
     setActiveView,
     setGameId,
     setPlayerColor,
@@ -181,12 +181,16 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
 
       const switchingGame = targetGameId !== gameId;
       if (switchingGame) {
-        resetJudgmentForGameSwitch();
+        if (beginGameSwitch) {
+          beginGameSwitch();
+        } else {
+          resetJudgmentForGameSwitch();
+          factsMapRef.current.clear();
+          setActiveFact(null);
+          setKeyMoments([]);
+          setWinrateCurve([]);
+        }
         pendingInitialSyncGameRef.current = null;
-        factsMapRef.current.clear();
-        setActiveFact(null);
-        setKeyMoments([]);
-        setWinrateCurve([]);
 
         const hydrated = hydrateTreeFromLocal(targetGameId, moveNum ?? null, drillItem);
         treeRef.current = hydrated.tree;
@@ -296,6 +300,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       clearBoardOverlays,
       factsMapRef,
       gameId,
+      beginGameSwitch,
       lastSavedSgfRef,
       pendingInitialSyncGameRef,
       pendingRouteJumpRef,
@@ -358,20 +363,6 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     },
     [openBoardRoute],
   );
-
-  const handleNavigateSidebarPlay = useCallback(() => {
-    if (activeView === 'play') return;
-    const ongoing = recentGames.find((g) => !g.studyMode && !g.resultZh);
-    if (ongoing) {
-      openBoardRoute({ view: 'play', targetGameId: ongoing.gameId });
-      return;
-    }
-    if (!treeRef.current.info.RE && !treeRef.current.isOver()) {
-      openBoardRoute({ view: 'play', targetGameId: gameId });
-      return;
-    }
-    handleStartNewGame({ kyu: currentKyu, playerColor: 'black', handicap: 0 });
-  }, [activeView, currentKyu, gameId, handleStartNewGame, openBoardRoute, recentGames, treeRef]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -617,6 +608,5 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     openBoardRoute,
     openStandalonePage,
     openDrillMistake,
-    handleNavigateSidebarPlay,
   };
 }

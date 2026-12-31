@@ -58,15 +58,26 @@ describe('大局已定时的收尾', () => {
     b.moveCount = 180;
     return b;
   };
-  const analysis = (blackWinrate: number, blackScoreLead: number): PositionAnalysis19 => ({
-    toPlay: WHITE,
-    visits: 1,
-    blackWinrate,
-    blackScoreLead,
-    blackOwnership: new Float32Array(361),
-    moves: [],
-    policy: new Float32Array(362),
-  });
+  const analysis = (
+    blackWinrate: number,
+    blackScoreLead: number,
+    settledRatio = 0.8,
+  ): PositionAnalysis19 => {
+    const blackOwnership = new Float32Array(361);
+    const settledCount = Math.round(361 * settledRatio);
+    for (let i = 0; i < settledCount; i++) {
+      blackOwnership[i] = 0.85;
+    }
+    return {
+      toPlay: WHITE,
+      visits: 1,
+      blackWinrate,
+      blackScoreLead,
+      blackOwnership,
+      moves: [],
+      policy: new Float32Array(362),
+    };
+  };
 
   it('初中级（3级及以下）不认输，改为停一手提议点目，且一条分支只提议一次', () => {
     const hopeless = analysis(0.998, 48);
@@ -84,15 +95,17 @@ describe('大局已定时的收尾', () => {
     expect(shouldAiRequestCounting19({ board, kyu: 2, analysis: hopeless, aiHasPassed: false })).toBe(false);
   });
 
-  it('差距不够大、手数太早或 AI 领先时都不提议', () => {
+  it('差距不够大、手数太早、盘面尚有大片未定空或 AI 领先时都不提议', () => {
     const board = lateBoard(WHITE);
     expect(shouldAiRequestCounting19({ board, kyu: 7, analysis: analysis(0.998, 20), aiHasPassed: false })).toBe(false);
+    expect(shouldAiRequestCounting19({ board, kyu: 7, analysis: analysis(0.998, 40), aiHasPassed: false })).toBe(false);
     expect(shouldAiRequestCounting19({ board, kyu: 7, analysis: analysis(0.95, 48), aiHasPassed: false })).toBe(false);
+    expect(shouldAiRequestCounting19({ board, kyu: 7, analysis: analysis(0.998, 55, 0.45), aiHasPassed: false })).toBe(false);
     expect(
       shouldAiRequestCounting19({ board: lateBoard(BLACK), kyu: 7, analysis: analysis(0.998, 48), aiHasPassed: false }),
     ).toBe(false);
     const early = lateBoard(WHITE);
-    early.moveCount = 90;
+    early.moveCount = 140;
     expect(shouldAiRequestCounting19({ board: early, kyu: 7, analysis: analysis(0.998, 48), aiHasPassed: false })).toBe(false);
   });
 

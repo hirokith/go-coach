@@ -77,6 +77,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   const [authRequired, setAuthRequired] = useState(false);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
   const [profile, setProfileState] = useState<PlayerProfileState>(() => loadLocalPlayerProfile(15));
+  const profileRef = useRef<PlayerProfileState>(profile);
   const [levelBanner, setLevelBanner] = useState<'up' | 'down' | null>(null);
   const [runningToolLabel, setRunningToolLabel] = useState<string | null>(null);
 
@@ -84,6 +85,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   const activeGameIdRef = useRef<string>(opts.gameId);
   activeGameIdRef.current = opts.gameId;
   const reconnectTimerRef = useRef<number | null>(null);
+  const levelBannerTimerRef = useRef<number | null>(null);
   const lastAskModeRef = useRef<CoachTriggerMode | null>(null);
   const lastAskMoveNumRef = useRef<number | undefined>(undefined);
   const messageMoveNumRef = useRef<Map<string, number>>(new Map());
@@ -93,14 +95,33 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
 
   const setProfile = useCallback(
     (updater: PlayerProfileState | ((prev: PlayerProfileState) => PlayerProfileState)) => {
-      setProfileState((prev) => {
-        const next = typeof updater === 'function' ? updater(prev) : updater;
-        saveLocalPlayerProfile(next);
-        return next;
-      });
+      const next = typeof updater === 'function' ? updater(profileRef.current) : updater;
+      profileRef.current = next;
+      saveLocalPlayerProfile(next);
+      setProfileState(next);
     },
     [],
   );
+
+  const triggerLevelBanner = useCallback((step: 'up' | 'down') => {
+    setLevelBanner(step);
+    if (levelBannerTimerRef.current !== null) {
+      window.clearTimeout(levelBannerTimerRef.current);
+    }
+    levelBannerTimerRef.current = window.setTimeout(() => {
+      levelBannerTimerRef.current = null;
+      setLevelBanner(null);
+    }, 4000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (levelBannerTimerRef.current !== null) {
+        window.clearTimeout(levelBannerTimerRef.current);
+        levelBannerTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const sendRaw = useCallback((msg: ClientToServerMessage): boolean => {
     const ws = wsRef.current;
@@ -152,15 +173,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
 
         if (data.type === 'session_state') {
           setLlmConfigured(Boolean(data.llmConfigured));
-          setProfileState((localProf) => {
-            const localTotal = localProf.wins + localProf.losses;
-            const remoteTotal = data.profile.wins + data.profile.losses;
-            if (remoteTotal > localTotal) {
-              saveLocalPlayerProfile(data.profile);
-              return data.profile;
-            }
-            return localProf;
-          });
+          // 每局一个 GameCoachDO 实例，不具备全局档案事实源资格；云同步 PlayerDO 落地前以本机 profile 为准
           messageMoveNumRef.current.clear();
           for (const m of data.messages) {
             messageMoveNumRef.current.set(m.id, m.moveNum);
@@ -177,11 +190,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'profile_updated') {
-          setProfile(data.profile);
-          if (data.levelStep === 'up' || data.levelStep === 'down') {
-            setLevelBanner(data.levelStep);
-            window.setTimeout(() => setLevelBanner(null), 4000);
-          }
+          // 忽略按局隔离 DO 回传的档案快照，避免覆盖客户端已结算的全局战绩与连败计数（D1）
           return;
         }
 
@@ -216,18 +225,30 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
           const resolvedMoveNum =
             messageMoveNumRef.current.get(data.messageId) ?? lastAskMoveNumRef.current;
           messageMoveNumRef.current.delete(data.messageId);
-          setMessages((prev) => {
-            const next = prev.map((m) =>
+          const completedMsg: ChatMessageRecord = {
+            id: data.messageId,
+            gameId: boundGameId,
+            nodeId: '',
+            moveNum: resolvedMoveNum ?? 0,
+            role: 'assistant',
+            content: data.content,
+            status: 'done',
+            ...(data.demo ? { demo: data.demo } : {}),
+            createdAt: Date.now(),
+          };
+          setMessages((prev) =>
+            prev.map((m) =>
               m.id === data.messageId
-                ? { ...m, content: data.content, status: 'done' as const, ...(data.demo ? { demo: data.demo } : {}) }
+                ? {
+                    ...m,
+                    content: data.content,
+                    status: 'done' as const,
+                    ...(data.demo ? { demo: data.demo } : {}),
+                  }
                 : m,
-            );
-            const completed = next.find((m) => m.id === data.messageId);
-            if (completed) {
-              callbacksRef.current.onAssistantMessageComplete?.(completed);
-            }
-            return next;
-          });
+            ),
+          );
+          callbacksRef.current.onAssistantMessageComplete?.(completedMsg);
           if (data.demo && lastAskModeRef.current !== 'game_summary') {
             callbacksRef.current.onBoardDemo?.(data.demo, resolvedMoveNum);
           }
@@ -403,6 +424,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       profile,
       setProfile,
       levelBanner,
+      triggerLevelBanner,
       runningToolLabel,
       syncGame,
       askCoach,
@@ -416,6 +438,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       profile,
       setProfile,
       levelBanner,
+      triggerLevelBanner,
       runningToolLabel,
       syncGame,
       askCoach,

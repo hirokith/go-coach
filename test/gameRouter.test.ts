@@ -8,6 +8,7 @@ import {
   parseAppRoute,
   parseGameIdFromPathname,
   parseMoveNumFromSearch,
+  pruneOrphanGameSnapshots,
 } from '../src/core/gameRouter';
 import {
   buildMistakeId,
@@ -126,5 +127,52 @@ describe('前端全路由解析与生成 (/, /g/:id, /review/:id?m=, /games, /dr
       fact: { ...baseFact, moveNum: 35, grade: 'good', ptLoss: 0.6 },
     });
     expect(ignoredGoodMove).toBeNull();
+  });
+
+  it('pruneOrphanGameSnapshots 清理未登记的孤儿 sgf-v1:* 键并保留最近对局与活跃局', () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevLocalStorage = (globalThis as { localStorage?: unknown }).localStorage;
+    const mockStorage = {
+      get length() {
+        return store.size;
+      },
+      key(index: number) {
+        return [...store.keys()][index] ?? null;
+      },
+      getItem(key: string) {
+        return store.get(key) ?? null;
+      },
+      setItem(key: string, value: string) {
+        store.set(key, value);
+      },
+      removeItem(key: string) {
+        store.delete(key);
+      },
+    };
+    (globalThis as { window?: unknown }).window = {};
+    (globalThis as { localStorage?: unknown }).localStorage = mockStorage;
+    try {
+      store.set(
+        'go-coach:recent-games-v1',
+        JSON.stringify([
+          { gameId: 'g_recent_1', title: 'R1', moveCount: 10, kyu: 15, playerColor: 'black', updatedAt: 100 },
+        ]),
+      );
+      store.set('go-coach:sgf-v1:g_recent_1', '{"sgf":"(;GM[1])"}');
+      store.set('go-coach:sgf-v1:g_active_1', '{"sgf":"(;GM[1])"}');
+      store.set('go-coach:sgf-v1:g_orphan_1', '{"sgf":"(;GM[1])"}');
+      store.set('go-coach:other-key', 'keep');
+
+      const removed = pruneOrphanGameSnapshots(new Set(['g_active_1']));
+      expect(removed).toBe(1);
+      expect(store.has('go-coach:sgf-v1:g_recent_1')).toBe(true);
+      expect(store.has('go-coach:sgf-v1:g_active_1')).toBe(true);
+      expect(store.has('go-coach:sgf-v1:g_orphan_1')).toBe(false);
+      expect(store.has('go-coach:other-key')).toBe(true);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      (globalThis as { localStorage?: unknown }).localStorage = prevLocalStorage;
+    }
   });
 });

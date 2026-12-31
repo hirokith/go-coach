@@ -110,6 +110,90 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     expect(loss2.next.currentKyu).toBe(1);
   });
 
+  it('1段/2段 humanPolicy 分支仅在已搜索候选间施加亏损惩罚，visits=0 候选不被误罚', async () => {
+    const { selectBotMoveForKyu19 } = await import('../src/engine/mcts19');
+    const b = new Board19();
+    b.play(coordToPt('Q16')!); // 黑 Q16，轮到白（1段）
+
+    const ptGood = coordToPt('D4')!;
+    const ptBlunder = coordToPt('Q4')!;
+    const ptUnsearched = coordToPt('D16')!;
+    const flatOf = (p: number) => (((p / 21) | 0) - 1) * 19 + ((p % 21) - 1);
+
+    const policy = new Float32Array(362);
+    const humanPolicy = new Float32Array(362);
+    // 让 D4 与 Q4 先验相同，但 Q4 搜索后亏损 40 目（作为白棋，blackScoreLead 更高代表白更亏）
+    policy[flatOf(ptGood)] = 0.4;
+    policy[flatOf(ptBlunder)] = 0.4;
+    humanPolicy[flatOf(ptGood)] = 0.45;
+    humanPolicy[flatOf(ptBlunder)] = 0.45;
+    humanPolicy[flatOf(ptUnsearched)] = 0.1;
+
+    const analysis: PositionAnalysis19 = {
+      toPlay: WHITE,
+      visits: 8,
+      blackWinrate: 0.5,
+      blackScoreLead: 0,
+      blackOwnership: new Float32Array(361),
+      moves: [
+        {
+          move: ptGood,
+          visits: 5,
+          winrate: 0.55,
+          blackWinrate: 0.45,
+          blackScoreLead: 0,
+          prior: 0.4,
+          humanPrior: 0.45,
+          pv: [],
+        },
+        {
+          move: ptBlunder,
+          visits: 3,
+          winrate: 0.05,
+          blackWinrate: 0.95,
+          blackScoreLead: 40, // 对白棋亏损 40 目 -> exp(-40/6) ≈ 0.00127
+          prior: 0.4,
+          humanPrior: 0.45,
+          pv: [],
+        },
+        {
+          move: ptUnsearched,
+          visits: 0,
+          winrate: 0.5,
+          blackWinrate: 0.5,
+          blackScoreLead: 0,
+          prior: 0.05,
+          humanPrior: 0.1,
+          pv: [],
+        },
+      ],
+      policy,
+      humanPolicy,
+    };
+
+    // 遍历顺序为 D16(unsearched, index~60) -> D4(good, ~307) -> Q4(blunder, ~320)。
+    // temp=0.85 下：0.45^(1/0.85)≈0.391、0.10^(1/0.85)≈0.0666。
+    // 有亏损惩罚后：D16≈14.5%, D4≈85.4%, Q4≈0.1%（无惩罚时 D16≈7.8%, D4≈46.1%, Q4≈46.1%）。
+    const pickedGood = selectBotMoveForKyu19({
+      board: b,
+      komi: 7.5,
+      kyu: 0,
+      analysis,
+      rand: () => 0.8,
+    });
+    expect(pickedGood).toBe(ptGood);
+
+    // rand=0.10：若 ptUnsearched(visits=0) 被误罚，这里会被跳过；保留原权重则命中 ptUnsearched
+    const pickedUnsearched = selectBotMoveForKyu19({
+      board: b,
+      komi: 7.5,
+      kyu: 0,
+      analysis,
+      rand: () => 0.1,
+    });
+    expect(pickedUnsearched).toBe(ptUnsearched);
+  });
+
   it('国内本土化入门模型：即便本机已挂载 humanv0 双网，15级 也不会下出 KGS 20k 正规星小目定式，而是呈现贴身吃子入门特征', async () => {
     const { getRankBotParams } = await import('../src/core/rankLadder');
     const { shouldEnableDualNetByDefault } = await import('../src/engine/modelCache');
@@ -119,6 +203,9 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     expect(getRankBotParams(8).humanSlProfile).toBe('rank_16k');
     expect(getRankBotParams(1).humanSlProfile).toBe('rank_5k');
     expect(getRankBotParams(0).humanSlProfile).toBe('rank_3k');
+    expect(getRankBotParams(1).visits).toBe(1);
+    expect(getRankBotParams(0).visits).toBe(8);
+    expect(getRankBotParams(-1).visits).toBe(16);
 
     // 模拟黑第 1 手下在右上星位 Q16，且本机已缓存 humanv0 (humanPolicy 对其它三个角星位给出极高权重)
     const b = new Board19();
@@ -135,7 +222,7 @@ describe('标准级段位升降与 19 路棋理提取', () => {
     // 模拟 Top 4 职业/KGS-20k 占角大场占去 85% 概率质量
     const proCorners = ['D16', 'D4', 'Q4', 'C16'].map((c) => {
       const p = coordToPt(c)!;
-      return ((p / 21) | 0 - 1) * 19 + ((p % 21) - 1);
+      return (((p / 21) | 0) - 1) * 19 + ((p % 21) - 1);
     });
     for (const idx of proCorners) {
       if (idx >= 0 && idx < 361) {
@@ -676,7 +763,44 @@ describe('标准级段位升降与 19 路棋理提取', () => {
       b.toPlay = WHITE;
       b.play(pt(10, y));
     }
-    b.moveCount = 120;
+    // 100 手时即便 passProb=0.30 / humanPassProb=0.40 也不主动提前停一手
+    b.moveCount = 100;
+    b.toPlay = WHITE;
+    const midgamePolicy = new Float32Array(362).fill(0.001);
+    midgamePolicy[0] = 0.35;
+    midgamePolicy[361] = 0.30;
+    const midgameHumanPolicy = new Float32Array(362).fill(0.001);
+    midgameHumanPolicy[361] = 0.40;
+    const unsettledOwnership = new Float32Array(361);
+    expect(
+      selectBotMoveForKyu19({
+        board: b,
+        komi: 7.5,
+        kyu: 5,
+        analysis: {
+          toPlay: WHITE,
+          visits: 16,
+          blackWinrate: 0.96,
+          blackScoreLead: 12.5,
+          blackOwnership: unsettledOwnership,
+          moves: [
+            {
+              move: pt(0, 0),
+              visits: 10,
+              winrate: 0.04,
+              blackWinrate: 0.96,
+              blackScoreLead: 12.5,
+              prior: 0.35,
+              pv: [],
+            },
+          ],
+          policy: midgamePolicy,
+          humanPolicy: midgameHumanPolicy,
+        },
+      }),
+    ).not.toBe(PASS);
+
+    b.moveCount = 160;
     b.toPlay = WHITE;
 
     const settledOwnership = new Float32Array(361);

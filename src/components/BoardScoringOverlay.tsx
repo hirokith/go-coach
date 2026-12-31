@@ -17,17 +17,8 @@ import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
 import { Button, IconButton } from './ui/TouchControls';
 
-export interface ScoringBreakdown {
-  black: number;
-  white: number;
-  komi: number;
-  bonus: number;
-  margin: number;
-  winner: StoneNumColor | 0;
-  resultCode: string;
-  resultZh: string;
-  deadCount: number;
-}
+import type { ScoringBreakdown } from '../core/scoringTypes';
+export type { ScoringBreakdown };
 
 export interface BoardScoringOverlayProps {
   mode: 'judgment' | 'confirming' | 'finished';
@@ -35,6 +26,7 @@ export interface BoardScoringOverlayProps {
   playerNumColor: StoneNumColor;
   headlineZh: string;
   sublineZh?: string;
+  winner?: StoneNumColor | 0;
   score?: ScoringBreakdown | null;
   judgment?: TerritoryJudgment19 | null;
   judgmentLoading?: boolean;
@@ -132,6 +124,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   playerNumColor,
   headlineZh,
   sublineZh,
+  winner,
   score,
   judgment,
   judgmentLoading = false,
@@ -144,17 +137,19 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 }) => {
   const winnerColor: StoneNumColor | 0 = score
     ? score.winner
-    : headlineZh.includes('和棋')
-      ? 0
-      : headlineZh.startsWith('黑')
-        ? BLACK
-        : headlineZh.startsWith('白')
-          ? WHITE
-          : headlineZh.includes('恭喜')
-            ? playerNumColor
-            : playerNumColor === BLACK
-              ? WHITE
-              : BLACK;
+    : winner !== undefined
+      ? winner
+      : headlineZh.includes('和棋')
+        ? 0
+        : headlineZh.startsWith('黑')
+          ? BLACK
+          : headlineZh.startsWith('白')
+            ? WHITE
+            : headlineZh.includes('恭喜')
+              ? playerNumColor
+              : playerNumColor === BLACK
+                ? WHITE
+                : BLACK;
 
   const isDraw = winnerColor === 0;
   const isHumanVsAi = opponentMode !== 'human';

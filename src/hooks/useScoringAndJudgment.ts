@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { ScoringBreakdown } from '../components/BoardScoringOverlay';
+import type { ScoringBreakdown } from '../core/scoringTypes';
 import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
 import { playSettlementChime } from '../core/gameSound';
 import {
@@ -12,12 +12,12 @@ import {
 import { applyGameOutcomeToProfile } from '../core/rankLadder';
 import type { GameNode19, GameTree19 } from '../core/sgf';
 import type { ActiveScoringState, FactCacheEntry } from '../core/workbenchHelpers';
-import type { EngineReadyStatus, KataGoClient19 } from '../engine/client';
+import { type EngineReadyStatus, isEngineCancelledError, type KataGoClient19 } from '../engine/client';
 import {
   buildTerritoryJudgment19,
   estimateDeadStones19,
   type TerritoryJudgment19,
-} from '../engine/mcts19';
+} from '../engine/territory19';
 import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
 
 export interface UseScoringAndJudgmentOptions {
@@ -50,7 +50,11 @@ export interface UseScoringAndJudgmentOptions {
     mistakeTags: string[],
   ) => void;
   setProfile: Dispatch<SetStateAction<PlayerProfileState>>;
+  profile?: PlayerProfileState;
+  triggerLevelBanner?: (step: 'up' | 'down') => void;
   setRecentGames: Dispatch<SetStateAction<RecentGameEntry[]>>;
+  gameEpochRef?: MutableRefObject<number>;
+  beginAnalyzing?: (delayMs?: number) => () => void;
   setAnalyzingMove: Dispatch<SetStateAction<boolean>>;
   onClearBoardOverlays: () => void;
   onSnapshotSaved: (gameId: string, sgf: string) => void;
@@ -78,7 +82,11 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     syncGame,
     recordOutcome,
     setProfile,
+    profile,
+    triggerLevelBanner,
     setRecentGames,
+    gameEpochRef,
+    beginAnalyzing,
     setAnalyzingMove,
     onClearBoardOverlays,
     onSnapshotSaved,
@@ -93,13 +101,18 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
   const [judgmentLoading, setJudgmentLoading] = useState(false);
   const judgmentCacheRef = useRef<Map<string, TerritoryJudgment19>>(new Map());
   const judgmentReqEpochRef = useRef(0);
+  const activeJudgmentReqIdRef = useRef<string | null>(null);
 
   const resetJudgmentForGameSwitch = useCallback(() => {
     judgmentReqEpochRef.current += 1;
+    if (activeJudgmentReqIdRef.current) {
+      engineRef.current?.cancel(activeJudgmentReqIdRef.current);
+      activeJudgmentReqIdRef.current = null;
+    }
     setJudgmentOpen(false);
     setJudgmentData(null);
     setJudgmentLoading(false);
-  }, []);
+  }, [engineRef]);
 
   const refreshTerritoryJudgment = useCallback(
     async (node: GameNode19) => {
@@ -113,7 +126,12 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       }
 
       const myEpoch = ++judgmentReqEpochRef.current;
+      const myGameEpoch = gameEpochRef?.current ?? 0;
       const engine = engineRef.current;
+      if (activeJudgmentReqIdRef.current && engine) {
+        engine.cancel(activeJudgmentReqIdRef.current);
+        activeJudgmentReqIdRef.current = null;
+      }
 
       if (!engine || !engineReady) {
         const fallback = buildTerritoryJudgment19({
@@ -140,9 +158,12 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       );
 
       try {
-        const { promise } = engine.analyzePosition(tree.recipe(node), 16);
+        const { id, promise } = engine.analyzePosition(tree.recipe(node), 16);
+        activeJudgmentReqIdRef.current = id;
         const an = await promise;
+        if (activeJudgmentReqIdRef.current === id) activeJudgmentReqIdRef.current = null;
         if (judgmentReqEpochRef.current !== myEpoch) return;
+        if (gameEpochRef && gameEpochRef.current !== myGameEpoch) return;
         const next = buildTerritoryJudgment19({
           board: node.board,
           moveNum: node.depth,
@@ -153,7 +174,8 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         });
         judgmentCacheRef.current.set(cacheKey, next);
         setJudgmentData(next);
-      } catch {
+      } catch (err) {
+        if (isEngineCancelledError(err)) return;
         // 引擎繁忙时保留几何围空降级结果
       } finally {
         if (judgmentReqEpochRef.current === myEpoch) {
@@ -161,7 +183,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         }
       }
     },
-    [currentKyuRef, engineReady, engineRef, gameId, treeRef],
+    [currentKyuRef, engineReady, engineRef, gameEpochRef, gameId, treeRef],
   );
 
   const handleToggleTerritoryJudgment = useCallback(() => {
@@ -207,6 +229,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         overlayVisible: true,
         headlineZh: args.resultZh,
         ...(args.sublineZh ? { sublineZh: args.sublineZh } : {}),
+        winner: args.winner,
         deadStones: args.deadStones ?? new Set<number>(),
         score: args.score ?? null,
       });
@@ -246,12 +269,23 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
           (v) => v.fact.tacticalTags,
         );
         recordOutcome(outcome, args.marginAbs, mistakeTags);
-        setProfile((prev) =>
-          applyGameOutcomeToProfile(prev, outcome, {
+        if (profile) {
+          const res = applyGameOutcomeToProfile(profile, outcome, {
             marginAbs: args.marginAbs,
             mistakeTags,
-          }).next,
-        );
+          });
+          setProfile(res.next);
+          if (res.step === 'up' || res.step === 'down') {
+            triggerLevelBanner?.(res.step);
+          }
+        } else {
+          setProfile((prev) =>
+            applyGameOutcomeToProfile(prev, outcome, {
+              marginAbs: args.marginAbs,
+              mistakeTags,
+            }).next,
+          );
+        }
       }
 
       setRecentGames(
@@ -283,12 +317,14 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       opponentModeRef,
       playerColor,
       playerNumColor,
+      profile,
       recordOutcome,
       setProfile,
       setRecentGames,
       settledGamesRef,
       syncGame,
       treeRef,
+      triggerLevelBanner,
     ],
   );
 
@@ -300,18 +336,34 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
 
     let dead = new Set<number>();
     const engine = engineRef.current;
+    const myGameEpoch = gameEpochRef?.current ?? 0;
     if (engine && engineReady) {
-      const busyTimer = window.setTimeout(() => setAnalyzingMove(true), 160);
+      let busyTimer: number | null = null;
+      const stopAnalyzing = beginAnalyzing
+        ? beginAnalyzing(160)
+        : (() => {
+            busyTimer = window.setTimeout(() => setAnalyzingMove(true), 160);
+            return () => {
+              if (busyTimer !== null) window.clearTimeout(busyTimer);
+              setAnalyzingMove(false);
+            };
+          })();
       try {
         const { promise } = engine.analyzePosition(tree.recipe(tree.current), 24);
         const an = await promise;
+        if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+          return;
+        }
         dead = estimateDeadStones19(tree.board, an.blackOwnership);
-      } catch {
+      } catch (err) {
+        if (isEngineCancelledError(err)) return;
         // 引擎繁忙时允许直接手动点击死子
       } finally {
-        window.clearTimeout(busyTimer);
-        setAnalyzingMove(false);
+        stopAnalyzing();
       }
+    }
+    if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+      return;
     }
 
     const sc = tree.scoreChinese(dead);
@@ -320,10 +372,11 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       overlayVisible: true,
       headlineZh: sc.resultZh,
       sublineZh: '轻点棋盘上的棋块可手动切换死子/活棋，核对无误后点击“确认终局结算”',
+      winner: sc.winner,
       deadStones: dead,
       score: { ...sc, deadCount: dead.size },
     });
-  }, [abortAiInFlight, currentKyuRef, engineReady, engineRef, onClearBoardOverlays, setAnalyzingMove, treeRef]);
+  }, [abortAiInFlight, beginAnalyzing, currentKyuRef, engineReady, engineRef, gameEpochRef, onClearBoardOverlays, setAnalyzingMove, treeRef]);
 
   const handleToggleDeadStoneChain = useCallback(
     (p: number) => {
@@ -342,6 +395,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         return {
           ...prev,
           headlineZh: sc.resultZh,
+          winner: sc.winner,
           deadStones: nextDead,
           score: { ...sc, deadCount: nextDead.size },
         };

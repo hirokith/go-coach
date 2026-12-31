@@ -15,14 +15,13 @@ import type {
   CoachTriggerMode,
   ServerToClientMessage,
 } from '../shared/protocol';
+import { applyGameOutcomeToProfile } from '../shared/rankLadder';
 import {
   type BoardDemoInstruction,
   clampKyu,
   type OpponentMode,
   type PlayerColor,
   type PlayerProfileState,
-  STRONGEST_KYU,
-  WEAKEST_KYU,
 } from '../shared/types';
 import {
   type GeminiContent,
@@ -49,14 +48,31 @@ export interface WorkerEnv extends LlmEnvVars {
   MODEL_BUCKET?: R2Bucket;
   BROWSER?: BrowserRun;
   FAMILY_PASSCODE?: string;
+  ALLOW_UNAUTHENTICATED_ACCESS?: string;
   HF_LOCAL_PROXY_PORT?: string;
   JSDELIVR_LOCAL_PROXY_PORT?: string;
   GSTATIC_LOCAL_PROXY_PORT?: string;
 }
 
+const MAX_QUESTION_CHARS = 4_000;
+const MAX_SGF_CHARS = 200_000;
+const MAX_TOOL_TURN_DEPTH = 4;
+const STALE_PENDING_MESSAGE_MS = 5 * 60_000;
+
+function parseToolArgs(json: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // ignore malformed tool arguments
+  }
+  return {};
+}
+
 interface PendingClientToolState {
   provider: 'gemini' | 'openai';
-  target: ResolvedLlmTarget;
   callId: string;
   rawCallId?: string;
   toolName: string;
@@ -117,6 +133,13 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       CREATE TABLE IF NOT EXISTS llm_items (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         item_json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS pending_tool (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        call_id TEXT NOT NULL,
+        state_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
       );
     `);
 
@@ -185,11 +208,89 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     };
   }
 
+  private savePendingTool(state: PendingClientToolState): void {
+    this.ensureSchema();
+    this.pendingTool = state;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO pending_tool (id, call_id, state_json, created_at)
+       VALUES (1, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         call_id = excluded.call_id,
+         state_json = excluded.state_json,
+         created_at = excluded.created_at`,
+      state.callId,
+      JSON.stringify(state),
+      Date.now(),
+    );
+  }
+
+  private loadPendingTool(): PendingClientToolState | null {
+    this.ensureSchema();
+    if (this.pendingTool) return this.pendingTool;
+    const row = this.ctx.storage.sql
+      .exec('SELECT state_json FROM pending_tool WHERE id = 1')
+      .toArray()[0] as Record<string, unknown> | undefined;
+    if (!row?.state_json) return null;
+    try {
+      const parsed = JSON.parse(String(row.state_json)) as PendingClientToolState;
+      if (parsed && typeof parsed.callId === 'string' && typeof parsed.messageId === 'string') {
+        this.pendingTool = parsed;
+        return parsed;
+      }
+    } catch {
+      this.clearPendingTool();
+    }
+    return null;
+  }
+
+  private clearPendingTool(): void {
+    this.ensureSchema();
+    this.pendingTool = null;
+    this.ctx.storage.sql.exec('DELETE FROM pending_tool WHERE id = 1');
+  }
+
   private readUiMessages(): ChatMessageRecord[] {
     this.ensureSchema();
+    const activePending = this.loadPendingTool();
+    const staleBefore = Date.now() - STALE_PENDING_MESSAGE_MS;
+    if (activePending) {
+      this.ctx.storage.sql.exec(
+        `UPDATE ui_messages
+         SET status = 'error',
+             content = CASE
+               WHEN content = '' THEN '⚠️ 上一次回复已超时中断，请重新提问。'
+               ELSE content || char(10) || char(10) || '⚠️ 上一次回复已超时中断。'
+             END
+         WHERE status IN ('streaming', 'waiting_client_tool')
+           AND created_at < ?
+           AND id != ?`,
+        staleBefore,
+        activePending.messageId,
+      );
+    } else {
+      this.ctx.storage.sql.exec(
+        `UPDATE ui_messages
+         SET status = 'error',
+             content = CASE
+               WHEN content = '' THEN '⚠️ 上一次回复已超时中断，请重新提问。'
+               ELSE content || char(10) || char(10) || '⚠️ 上一次回复已超时中断。'
+             END
+         WHERE status IN ('streaming', 'waiting_client_tool')
+           AND created_at < ?`,
+        staleBefore,
+      );
+    }
+
     const rows = this.ctx.storage.sql
       .exec(
-        'SELECT id, game_id, node_id, move_num, role, content, status, demo_json, created_at FROM ui_messages ORDER BY created_at ASC LIMIT 200',
+        `SELECT id, game_id, node_id, move_num, role, content, status, demo_json, created_at
+         FROM (
+           SELECT id, game_id, node_id, move_num, role, content, status, demo_json, created_at
+           FROM ui_messages
+           ORDER BY created_at DESC
+           LIMIT 200
+         )
+         ORDER BY created_at ASC`,
       )
       .toArray() as Array<Record<string, unknown>>;
 
@@ -304,6 +405,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     }
 
     if (msg.type === 'sync_game') {
+      if (typeof msg.gameId !== 'string' || typeof msg.sgf !== 'string' || msg.sgf.length > MAX_SGF_CHARS) {
+        ws.send(JSON.stringify({ type: 'message_error', error: '棋谱数据格式无效或超过长度上限' } satisfies ServerToClientMessage));
+        return;
+      }
       const opponentMode: OpponentMode = msg.opponentMode === 'human' ? 'human' : 'ai';
       this.ctx.storage.sql.exec(
         `INSERT INTO game_meta (id, game_id, title, sgf, player_color, opponent_mode, updated_at)
@@ -331,53 +436,21 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
 
     if (msg.type === 'record_game_result') {
       const cur = this.readProfile();
-      const tagMap = { ...cur.mistakeTagCounts };
-      for (const tag of msg.mistakeTags ?? []) {
-        tagMap[tag] = (tagMap[tag] ?? 0) + 1;
-      }
-
-      let nextKyu = cur.currentKyu;
-      let wins = cur.wins;
-      let losses = cur.losses;
-      let streak = cur.streak;
-      let bestKyu = cur.bestKyu;
-      let step: 'up' | 'down' | 'same' | 'top' | 'bottom' = 'same';
-
-      if (msg.outcome === 'win') {
-        wins++;
-        streak = Math.max(1, streak + 1);
-        bestKyu = bestKyu === null ? cur.currentKyu : Math.min(bestKyu, cur.currentKyu);
-        if (cur.currentKyu <= STRONGEST_KYU) {
-          step = 'top';
-        } else {
-          nextKyu = clampKyu(cur.currentKyu - 1);
-          step = 'up';
-        }
-      } else if (msg.outcome === 'loss') {
-        losses++;
-        streak = Math.min(-1, streak - 1);
-        const heavy = Math.abs(msg.margin ?? 0) >= 25;
-        if (streak <= -2 || heavy) {
-          if (cur.currentKyu >= WEAKEST_KYU) {
-            step = 'bottom';
-          } else {
-            nextKyu = clampKyu(cur.currentKyu + 1);
-            streak = 0;
-            step = 'down';
-          }
-        }
-      }
+      const { next, step } = applyGameOutcomeToProfile(cur, msg.outcome, {
+        marginAbs: msg.margin !== undefined ? Math.abs(msg.margin) : undefined,
+        mistakeTags: msg.mistakeTags,
+      });
 
       this.ctx.storage.sql.exec(
         `UPDATE player_profile
          SET current_kyu = ?, wins = ?, losses = ?, streak = ?, best_kyu = ?, mistake_tags_json = ?
          WHERE id = 1`,
-        nextKyu,
-        wins,
-        losses,
-        streak,
-        bestKyu,
-        JSON.stringify(tagMap),
+        next.currentKyu,
+        next.wins,
+        next.losses,
+        next.streak,
+        next.bestKyu,
+        JSON.stringify(next.mistakeTagCounts),
       );
 
       this.broadcast({
@@ -389,14 +462,37 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     }
 
     if (msg.type === 'ask_coach') {
+      if (typeof msg.question === 'string' && msg.question.length > MAX_QUESTION_CHARS) {
+        ws.send(JSON.stringify({ type: 'message_error', error: '提问内容过长（最多 4000 字）' } satisfies ServerToClientMessage));
+        return;
+      }
+      if (typeof msg.requestId !== 'string' || typeof msg.nodeId !== 'string') {
+        ws.send(JSON.stringify({ type: 'message_error', error: '提问参数不完整' } satisfies ServerToClientMessage));
+        return;
+      }
       this.ctx.waitUntil(this.handleAskCoach(msg));
       return;
     }
 
     if (msg.type === 'tool_result') {
-      if (this.pendingTool && this.pendingTool.callId === msg.callId) {
-        const pending = this.pendingTool;
-        this.pendingTool = null;
+      const activePending = this.loadPendingTool();
+      if (activePending && activePending.callId === msg.callId) {
+        const pending = activePending;
+        this.clearPendingTool();
+        const available = resolveLlmCandidates(this.env, pending.useDeepModel);
+        const target =
+          available.find((c) => c.provider === pending.provider) ?? available[0];
+        if (!target) {
+          const errText = '⚠️ 云端老师密钥不可用，无法续接工具结果。';
+          this.ctx.storage.sql.exec(
+            `UPDATE ui_messages SET content = CASE WHEN content = '' THEN ? ELSE content || char(10) || ? END, status = 'error' WHERE id = ?`,
+            errText,
+            errText,
+            pending.messageId,
+          );
+          this.broadcast({ type: 'message_error', messageId: pending.messageId, error: errText });
+          return;
+        }
 
         if (pending.provider === 'gemini') {
           const structuredResponse: Record<string, unknown> =
@@ -422,13 +518,14 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
 
           this.ctx.waitUntil(
             this.runModelTurn({
-              candidates: [pending.target],
+              candidates: [target],
               messageId: pending.messageId,
               gameId: pending.gameId,
               effort: pending.effort,
               useDeepModel: pending.useDeepModel,
               geminiContinuationContents: nextGeminiContents,
               fallbackReply: pending.fallbackReply,
+              depth: 1,
             }),
           );
         } else {
@@ -439,7 +536,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
           };
           this.ctx.waitUntil(
             this.runModelTurn({
-              candidates: [pending.target],
+              candidates: [target],
               messageId: pending.messageId,
               gameId: pending.gameId,
               effort: pending.effort,
@@ -447,6 +544,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               previousResponseId: pending.previousResponseId,
               continuationItems: [...pending.priorOutputs, toolOutputItem],
               fallbackReply: pending.fallbackReply,
+              depth: 1,
             }),
           );
         }
@@ -620,7 +718,9 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     continuationItems?: ResponseInputItem[];
     geminiContinuationContents?: GeminiContent[];
     fallbackReply?: { text: string; demo?: BoardDemoInstruction };
+    depth?: number;
   }): Promise<void> {
+    const depth = args.depth ?? 0;
     const target = args.candidates[0];
     if (!target) return;
 
@@ -661,16 +761,11 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         const immediateResponseParts: GeminiPart[] = [];
 
         for (const fc of result.functionCalls) {
-          let parsedArgs: any = {};
-          try {
-            parsedArgs = JSON.parse(fc.argumentsJson);
-          } catch {
-            parsedArgs = {};
-          }
+          const parsedArgs = parseToolArgs(fc.argumentsJson);
 
           if (fc.name === 'demonstrate_on_board') {
             capturedDemo = {
-              fromNodeId: parsedArgs.fromNodeId,
+              fromNodeId: typeof parsedArgs.fromNodeId === 'string' ? parsedArgs.fromNodeId : undefined,
               moves: Array.isArray(parsedArgs.moves) ? parsedArgs.moves : [],
               highlights: Array.isArray(parsedArgs.highlights) ? parsedArgs.highlights : [],
             };
@@ -688,9 +783,8 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               },
             });
           } else if (fc.name === 'analyze_variation') {
-            this.pendingTool = {
+            this.savePendingTool({
               provider: 'gemini',
-              target,
               callId: fc.callId,
               ...(fc.rawId ? { rawCallId: fc.rawId } : {}),
               toolName: 'analyze_variation',
@@ -703,7 +797,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               geminiBaseContents: [...result.requestContents, modelTurnContent],
               geminiPriorResponseParts: immediateResponseParts,
               fallbackReply: args.fallbackReply,
-            };
+            });
             this.ctx.storage.sql.exec(
               `UPDATE ui_messages SET content = ?, status = 'waiting_client_tool' WHERE id = ?`,
               accumulated,
@@ -726,10 +820,11 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
           }
         }
 
-        if (!accumulated.trim() && immediateResponseParts.length > 0) {
+        if (!accumulated.trim() && immediateResponseParts.length > 0 && depth < MAX_TOOL_TURN_DEPTH) {
           await this.runModelTurn({
             ...args,
             effort: 'low',
+            depth: depth + 1,
             candidates: [target],
             geminiContinuationContents: [
               ...result.requestContents,
@@ -765,16 +860,11 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         const immediateOutputs: ResponseInputItem[] = [];
 
         for (const fc of result.functionCalls) {
-          let parsedArgs: any = {};
-          try {
-            parsedArgs = JSON.parse(fc.argumentsJson);
-          } catch {
-            parsedArgs = {};
-          }
+          const parsedArgs = parseToolArgs(fc.argumentsJson);
 
           if (fc.name === 'demonstrate_on_board') {
             capturedDemo = {
-              fromNodeId: parsedArgs.fromNodeId,
+              fromNodeId: typeof parsedArgs.fromNodeId === 'string' ? parsedArgs.fromNodeId : undefined,
               moves: Array.isArray(parsedArgs.moves) ? parsedArgs.moves : [],
               highlights: Array.isArray(parsedArgs.highlights) ? parsedArgs.highlights : [],
             };
@@ -790,9 +880,8 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               output: '{"shown":true}',
             });
           } else if (fc.name === 'analyze_variation') {
-            this.pendingTool = {
+            this.savePendingTool({
               provider: 'openai',
-              target,
               callId: fc.callId,
               toolName: 'analyze_variation',
               messageId: args.messageId,
@@ -802,7 +891,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               previousResponseId: result.responseId,
               priorOutputs: immediateOutputs,
               fallbackReply: args.fallbackReply,
-            };
+            });
             this.ctx.storage.sql.exec(
               `UPDATE ui_messages SET content = ?, status = 'waiting_client_tool' WHERE id = ?`,
               accumulated,
@@ -825,10 +914,16 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
           }
         }
 
-        if (!accumulated.trim() && immediateOutputs.length > 0 && result.responseId) {
+        if (
+          !accumulated.trim() &&
+          immediateOutputs.length > 0 &&
+          result.responseId &&
+          depth < MAX_TOOL_TURN_DEPTH
+        ) {
           await this.runModelTurn({
             ...args,
             effort: 'low',
+            depth: depth + 1,
             candidates: [target],
             previousResponseId: result.responseId,
             continuationItems: immediateOutputs,
