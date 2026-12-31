@@ -727,9 +727,28 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     expect(pushBodies).toHaveLength(0);
   });
 
-  it('gates auto-syncing board to session until ownership is confirmed and resets board on skip', async () => {
+  it('gates auto-syncing board to session until auth loading and ownership are confirmed and resets board on skip', async () => {
     expect(
       shouldAutoSyncBoardToSession({
+        authLoading: true,
+        authEnabled: false,
+        userId: null,
+        syncedUserId: null,
+        localDataOwner: '',
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoSyncBoardToSession({
+        authLoading: true,
+        authEnabled: true,
+        userId: 'u_bob',
+        syncedUserId: 'u_bob',
+        localDataOwner: 'u_bob',
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoSyncBoardToSession({
+        authLoading: false,
         authEnabled: true,
         userId: 'u_bob',
         syncedUserId: null,
@@ -738,6 +757,7 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     ).toBe(false);
     expect(
       shouldAutoSyncBoardToSession({
+        authLoading: false,
         authEnabled: true,
         userId: 'u_bob',
         syncedUserId: 'u_bob',
@@ -746,6 +766,7 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     ).toBe(false);
     expect(
       shouldAutoSyncBoardToSession({
+        authLoading: false,
         authEnabled: true,
         userId: 'u_bob',
         syncedUserId: 'u_bob',
@@ -754,6 +775,7 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     ).toBe(true);
     expect(
       shouldAutoSyncBoardToSession({
+        authLoading: false,
         authEnabled: true,
         userId: null,
         syncedUserId: null,

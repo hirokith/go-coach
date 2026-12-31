@@ -124,11 +124,13 @@ function collectLocalSyncPayload(args: {
 }
 
 export function shouldAutoSyncBoardToSession(args: {
+  authLoading: boolean;
   authEnabled: boolean;
   userId: string | null;
   syncedUserId: string | null;
   localDataOwner: string;
 }): boolean {
+  if (args.authLoading) return false;
   if (!args.authEnabled || !args.userId) return true;
   return args.syncedUserId === args.userId && args.localDataOwner === args.userId;
 }

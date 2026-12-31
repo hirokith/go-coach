@@ -211,7 +211,8 @@ export default function App() {
     setAccountTab(tab);
     setOpenDialog('account');
   }, []);
-  const canAutoSyncBoardToSessionRef = useRef(true);
+  const canAutoSyncBoardToSessionRef = useRef(false);
+  const deferredInitialSyncGameRef = useRef<string | null>(null);
   const resetActiveBoardContextRef = useRef<() => void>(() => {});
   const hasAutoPromptedAuthRef = useRef(false);
   const {
@@ -436,10 +437,12 @@ export default function App() {
     playerDisplayName: auth.displayName,
     onCreditsUpdated: credits.applyRealtimeBalance,
     onSocketReadyForGame: (readyGameId) => {
-      // 账号归属未确认（正在拉取云端或待游客导入确认）时，严禁自动向新账号 DO 发送旧棋谱
+      // 身份加载或账号归属未确认（auth.loading / 拉取云端 / 待游客导入确认）时，暂缓自动向 DO 发送旧棋谱
       if (!canAutoSyncBoardToSessionRef.current) {
+        deferredInitialSyncGameRef.current = readyGameId;
         return;
       }
+      deferredInitialSyncGameRef.current = null;
       if (
         pendingInitialSyncGameRef.current === readyGameId ||
         treeRef.current.root.children.length > 0 ||
@@ -460,6 +463,9 @@ export default function App() {
       playerColor: remoteColor,
       opponentMode: remoteOpponentMode,
     }) => {
+      if (!canAutoSyncBoardToSessionRef.current) {
+        return;
+      }
       if (
         treeRef.current.root.children.length === 0 &&
         treeRef.current.setup.length === 0 &&
@@ -575,12 +581,34 @@ export default function App() {
       }
     },
   });
-  canAutoSyncBoardToSessionRef.current = shouldAutoSyncBoardToSession({
+  const canAutoSyncBoardToSession = shouldAutoSyncBoardToSession({
+    authLoading: auth.loading,
     authEnabled: auth.authEnabled,
     userId: auth.user?.id ?? null,
     syncedUserId: cloudSync.syncedUserId,
     localDataOwner: readStorageString(STORAGE_KEYS.localDataOwner, ''),
   });
+  canAutoSyncBoardToSessionRef.current = canAutoSyncBoardToSession;
+
+  // 身份与本地归属确认后，若首屏连接曾被门控暂缓，自动恢复本次正常同步
+  useEffect(() => {
+    if (!canAutoSyncBoardToSession || !session.connected) return;
+    if (deferredInitialSyncGameRef.current !== gameId) return;
+    deferredInitialSyncGameRef.current = null;
+    if (
+      pendingInitialSyncGameRef.current === gameId ||
+      treeRef.current.root.children.length > 0 ||
+      treeRef.current.setup.length > 0
+    ) {
+      pendingInitialSyncGameRef.current = null;
+      syncGame({
+        sgf: treeRef.current.toSGF(),
+        playerColor: playerColorRef.current,
+        opponentMode: opponentModeRef.current,
+        currentKyu: currentKyuRef.current,
+      });
+    }
+  }, [canAutoSyncBoardToSession, session.connected, gameId, syncGame]);
   const accountCreditsBadge =
     auth.user && (credits.wallet?.isUnlimited || auth.user.isUnlimitedAi)
       ? '无限'
@@ -640,6 +668,7 @@ export default function App() {
   const resetActiveBoardContext = useCallback(() => {
     beginGameSwitch();
     treeRef.current = new GameTree19();
+    deferredInitialSyncGameRef.current = null;
     pendingInitialSyncGameRef.current = null;
     pendingRouteJumpRef.current = null;
     lastSavedSgfRef.current.clear();
