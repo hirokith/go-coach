@@ -31,6 +31,8 @@ export interface BoardScoringOverlayProps {
   headlineZh: string;
   sublineZh?: string;
   winner?: StoneNumColor | 0;
+  resultCode?: string;
+  resultMarginAbs?: number | null;
   score?: ScoringBreakdown | null;
   judgment?: TerritoryJudgment19 | null;
   judgmentLoading?: boolean;
@@ -131,6 +133,8 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   headlineZh,
   sublineZh,
   winner,
+  resultCode,
+  resultMarginAbs,
   score,
   judgment,
   judgmentLoading = false,
@@ -143,26 +147,47 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 }) => {
   const { t } = useTranslation();
   const locale = useAppLocale();
-  const winnerColor: StoneNumColor | 0 = score
-    ? score.winner
-    : winner !== undefined
+  const winnerColor: StoneNumColor | 0 =
+    winner !== undefined
       ? winner
-      : headlineZh.includes('和棋')
-        ? 0
-        : headlineZh.startsWith('黑')
-          ? BLACK
-          : headlineZh.startsWith('白')
-            ? WHITE
-            : headlineZh.includes('恭喜')
-              ? playerNumColor
-              : playerNumColor === BLACK
-                ? WHITE
-                : BLACK;
+      : score
+        ? score.winner
+        : headlineZh.includes('和棋')
+          ? 0
+          : headlineZh.startsWith('黑')
+            ? BLACK
+            : headlineZh.startsWith('白')
+              ? WHITE
+              : headlineZh.includes('恭喜')
+                ? playerNumColor
+                : playerNumColor === BLACK
+                  ? WHITE
+                  : BLACK;
 
   const isDraw = winnerColor === 0;
   const isHumanVsAi = opponentMode !== 'human';
   const isPlayerWin = !isDraw && winnerColor === playerNumColor;
-  const marginVal = score ? Math.abs(score.margin) : null;
+  const isResignResult = Boolean(resultCode && /^[BW]\+R(?:esign)?$/i.test(resultCode.trim()));
+  const parsedReMargin = (() => {
+    if (isResignResult) return null;
+    if (resultMarginAbs !== undefined && resultMarginAbs !== null) {
+      return Math.abs(resultMarginAbs);
+    }
+    if (resultCode) {
+      const trimmed = resultCode.trim();
+      if (trimmed === '0') return 0;
+      const m = /^[BW]\+([0-9]+(?:\.[0-9]+)?)$/i.exec(trimmed);
+      if (m) return Number(m[1]);
+    }
+    return null;
+  })();
+  const marginVal =
+    mode === 'finished' && parsedReMargin !== null
+      ? parsedReMargin
+      : score
+        ? Math.abs(score.margin)
+        : null;
+  const hasPointResult = marginVal !== null && !isResignResult;
 
   // 情绪化直觉主标题
   const heroTitleZh = (() => {
@@ -171,7 +196,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
     if (isDraw) return t('scoring.drawHeadline');
     if (!isHumanVsAi) {
       if (mode === 'confirming') return t('scoring.twoPlayerLead', { winner: winnerLabel, margin: marginTxt });
-      return score
+      return hasPointResult
         ? t('scoring.twoPlayerWin', { winner: winnerLabel, margin: marginTxt })
         : t('scoring.twoPlayerResignWin', { winner: winnerLabel });
     }
@@ -181,12 +206,12 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
         : t('scoring.playerTrailing', { margin: marginTxt });
     }
     if (isPlayerWin) {
-      if (!score) return t('scoring.playerWinResign');
+      if (!hasPointResult) return t('scoring.playerWinResign');
       if (marginVal !== null && marginVal >= 25) return t('scoring.playerWinBig', { margin: marginTxt });
       if (marginVal !== null && marginVal <= 2.5) return t('scoring.playerWinClose', { margin: marginTxt });
       return t('scoring.playerWin', { margin: marginTxt });
     }
-    if (!score) return t('scoring.playerLossResign');
+    if (!hasPointResult) return t('scoring.playerLossResign');
     if (marginVal !== null && marginVal <= 3.5) return t('scoring.playerLossClose', { margin: marginTxt });
     return t('scoring.playerLoss', { margin: marginTxt });
   })();
@@ -222,7 +247,9 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
         : ''
       : score
         ? `${score.komi > 0 ? t('scoring.komiMeta', { komi: score.komi }) : t('scoring.noKomi')}${score.bonus > 0 ? ` · ${t('scoring.bonusMeta', { bonus: score.bonus })}` : ''}${score.ruleset ? ` · ${t(`common.rulesets.${score.ruleset}`)}` : ''}`
-        : t('scoring.middlegameEnd');
+        : hasPointResult
+          ? headlineZh
+          : t('scoring.middlegameEnd');
 
   const ambientGlowStyle = (() => {
     if (mode === 'judgment') return undefined;

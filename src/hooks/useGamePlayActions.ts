@@ -1082,7 +1082,10 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
           setPlayerColor(hydrated.playerColor);
           setOpponentMode(hydrated.opponentMode);
           opponentModeRef.current = hydrated.opponentMode;
-          const derivedScoring = deriveFinishedScoringFromTree(hydrated.tree);
+          const derivedScoring = deriveFinishedScoringFromTree(
+            hydrated.tree,
+            hydrated.deadStoneCoords,
+          );
           setScoringState(derivedScoring);
           if (derivedScoring) settledGamesRef.current.add(fallback.gameId);
           if (hydrated.hydrated && hydrated.sgf) {

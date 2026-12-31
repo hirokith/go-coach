@@ -131,8 +131,9 @@ export default function App() {
     [initialDrillTarget],
   );
   const initialScoringState = useMemo(
-    () => deriveFinishedScoringFromTree(initialHydration.tree),
-    [initialHydration.tree],
+    () =>
+      deriveFinishedScoringFromTree(initialHydration.tree, initialHydration.deadStoneCoords),
+    [initialHydration.deadStoneCoords, initialHydration.tree],
   );
   const initialDrillState = useMemo(
     () =>

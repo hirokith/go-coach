@@ -38,6 +38,7 @@ export interface SyncedGameSnapshot {
   opponentMode?: OpponentMode;
   studyMode: boolean;
   cursorDepth?: number;
+  deadStoneCoords?: string[];
   updatedAt: number;
 }
 

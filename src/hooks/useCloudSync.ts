@@ -270,6 +270,9 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
             ...(g.snapshot.cursorDepth !== undefined
               ? { cursorDepth: g.snapshot.cursorDepth }
               : {}),
+            ...(g.snapshot.deadStoneCoords !== undefined
+              ? { deadStoneCoords: g.snapshot.deadStoneCoords }
+              : {}),
             updatedAt: g.snapshot.updatedAt || g.updatedAt,
           });
         }

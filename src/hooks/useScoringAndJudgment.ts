@@ -4,7 +4,7 @@ import { formatRulesetNameForLocale } from '../../shared/i18n';
 import { isTerritoryRuleset } from '../../shared/rules';
 import { getActiveLocale, i18n } from '../i18n';
 import type { ScoringBreakdown } from '../core/scoringTypes';
-import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
+import { BLACK, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
 import { playSettlementChime } from '../core/gameSound';
 import {
   type AppRouteView,
@@ -235,12 +235,21 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       setJudgmentOpen(false);
       onClearBoardOverlays();
 
+      const isResignCode = /^[BW]\+R(?:esign)?$/i.test(args.resultCode.trim());
+      const deadStoneCoords =
+        args.deadStones !== undefined
+          ? [...args.deadStones]
+              .map((p) => ptToCoord(p))
+              .filter((c) => c && c !== 'PASS')
+          : undefined;
       setScoringState({
         mode: 'finished',
         overlayVisible: true,
         headlineZh: args.resultZh,
         ...(args.sublineZh ? { sublineZh: args.sublineZh } : {}),
         winner: args.winner,
+        resultCode: args.resultCode,
+        resultMarginAbs: isResignCode ? null : args.marginAbs,
         deadStones: args.deadStones ?? new Set<number>(),
         score: args.score ?? null,
       });
@@ -254,6 +263,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         opponentMode: mode,
         studyMode: activeViewRef.current === 'review',
         cursorDepth: tree.current.depth,
+        ...(deadStoneCoords !== undefined ? { deadStoneCoords } : {}),
         updatedAt: now,
       });
       onSnapshotSaved(gameId, sgf);

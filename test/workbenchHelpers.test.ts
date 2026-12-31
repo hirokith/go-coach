@@ -44,14 +44,55 @@ describe('workbenchHelpers', () => {
     expect(deriveFinishedScoringFromTree(drawTree)?.winner).toBe(0);
 
     const scoreTree = new GameTree19({ komi: 7.5 });
-    scoreTree.info.RE = 'W+2.5';
+    scoreTree.info.RE = 'W+7.5';
     const scoreState = deriveFinishedScoringFromTree(scoreTree);
     expect(scoreState?.mode).toBe('finished');
-    expect(scoreState?.headlineZh).toBe('白胜 2.5 目');
+    expect(scoreState?.headlineZh).toBe('白胜 7.5 目');
     expect(scoreState?.winner).toBe(WHITE);
+    expect(scoreState?.resultCode).toBe('W+7.5');
+    expect(scoreState?.resultMarginAbs).toBe(7.5);
     expect(scoreState?.score).not.toBeNull();
+
+    // 旧存档缺少死子记录导致重算与 RE 冲突时：保留 RE 胜方与胜差，隐藏不可靠分项
+    const mismatchedTree = new GameTree19({ komi: 7.5 });
+    mismatchedTree.info.RE = 'W+2.5';
+    const mismatchedState = deriveFinishedScoringFromTree(mismatchedTree);
+    expect(mismatchedState?.mode).toBe('finished');
+    expect(mismatchedState?.headlineZh).toBe('白胜 2.5 目');
+    expect(mismatchedState?.winner).toBe(WHITE);
+    expect(mismatchedState?.resultCode).toBe('W+2.5');
+    expect(mismatchedState?.resultMarginAbs).toBe(2.5);
+    expect(mismatchedState?.score).toBeNull();
     expect(buildInitialTopCoords('R4', ['R4', 'S3'])).toEqual(['R4']);
     expect(buildInitialTopCoords('', ['D4', 'Q16'])).toEqual(['D4']);
+  });
+
+  it('deriveFinishedScoringFromTree 带死子日本规则终局刷新还原明细，缺失死子时保留 RE 胜差', () => {
+    const sgf =
+      '(;GM[1]FF[4]SZ[19]KM[6.5]RU[Japanese]RE[B+3.5];B[da];W[bb];B[db];W[pp];B[dc];W[pq];B[dd];W[pr];B[cd];W[qp];B[bd];W[qq];B[ad];W[qr])';
+    const tree = GameTree19.fromSGF(sgf);
+
+    // 确认过死子 bb (B18) 的新存档：精确重建明细（黑空 9、白死子 1、黑胜 3.5 目）
+    const withDead = deriveFinishedScoringFromTree(tree, ['B18']);
+    expect(withDead).not.toBeNull();
+    expect(withDead?.winner).toBe(BLACK);
+    expect(withDead?.resultCode).toBe('B+3.5');
+    expect(withDead?.resultMarginAbs).toBe(3.5);
+    expect(withDead?.deadStones.size).toBe(1);
+    expect(withDead?.score).not.toBeNull();
+    expect(withDead?.score?.margin).toBe(3.5);
+    expect(withDead?.score?.blackTerritory).toBe(9);
+    expect(withDead?.score?.deadWhite).toBe(1);
+
+    // 缺少 deadStoneCoords 的旧存档：严禁回落成白胜 6.5 目，仅保留 RE[B+3.5] 并隐藏分项
+    const withoutDead = deriveFinishedScoringFromTree(tree);
+    expect(withoutDead).not.toBeNull();
+    expect(withoutDead?.winner).toBe(BLACK);
+    expect(withoutDead?.resultCode).toBe('B+3.5');
+    expect(withoutDead?.resultMarginAbs).toBe(3.5);
+    expect(withoutDead?.headlineZh).toBe('黑胜 3.5 目');
+    expect(withoutDead?.deadStones.size).toBe(0);
+    expect(withoutDead?.score).toBeNull();
   });
 
   it('goToMainLineMove 与 splitProseSectionForMove 行为准确', () => {

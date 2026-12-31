@@ -189,4 +189,118 @@ test.describe('i18n auto-detection & multi-ruleset', () => {
 
     await context.close();
   });
+
+  test('preserves dead-stone Japanese scorecard margin across reload and legacy fallback', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      locale: 'en-US',
+      viewport: { width: 1280, height: 840 },
+    });
+    const page = await context.newPage();
+    await installMockKataGoWorker(page);
+
+    const gameId = 'g_dead_repro';
+    const sgf =
+      '(;GM[1]FF[4]SZ[19]KM[6.5]RU[Japanese];B[da];W[bb];B[db];W[pp];B[dc];W[pq];B[dd];W[pr];B[cd];W[qp];B[bd];W[qq];B[ad];W[qr])';
+
+    await page.goto('/');
+    await page.evaluate(
+      ({ id, sgfText }) => {
+        localStorage.setItem(
+          `go-coach:sgf-v1:${id}`,
+          JSON.stringify({
+            sgf: sgfText,
+            playerColor: 'black',
+            opponentMode: 'human',
+            studyMode: false,
+            cursorDepth: 14,
+            updatedAt: Date.now(),
+          }),
+        );
+        localStorage.setItem(
+          'go-coach:recent-games-v1',
+          JSON.stringify([
+            {
+              gameId: id,
+              title: 'Dead Stone Repro',
+              moveCount: 14,
+              kyu: 15,
+              playerColor: 'black',
+              opponentMode: 'human',
+              studyMode: false,
+              ruleset: 'japanese',
+              komi: 6.5,
+              handicap: 0,
+              updatedAt: Date.now(),
+            },
+          ]),
+        );
+      },
+      { id: gameId, sgfText: sgf },
+    );
+
+    await page.goto(`/g/${gameId}`);
+    const board = page.locator('svg[aria-label="19×19 Go board"]');
+    await expect(board).toBeVisible();
+
+    // Open End menu -> Count & Score
+    await page.getByRole('button', { name: /End/ }).click();
+    await page.getByRole('menuitem', { name: /Count & Score/ }).click();
+    const confirmRegion = page.getByRole('region', { name: 'Confirm Counting' });
+    await expect(confirmRegion).toBeVisible();
+
+    // Ensure white stone at bb (x=1, y=1 => B18) is marked dead (auto-estimate may already mark it dead)
+    const confirmText = await confirmRegion.innerText();
+    if (!confirmText.includes('Dead 1')) {
+      const box = await board.boundingBox();
+      if (!box) throw new Error('Board SVG boundingBox unavailable');
+      const clickX = box.x + ((44 + 1 * 52) / 1024) * box.width;
+      const clickY = box.y + ((44 + 1 * 52) / 1024) * box.height;
+      await page.mouse.click(clickX, clickY);
+    }
+
+    await expect(confirmRegion.getByText('Black leads by 3.5 pts')).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm Result' }).click();
+
+    const resultRegion = page.getByRole('region', { name: 'Game Result' });
+    await expect(resultRegion.getByText('Black wins by 3.5 pts')).toBeVisible();
+    const saved = await page.evaluate((id) => {
+      const raw = localStorage.getItem(`go-coach:sgf-v1:${id}`);
+      return raw ? (JSON.parse(raw) as { sgf: string; deadStoneCoords?: string[] }) : null;
+    }, gameId);
+    expect(saved?.sgf).toContain('RE[B+3.5]');
+    expect(saved?.deadStoneCoords).toContain('B18');
+
+    // Reload with deadStoneCoords intact -> Scorecard must keep B+3.5, territory 9, dead 1
+    await page.reload();
+    await page.getByRole('button', { name: 'Scorecard' }).click();
+    const reloadedRegion = page.getByRole('region', { name: 'Game Result' });
+    await expect(reloadedRegion).toBeVisible();
+    await expect(reloadedRegion.getByText('Black wins by 3.5 pts')).toBeVisible();
+    await expect(reloadedRegion.getByText(/6\.5 pts/)).toHaveCount(0);
+    await expect(reloadedRegion.getByText(/Territory 9/)).toBeVisible();
+    await expect(reloadedRegion.getByText(/Dead 1/)).toBeVisible();
+
+    // Simulate legacy snapshot lacking deadStoneCoords -> must keep B+3.5 and hide breakdown
+    await page.evaluate((id) => {
+      const key = `go-coach:sgf-v1:${id}`;
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      delete parsed.deadStoneCoords;
+      localStorage.setItem(key, JSON.stringify(parsed));
+    }, gameId);
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Scorecard' }).click();
+    const legacyRegion = page.getByRole('region', { name: 'Game Result' });
+    await expect(legacyRegion).toBeVisible();
+    await expect(legacyRegion.getByText('Black wins by 3.5 pts')).toBeVisible();
+    await expect(legacyRegion.getByText(/6\.5 pts/)).toHaveCount(0);
+    await expect(legacyRegion.getByText(/resignation/i)).toHaveCount(0);
+    await expect(legacyRegion.getByText(/Territory/)).toHaveCount(0);
+
+    await context.close();
+  });
 });

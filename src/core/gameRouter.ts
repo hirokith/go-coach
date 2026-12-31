@@ -68,6 +68,7 @@ export interface LocalGameSnapshot {
   opponentMode?: OpponentMode;
   studyMode: boolean;
   cursorDepth?: number;
+  deadStoneCoords?: string[];
   updatedAt: number;
 }
 
@@ -415,12 +416,18 @@ export function loadLocalGameSnapshot(gameId: string): LocalGameSnapshot | null 
       parsed.cursorDepth >= 0
         ? parsed.cursorDepth
         : undefined;
+    const deadStoneCoords = Array.isArray(parsed.deadStoneCoords)
+      ? parsed.deadStoneCoords.filter(
+          (c): c is string => typeof c === 'string' && c.trim().length > 0,
+        )
+      : undefined;
     return {
       sgf: parsed.sgf,
       playerColor: parsed.playerColor === 'white' ? 'white' : 'black',
       opponentMode: parsed.opponentMode === 'human' ? 'human' : 'ai',
       studyMode: Boolean(parsed.studyMode),
       ...(cursorDepth !== undefined ? { cursorDepth } : {}),
+      ...(deadStoneCoords !== undefined ? { deadStoneCoords } : {}),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     };
   } catch {

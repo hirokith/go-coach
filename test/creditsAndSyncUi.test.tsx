@@ -5,6 +5,7 @@ import type { AuthUserProfile } from '../shared/account';
 import { AI_CREDIT_COST, type CreditWalletSummary } from '../shared/credits';
 import type { CloudSyncSnapshot } from '../shared/sync';
 import { AccountModal } from '../src/components/AccountModal';
+import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
 import { GoBowlBadge } from '../src/components/GoBowlBadge';
 import { GuestImportModal } from '../src/components/GuestImportModal';
 import { setUserLocale } from '../src/i18n';
@@ -1060,6 +1061,32 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
       expect(screen.getByText(c.plus)).toBeTruthy();
       unmount2();
     }
+    act(() => {
+      setUserLocale('zh-CN', { persist: false });
+    });
+  });
+
+  it('renders exact RE margin on BoardScoringOverlay when legacy score breakdown is omitted', () => {
+    act(() => {
+      setUserLocale('en', { persist: false });
+    });
+    render(
+      <BoardScoringOverlay
+        mode="finished"
+        opponentMode="human"
+        playerNumColor={1}
+        headlineZh="B+3.5"
+        winner={1}
+        resultCode="B+3.5"
+        resultMarginAbs={3.5}
+        score={null}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByText('Black wins by 3.5 pts')).toBeTruthy();
+    expect(screen.queryByText(/6\.5/)).toBeNull();
+    expect(screen.queryByText(/resignation/i)).toBeNull();
+    expect(screen.queryByText('Territory')).toBeNull();
     act(() => {
       setUserLocale('zh-CN', { persist: false });
     });
