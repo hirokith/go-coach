@@ -460,7 +460,8 @@ export function buildSlideFromBoardDemo19(opts: {
   };
 }
 
-const MOVE_MENTION_RE = /第\s*(\d{1,3})\s*手/g;
+const MOVE_MENTION_RE =
+  /第\s*(\d{1,3})\s*手|(\d{1,3})\s*手目|(\d{1,3})\s*수|\b[Mm]ove\s+(\d{1,3})\b/g;
 const COORD_SCAN_RE = /(?<![A-Za-z0-9])([A-HJ-T](?:1[0-9]|[1-9]))(?![A-Za-z0-9])/g;
 const COUNTERFACTUAL_SPLIT_RE = /(?:当时若能|当时如果|当时应|其实这时候应该|其实刚才|如果走在|如果黑棋自己先|如果白棋自己先|若能果断|应优先在|更推荐下在)/;
 const MISSED_POINT_PREFIX_RE = /(?:错过|漏过|放过|错失)[^。，；\n]{0,12}$/;
@@ -474,7 +475,7 @@ export function extractProseMoveNumbers19(text: string): number[] {
   let match: RegExpExecArray | null;
   MOVE_MENTION_RE.lastIndex = 0;
   while ((match = MOVE_MENTION_RE.exec(text)) !== null) {
-    const n = Number(match[1]);
+    const n = Number(match[1] ?? match[2] ?? match[3] ?? match[4]);
     if (n > 0 && !seen.has(n)) {
       seen.add(n);
       result.push(n);

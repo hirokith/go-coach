@@ -1,4 +1,5 @@
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   Moon,
@@ -20,7 +21,8 @@ import type {
   PlayerColor,
 } from '../shared/types';
 import { formatCompactCreditsBadge } from '../shared/credits';
-import { formatStandardRank } from '../shared/types';
+import { formatStandardRankForLocale } from '../shared/i18n';
+import { applyCloudLocalePreference } from './i18n';
 import { AccountModal, type AccountModalTab } from './components/AccountModal';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import { CharacterAvatar } from './components/CharacterAvatar';
@@ -114,6 +116,7 @@ import { useWorkbenchNavigation } from './hooks/useWorkbenchNavigation';
 const INITIAL_ROUTE = resolveInitialGameRoute();
 
 export default function App() {
+  const { t } = useTranslation();
   const initialMistakes = useMemo(() => loadMistakeBook(), []);
   const initialDrillTarget = useMemo(() => {
     if (!INITIAL_ROUTE.drill || !INITIAL_ROUTE.moveNum) return null;
@@ -216,6 +219,10 @@ export default function App() {
   const resetActiveBoardContextRef = useRef<() => void>(() => {});
   const hasAutoPromptedAuthRef = useRef(false);
   const {
+    locale,
+    handleChangeLocale,
+    defaultRuleset,
+    handleChangeDefaultRuleset,
     themeMode,
     handleToggleTheme,
     handleChangeTheme,
@@ -378,14 +385,14 @@ export default function App() {
   const getCurrentGameTitle = useCallback(
     (isReview: boolean, kyu: number) =>
       isReview
-        ? treeRef.current.info.EV || treeRef.current.info.GN || '棋谱复盘研究'
+        ? treeRef.current.info.EV || treeRef.current.info.GN || t('game.studyTitle')
         : opponentModeRef.current === 'human'
-          ? treeRef.current.info.EV || treeRef.current.info.GN || '人人对弈'
-          : `人机对弈 (${formatStandardRank(kyu)})`,
-    [],
+          ? treeRef.current.info.EV || treeRef.current.info.GN || t('game.humanPlayingTitle')
+          : t('game.aiPlayingTitle', { rank: formatStandardRankForLocale(kyu, locale) }),
+    [locale, t],
   );
 
-  const speech = useSpeechSynthesis(false);
+  const speech = useSpeechSynthesis(false, locale);
   const pwa = usePwa();
 
   const {
@@ -425,10 +432,10 @@ export default function App() {
 
   const handleInstallPwa = useCallback(async () => {
     const outcome = await pwa.installApp();
-    if (outcome === 'installed') showToast('弈境已安装或将在独立窗口中打开');
-    else if (outcome === 'canceled') showToast('已取消安装，之后可随时在左侧栏或设置中再次安装');
-    else if (outcome === 'error') showToast('暂无法启动安装，请尝试通过浏览器菜单添加到主屏幕');
-  }, [pwa, showToast]);
+    if (outcome === 'installed') showToast(t('game.toastInstalled'));
+    else if (outcome === 'canceled') showToast(t('game.toastInstallCanceled'));
+    else if (outcome === 'error') showToast(t('game.toastInstallError'));
+  }, [pwa, showToast, t]);
 
   const session = useCoachSession({
     gameId,
@@ -554,8 +561,10 @@ export default function App() {
       soundEnabled,
       boardPerspective,
       showMoveNumbers,
+      locale,
+      defaultRuleset,
     }),
-    [themeMode, soundEnabled, boardPerspective, showMoveNumbers],
+    [themeMode, soundEnabled, boardPerspective, showMoveNumbers, locale, defaultRuleset],
   );
   const cloudSync = useCloudSync({
     userId: auth.user?.id ?? null,
@@ -577,6 +586,12 @@ export default function App() {
         if (snap.prefs.boardPerspective) handleChangePerspective(snap.prefs.boardPerspective);
         if (typeof snap.prefs.showMoveNumbers === 'boolean') {
           handleChangeShowMoveNumbers(snap.prefs.showMoveNumbers);
+        }
+        if (snap.prefs.locale) {
+          applyCloudLocalePreference(snap.prefs.locale, snap.prefs.updatedAt ?? Date.now());
+        }
+        if (snap.prefs.defaultRuleset) {
+          handleChangeDefaultRuleset(snap.prefs.defaultRuleset);
         }
       }
     },
@@ -611,7 +626,7 @@ export default function App() {
   }, [canAutoSyncBoardToSession, session.connected, gameId, syncGame]);
   const accountCreditsBadge =
     auth.user && (credits.wallet?.isUnlimited || auth.user.isUnlimitedAi)
-      ? '无限'
+      ? t('game.creditsUnlimitedShort')
       : auth.user && credits.wallet
         ? formatCompactCreditsBadge(credits.wallet.availableBalance)
         : null;
@@ -804,7 +819,7 @@ export default function App() {
       const parentNd = tree.findNodeById(parentNodeId);
       if (!parentNd) return false;
       if (chosenPt !== PASS && !parentNd.board.isLegal(chosenPt)) {
-        showToast('该位置当前无法落子');
+        showToast(t('game.toastIllegalPos'));
         return false;
       }
       setTacticalOverlay(null);
@@ -1302,7 +1317,7 @@ export default function App() {
             className="go-font-display gap-1 px-2 text-[var(--go-text-2)] hover:text-[var(--go-accent-text)]"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>大厅</span>
+            <span>{t('nav.home')}</span>
           </Button>
           <span className="h-4 w-px bg-[var(--go-line)]" aria-hidden="true" />
           <BrandLogoIcon className="h-7 w-7 shrink-0" />
@@ -1311,7 +1326,7 @@ export default function App() {
           </h1>
         </div>
 
-        <nav className="flex items-center gap-1" aria-label="场馆切换">
+        <nav className="flex items-center gap-1" aria-label={t('game.venueNavAria')}>
           <Button
             variant={activeView === 'games' ? 'warm' : 'ghost'}
             size="sm"
@@ -1319,7 +1334,7 @@ export default function App() {
             className="gap-1"
           >
             <ScrollText className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">战谱馆</span>
+            <span className="hidden sm:inline">{t('nav.games')}</span>
           </Button>
           <Button
             variant={activeView === 'drills' ? 'warm' : 'ghost'}
@@ -1328,7 +1343,7 @@ export default function App() {
             className="gap-1"
           >
             <Target className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">错题集</span>
+            <span className="hidden sm:inline">{t('nav.drills')}</span>
           </Button>
           <Button
             variant={activeView === 'stats' ? 'warm' : 'ghost'}
@@ -1337,13 +1352,13 @@ export default function App() {
             className="gap-1"
           >
             <TrendingUp className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">战绩</span>
+            <span className="hidden sm:inline">{t('nav.stats')}</span>
           </Button>
           <span className="mx-0.5 hidden h-4 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
           <IconButton
             size="md"
             onClick={handleToggleTheme}
-            aria-label="切换昼夜主题"
+            aria-label={t('nav.themeToggle')}
           >
             {themeMode === 'night' ? (
               <Sun className="h-4 w-4 text-[var(--go-accent)]" />
@@ -1354,7 +1369,7 @@ export default function App() {
           <IconButton
             size="md"
             onClick={handleToggleSound}
-            aria-label="切换落子音效"
+            aria-label={t('nav.soundToggle')}
           >
             {soundEnabled ? (
               <Volume2 className="h-4 w-4 text-[var(--go-accent)]" />
@@ -1365,14 +1380,14 @@ export default function App() {
           <IconButton
             size="md"
             onClick={() => setOpenDialog('settings')}
-            aria-label="系统设置"
+            aria-label={t('nav.settings')}
           >
             <Settings className="h-4 w-4" />
           </IconButton>
           <button
             type="button"
             onClick={() => openAccountModal('profile')}
-            aria-label={auth.user ? `账号：${auth.displayName}` : '登录账号'}
+            aria-label={auth.user ? `${t('nav.account')}: ${auth.displayName}` : t('nav.login')}
             className="go-font-display inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--go-line-strong)] bg-[var(--go-surface-2)]/85 py-1 pr-2.5 pl-1 text-xs font-semibold text-[var(--go-text-1)] transition hover:border-[var(--go-accent-border)] hover:text-[var(--go-accent-text)]"
           >
             <CharacterAvatar
@@ -1382,7 +1397,7 @@ export default function App() {
               decorative
             />
             <span className="max-w-[72px] truncate">
-              {auth.user ? auth.displayName : '登录'}
+              {auth.user ? auth.displayName : t('nav.login')}
             </span>
             {auth.user && accountCreditsBadge && (
               <span className="rounded-full bg-[var(--go-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--go-accent-text)] tabular-nums">
@@ -1439,6 +1454,8 @@ export default function App() {
             onToggleTheme={handleToggleTheme}
             onToggleSound={handleToggleSound}
             onOpenSettings={() => setOpenDialog('settings')}
+            defaultRuleset={defaultRuleset}
+            onChangeLocale={handleChangeLocale}
             accountLabel={auth.displayName}
             accountAvatarUrl={auth.avatarUrl}
             accountLoggedIn={Boolean(auth.user)}
@@ -1458,7 +1475,7 @@ export default function App() {
 
         {activeView === 'games' && (
           <>
-            {renderVenueHeader('战谱馆')}
+            {renderVenueHeader(t('games.title'))}
             <GamesLibraryView
               currentGameId={gameId}
               games={recentGames}
@@ -1473,7 +1490,7 @@ export default function App() {
                 const fullUrl = `${window.location.origin}${path}`;
                 try {
                   await navigator.clipboard.writeText(fullUrl);
-                  showToast(`已复制「${label}」独立链接`);
+                  showToast(t('game.toastLinkCopiedNamed', { label }));
                 } catch {
                   showToast(fullUrl);
                 }
@@ -1488,7 +1505,7 @@ export default function App() {
 
         {activeView === 'drills' && (
           <>
-            {renderVenueHeader('残局错题集')}
+            {renderVenueHeader(t('drills.venueTitle'))}
             <DrillsBookView
               mistakes={mistakes}
               profile={session.profile}
@@ -1501,8 +1518,8 @@ export default function App() {
                   inspectDemo: {
                     moves: item.bestPv.slice(0, 4),
                     highlights: [
-                      { coord: item.playedCoord, tone: 'bad', label: '实战' },
-                      { coord: item.bestCoord, tone: 'good', label: '正解' },
+                      { coord: item.playedCoord, tone: 'bad', label: t('fallbackCoach.hlActual') },
+                      { coord: item.bestCoord, tone: 'good', label: t('tactical.sealSolution') },
                     ],
                   },
                 })
@@ -1510,7 +1527,7 @@ export default function App() {
               onDeleteMistake={(id) => {
                 cloudSync.recordDeletedMistake(id);
                 setMistakes(deleteMistakeItem(id));
-                showToast('已从错题本移除');
+                showToast(t('game.toastMistakeDeleted'));
               }}
               onBackToBoard={() => nav.openStandalonePage('home')}
             />
@@ -1519,7 +1536,7 @@ export default function App() {
 
         {activeView === 'stats' && (
           <>
-            {renderVenueHeader('修行战绩')}
+            {renderVenueHeader(t('stats.title'))}
             <StatsAnalysisView
               profile={session.profile}
               games={recentGames}
@@ -1537,6 +1554,7 @@ export default function App() {
             activeView={activeView}
             gameId={gameId}
             gameTitle={getCurrentGameTitle(studyMode, session.profile.currentKyu)}
+            ruleset={treeRef.current.ruleset}
             currentKyu={session.profile.currentKyu}
             onChangeKyu={gameActions.handleChangeCurrentKyu}
             studyMode={studyMode}
@@ -1673,9 +1691,9 @@ export default function App() {
                 await navigator.clipboard.writeText(window.location.href);
                 const suffix =
                   activeView === 'review' && currentNode.depth > 0
-                    ? `（复盘第 ${currentNode.depth} 手）`
+                    ? ` (${t('common.moveNumber', { n: currentNode.depth })})`
                     : '';
-                showToast(`已复制当前棋局链接${suffix}`);
+                showToast(t('game.toastLinkCopied', { suffix }));
               } catch {
                 showToast(`当前链接：${window.location.pathname}${window.location.search}`);
               }
@@ -1730,7 +1748,7 @@ export default function App() {
             onDismissReviewError={() => setReviewTask(null)}
             onToggleAnnotateMode={() => {
               if (setupDraft) {
-                showToast('请先点击“完成摆子”或“取消”后再圈选提问');
+                showToast(t('game.toastSetupFirst'));
                 return;
               }
               presentation.setPresentationState(null);
@@ -1822,12 +1840,12 @@ export default function App() {
           role="status"
           className="go-glass-panel fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2 rounded-2xl py-1.5 pr-1.5 pl-3.5 text-xs text-[var(--go-text-1)]"
         >
-          <span className="font-medium">发现弈境新版本</span>
+          <span className="font-medium">{t('game.toastNewVersion')}</span>
           <Button variant="primary" size="xs" onClick={pwa.applyUpdate}>
             <RefreshCw className="h-3 w-3" />
-            <span>立即更新</span>
+            <span>{t('settings.updateNow')}</span>
           </Button>
-          <IconButton size="sm" onClick={pwa.dismissUpdate} aria-label="稍后更新">
+          <IconButton size="sm" onClick={pwa.dismissUpdate} aria-label={t('game.toastUpdateLater')}>
             <X className="h-3.5 w-3.5" />
           </IconButton>
         </div>
@@ -1859,12 +1877,17 @@ export default function App() {
         currentKyu={session.profile.currentKyu}
         playerColor={playerColor}
         handicap={treeRef.current.handicap}
+        defaultRuleset={defaultRuleset}
         onClose={() => setOpenDialog(null)}
         onStartNewGame={gameActions.handleStartNewGame}
       />
 
       <SettingsDialog
         open={settingsOpen}
+        locale={locale}
+        onChangeLocale={handleChangeLocale}
+        defaultRuleset={defaultRuleset}
+        onChangeDefaultRuleset={handleChangeDefaultRuleset}
         passcode={passcode}
         confirmTap={confirmTap}
         showLiberties={showLiberties}
@@ -1879,7 +1902,7 @@ export default function App() {
           speech.supported
             ? () =>
                 speech.speakText(
-                  `${auth.displayName}，我是藤原佐为。落子无悔，让我们一起复盘 Q16 与 D4 的精彩变化吧。`,
+                  t('game.voicePreviewSample', { name: auth.displayName }),
                   'settings_preview',
                 )
             : undefined
@@ -1897,9 +1920,9 @@ export default function App() {
         engineSummary={
           engineReady
             ? engineReady.humanModelName
-              ? '已就绪 · 拟真棋风'
-              : '已就绪'
-            : '准备中…'
+              ? t('game.engineReadyHuman')
+              : t('game.engineReady')
+            : t('game.enginePreparing')
         }
         onClose={() => setOpenDialog(null)}
         onInstallPwa={() => void handleInstallPwa()}

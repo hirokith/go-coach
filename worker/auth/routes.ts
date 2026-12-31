@@ -2,6 +2,7 @@
  * /api/auth/* 与 /api/me/* 边缘路由聚合
  */
 import { type AuthSessionResponse, validateDisplayName } from '../../shared/account';
+import { buildLocalizedErrorJson, resolveRequestLocale } from '../i18n';
 import { validateAndSanitizeAvatar } from './avatar';
 import { generateId } from './crypto';
 import { requestEmailOtp, verifyEmailOtp } from './emailOtp';
@@ -41,10 +42,11 @@ export async function handleAuthAndProfileRequest(
 ): Promise<Response> {
   const method = request.method.toUpperCase();
   const path = url.pathname;
+  const locale = resolveRequestLocale(request, undefined, 'zh-CN');
 
   // CSRF Origin 检查（所有写操作）
   if (method !== 'GET' && method !== 'HEAD' && !isAllowedMutationOrigin(request, url)) {
-    return jsonNoStore({ error: '非法跨站请求' }, 403);
+    return jsonNoStore(buildLocalizedErrorJson(locale, 'invalid_origin'), 403);
   }
 
   // 1. 获取当前会话状态
@@ -69,7 +71,7 @@ export async function handleAuthAndProfileRequest(
   }
 
   if (!env.DB) {
-    return jsonNoStore({ error: '账号数据库（D1）尚未配置，请先完成绑定' }, 503);
+    return jsonNoStore(buildLocalizedErrorJson(locale, 'db_unconfigured'), 503);
   }
 
   // 2. 发送邮箱验证码
@@ -78,6 +80,7 @@ export async function handleAuthAndProfileRequest(
     const email = typeof body?.email === 'string' ? body.email : '';
     const turnstileToken =
       typeof body?.turnstileToken === 'string' ? body.turnstileToken : undefined;
+    const reqLocale = resolveRequestLocale(request, body?.locale, locale);
     const remoteIp = request.headers.get('CF-Connecting-IP');
 
     const res = await requestEmailOtp({
@@ -87,6 +90,7 @@ export async function handleAuthAndProfileRequest(
       email,
       turnstileToken,
       remoteIp,
+      locale: reqLocale,
     });
     if (!res.ok) {
       const headers = new Headers();
@@ -132,7 +136,7 @@ export async function handleAuthAndProfileRequest(
   // 以下接口均要求已登录
   const session = await resolveSessionFromRequest(request, env);
   if (!session) {
-    return jsonNoStore({ error: '请先登录账号' }, 401);
+    return jsonNoStore(buildLocalizedErrorJson(locale, 'auth_required'), 401);
   }
 
   // 5. 获取本人资料

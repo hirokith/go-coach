@@ -7,11 +7,13 @@
 import hikaruAvatarUrl from '../assets/characters/hikaru-avatar.webp';
 import saiAvatarUrl from '../assets/characters/sai-avatar.webp';
 import saiSpiritUrl from '../assets/characters/sai-spirit.webp';
+import { formatStandardRankForLocale, type AppLocale } from '../../shared/i18n';
 import {
-  formatStandardRank,
   type OpponentMode,
   type PlayerColor,
 } from '../../shared/types';
+import { LOCALE_MESSAGES } from '../../shared/locales';
+import { getActiveLocale } from '../i18n';
 import { BLACK, type StoneNumColor } from './board19';
 
 export type CharacterId = 'hikaru' | 'sai';
@@ -51,19 +53,22 @@ export const CHARACTER_MAP: Record<CharacterId, CharacterMeta> = {
 };
 
 /**
- * 获取棋盘对峙席位的人物与文案元信息
+ * 获取棋盘对峙席位的人物与文案元信息（未自定义昵称时按语言切换默认角色名）
  */
 export function getSeatCharacterMeta(args: {
   color: StoneNumColor;
   opponentMode: OpponentMode;
   playerColor: PlayerColor;
   playerDisplayName?: string;
+  locale?: AppLocale;
 }): SeatCharacterMeta {
   const { color, opponentMode, playerColor, playerDisplayName } = args;
+  const locale = args.locale ?? getActiveLocale();
+  const msg = LOCALE_MESSAGES[locale].common;
   const isBlack = color === BLACK;
 
   if (opponentMode === 'human') {
-    const label = isBlack ? '黑方' : '白方';
+    const label = isBlack ? msg.black : msg.white;
     return { label, compactLabel: label };
   }
 
@@ -71,7 +76,7 @@ export function getSeatCharacterMeta(args: {
     (playerColor === 'black' && isBlack) || (playerColor === 'white' && !isBlack);
 
   if (isPlayerSeat) {
-    const label = (playerDisplayName ?? '').trim() || HIKARU_CHARACTER.nameZh;
+    const label = (playerDisplayName ?? '').trim() || msg.characters.hikaru;
     return {
       character: 'hikaru',
       label,
@@ -81,8 +86,8 @@ export function getSeatCharacterMeta(args: {
 
   return {
     character: 'sai',
-    label: SAI_CHARACTER.nameZh,
-    compactLabel: SAI_CHARACTER.shortNameZh,
+    label: msg.characters.sai,
+    compactLabel: msg.characters.saiShort,
   };
 }
 
@@ -94,13 +99,16 @@ export function getSgfPlayerNames(args: {
   playerColor: PlayerColor;
   currentKyu: number;
   playerDisplayName?: string;
+  locale?: AppLocale;
 }): { blackName: string; whiteName: string } {
   const { opponentMode, playerColor, currentKyu, playerDisplayName } = args;
+  const locale = args.locale ?? getActiveLocale();
+  const msg = LOCALE_MESSAGES[locale].common;
   if (opponentMode === 'human') {
-    return { blackName: '黑方', whiteName: '白方' };
+    return { blackName: msg.black, whiteName: msg.white };
   }
-  const humanName = (playerDisplayName ?? '').trim() || HIKARU_CHARACTER.nameZh;
-  const saiName = `${SAI_CHARACTER.nameZh} (${formatStandardRank(currentKyu)})`;
+  const humanName = (playerDisplayName ?? '').trim() || msg.characters.hikaru;
+  const saiName = `${msg.characters.sai} (${formatStandardRankForLocale(currentKyu, locale)})`;
   return {
     blackName: playerColor === 'black' ? humanName : saiName,
     whiteName: playerColor === 'white' ? humanName : saiName,

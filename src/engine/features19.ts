@@ -1,6 +1,7 @@
 /**
  * 19×19 KataGo v7 神经网络输入特征层 + SGFMetadata 192维人类段位特征层
  */
+import { type GoRuleset, isTerritoryRuleset } from '../../shared/rules';
 import type { PlayerColor } from '../../shared/types';
 import { AREA, BLACK, EMPTY, N, oppColor, type StoneNumColor, WHITE } from '../core/board19';
 import { NUM_INPUT_META_CHANNELS_V1 } from './katagoParser';
@@ -301,6 +302,7 @@ export interface KataInputPosition19 {
   pla: StoneNumColor;
   recent: Array<{ move: number; color: StoneNumColor }>;
   komi: number;
+  ruleset?: GoRuleset;
   banned: Uint8Array | null;
   prev?: { stones: Uint8Array; ko: number };
   prevPrev?: { stones: Uint8Array; ko: number };
@@ -378,32 +380,55 @@ export function fillInputsV7_19(
 
   const prev = turns < 1 ? pos : pos.prev ?? pos;
   const prevPrev = turns < 2 ? prev : pos.prevPrev ?? prev;
+  const isTerritory = isTerritoryRuleset(pos.ruleset);
   fillLadders19(stones, pos.ko, scratchLad0, scratchWork, opp);
   fillLadders19(prev.stones, prev.ko, scratchLad1);
   fillLadders19(prevPrev.stones, prevPrev.ko, scratchLad2);
-  fillAreaMap19(stones, scratchArea);
+  // 对齐 KataGo 上游 nninputs.cpp：SCORING_TERRITORY 且 encorePhase < 2 时省略空间通道 18..19
+  if (!isTerritory) {
+    fillAreaMap19(stones, scratchArea);
+  }
 
   for (let p = 0; p < AREA; p++) {
     if (scratchLad0[p]) set(p, 14);
     if (scratchLad1[p]) set(p, 15);
     if (scratchLad2[p]) set(p, 16);
     if (scratchWork[p]) set(p, 17);
-    if (scratchArea[p] === pla) set(p, 18);
-    else if (scratchArea[p] === opp) set(p, 19);
+    if (!isTerritory) {
+      if (scratchArea[p] === pla) set(p, 18);
+      else if (scratchArea[p] === opp) set(p, 19);
+    }
   }
 
   const selfKomi = pla === WHITE ? pos.komi : -pos.komi;
   const bound = AREA + 20;
   const clampedKomi = Math.max(-bound, Math.min(bound, selfKomi));
   global[gOffset + 5] = clampedKomi / 20.0;
-  global[gOffset + 6] = 1.0; // positional superko
-  global[gOffset + 7] = 0.5; // area scoring
+  // 对齐 KataGo NNInputs::fillRowV7：
+  // [6],[7] 共同编码劫规则（KO_SIMPLE: 0,0 / KO_POSITIONAL: 1,0.5）
+  global[gOffset + 6] = isTerritory ? 0.0 : 1.0;
+  global[gOffset + 7] = isTerritory ? 0.0 : 0.5;
+  // [8] multiStoneSuicideLegal (禁止多子自杀 = 0)
+  global[gOffset + 8] = 0.0;
+  // [9] scoringRule（SCORING_AREA = 0, SCORING_TERRITORY = 1）
+  global[gOffset + 9] = isTerritory ? 1.0 : 0.0;
+  // [10],[11] taxRule（TAX_NONE = 0,0 / TAX_SEKI = 1,0）
+  global[gOffset + 10] = isTerritory ? 1.0 : 0.0;
+  global[gOffset + 11] = 0.0;
+  // [12],[13] encorePhase（主对弈阶段 = 0,0）
+  global[gOffset + 12] = 0.0;
+  global[gOffset + 13] = 0.0;
+  // [14] passWouldEndPhase
   global[gOffset + 14] = passEnds ? 1.0 : 0.0;
 
-  // 19×19 奇数棋盘中国规则贴目奇偶波特征
-  const floorOdd = Math.floor((clampedKomi - 1) / 2) * 2 + 1;
-  const delta = Math.max(0, Math.min(2, clampedKomi - floorOdd));
-  global[gOffset + 18] = delta < 0.5 ? delta : delta < 1.5 ? 1 - delta : delta - 2;
+  // [18] 仅数子规则（或二阶段 Encore）填充 19×19 奇数盘贴目奇偶波；日韩数目主阶段置 0
+  if (!isTerritory) {
+    const floorOdd = Math.floor((clampedKomi - 1) / 2) * 2 + 1;
+    const delta = Math.max(0, Math.min(2, clampedKomi - floorOdd));
+    global[gOffset + 18] = delta < 0.5 ? delta : delta < 1.5 ? 1 - delta : delta - 2;
+  } else {
+    global[gOffset + 18] = 0.0;
+  }
 }
 
 const HUMAN_SL_RANKS = [

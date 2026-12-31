@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import { getDefaultKomiForRuleset, type GoRuleset, isTerritoryRuleset } from '../../shared/rules';
+import { getActiveLocale, i18n } from '../i18n';
+import type { GameResultReason } from '../../shared/i18n';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type {
   KeyMomentItem,
@@ -59,6 +62,7 @@ import type { EvaluateMoveNodeFn } from './useCoachActions';
 export interface FinalizeSettlementArgs {
   resultCode: string;
   resultZh: string;
+  resultReason?: GameResultReason;
   sublineZh?: string;
   winner: StoneNumColor | 0;
   marginAbs: number;
@@ -283,10 +287,15 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (shouldAiResign19({ board: targetNode.board, kyu, analysis })) {
         aiInFlightNodeIdRef.current = null;
         setAiThinking(false);
+        const locale = getActiveLocale();
+        const t = i18n.getFixedT(locale);
         finalizeGameSettlement({
           resultCode: playerNumColor === BLACK ? 'B+R' : 'W+R',
-          resultZh: `${playerNumColor === BLACK ? '黑' : '白'}中盘胜（AI 投子认输）`,
-          sublineZh: '盘面差距已难以挽回，AI 主动投子认输',
+          resultZh: t('scoring.aiResignResult', {
+            winner: playerNumColor === BLACK ? t('common.black') : t('common.white'),
+          }),
+          resultReason: 'ai_resign',
+          sublineZh: t('scoring.resignSubline'),
           winner: playerNumColor,
           marginAbs: Math.max(20, Math.abs(analysis.blackScoreLead)),
         });
@@ -316,11 +325,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         }
         if (tree.isOver()) {
           const dead = estimateDeadStones19(tree.board, analysis.blackOwnership);
-          const sc = tree.scoreChinese(dead);
+          const locale = getActiveLocale();
+          const t = i18n.getFixedT(locale);
+          const sc = tree.scoreByRuleset(dead, tree.current, locale);
+          const baseSub = isTerritoryRuleset(tree.ruleset)
+            ? t('scoring.confirmedTerritory', { ruleset: t(`common.rulesets.${tree.ruleset}`) })
+            : t('scoring.confirmedChinese');
           finalizeGameSettlement({
             resultCode: sc.resultCode,
             resultZh: sc.resultZh,
-            sublineZh: '双方连续停一手，按中国规则自动数子结算',
+            resultReason: 'count',
+            sublineZh: `${baseSub}${sc.captureHistoryIncomplete ? t('scoring.captureIncompleteNote') : ''}`,
             winner: sc.winner,
             marginAbs: Math.abs(sc.margin),
             deadStones: dead,
@@ -546,11 +561,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (gameEpochRef.current !== myGameEpoch || treeRef.current !== tree) {
         return;
       }
-      const sc = tree.scoreChinese(dead);
+      const locale = getActiveLocale();
+      const t = i18n.getFixedT(locale);
+      const sc = tree.scoreByRuleset(dead, tree.current, locale);
+      const baseSub = isTerritoryRuleset(tree.ruleset)
+        ? t('scoring.confirmedTerritory', { ruleset: t(`common.rulesets.${tree.ruleset}`) })
+        : t('scoring.confirmedChinese');
       finalizeGameSettlement({
         resultCode: sc.resultCode,
         resultZh: sc.resultZh,
-        sublineZh: '双方连续停一手，按中国规则自动数子结算',
+        resultReason: 'count',
+        sublineZh: `${baseSub}${sc.captureHistoryIncomplete ? t('scoring.captureIncompleteNote') : ''}`,
         winner: sc.winner,
         marginAbs: Math.abs(sc.margin),
         deadStones: dead,
@@ -672,6 +693,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       kyu: number;
       playerColor: PlayerColor;
       handicap: number;
+      ruleset?: GoRuleset;
+      komi?: number;
       enterSetup?: boolean;
     }) => {
       clearMistakeGate();
@@ -691,8 +714,10 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       }
       setMessages([]);
 
+      const nextRuleset: GoRuleset = startOpts.ruleset ?? 'chinese';
       const nextTree = new GameTree19({
-        komi: startOpts.handicap >= 2 ? 0.5 : 7.5,
+        ruleset: nextRuleset,
+        komi: startOpts.komi ?? getDefaultKomiForRuleset(nextRuleset, startOpts.handicap),
         handicap: startOpts.handicap,
       });
       treeRef.current = nextTree;
@@ -849,6 +874,9 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
           studyMode: prevEntry?.studyMode ?? studyMode,
           handicap: built.tree.handicap,
           komi: built.tree.komi,
+          ruleset: built.tree.ruleset,
+          resultCode: undefined,
+          resultReason: undefined,
           resultZh: undefined,
           updatedAt: now,
         }),

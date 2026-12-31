@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   CheckCircle2,
   Eye,
@@ -31,6 +32,7 @@ type DrillFilter = 'all' | 'unsolved' | 'severe' | 'mastered';
 type DrillSort = 'priority' | 'recent';
 
 export function DrillsBookView(props: DrillsBookViewProps) {
+  const { t } = useTranslation();
   const [filter, setFilter] = useState<DrillFilter>('all');
   const [sortBy, setSortBy] = useState<DrillSort>('priority');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -81,15 +83,15 @@ export function DrillsBookView(props: DrillsBookViewProps) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-6 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-xl font-bold tracking-tight text-[var(--go-text-1)]">错题试炼</h1>
+        <h1 className="text-xl font-bold tracking-tight text-[var(--go-text-1)]">{t('drills.title')}</h1>
 
         <div className="flex items-center gap-2.5">
           <span className="rounded-full bg-[var(--go-badge-soft-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--go-badge-soft-text)] tabular-nums">
-            {stats.unsolved} 道待攻克 · {stats.mastered} 已掌握
+            {t('drills.statsBadge', { unsolved: stats.unsolved, mastered: stats.mastered })}
           </span>
           {firstUnsolved && (
             <Button variant="primary" size="md" onClick={() => props.onPracticeMistake(firstUnsolved)}>
-              <Flame className="h-3.5 w-3.5" /> 立即闯关下一题
+              <Flame className="h-3.5 w-3.5" /> {t('drills.nextBtn')}
             </Button>
           )}
         </div>
@@ -98,10 +100,10 @@ export function DrillsBookView(props: DrillsBookViewProps) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {[
-            { key: 'all' as const, label: `全部 (${props.mistakes.length})` },
-            { key: 'unsolved' as const, label: `待攻克 (${stats.unsolved})` },
-            { key: 'severe' as const, label: `大失误 ≥5目 (${stats.severe})` },
-            { key: 'mastered' as const, label: `已掌握 (${stats.mastered})` },
+            { key: 'all' as const, label: t('drills.filterAll', { n: props.mistakes.length }) },
+            { key: 'unsolved' as const, label: t('drills.filterUnsolved', { n: stats.unsolved }) },
+            { key: 'severe' as const, label: t('drills.filterSevere', { n: stats.severe }) },
+            { key: 'mastered' as const, label: t('drills.filterMastered', { n: stats.mastered }) },
           ].map((tab) => {
             const active = filter === tab.key;
             return (
@@ -124,13 +126,13 @@ export function DrillsBookView(props: DrillsBookViewProps) {
 
         <div
           role="group"
-          aria-label="错题排序方式"
+          aria-label={t('drills.sortAria')}
           className="inline-flex items-center rounded-full border border-[var(--go-line)] bg-[var(--go-surface-2)] p-0.5 text-xs"
         >
           {(
             [
-              { key: 'priority', label: '按重要度' },
-              { key: 'recent', label: '按最新' },
+              { key: 'priority', label: t('drills.sortPriority') },
+              { key: 'recent', label: t('drills.sortRecent') },
             ] as const
           ).map((opt) => (
             <button
@@ -152,7 +154,7 @@ export function DrillsBookView(props: DrillsBookViewProps) {
 
         {stats.topTags.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-medium text-[var(--go-text-3)]">薄弱项筛选：</span>
+            <span className="text-xs font-medium text-[var(--go-text-3)]">{t('drills.weakTagsLabel')}</span>
             {stats.topTags.map(([tag]) => {
               const active = selectedTag === tag;
               return (
@@ -179,13 +181,13 @@ export function DrillsBookView(props: DrillsBookViewProps) {
         <div className="go-card flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-16 text-center">
           <YiLingSigilIcon className="h-9 w-9 text-[var(--go-accent)]/75" />
           <p className="mt-3 text-base font-medium text-[var(--go-text-1)]">
-            {props.mistakes.length === 0 ? '还没有收录到实战错题' : '当前筛选条件下没有错题'}
+            {props.mistakes.length === 0 ? t('drills.emptyTitle') : t('drills.emptyFiltered')}
           </p>
           <p className="mt-1 text-sm text-[var(--go-text-3)]">
-            在对弈落子或点击“整盘复盘”后，胜负未定阶段亏损 ≥ 4 目或严重影响胜负的关键失误会自动精选到这里
+            {t('drills.emptyDesc')}
           </p>
           <Button variant="primary" size="md" onClick={props.onBackToBoard} className="mt-4">
-            返回主厅开局
+            {t('drills.backHome')}
           </Button>
         </div>
       ) : (
@@ -217,22 +219,22 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                             : 'bg-[var(--go-badge-soft-bg)] text-[var(--go-badge-soft-text)]',
                         ].join(' ')}
                       >
-                        {item.gradeLabelZh} · -{item.ptLoss.toFixed(1)}目
+                        {t('drills.gradeLoss', { grade: item.gradeLabelZh, loss: item.ptLoss.toFixed(1) })}
                       </span>
 
                       {solved ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-[var(--go-badge-emerald-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--go-badge-emerald-text)]">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> 已掌握
+                          <CheckCircle2 className="h-3.5 w-3.5" /> {t('drills.mastered')}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full bg-[var(--go-surface-2)] px-2.5 py-0.5 text-xs font-medium text-[var(--go-text-3)]">
-                          <Target className="h-3.5 w-3.5" /> 待攻克
+                          <Target className="h-3.5 w-3.5" /> {t('drills.pending')}
                         </span>
                       )}
                     </div>
 
                     <div className="mt-1.5 truncate text-base font-bold text-[var(--go-text-1)]">
-                      {item.gameTitle} · 第 {item.moveNum} 手
+                      {t('drills.gameMoveTitle', { title: item.gameTitle, n: item.moveNum })}
                     </div>
 
                     <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-[var(--go-text-2)]">
@@ -248,11 +250,11 @@ export function DrillsBookView(props: DrillsBookViewProps) {
 
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <span className="rounded-md bg-[var(--go-badge-rose-bg)] px-2 py-0.5 font-mono text-xs text-[var(--go-badge-rose-text)]">
-                        实战 {item.playedCoord}
+                        {t('drills.playedTag', { coord: item.playedCoord })}
                       </span>
                       {solved && (
                         <span className="rounded-md bg-[var(--go-badge-emerald-bg)] px-2 py-0.5 font-mono text-xs text-[var(--go-badge-emerald-text)]">
-                          正解 {item.bestCoord}
+                          {t('drills.bestTag', { coord: item.bestCoord })}
                         </span>
                       )}
                       {item.tacticalTags.slice(0, 2).map((t) => (
@@ -270,10 +272,10 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                 <div className="flex items-center justify-between gap-2 border-t border-[var(--go-line)] pt-3">
                   <div className="flex items-center gap-2">
                     <Button variant="primary" size="sm" onClick={() => props.onPracticeMistake(item)}>
-                      <RotateCcw className="h-3.5 w-3.5" /> 立即闯关此题
+                      <RotateCcw className="h-3.5 w-3.5" /> {t('drills.practiceBtn')}
                     </Button>
                     <Button variant="secondary" size="sm" onClick={() => props.onInspectSolution(item)}>
-                      <Eye className="h-3.5 w-3.5" /> 看正解推演
+                      <Eye className="h-3.5 w-3.5" /> {t('drills.solutionBtn')}
                     </Button>
                   </div>
 
@@ -281,8 +283,8 @@ export function DrillsBookView(props: DrillsBookViewProps) {
                     tone="danger"
                     size="md"
                     onClick={() => props.onDeleteMistake(item.id)}
-                    title="从错题本移除"
-                    aria-label="从错题本移除"
+                    title={t('drills.deleteAria')}
+                    aria-label={t('drills.deleteAria')}
                   >
                     <Trash2 className="h-4 w-4" />
                   </IconButton>

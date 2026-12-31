@@ -8,6 +8,7 @@ import {
   type SendEmailOtpResponse,
   type VerifyEmailOtpResponse,
 } from '../../shared/account';
+import type { AppLocale } from '../../shared/i18n';
 import { isLoopbackHostname } from '../auth';
 import {
   decryptOtp,
@@ -72,6 +73,7 @@ export async function requestEmailOtp(args: {
   email: string;
   turnstileToken?: string | null;
   remoteIp?: string | null;
+  locale?: AppLocale;
   now?: number;
 }): Promise<RequestOtpResult> {
   const now = args.now ?? Date.now();
@@ -184,6 +186,7 @@ export async function requestEmailOtp(args: {
     otp,
     requestId,
     preferBackup,
+    locale: args.locale ?? 'zh-CN',
     now,
   });
 

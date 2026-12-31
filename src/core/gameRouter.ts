@@ -9,6 +9,8 @@
  * 4. `/drills`：独立错题训练视图 (`view = 'drills'`)
  * 5. `/stats`：独立棋力分析视图 (`view = 'stats'`)
  */
+import type { GameResultReason } from '../../shared/i18n';
+import type { GoRuleset } from '../../shared/rules';
 import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
 import { clampKyu } from '../../shared/types';
 import { createInitialProfile } from './rankLadder';
@@ -51,8 +53,11 @@ export interface RecentGameEntry {
   playerColor: PlayerColor;
   opponentMode?: OpponentMode;
   studyMode: boolean;
+  ruleset?: GoRuleset;
   handicap?: number;
   komi?: number;
+  resultCode?: string;
+  resultReason?: GameResultReason;
   resultZh?: string;
   updatedAt: number;
 }
@@ -339,6 +344,11 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
       : prev?.opponentMode !== undefined
         ? { opponentMode: prev.opponentMode }
         : {}),
+    ...(entry.ruleset !== undefined
+      ? { ruleset: entry.ruleset }
+      : prev?.ruleset !== undefined
+        ? { ruleset: prev.ruleset }
+        : {}),
     ...(entry.handicap !== undefined
       ? { handicap: entry.handicap }
       : prev?.handicap !== undefined
@@ -349,6 +359,12 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
       : prev?.komi !== undefined
         ? { komi: prev.komi }
         : {}),
+    ...(entry.resultCode ?? prev?.resultCode
+      ? { resultCode: entry.resultCode ?? prev?.resultCode }
+      : {}),
+    ...(entry.resultReason ?? prev?.resultReason
+      ? { resultReason: entry.resultReason ?? prev?.resultReason }
+      : {}),
     ...(entry.resultZh ?? prev?.resultZh ? { resultZh: entry.resultZh ?? prev?.resultZh } : {}),
   };
   const rest = existing.filter((x) => x.gameId !== entry.gameId);

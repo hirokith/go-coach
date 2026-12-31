@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import { formatRulesetNameForLocale } from '../../shared/i18n';
+import { isTerritoryRuleset } from '../../shared/rules';
+import { getActiveLocale, i18n } from '../i18n';
 import type { ScoringBreakdown } from '../core/scoringTypes';
 import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
 import { playSettlementChime } from '../core/gameSound';
@@ -138,6 +141,8 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
           board: node.board,
           moveNum: node.depth,
           komi: tree.komi,
+          ruleset: tree.ruleset,
+          locale: getActiveLocale(),
           handicapBonus: tree.handicapBonus,
         });
         setJudgmentData(fallback);
@@ -153,6 +158,8 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
             board: node.board,
             moveNum: node.depth,
             komi: tree.komi,
+            ruleset: tree.ruleset,
+            locale: getActiveLocale(),
             handicapBonus: tree.handicapBonus,
           }),
       );
@@ -168,9 +175,12 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
           board: node.board,
           moveNum: node.depth,
           komi: tree.komi,
+          ruleset: tree.ruleset,
+          locale: getActiveLocale(),
           handicapBonus: tree.handicapBonus,
           blackOwnership: an.blackOwnership,
           blackWinrate: an.blackWinrate,
+          blackScoreLead: an.blackScoreLead,
         });
         judgmentCacheRef.current.set(cacheKey, next);
         setJudgmentData(next);
@@ -210,6 +220,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     (args: {
       resultCode: string;
       resultZh: string;
+      resultReason?: 'count' | 'ai_resign' | 'player_resign' | 'manual_resign';
       sublineZh?: string;
       winner: StoneNumColor | 0;
       marginAbs: number;
@@ -297,8 +308,11 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
           playerColor,
           opponentMode: mode,
           studyMode: false,
+          ruleset: tree.ruleset,
           handicap: tree.handicap,
           komi: tree.komi,
+          resultCode: args.resultCode,
+          resultReason: args.resultReason,
           resultZh: args.resultZh,
           updatedAt: now,
         }),
@@ -366,12 +380,14 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       return;
     }
 
-    const sc = tree.scoreChinese(dead);
+    const locale = getActiveLocale();
+    const sc = tree.scoreByRuleset(dead, tree.current, locale);
+    const t = i18n.getFixedT(locale);
     setScoringState({
       mode: 'confirming',
       overlayVisible: true,
       headlineZh: sc.resultZh,
-      sublineZh: '轻点棋盘上的棋块可手动切换死子/活棋，核对无误后点击“确认终局结算”',
+      sublineZh: `${t('scoring.deadToggleHint')}${sc.captureHistoryIncomplete ? t('scoring.captureIncompleteNote') : ''}`,
       winner: sc.winner,
       deadStones: dead,
       score: { ...sc, deadCount: dead.size },
@@ -391,7 +407,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         } else {
           for (const sp of chain) nextDead.add(sp);
         }
-        const sc = tree.scoreChinese(nextDead);
+        const sc = tree.scoreByRuleset(nextDead, tree.current, getActiveLocale());
         return {
           ...prev,
           headlineZh: sc.resultZh,
@@ -407,11 +423,18 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
   const handleConfirmManualScore = useCallback(() => {
     const cur = scoringStateRef.current;
     const dead = cur?.deadStones ?? new Set<number>();
-    const sc = treeRef.current.scoreChinese(dead);
+    const locale = getActiveLocale();
+    const t = i18n.getFixedT(locale);
+    const tree = treeRef.current;
+    const sc = tree.scoreByRuleset(dead, tree.current, locale);
+    const baseSubline = isTerritoryRuleset(tree.ruleset)
+      ? t('scoring.confirmedTerritory', { ruleset: formatRulesetNameForLocale(tree.ruleset, locale) })
+      : t('scoring.confirmedChinese');
     finalizeGameSettlement({
       resultCode: sc.resultCode,
       resultZh: sc.resultZh,
-      sublineZh: '已按盘面死子确认完成中国规则数子结算',
+      resultReason: 'count',
+      sublineZh: `${baseSubline}${sc.captureHistoryIncomplete ? t('scoring.captureIncompleteNote') : ''}`,
       winner: sc.winner,
       marginAbs: Math.abs(sc.margin),
       deadStones: dead,
@@ -421,15 +444,21 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
 
   const handleManualResign = useCallback(() => {
     abortAiInFlight();
+    const locale = getActiveLocale();
+    const t = i18n.getFixedT(locale);
     if (opponentModeRef.current === 'human') {
       const loser: StoneNumColor = treeRef.current.toPlay;
       const winner: StoneNumColor = loser === BLACK ? WHITE : BLACK;
       const resultCode = winner === BLACK ? 'B+R' : 'W+R';
-      const resultZh = `${winner === BLACK ? '黑' : '白'}中盘胜（${loser === BLACK ? '黑' : '白'}方投子认输）`;
+      const resultZh = t('scoring.humanResignResult', {
+        winner: winner === BLACK ? t('common.black') : t('common.white'),
+        loser: loser === BLACK ? t('common.black') : t('common.white'),
+      });
       finalizeGameSettlement({
         resultCode,
         resultZh,
-        sublineZh: '本局已投子认输，可点击“整盘复盘”查看关键胜负处',
+        resultReason: 'manual_resign',
+        sublineZh: t('scoring.resignSubline'),
         winner,
         marginAbs: 15,
         recordRankOutcome: false,
@@ -438,11 +467,14 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     }
     const aiColor: StoneNumColor = playerNumColor === BLACK ? WHITE : BLACK;
     const resultCode = aiColor === BLACK ? 'B+R' : 'W+R';
-    const resultZh = `${aiColor === BLACK ? '黑' : '白'}中盘胜（投子认输）`;
+    const resultZh = t('scoring.playerResignResult', {
+      winner: aiColor === BLACK ? t('common.black') : t('common.white'),
+    });
     finalizeGameSettlement({
       resultCode,
       resultZh,
-      sublineZh: '本局已投子认输，可点击“整盘复盘”查看关键胜负处',
+      resultReason: 'player_resign',
+      sublineZh: t('scoring.resignSubline'),
       winner: aiColor,
       marginAbs: 15,
     });

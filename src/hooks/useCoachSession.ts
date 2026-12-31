@@ -19,7 +19,10 @@ import type {
   PlayerColor,
   PlayerProfileState,
 } from '../../shared/types';
+import type { AppLocale } from '../../shared/i18n';
+import type { GoRuleset } from '../../shared/rules';
 import { loadLocalPlayerProfile, saveLocalPlayerProfile } from '../core/gameRouter';
+import { getActiveLocale } from '../i18n';
 
 export interface UseCoachSessionOptions {
   gameId: string;
@@ -413,6 +416,11 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       question?: string;
       displayQuestion?: string;
       boardSelection?: BoardSelectionContext;
+      locale?: AppLocale;
+      ruleset?: GoRuleset;
+      komi?: number;
+      handicap?: number;
+      handicapBonus?: number;
     }): boolean => {
       lastAskModeRef.current = args.mode;
       lastAskMoveNumRef.current = args.moveNum;
@@ -421,6 +429,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       return sendRaw({
         type: 'ask_coach',
         requestId,
+        locale: args.locale ?? getActiveLocale(),
         ...(displayName ? { playerDisplayName: displayName } : {}),
         ...args,
       });

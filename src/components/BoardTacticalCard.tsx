@@ -7,6 +7,7 @@
  * - 1..5 手顺列表采用带纵向细金脉络连线的棋谱卷轴与逼真黑白微缩云子序号章。
  */
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowRight,
   ChevronLeft,
@@ -74,21 +75,32 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
   onNextDrill,
   onClose,
 }) => {
+  const { t } = useTranslation();
   const activeOption =
     model.options.find((o) => o.id === activeOptionId) ?? model.options[0];
   if (!activeOption) return null;
 
   const seal = SOURCE_SEAL[model.source];
+  const sealLabel =
+    model.source === 'hint'
+      ? t('tactical.sealHint')
+      : model.source === 'mistake_alert'
+        ? t('tactical.sealMistake')
+        : model.source === 'review_fact'
+          ? t('tactical.sealReview')
+          : model.source === 'drill_solution'
+            ? t('tactical.sealSolution')
+            : t('tactical.sealDemo');
   const bestOption = model.options.find((o) => o.id === 'best') ?? model.options[0]!;
   const isBadBranch = activeOption.tone === 'bad';
   const saiCaptionZh =
     model.source === 'hint'
-      ? '佐为支招'
+      ? t('tactical.captionHint')
       : model.source === 'drill_solution' || isLiveMistakeReveal
-        ? '佐为揭晓解析'
+        ? t('tactical.captionSolution')
         : model.source === 'mistake_alert'
-          ? '佐为点拨'
-          : '佐为复盘';
+          ? t('tactical.captionMistake')
+          : t('tactical.captionReview');
   const saiTone = resolveTacticalSaiTone(model.source, isLiveMistakeReveal);
 
   return (
@@ -103,7 +115,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
       <div className="relative flex shrink-0 items-center justify-between gap-2 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`${seal.className} shrink-0 px-2 py-0.5 text-xs font-bold`}>
-            {seal.label}
+            {sealLabel}
           </span>
           <h3 className="go-font-display truncate text-base font-bold text-[var(--go-text-1)]">
             {model.titleZh}
@@ -242,7 +254,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
 
           {model.explanation.whyPlayedBadZh.length > 0 && (
             <div className="space-y-1 border-t border-[var(--go-line)] pt-2">
-              <div className="text-sm font-bold text-[var(--go-badge-rose-text)]">为何失误</div>
+              <div className="text-sm font-bold text-[var(--go-badge-rose-text)]">{t('tactical.whyBad')}</div>
               <ul className="list-disc space-y-1 pl-4 text-[0.9375rem] leading-[1.6] text-[var(--go-text-1)]/92 [text-wrap:pretty]">
                 {model.explanation.whyPlayedBadZh.map((line, i) => (
                   <li key={`bad-${i}`}>{line}</li>
@@ -253,7 +265,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
 
           {model.explanation.whyBestGoodZh.length > 0 && (
             <div className="space-y-1 border-t border-[var(--go-line)] pt-2">
-              <div className="text-sm font-bold text-[var(--go-badge-emerald-text)]">正解思路</div>
+              <div className="text-sm font-bold text-[var(--go-badge-emerald-text)]">{t('tactical.whyGood')}</div>
               <ul className="list-disc space-y-1 pl-4 text-[0.9375rem] leading-[1.6] text-[var(--go-text-1)]/92 [text-wrap:pretty]">
                 {model.explanation.whyBestGoodZh.map((line, i) => (
                   <li key={`good-${i}`}>{line}</li>
@@ -263,7 +275,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
           )}
 
           <div className="rounded-r-md border-l-[3px] border-[var(--go-accent)] bg-[var(--go-accent-soft)] py-2 pr-3 pl-3 text-sm leading-[1.6] font-medium text-[var(--go-accent-text)] [text-wrap:pretty]">
-            <span className="font-bold">棋理要点：</span>
+            <span className="font-bold">{t('tactical.takeaway')}</span>
             {model.explanation.takeawayZh}
           </div>
         </div>
@@ -288,10 +300,10 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
       {/* 1..5 纵向细金脉络手顺卷轴 */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between px-0.5 text-xs text-[var(--go-text-3)]">
-          <span className="go-font-display font-medium">变化手顺</span>
+          <span className="go-font-display font-medium">{t('tactical.sequenceLabel')}</span>
           {activeOption.allCapturedPoints.length > 0 && (
             <span className="go-seal px-2 py-0.5 text-xs font-bold">
-              提 {activeOption.allCapturedPoints.length} 子
+              {t('tactical.capturedCount', { n: activeOption.allCapturedPoints.length })}
             </span>
           )}
         </div>
@@ -370,7 +382,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             className="flex-1 gap-1 whitespace-nowrap"
           >
             <Zap className="h-3.5 w-3.5" />
-            <span>落子 {activeOption.anchorCoord}</span>
+            <span>{t('tactical.playMove', { coord: activeOption.anchorCoord })}</span>
           </Button>
         )}
 
@@ -382,14 +394,14 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             className="flex-1 gap-1 whitespace-nowrap"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>改下正解 {bestOption.anchorCoord} 继续</span>
+            <span>{t('tactical.undoAndPlayBest', { coord: bestOption.anchorCoord })}</span>
           </Button>
         )}
 
         {model.source === 'mistake_alert' && isLiveMistakeReveal && onRetryDrill && (
           <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1 whitespace-nowrap">
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>再试一次</span>
+            <span>{t('tactical.tryAgain')}</span>
           </Button>
         )}
 
@@ -403,7 +415,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
               className="gap-1 whitespace-nowrap"
             >
               <Swords className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-              <span>{model.source === 'mistake_alert' ? '收入闯关' : '练这一手'}</span>
+              <span>{model.source === 'mistake_alert' ? t('tactical.addToDrill') : t('tactical.practiceMove')}</span>
             </Button>
           )}
 
@@ -412,7 +424,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             {onRetryDrill && (
               <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1">
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>重做</span>
+                <span>{t('tactical.retry')}</span>
               </Button>
             )}
             {onNextDrill && (
@@ -422,7 +434,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
                 onClick={onNextDrill}
                 className="flex-1 gap-1"
               >
-                <span>下一关</span>
+                <span>{t('tactical.nextDrill')}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Button>
             )}
@@ -437,7 +449,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             className="gap-1 whitespace-nowrap"
           >
             <YiLingSigilIcon className="h-4 w-4 shrink-0" />
-            <span>请佐为细讲</span>
+            <span>{t('tactical.askCoach')}</span>
           </Button>
         )}
 
@@ -448,13 +460,13 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
             onClick={onClose}
             className="flex-1 whitespace-nowrap"
           >
-            收起推演
+            {t('tactical.closeDemo')}
           </Button>
         )}
 
         {model.source === 'mistake_alert' && (
           <Button variant="ghost" size="sm" onClick={onClose} className="ml-auto whitespace-nowrap">
-            {isLiveMistakeReveal ? '保留原手继续' : '继续'}
+            {isLiveMistakeReveal ? t('tactical.keepOriginal') : t('tactical.continueBtn')}
           </Button>
         )}
       </div>

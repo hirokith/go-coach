@@ -14,6 +14,7 @@ import {
   type SendEmailOtpResponse,
   type VerifyEmailOtpResponse,
 } from '../../shared/account';
+import { getActiveLocale } from '../i18n';
 
 function resolveApiBase(): string {
   const explicitBase = (import.meta as { env?: { VITE_WORKER_ORIGIN?: string } }).env
@@ -78,7 +79,10 @@ export function useAuth(): UseAuthResult {
       const res = await fetch(resolveApiUrl('/api/auth/me'), {
         method: 'GET',
         credentials: 'include',
-        headers: { Accept: 'application/json' },
+        headers: {
+          Accept: 'application/json',
+          'X-Go-Coach-Locale': getActiveLocale(),
+        },
       });
       if (!res.ok) {
         setUser(null);
@@ -101,11 +105,15 @@ export function useAuth(): UseAuthResult {
 
   const sendEmailOtp = useCallback(
     async (args: { email: string; turnstileToken?: string }): Promise<SendEmailOtpResponse> => {
+      const locale = getActiveLocale();
       const res = await fetch(resolveApiUrl('/api/auth/email/send-otp'), {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(args),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Go-Coach-Locale': locale,
+        },
+        body: JSON.stringify({ ...args, locale }),
       });
       if (!res.ok) {
         throw new Error(await readErrorMessage(res, '验证码发送失败，请稍后重试'));
@@ -120,7 +128,10 @@ export function useAuth(): UseAuthResult {
       const res = await fetch(resolveApiUrl('/api/auth/email/verify-otp'), {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Go-Coach-Locale': getActiveLocale(),
+        },
         body: JSON.stringify(args),
       });
       if (!res.ok) {
@@ -154,7 +165,10 @@ export function useAuth(): UseAuthResult {
       const res = await fetch(resolveApiUrl('/api/me/profile'), {
         method: 'PATCH',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Go-Coach-Locale': getActiveLocale(),
+        },
         body: JSON.stringify({ displayName }),
       });
       if (!res.ok) {

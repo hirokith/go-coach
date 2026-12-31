@@ -7,6 +7,7 @@
  * 4. 优雅兜底：选为 `system` 或 Kokoro 加载失败时，自动使用经围棋文本规范化的浏览器 `speechSynthesis` 朗读。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AppLocale } from '../../shared/i18n';
 import { KOKORO_VOICE_IDS, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
 import type {
   TtsRuntimeDevice,
@@ -36,7 +37,14 @@ function resolveTtsAssetOrigin(): string {
   return 'http://localhost:8787';
 }
 
-export function useSpeechSynthesis(initialEnabled = false) {
+const LOCALE_SPEECH_LANG: Record<AppLocale, string> = {
+  'zh-CN': 'zh-CN',
+  ja: 'ja-JP',
+  ko: 'ko-KR',
+  en: 'en-US',
+};
+
+export function useSpeechSynthesis(initialEnabled = false, locale: AppLocale = 'zh-CN') {
   const [autoSpeak, setAutoSpeak] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(AUTO_SPEAK_STORAGE_KEY);
@@ -134,14 +142,18 @@ export function useSpeechSynthesis(initialEnabled = false) {
       setTtsStatusLabel(null);
 
       const utter = new SpeechSynthesisUtterance(cleanedText);
-      utter.lang = 'zh-CN';
-      utter.rate = 1.02;
+      const bcp47 = LOCALE_SPEECH_LANG[locale] ?? 'en-US';
+      const langPrefix = bcp47.split('-')[0]!;
+      utter.lang = bcp47;
+      utter.rate = locale === 'zh-CN' ? 1.02 : 1.0;
 
       const voices = window.speechSynthesis.getVoices();
-      const zhVoice =
-        voices.find((v) => v.lang === 'zh-CN' && /Tingting|Meijia|Xiaoxiao|Natural/i.test(v.name)) ??
-        voices.find((v) => v.lang.startsWith('zh'));
-      if (zhVoice) utter.voice = zhVoice;
+      const matchedVoice =
+        (locale === 'zh-CN'
+          ? voices.find((v) => v.lang === 'zh-CN' && /Tingting|Meijia|Xiaoxiao|Natural/i.test(v.name))
+          : voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase())) ??
+        voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix.toLowerCase()));
+      if (matchedVoice) utter.voice = matchedVoice;
 
       utter.onstart = () => setSpeakingId(messageId);
       utter.onend = () => {
@@ -161,7 +173,7 @@ export function useSpeechSynthesis(initialEnabled = false) {
       utterRef.current = utter;
       window.speechSynthesis.speak(utter);
     },
-    [stopAudioNodes, stopSystemSpeech, systemSpeechSupported],
+    [locale, stopAudioNodes, stopSystemSpeech, systemSpeechSupported],
   );
 
   // 开启自动朗读时，在页面首次真实手势中提前解锁 AudioContext（适配 iPadOS / iOS 自动播放限制）
@@ -395,7 +407,7 @@ export function useSpeechSynthesis(initialEnabled = false) {
   const speakText = useCallback(
     (text: string, messageId = 'manual', overrideVoice?: KokoroVoiceId) => {
       if (!supported) return;
-      const cleaned = normalizeGoSpeechText(text);
+      const cleaned = normalizeGoSpeechText(text, locale);
       if (!cleaned) return;
 
       const targetVoice = overrideVoice ?? voiceIdRef.current;
@@ -404,7 +416,7 @@ export function useSpeechSynthesis(initialEnabled = false) {
       const myReqId = ++requestIdRef.current;
       activeMessageIdRef.current = messageId;
 
-      if (targetVoice === 'system' || workerFailedRef.current) {
+      if (locale !== 'zh-CN' || targetVoice === 'system' || workerFailedRef.current) {
         speakViaSystem(cleaned, messageId);
         return;
       }
@@ -417,7 +429,7 @@ export function useSpeechSynthesis(initialEnabled = false) {
         return;
       }
 
-      const clauses = splitGoSpeechClauses(cleaned, 110);
+      const clauses = splitGoSpeechClauses(cleaned, 110, locale);
       if (clauses.length === 0) return;
 
       streamFinishedRef.current = false;
@@ -439,6 +451,7 @@ export function useSpeechSynthesis(initialEnabled = false) {
     [
       ensureAudioContextUnlocked,
       ensureWorker,
+      locale,
       speakViaSystem,
       stopSpeaking,
       supported,

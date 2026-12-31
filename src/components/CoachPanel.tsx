@@ -6,6 +6,7 @@
  * - 全局单一加载态原则：所有读盘/复盘/推演进度统一收拢至底部单条待回复气泡内，零布局跳动。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   ArrowDown,
@@ -32,7 +33,6 @@ import type {
 import { extractProseMoveNumbers19 } from '../core/presentation19';
 import { getQuickQuestionsForSelection } from '../core/selection19';
 import type { WinratePoint19 } from '../engine/mcts19';
-import { HIKARU_CHARACTER, SAI_CHARACTER } from '../core/characters';
 import { CharacterAvatar } from './CharacterAvatar';
 import { ReviewDeck } from './ReviewDeck';
 import { SaiSpiritFigure } from './SaiSpiritFigure';
@@ -124,8 +124,8 @@ const GRADE_PILL_STYLE: Record<MoveFactSheet['grade'], string> = {
 };
 
 const INTERACTIVE_TOKEN_RE =
-  /(\*\*[^*]+\*\*|第\s*\d{1,3}\s*手|(?<![A-Za-z0-9])[A-HJ-T](?:1[0-9]|[1-9])(?![A-Za-z0-9]))/g;
-const MOVE_TOKEN_RE = /^第\s*(\d{1,3})\s*手$/;
+  /(\*\*[^*]+\*\*|第\s*\d{1,3}\s*手|\d{1,3}\s*手目|\d{1,3}\s*수|\b[Mm]ove\s+\d{1,3}\b|(?<![A-Za-z0-9])[A-HJ-T](?:1[0-9]|[1-9])(?![A-Za-z0-9]))/g;
+const MOVE_TOKEN_RE = /^(?:第\s*(\d{1,3})\s*手|(\d{1,3})\s*手目|(\d{1,3})\s*수|[Mm]ove\s+(\d{1,3}))$/;
 const COORD_TOKEN_RE = /^[A-HJ-T](?:1[0-9]|[1-9])$/;
 
 function renderInteractiveCoachText(
@@ -135,6 +135,8 @@ function renderInteractiveCoachText(
     activeSpotlightCoord: string | null;
     onSpotlightCoord: (coord: string | null, contextMsg?: ChatMessageRecord) => void;
     onOpenMovePresentation: (moveNum: number, contextMsg?: ChatMessageRecord) => void;
+    moveTokenTitle: (n: number) => string;
+    coordTokenTitle: (coord: string) => string;
   },
 ): React.ReactNode {
   const parts = text.split(INTERACTIVE_TOKEN_RE);
@@ -151,7 +153,7 @@ function renderInteractiveCoachText(
 
     const moveMatch = MOVE_TOKEN_RE.exec(seg);
     if (moveMatch) {
-      const moveNum = Number(moveMatch[1]);
+      const moveNum = Number(moveMatch[1] ?? moveMatch[2] ?? moveMatch[3] ?? moveMatch[4]);
       return (
         <button
           key={i}
@@ -162,9 +164,9 @@ function renderInteractiveCoachText(
             opts.onOpenMovePresentation(moveNum, opts.msg);
           }}
           className="cursor-pointer font-semibold text-[var(--go-accent-text)] underline decoration-[var(--go-accent-border)] decoration-dotted underline-offset-4 transition hover:brightness-110"
-          title={`点击在棋盘上播放第 ${moveNum} 手走势推演`}
+          title={opts.moveTokenTitle(moveNum)}
         >
-          {seg.replace(/\s+/g, '')}
+          {seg.startsWith('第') ? seg.replace(/\s+/g, '') : seg}
         </button>
       );
     }
@@ -188,7 +190,7 @@ function renderInteractiveCoachText(
               ? 'rounded-xs bg-[var(--go-accent)] px-1 text-[var(--go-accent-ink)] decoration-transparent'
               : 'text-[var(--go-accent-text)] decoration-[var(--go-accent-border)] hover:brightness-110',
           ].join(' ')}
-          title={`悬停或点击在左侧棋盘高亮定位 ${seg}`}
+          title={opts.coordTokenTitle(seg)}
         >
           {seg}
         </button>
@@ -251,6 +253,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   onSendQuestion,
   aiThinking = false,
 }) => {
+  const { t } = useTranslation();
+  const saiName = t('common.characters.sai');
   const [questionText, setQuestionText] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
@@ -294,8 +298,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   }, []);
 
   const hasVisualReviewDeck = winrateCurve.length > 1 || keyMoments.length > 0;
-  const addressedName = (playerDisplayName ?? '').trim() || '小光';
-  const bubbleUserName = (playerDisplayName ?? '').trim() || HIKARU_CHARACTER.nameZh;
+  const addressedName = (playerDisplayName ?? '').trim() || t('common.characters.hikaruShort');
+  const bubbleUserName = (playerDisplayName ?? '').trim() || t('common.characters.hikaru');
 
   useEffect(() => {
     if (reviewTask?.kind === 'game_summary') {
@@ -385,7 +389,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     e.preventDefault();
     const q = questionText.trim();
     if (!q && !selectionContext) return;
-    const finalQuestion = q || quickChips[0]?.question || '请帮我分析一下我圈选的这片位置。';
+    const finalQuestion = q || quickChips[0]?.question || t('coach.defaultSelectionQuestion');
     setQuestionText('');
     isGameSummaryFlowRef.current = false;
     stickToBottomRef.current = true;
@@ -426,16 +430,16 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           : 'calm';
 
   const orbStatusZh = speakingId
-    ? '正在讲解播报'
+    ? t('coach.statusSpeaking')
     : aiThinking
-      ? '正在思考应手'
+      ? t('coach.statusAiThinking')
       : isCoachBusy
-        ? '正在推演棋理'
+        ? t('coach.statusBusy')
         : analyzingMove
-          ? '局部读盘中'
+          ? t('coach.statusAnalyzing')
           : latestFact
-            ? `第 ${latestFact.moveNum} 手 · ${latestFact.gradeLabelZh}`
-            : '静候落子';
+            ? `${t('common.moveNumber', { n: latestFact.moveNum })} · ${t(`grades.${latestFact.grade}`)}`
+            : t('coach.statusCalm');
 
   return (
     <RootTag
@@ -453,7 +457,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="go-font-display text-sm font-semibold text-[var(--go-text-1)]">
-                  {SAI_CHARACTER.nameZh}
+                  {saiName}
                 </span>
                 <span className="truncate text-xs text-[var(--go-text-3)]">{orbStatusZh}</span>
               </div>
@@ -466,7 +470,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 GRADE_PILL_STYLE[latestFact.grade],
               ].join(' ')}
             >
-              {latestFact.gradeLabelZh}
+              {t(`grades.${latestFact.grade}`)}
             </span>
           )}
         </div>
@@ -478,7 +482,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           <div className="flex items-center gap-2">
             <CharacterAvatar character="sai" mood={orbMood} size="sm" decorative />
             <h2 className="go-font-display text-sm font-semibold text-[var(--go-text-1)]">
-              {SAI_CHARACTER.nameZh}
+              {saiName}
             </h2>
           </div>
 
@@ -488,8 +492,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 size="md"
                 onClick={onToggleAutoSpeak}
                 className={autoSpeak ? 'bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]' : ''}
-                title={autoSpeak ? '自动语音朗读：已开启（点击静音）' : '自动语音朗读：已静音（点击开启）'}
-                aria-label={autoSpeak ? '关闭自动朗读' : '开启自动朗读'}
+                title={autoSpeak ? t('coach.autoSpeakOnTitle') : t('coach.autoSpeakOffTitle')}
+                aria-label={autoSpeak ? t('coach.autoSpeakOnAria') : t('coach.autoSpeakOffAria')}
               >
                 {autoSpeak ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
               </IconButton>
@@ -504,7 +508,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               }}
             >
               <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-              <span>整盘复盘</span>
+              <span>{t('coach.gameSummary')}</span>
             </Button>
           </div>
         </div>
@@ -520,7 +524,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           {insufficientCredits && (
             <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--go-accent-text)]">
               <span className="min-w-0 flex-1">
-                积分不足，暂使用本地 KataGo 简评；兑换积分后可启用云端 AI 讲评。
+                {t('coach.insufficientCreditsBanner')}
               </span>
               {onOpenCredits && (
                 <Button
@@ -529,7 +533,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   onClick={onOpenCredits}
                   className="shrink-0 whitespace-nowrap"
                 >
-                  去兑换积分
+                  {t('coach.goToCreditsBtn')}
                 </Button>
               )}
             </div>
@@ -539,8 +543,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--go-accent-text)]">
               <span className="min-w-0 flex-1">
                 {onOpenAccount
-                  ? '尚未登录或访问口令无效，暂使用本地引擎复盘；登录账号或填写口令后可启用云端 AI 讲评。'
-                  : '访问口令未填写或不正确，暂使用本地引擎复盘；填写正确口令后可启用云端 AI 深度讲评。'}
+                  ? t('coach.authBannerUser')
+                  : t('coach.authBannerPasscode')}
               </span>
               {(onOpenAccount || onOpenSettings) && (
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -551,7 +555,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                       onClick={onOpenAccount}
                       className="shrink-0 whitespace-nowrap"
                     >
-                      登录账号
+                      {t('coach.loginBtn')}
                     </Button>
                   )}
                   {onOpenSettings && (
@@ -561,7 +565,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                       onClick={onOpenSettings}
                       className="shrink-0 whitespace-nowrap"
                     >
-                      设置口令
+                      {t('coach.passcodeBtn')}
                     </Button>
                   )}
                 </div>
@@ -585,7 +589,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               <div className="space-y-2 border-b border-[var(--go-line)] bg-[var(--go-surface-2)]/65 px-3.5 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="go-font-display text-sm font-semibold text-[var(--go-text-1)] tabular-nums">
-                    第 {latestFact.moveNum} 手 ({latestFact.playedCoord})
+                    {t('common.moveNumber', { n: latestFact.moveNum })} ({latestFact.playedCoord})
                   </span>
                   <span
                     className={[
@@ -593,14 +597,14 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                       GRADE_PILL_STYLE[latestFact.grade],
                     ].join(' ')}
                   >
-                    {latestFact.gradeLabelZh}
-                    {latestFact.ptLoss >= 1 ? ` · -${latestFact.ptLoss}目` : ''}
+                    {t(`grades.${latestFact.grade}`)}
+                    {latestFact.ptLoss >= 1 ? t('coach.factLossSuffix', { loss: latestFact.ptLoss }) : ''}
                   </span>
                 </div>
 
                 {hideLatestFactSolution ? (
                   <p className="text-sm leading-relaxed text-[var(--go-text-2)] [text-wrap:pretty]">
-                    当前正在自主试改这一手，完成尝试或跳过后可查看详细棋理。
+                    {t('coach.factMaskText')}
                   </p>
                 ) : (
                   latestFactSummaryZh && (
@@ -618,10 +622,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         size="xs"
                         onClick={onOpenLatestFactPresentation}
                         className="gap-1 px-2.5 font-medium"
-                        title="在左侧棋盘上逐手播放预期变化"
+                        title={t('coach.playVariationTitle')}
                       >
                         <Play className="h-3 w-3 fill-current" />
-                        <span>推演</span>
+                        <span>{t('coach.playVariationBtn')}</span>
                       </Button>
                     )}
                     {canDrillLatestFact && (
@@ -632,7 +636,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         className="gap-1 px-2.5 font-medium text-[var(--go-badge-emerald-text)]"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        <span>重练</span>
+                        <span>{t('coach.drillBtn')}</span>
                       </Button>
                     )}
                     <Button
@@ -646,7 +650,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                       }}
                       className="px-2.5 font-medium"
                     >
-                      讲这手
+                      {t('coach.askMoveBtn')}
                     </Button>
                   </div>
                 )}
@@ -664,10 +668,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             >
               <SaiSpiritFigure variant="empty_stage" tone="calm" className="mb-2" />
               <p className="go-font-display text-base font-medium text-[var(--go-text-1)]">
-                {addressedName}，落子开局吧，关键处我会在身旁为你支招
+                {t('coach.emptyHeadline', { name: addressedName })}
               </p>
               <p className="mt-1.5 max-w-[280px] text-sm text-[var(--go-text-3)]">
-                看不清某块棋时，可点“圈选”画圈问佐为
+                {t('coach.emptyHint')}
               </p>
             </div>
           ) : (
@@ -682,7 +686,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               const pendingStatusText =
                 runningToolLabel ||
                 (reviewTask && reviewTask.stage !== 'error' ? reviewTask.detail : '') ||
-                '正在结合棋理组织讲评...';
+                t('coach.pendingDefault');
 
               const mentionedMoves =
                 !isUser && !isError && !isLastPending && m.content
@@ -707,8 +711,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 !isSpoilerMasked && (mentionedMoves.length > 0 || hasDemoMoves);
               const playableLabelZh =
                 mentionedMoves.length >= 2
-                  ? `在棋盘上播放幻灯推演（共 ${mentionedMoves.length} 幕）`
-                  : '在棋盘上播放走势推演';
+                  ? t('coach.playSlideshow', { n: mentionedMoves.length })
+                  : t('coach.playDemoSingle');
 
               return (
                 <div
@@ -745,16 +749,16 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         {isUser
                           ? bubbleUserName
                           : isError
-                            ? '异常提示 / 保底复盘'
-                            : SAI_CHARACTER.nameZh}{' '}
-                        · 第 {m.moveNum} 手
+                            ? t('coach.errorFallbackTitle')
+                            : saiName}{' '}
+                        · {t('common.moveNumber', { n: m.moveNum })}
                       </span>
                       {isLastPending && !m.content && elapsedSec >= 1 ? (
                         <span className="font-mono text-xs text-[var(--go-text-3)]">{elapsedSec}s</span>
                       ) : !isSpoilerMasked && !isUser && speechSupported && m.content ? (
                         <button
                           type="button"
-                          aria-label={isSpeaking ? '停止朗读' : '朗读该条讲解'}
+                          aria-label={isSpeaking ? t('coach.stopSpeakAria') : t('coach.speakAria')}
                           onClick={(e) => {
                             e.stopPropagation();
                             if (isSpeaking) onStopSpeaking();
@@ -771,16 +775,16 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                           {isSpeaking ? (
                             ttsStatusLabel ? (
                               <>
-                                <Loader2 className="h-2.5 w-2.5 animate-spin" /> 停止 · {ttsStatusLabel}
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" /> {t('coach.stopSpeak')} · {ttsStatusLabel}
                               </>
                             ) : (
                               <>
-                                <Square className="h-2.5 w-2.5" /> 停止
+                                <Square className="h-2.5 w-2.5" /> {t('coach.stopSpeak')}
                               </>
                             )
                           ) : (
                             <>
-                              <Play className="h-2.5 w-2.5" /> 朗读
+                              <Play className="h-2.5 w-2.5" /> {t('coach.speak')}
                             </>
                           )}
                         </button>
@@ -790,7 +794,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     <div className="whitespace-pre-wrap">
                       {isSpoilerMasked ? (
                         <span className="text-sm text-[var(--go-text-3)]">
-                          该手正在自主试改中，完成尝试或跳过后恢复展示历史讲评。
+                          {t('coach.spoilerMask')}
                         </span>
                       ) : m.content ? (
                         <>
@@ -801,6 +805,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                                 activeSpotlightCoord,
                                 onSpotlightCoord,
                                 onOpenMovePresentation,
+                                moveTokenTitle: (n) => t('coach.moveTokenTitle', { n }),
+                                coordTokenTitle: (coord) => t('coach.coordTokenTitle', { coord }),
                               })}
                           {isLastPending && runningToolLabel && (
                             <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--go-line)] pt-2 text-sm text-[var(--go-text-2)]">
@@ -845,7 +851,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               <div className="w-full max-w-[94%] rounded-2xl border border-[var(--go-line)] bg-[var(--go-bubble-ai-bg)] px-4 py-3 text-sm text-[var(--go-text-1)]">
                 <div className="mb-1.5 flex items-center justify-between gap-3 text-xs text-[var(--go-text-3)]">
                   <span>
-                    {SAI_CHARACTER.nameZh} · {reviewTask.kind === 'game_summary' ? '整盘复盘' : '单手分析'}
+                    {saiName} · {reviewTask.kind === 'game_summary' ? t('coach.summaryTaskLabel') : t('coach.singleMoveTaskLabel')}
                   </span>
                   {elapsedSec >= 1 && <span className="font-mono">{elapsedSec}s</span>}
                 </div>
@@ -887,13 +893,13 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                       className="relative inline-flex min-h-8 items-center rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-500"
                     >
                       <TouchTarget axis="vertical" />
-                      重试
+                      {t('common.retry')}
                     </button>
                     <IconButton
                       tone="rose"
                       size="sm"
                       onClick={onDismissReviewError}
-                      aria-label="关闭错误提示"
+                      aria-label={t('coach.dismissErrorAria')}
                     >
                       <X className="h-4 w-4" />
                     </IconButton>
@@ -911,7 +917,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             onClick={() => scrollToBottom(true)}
             className="go-btn-primary absolute bottom-3 left-1/2 z-10 inline-flex min-h-9 -translate-x-1/2 items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold shadow-lg"
           >
-            <ArrowDown className="h-3.5 w-3.5" /> 查看最新讲解
+            <ArrowDown className="h-3.5 w-3.5" /> {t('coach.latestBanner')}
           </button>
         )}
       </div>
@@ -921,7 +927,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="truncate text-sm font-semibold text-[var(--go-badge-sky-text)]">
-                已圈选：{selectionContext.summaryZh}
+                {t('coach.selectedPrefix', { summary: selectionContext.summaryZh })}
               </span>
               <div className="flex shrink-0 items-center gap-2">
                 {!annotateMode && (
@@ -931,14 +937,14 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     className="relative inline-flex min-h-8 items-center rounded-lg border border-sky-500/35 bg-[var(--go-surface-1)] px-2.5 text-xs font-medium text-[var(--go-badge-sky-text)] hover:bg-sky-500/15"
                   >
                     <TouchTarget axis="vertical" />
-                    调整
+                    {t('coach.adjustBtn')}
                   </button>
                 )}
                 <IconButton
                   tone="sky"
                   size="sm"
                   onClick={onClearSelection}
-                  aria-label="清除圈选区域"
+                  aria-label={t('coach.clearSelection')}
                 >
                   <X className="h-4 w-4" />
                 </IconButton>
@@ -983,10 +989,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   ? 'border border-sky-500/35 bg-sky-500/14 font-semibold text-[var(--go-badge-sky-text)]'
                   : 'border border-[var(--go-line)] bg-[var(--go-surface-2)] text-[var(--go-text-2)] hover:border-[var(--go-line-strong)] hover:text-[var(--go-text-1)]',
             ].join(' ')}
-            title="在棋盘上画圈或点选区域提问"
+            title={t('coach.annotateTitle')}
           >
             <Lasso className="h-4 w-4" />
-            <span>{annotateMode ? '圈选中' : '圈选'}</span>
+            <span>{annotateMode ? t('coach.annotating') : t('coach.annotate')}</span>
           </button>
 
           <input
@@ -995,8 +1001,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             onChange={(e) => setQuestionText(e.target.value)}
             placeholder={
               selectionContext
-                ? '直接点上方问题，或补充想问的话...'
-                : '圈选棋盘，或直接问佐为...'
+                ? t('coach.inputPlaceholderSelected')
+                : t('coach.inputPlaceholderDefault')
             }
             className="go-input min-h-10 min-w-0 flex-1 rounded-xl px-3 text-base"
           />
@@ -1005,7 +1011,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             type="submit"
             disabled={!questionText.trim() && !selectionContext}
             className="go-btn-primary grid h-10 w-10 shrink-0 place-items-center rounded-xl transition disabled:opacity-30"
-            aria-label="发送问题"
+            aria-label={t('coach.sendAria')}
           >
             <Send className="h-4 w-4" />
           </button>

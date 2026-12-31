@@ -1,4 +1,7 @@
 import type { MoveFactSheet, OpponentMode, PlayerColor } from '../../shared/types';
+import { formatGameResultForLocale, formatGameRuleSummaryForLocale } from '../../shared/i18n';
+import type { GoRuleset } from '../../shared/rules';
+import { getActiveLocale } from '../i18n';
 import type { ScoringBreakdown } from './scoringTypes';
 import type { EngineReadyStatus } from '../engine/client';
 import type { ModelLoadProgress } from '../engine/modelCache';
@@ -49,29 +52,30 @@ export function deriveFinishedScoringFromTree(tree: GameTree19): ActiveScoringSt
   const re = (tree.info.RE ?? '').trim();
   if (!re && !tree.isOver()) return null;
 
+  const locale = getActiveLocale();
   if (/^[BW]\+R$/i.test(re)) {
     const isBlack = re.toUpperCase().startsWith('B');
     return {
       mode: 'finished',
       overlayVisible: false,
-      headlineZh: `${isBlack ? '黑' : '白'}中盘胜`,
+      headlineZh: formatGameResultForLocale({ resultCode: isBlack ? 'B+R' : 'W+R' }, locale),
       winner: isBlack ? BLACK : WHITE,
       deadStones: new Set<number>(),
       score: null,
     };
   }
 
-  const sc = tree.scoreChinese(new Set<number>());
+  const sc = tree.scoreByRuleset(new Set<number>(), tree.current, locale);
   let headlineZh = sc.resultZh;
   let winner: StoneNumColor | 0 = sc.winner;
   if (re === '0' || /^draw$/i.test(re)) {
-    headlineZh = '和棋';
+    headlineZh = formatGameResultForLocale({ resultCode: '0' }, locale);
     winner = 0;
   } else {
     const m = /^([BW])\+([0-9.]+)$/i.exec(re);
     if (m) {
       const isBlack = m[1]!.toUpperCase() === 'B';
-      headlineZh = `${isBlack ? '黑胜' : '白胜'} ${m[2]} 目`;
+      headlineZh = formatGameResultForLocale({ resultCode: `${isBlack ? 'B' : 'W'}+${m[2]}` }, locale);
       winner = isBlack ? BLACK : WHITE;
     }
   }
@@ -265,11 +269,12 @@ export function downloadSgfString(sgf: string, filenameSuffix: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function formatGameRuleSummary(handicap?: number, komi?: number): string {
-  if ((handicap ?? 0) >= 2) {
-    return `让 ${handicap} 子 · 黑贴 ${komi ?? 0.5} 目`;
-  }
-  return `黑贴 ${komi ?? 7.5} 目`;
+export function formatGameRuleSummary(
+  handicap?: number,
+  komi?: number,
+  ruleset?: GoRuleset,
+): string {
+  return formatGameRuleSummaryForLocale({ handicap, komi, ruleset }, getActiveLocale());
 }
 
 /** 去除旧版缓存结果文案中冗余的「（中国规则贴 X 目）」后缀，避免与旁边的贴目规则重复展示 */

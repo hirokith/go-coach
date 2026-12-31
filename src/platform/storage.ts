@@ -13,6 +13,9 @@ export const STORAGE_KEYS = {
   sound: 'go-coach:sound-fx',
   perspective: 'go-coach:board-perspective',
   moveNumbers: 'go-coach:show-move-numbers',
+  locale: 'go-coach:locale',
+  localeUpdatedAt: 'go-coach:locale-updated-at',
+  defaultRuleset: 'go-coach:default-ruleset',
   authPromptDismissed: 'go-coach:auth-prompt-dismissed-v1',
   localDataOwner: 'go-coach:local-data-owner-v1',
 } as const;

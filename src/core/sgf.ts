@@ -2,6 +2,15 @@
  * 19×19 棋谱分支树与标准 SGF FF[4] 解析/序列化器
  */
 import {
+  formatSgfRuleTag,
+  getDefaultKomiForRuleset,
+  getHandicapBonusForRuleset,
+  type GoRuleset,
+  normalizeRuleset,
+} from '../../shared/rules';
+import type { AppLocale } from '../../shared/i18n';
+import { getActiveLocale, i18n } from '../i18n';
+import {
   BLACK,
   Board19,
   EMPTY,
@@ -16,6 +25,7 @@ import {
   type StoneNumColor,
   WHITE,
 } from './board19';
+import { scorePositionByRuleset, type RulesetScoreResult } from './scoring';
 
 export type IllegalMoveReason = 'occupied' | 'ko' | 'suicide' | 'superko';
 
@@ -25,6 +35,14 @@ export const ILLEGAL_REASON_ZH: Record<IllegalMoveReason, string> = {
   suicide: '禁入点！走在这里一气都没有，也没能吃掉对方的棋。',
   superko: '全局同形禁着！不能走出跟之前完全重复的棋盘局面。',
 };
+
+export function formatIllegalReason(
+  reason: IllegalMoveReason,
+  locale?: AppLocale,
+): string {
+  const t = i18n.getFixedT(locale ?? getActiveLocale());
+  return t(`game.illegal.${reason}`);
+}
 
 let nextNodeSeq = 1;
 
@@ -94,6 +112,7 @@ export function normalizeSgfKomi(raw: number, rule?: string): number {
 }
 
 export interface PositionRecipe19 {
+  ruleset?: GoRuleset;
   setup: Array<[number, StoneNumColor]>;
   whiteFirst: boolean;
   moves: Array<[number, StoneNumColor]>;
@@ -102,6 +121,7 @@ export interface PositionRecipe19 {
 }
 
 export class GameTree19 {
+  ruleset: GoRuleset;
   komi: number;
   handicap: number;
   handicapBonus: number;
@@ -110,14 +130,24 @@ export class GameTree19 {
   root: GameNode19;
   current: GameNode19;
 
-  constructor(opts: { komi?: number; handicap?: number; setup?: Array<[number, StoneNumColor]> } = {}) {
-    this.komi = opts.komi ?? 7.5;
+  constructor(
+    opts: {
+      ruleset?: GoRuleset;
+      komi?: number;
+      handicap?: number;
+      setup?: Array<[number, StoneNumColor]>;
+    } = {},
+  ) {
+    this.ruleset = opts.ruleset ?? 'chinese';
     this.handicap = opts.handicap ?? 0;
+    this.komi = opts.komi ?? getDefaultKomiForRuleset(this.ruleset, this.handicap);
     const board = new Board19();
     const stones: Array<[number, StoneNumColor]> = opts.setup
       ? [...opts.setup]
       : (HANDICAP_19[this.handicap] ?? []).map(([x, y]) => [pt(x, y), BLACK]);
-    this.handicapBonus = opts.setup ? 0 : stones.length;
+    this.handicapBonus = opts.setup
+      ? 0
+      : getHandicapBonusForRuleset(this.ruleset, stones.length);
 
     for (const [p, c] of stones) {
       board.toPlay = c;
@@ -239,6 +269,21 @@ export class GameTree19 {
     return node.board.passes >= 2;
   }
 
+  scoreByRuleset(
+    dead: ReadonlySet<number> = new Set(),
+    node: GameNode19 = this.current,
+    locale: AppLocale = 'zh-CN',
+  ): RulesetScoreResult {
+    return scorePositionByRuleset(node.board, dead, {
+      ruleset: this.ruleset,
+      komi: this.komi,
+      handicapBonus: this.handicapBonus,
+      locale,
+      hasSetupStones: this.setup.length > 0,
+      handicap: this.handicap,
+    });
+  }
+
   scoreChinese(dead: ReadonlySet<number> = new Set(), node: GameNode19 = this.current): {
     black: number;
     white: number;
@@ -250,24 +295,12 @@ export class GameTree19 {
     resultCode: string;
     resultZh: string;
   } {
-    const { black, white, owner } = node.board.areaScore(dead);
-    const margin = black - white - this.komi - this.handicapBonus;
-    const winner: StoneNumColor | 0 = margin > 0 ? BLACK : margin < 0 ? WHITE : 0;
-    const absMargin = Math.abs(margin);
-    const resultCode = margin === 0 ? '0' : `${margin > 0 ? 'B' : 'W'}+${absMargin}`;
-    const resultZh =
-      margin === 0 ? '和棋' : `${margin > 0 ? '黑胜' : '白胜'} ${absMargin} 目`;
-    return {
-      black,
-      white,
+    return scorePositionByRuleset(node.board, dead, {
+      ruleset: 'chinese',
       komi: this.komi,
-      bonus: this.handicapBonus,
-      margin,
-      owner,
-      winner,
-      resultCode,
-      resultZh,
-    };
+      handicapBonus: this.handicapBonus,
+      locale: 'zh-CN',
+    });
   }
 
   recipe(node: GameNode19 = this.current): PositionRecipe19 {
@@ -276,6 +309,7 @@ export class GameTree19 {
       if (n.color !== 0) moves.unshift([n.move, n.color]);
     }
     return {
+      ruleset: this.ruleset,
       setup: this.setup,
       whiteFirst: this.root.board.toPlay === WHITE,
       moves,
@@ -300,7 +334,7 @@ export class GameTree19 {
 
     const pb = this.info.PB || opts.blackName || '黑方';
     const pw = this.info.PW || opts.whiteName || '白方';
-    let s = `(;GM[1]FF[4]CA[UTF-8]AP[GoCoach:0.1]SZ[${N}]KM[${this.komi}]RU[Chinese]`;
+    let s = `(;GM[1]FF[4]CA[UTF-8]AP[GoCoach:0.1]SZ[${N}]KM[${this.komi}]RU[${formatSgfRuleTag(this.ruleset)}]`;
     if (pb) s += `PB[${esc(pb)}]`;
     if (pw) s += `PW[${esc(pw)}]`;
     for (const k of SGF_RECORD_INFO) {
@@ -454,15 +488,23 @@ export class GameTree19 {
     for (const v of rootProps.AB ?? []) addSetup(v, BLACK);
     for (const v of rootProps.AW ?? []) addSetup(v, WHITE);
 
-    const kmVal = Number.parseFloat((rootProps.KM?.[0] ?? '7.5').replace(',', '.'));
-    const komi = Number.isFinite(kmVal) ? normalizeSgfKomi(kmVal, rootProps.RU?.[0]) : 7.5;
+    const ruleset = normalizeRuleset(rootProps.RU?.[0]);
     const haVal = rootProps.HA?.[0] ? Number.parseInt(rootProps.HA[0], 10) : 0;
     const handicap = Number.isInteger(haVal) && haVal >= 2 && haVal <= 9 ? haVal : 0;
+    const defaultKomi = getDefaultKomiForRuleset(ruleset, handicap);
+    const rawKm = rootProps.KM?.[0];
+    const kmVal = rawKm !== undefined ? Number.parseFloat(rawKm.replace(',', '.')) : defaultKomi;
+    const komi = Number.isFinite(kmVal) ? normalizeSgfKomi(kmVal, rootProps.RU?.[0]) : defaultKomi;
 
-    const game = new GameTree19({ komi, setup: setup.length > 0 ? setup : undefined, handicap: setup.length === 0 ? handicap : 0 });
+    const game = new GameTree19({
+      ruleset,
+      komi,
+      setup: setup.length > 0 ? setup : undefined,
+      handicap: setup.length === 0 ? handicap : 0,
+    });
     if (handicap >= 2 && setup.length > 0) {
       game.handicap = handicap;
-      game.handicapBonus = handicap;
+      game.handicapBonus = getHandicapBonusForRuleset(ruleset, handicap);
     }
 
     const pl = rootProps.PL?.[0]?.toUpperCase();

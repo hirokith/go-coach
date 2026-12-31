@@ -10,6 +10,7 @@
  * - iPad 触屏二段防误触准星确认与手指画圈套索（Lasso）标注提问。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getActiveLocale, i18n } from '../i18n';
 import { Check, X } from 'lucide-react';
 import type { BoardDemoInstruction } from '../../shared/types';
 import {
@@ -299,6 +300,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
   perspectiveMode = 'pedestal',
   themeMode = 'night',
 }) => {
+  const t = i18n.getFixedT(getActiveLocale());
   const [hoverPt, setHoverPt] = useState<number | null>(null);
   const [pendingPt, setPendingPt] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -1001,9 +1003,11 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
             className="absolute top-3 left-1/2 z-10 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/90 px-4 py-1.5 text-sm font-medium text-white shadow-lg backdrop-blur transition hover:bg-stone-800"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
-            <span className="truncate">正在回放第 {renderBoard.moveCount} 手后的变化演示</span>
+            <span className="truncate">
+              {t('game.replayMoveBar', { n: renderBoard.moveCount })}
+            </span>
             <span className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-2.5 py-1 text-xs font-semibold">
-              回到当前局面
+              {t('game.backToCurrent')}
             </span>
           </button>
         )}
@@ -1012,7 +1016,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
         {!annotateMode && isSetupMode && (
           <div className="pointer-events-none absolute top-3 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900/88 px-4 py-1 text-sm font-medium text-amber-100 shadow-lg ring-1 ring-amber-400/30 backdrop-blur">
             <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
-            <span className="truncate">自由摆子中 · 点击交叉点放置或移除棋子</span>
+            <span className="truncate">{t('game.setupHint')}</span>
           </div>
         )}
 
@@ -1020,7 +1024,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
         {annotateMode && (
           <div className="absolute top-3 left-1/2 z-20 flex min-h-10 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full bg-sky-950/90 px-4 py-1 text-sm font-medium text-white shadow-lg ring-1 ring-sky-400/35 backdrop-blur">
             <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />
-            <span className="truncate">画圈框住区域，或轻点标出选点</span>
+            <span className="truncate">{t('game.annotateHint')}</span>
             {selectedPoints.length > 0 && onChangeSelectedPoints && (
               <button
                 type="button"
@@ -1031,7 +1035,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
                 className="relative inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-white/15 px-3 text-xs font-semibold hover:bg-white/25"
               >
                 <TouchTarget axis="vertical" />
-                清空
+                {t('game.setupClear')}
               </button>
             )}
             {onExitAnnotateMode && (
@@ -1044,7 +1048,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
                 className="relative inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-sky-500 px-3 text-xs font-semibold text-white hover:bg-sky-400"
               >
                 <TouchTarget axis="vertical" />
-                完成
+                {t('game.annotateDone')}
               </button>
             )}
           </div>
@@ -1065,7 +1069,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
           onPointerCancel={(e) => handlePointerFinish(e, true)}
           onClick={handleBoardClick}
           role="application"
-          aria-label="19路围棋棋盘"
+          aria-label={t('game.boardAria')}
         >
           <BoardStaticGridLayer isNight={isNight} woodGrainPaths={woodGrainPaths} />
 
@@ -1712,12 +1716,12 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
                   const cy = posY(gy);
                   const badgeText =
                     activeOption.tag === 'A'
-                      ? '首选'
+                      ? t('fallbackCoach.hlBest')
                       : activeOption.tag === 'B' || activeOption.tag === 'C'
-                        ? `候选${activeOption.tag}`
+                        ? activeOption.tag
                         : activeOption.tag === '正'
-                          ? '正解'
-                          : '实战';
+                          ? t('tactical.sealSolution')
+                          : t('fallbackCoach.hlActual');
                   const pillW = badgeText.length >= 3 ? 62 : 48;
                   const pillH = 22;
                   const topFree = gy > 0 && !isOccupiedAt(gx, gy - 1);
@@ -2444,7 +2448,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
                     fontWeight="700"
                     fill="#78350f"
                   >
-                    实战
+                    {t('fallbackCoach.hlActual')}
                   </text>
                 </g>
               );
@@ -2583,7 +2587,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
               <div
                 style={posStyle}
                 role="group"
-                aria-label={`确认落子 ${coord}`}
+                aria-label={`${t('game.confirmMove')} ${coord}`}
                 onPointerDown={(e) => e.stopPropagation()}
                 onPointerUp={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
@@ -2609,7 +2613,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
                     aria-hidden="true"
                   />
                   <span className="font-mono tabular-nums">{coord}</span>
-                  <span>落子</span>
+                  <span>{t('game.confirmMove')}</span>
                   <Check className="h-3.5 w-3.5 text-emerald-400" strokeWidth={2.5} />
                 </button>
                 <span className="h-5 w-px bg-white/15" aria-hidden="true" />
@@ -2619,8 +2623,8 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
                     setHoverPt(null);
                     setPendingPt(null);
                   }}
-                  aria-label="取消选点"
-                  title="取消选点"
+                  aria-label={t('game.cancelMove')}
+                  title={t('game.cancelMove')}
                   className="grid h-10 w-10 place-items-center text-stone-300 transition hover:bg-white/10 hover:text-white active:bg-white/15"
                 >
                   <X className="h-4 w-4" />

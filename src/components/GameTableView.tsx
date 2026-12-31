@@ -8,6 +8,7 @@
  * - 角落：弈灵精灵呼吸光核 + 单句棋理气泡，点击或画圈提问后才滑出半透明战术对话抽屉
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   BookOpen,
@@ -45,10 +46,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  formatRulesetNameForLocale,
+  formatStandardRankForLocale,
+} from '../../shared/i18n';
+import type { GoRuleset } from '../../shared/rules';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import {
   clampKyu,
-  formatStandardRank,
   type BoardDemoInstruction,
   type BoardSelectionContext,
   type KeyMomentItem,
@@ -77,7 +82,8 @@ import {
   DIRECTION_HINT_THRESHOLD,
   REVEAL_ANSWER_THRESHOLD,
 } from '../core/progressiveHint19';
-import { getSeatCharacterMeta, SAI_CHARACTER } from '../core/characters';
+import { getSeatCharacterMeta } from '../core/characters';
+import { useAppLocale } from '../i18n';
 import { CharacterAvatar } from './CharacterAvatar';
 import { GoBowlBadge } from './GoBowlBadge';
 import {
@@ -94,12 +100,12 @@ import { playUiTick } from '../core/gameSound';
 
 const EMPTY_SELECTED_POINTS: number[] = [];
 
-const RANK_GROUPS: ReadonlyArray<{ label: string; kyus: readonly number[] }> = [
-  { label: '启蒙', kyus: [25, 24, 23, 22, 21, 20] },
-  { label: '入门', kyus: [19, 18, 17, 16, 15, 14, 13] },
-  { label: '进阶', kyus: [12, 11, 10, 9, 8, 7, 6] },
-  { label: '高阶', kyus: [5, 4, 3, 2, 1] },
-  { label: '段位', kyus: [0, -1, -2, -3, -4, -5] },
+const RANK_GROUPS: ReadonlyArray<{ labelKey: string; kyus: readonly number[] }> = [
+  { labelKey: 'game.rankGroupBeginner', kyus: [25, 24, 23, 22, 21, 20] },
+  { labelKey: 'game.rankGroupEntry', kyus: [19, 18, 17, 16, 15, 14, 13] },
+  { labelKey: 'game.rankGroupMid', kyus: [12, 11, 10, 9, 8, 7, 6] },
+  { labelKey: 'game.rankGroupHigh', kyus: [5, 4, 3, 2, 1] },
+  { labelKey: 'game.rankGroupDan', kyus: [0, -1, -2, -3, -4, -5] },
 ];
 
 const GO_COORD_TOKEN_RE = /\b([A-HJ-T](?:1[0-9]|[1-9]))\b/i;
@@ -178,6 +184,7 @@ export interface GameTableViewProps {
   activeView: AppRouteView;
   gameId: string;
   gameTitle: string;
+  ruleset?: GoRuleset;
   currentKyu: number;
   onChangeKyu: (kyu: number) => void;
   studyMode: boolean;
@@ -364,6 +371,7 @@ export function buildSolvedBriefDetailQuestion(brief: LiveMistakeSolvedBrief): {
 export const GameTableView: React.FC<GameTableViewProps> = ({
   gameId,
   gameTitle,
+  ruleset = 'chinese',
   currentKyu,
   onChangeKyu,
   studyMode,
@@ -514,6 +522,9 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   aiPassNotice = null,
   onDismissAiPassNotice,
 }) => {
+  const { t } = useTranslation();
+  const locale = useAppLocale();
+  const saiName = t('common.characters.sai');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [endMenuOpen, setEndMenuOpen] = useState(false);
   const [rankMenuOpen, setRankMenuOpen] = useState(false);
@@ -679,7 +690,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   }, [moreMenuOpen, endMenuOpen, rankMenuOpen]);
 
   const isHumanVsHuman = opponentMode === 'human';
-  const addressedPlayerName = (playerDisplayName ?? '').trim() || '小光';
+  const addressedPlayerName = (playerDisplayName ?? '').trim() || t('common.characters.hikaruShort');
   const blackSeat = getSeatCharacterMeta({
     color: BLACK,
     opponentMode,
@@ -781,7 +792,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     if (aiThinking) {
       return {
         id: 'ai_think',
-        text: '佐为正在轻摇折扇推敲落点…',
+        text: t('game.whisperThinking'),
         tone: 'normal',
         coord: null,
         autoSpotlight: false,
@@ -817,13 +828,17 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       if (!studyMode && !isHumanVsHuman && isBad && freshActiveFact.ptLoss >= 3.5) {
         return {
           id: `fact_guard_${freshActiveFact.moveNum}_${freshActiveFact.playedCoord}`,
-          text: `${addressedPlayerName}，第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}，先想想有没有更好的下法`,
+          text: t('game.whisperMistakeGuard', {
+            name: addressedPlayerName,
+            n: freshActiveFact.moveNum,
+            grade: t(`grades.${freshActiveFact.grade}`),
+          }),
           tone: 'warn',
           coord: null,
           autoSpotlight: false,
         };
       }
-      const txt = `第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}：${briefReason}`;
+      const txt = `${t('common.moveNumberCompact', { n: freshActiveFact.moveNum })} ${t(`grades.${freshActiveFact.grade}`)}: ${briefReason}`;
       const coord = resolveFactWhisperCoord({
         grade: freshActiveFact.grade,
         text: txt,
@@ -1007,8 +1022,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           onSetCoachDrawerOpen(true);
           if (tacticalOverlay.model.source === 'hint') {
             onSendQuestion(
-              `请简要解释一下刚才推荐的 ${tacticalOverlay.model.options[0]?.anchorCoord ?? ''} 为什么是好点，并对比一下备选方向。`,
-              '解释推荐选点',
+              t('game.askHintQuestion', {
+                coord: tacticalOverlay.model.options[0]?.anchorCoord ?? '',
+              }),
+              t('game.askHintLabel'),
             );
           } else {
             onAskMoveWhy();
@@ -1083,8 +1100,26 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         brief={liveSolvedBrief}
         onAskCoachDetail={() => {
           onSetCoachDrawerOpen(true);
-          const detail = buildSolvedBriefDetailQuestion(liveSolvedBrief);
-          onSendQuestion(detail.question, detail.label, detail.opts);
+          const playedPart = liveSolvedBrief.playedCoord
+            ? t('game.askSolvedPlayedPart', { coord: liveSolvedBrief.playedCoord })
+            : '';
+          const bestPart =
+            liveSolvedBrief.solvedCoord !== liveSolvedBrief.expectedCoord
+              ? t('game.askSolvedBestPart', { coord: liveSolvedBrief.expectedCoord })
+              : '';
+          onSendQuestion(
+            t('game.askSolvedDetailQuestion', {
+              n: liveSolvedBrief.moveNum,
+              played: playedPart,
+              solved: liveSolvedBrief.solvedCoord,
+              best: bestPart,
+            }),
+            t('game.askSolvedDetailLabel', {
+              n: liveSolvedBrief.moveNum,
+              coord: liveSolvedBrief.solvedCoord,
+            }),
+            { targetMoveNum: liveSolvedBrief.moveNum },
+          );
         }}
         onClose={() => onDismissLiveSolvedBrief?.()}
       />
@@ -1124,10 +1159,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             size="sm"
             onClick={onBackHome}
             className="go-font-display gap-1 rounded-xl px-2 whitespace-nowrap text-[var(--go-text-2)] hover:text-[var(--go-accent-text)]"
-            aria-label="返回游戏大厅"
+            aria-label={t('game.backHomeAria')}
           >
             <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">大厅</span>
+            <span className="hidden sm:inline">{t('game.backHome')}</span>
           </Button>
 
           <span className="hidden h-4 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
@@ -1135,10 +1170,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           {isBookDrill && drillState ? (
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="go-seal shrink-0 px-2 py-0.5 text-xs font-bold">
-                破局
+                {t('drillCard.sealDrill')}
               </span>
               <span className="go-font-display truncate text-sm font-bold text-[var(--go-text-1)]">
-                第 {drillState.mistakeMoveNum} 手
+                {t('common.moveNumber', { n: drillState.mistakeMoveNum })}
               </span>
             </div>
           ) : !studyMode && !isHumanVsHuman ? (
@@ -1151,34 +1186,36 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 }}
                 aria-haspopup="menu"
                 aria-expanded={rankMenuOpen}
-                aria-label="切换陪练级段位"
+                aria-label={t('game.rankSelectAria')}
                 className="go-btn-warm go-font-display relative inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold whitespace-nowrap transition-all"
               >
                 <TouchTarget axis="vertical" />
-                <span>指导棋 · {formatStandardRank(currentKyu)}</span>
+                <span>
+                  {t('game.rankLabel', { rank: formatStandardRankForLocale(currentKyu, locale) })}
+                </span>
                 <ChevronDown className="h-3.5 w-3.5 opacity-80" />
               </button>
 
               {rankMenuOpen && (
                 <div
                   role="menu"
-                  aria-label="选择道场棋力"
+                  aria-label={t('game.rankMenuAria')}
                   className="go-lacquer-frame go-modal-unfold absolute top-full left-0 z-40 mt-2 max-h-[70dvh] w-[288px] overflow-y-auto rounded-lg p-3"
                 >
                   <CornerFiligree />
                   <div className="mb-2 flex items-center justify-between px-0.5">
                     <span className="go-font-display text-sm font-bold text-[var(--go-text-1)]">
-                      调整佐为指导棋力
+                      {t('game.rankAdjustTitle')}
                     </span>
                     <span className="go-seal-gold rounded px-2 py-0.5 text-xs font-bold">
-                      {formatStandardRank(currentKyu)}
+                      {formatStandardRankForLocale(currentKyu, locale)}
                     </span>
                   </div>
                   <div className="space-y-2">
                     {RANK_GROUPS.map((grp) => (
-                      <div key={grp.label} className="flex items-start gap-1.5">
-                        <span className="go-font-display w-9 shrink-0 pt-1 text-xs font-semibold text-[var(--go-text-3)]">
-                          {grp.label}
+                      <div key={grp.labelKey} className="flex items-start gap-1.5">
+                        <span className="go-font-display w-11 shrink-0 pt-1 text-xs font-semibold text-[var(--go-text-3)]">
+                          {t(grp.labelKey as never)}
                         </span>
                         <div className="grid flex-1 grid-cols-4 gap-1">
                           {grp.kyus.map((k) => {
@@ -1201,7 +1238,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                                 ].join(' ')}
                               >
                                 <TouchTarget axis="vertical" />
-                                {formatStandardRank(k)}
+                                {formatStandardRankForLocale(k, locale)}
                               </button>
                             );
                           })}
@@ -1236,7 +1273,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               />
             </div>
             <span className="go-seal-gold shrink-0 rounded px-2.5 py-1 text-xs font-bold tabular-nums">
-              {setupDraft ? '摆子' : `第 ${currentDepth} 手`}
+              {setupDraft ? t('game.setup') : t('common.moveNumber', { n: currentDepth })}
             </span>
             <div className="w-[168px] shrink-0 xl:w-[182px]">
               <GoBowlBadge
@@ -1263,19 +1300,19 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 size="xs"
                 disabled={!prevDrillMistake}
                 onClick={() => prevDrillMistake && onOpenDrillMistake(prevDrillMistake)}
-                aria-label="上一关"
+                aria-label={t('game.prevDrill')}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">上一关</span>
+                <span className="hidden sm:inline">{t('game.prevDrill')}</span>
               </Button>
               <Button
                 variant="secondary"
                 size="xs"
                 disabled={!nextDrillMistake}
                 onClick={() => nextDrillMistake && onOpenDrillMistake(nextDrillMistake)}
-                aria-label="下一关"
+                aria-label={t('game.nextDrill')}
               >
-                <span className="hidden sm:inline">下一关</span>
+                <span className="hidden sm:inline">{t('game.nextDrill')}</span>
                 <ChevronRight className="h-3.5 w-3.5" />
               </Button>
               <Button
@@ -1285,9 +1322,9 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               >
                 {drillState.returnTo
                   ? drillState.returnTo.view === 'play'
-                    ? '回对局'
-                    : '回复盘'
-                  : '错题集'}
+                    ? t('game.backToGame')
+                    : t('game.backToReview')
+                  : t('nav.drills')}
               </Button>
             </>
           ) : (
@@ -1304,7 +1341,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               >
                 <TouchTarget axis="vertical" />
                 <Swords className="h-3.5 w-3.5" />
-                <span>对弈</span>
+                <span>{t('game.modePlay')}</span>
               </button>
               <button
                 type="button"
@@ -1318,7 +1355,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               >
                 <TouchTarget axis="vertical" />
                 <BookOpen className="h-3.5 w-3.5" />
-                <span>复盘</span>
+                <span>{t('game.modeReview')}</span>
               </button>
             </div>
           )}
@@ -1327,8 +1364,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             size="md"
             onClick={onToggleBoardPerspective}
             aria-pressed={boardPerspective === 'tilt'}
-            title={boardPerspective === 'tilt' ? '当前：2.5D 微倾棋桌（切换正俯视）' : '当前：正俯视棋盘（切换 2.5D 微倾）'}
-            aria-label="切换棋盘视角"
+            title={boardPerspective === 'tilt' ? t('game.perspectiveTiltTitle') : t('game.perspectiveFlatTitle')}
+            aria-label={t('game.switchPerspective')}
             className="hidden sm:inline-flex"
           >
             <BoardPerspectiveIcon
@@ -1344,8 +1381,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               size="md"
               onClick={onToggleMoveNumbers}
               aria-pressed={showMoveNumbers}
-              title={showMoveNumbers ? '隐藏手数' : '显示手数'}
-              aria-label={showMoveNumbers ? '隐藏手数' : '显示手数'}
+              title={showMoveNumbers ? t('game.hideNumbers') : t('game.showNumbers')}
+              aria-label={showMoveNumbers ? t('game.hideNumbers') : t('game.showNumbers')}
             >
               <Hash className={['h-4 w-4', showMoveNumbers ? 'text-[var(--go-accent)]' : ''].join(' ')} />
             </IconButton>
@@ -1353,8 +1390,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           <IconButton
             size="md"
             onClick={onToggleTheme}
-            title={themeMode === 'night' ? '切换为昼弈茶室' : '切换为夜弈暖灯'}
-            aria-label="切换昼夜主题"
+            title={themeMode === 'night' ? t('game.switchThemeDay') : t('game.switchThemeNight')}
+            aria-label={t('nav.themeToggle')}
           >
             {themeMode === 'night' ? (
               <Sun className="h-4 w-4 text-[var(--go-accent)]" />
@@ -1365,8 +1402,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           <IconButton
             size="md"
             onClick={onToggleSound}
-            title={soundEnabled ? '关闭落子音效' : '开启落子音效'}
-            aria-label={soundEnabled ? '关闭落子音效' : '开启落子音效'}
+            title={soundEnabled ? t('game.soundOff') : t('game.soundOn')}
+            aria-label={soundEnabled ? t('game.soundOff') : t('game.soundOn')}
           >
             {soundEnabled ? (
               <Volume2 className="h-4 w-4 text-[var(--go-accent)]" />
@@ -1382,7 +1419,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               onClick={() => setMoreMenuOpen((v) => !v)}
               aria-haspopup="menu"
               aria-expanded={moreMenuOpen}
-              aria-label="更多棋局操作"
+              aria-label={t('game.moreMenu')}
             >
               <MoreHorizontal className="h-4 w-4" />
             </IconButton>
@@ -1401,7 +1438,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                 >
                   <Plus className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-                  <span>新开一局</span>
+                  <span>{t('newGame.title')}</span>
                 </button>
                 <button
                   type="button"
@@ -1413,7 +1450,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
-                  <span>自由摆子沙盒</span>
+                  <span>{t('game.sandboxSetup')}</span>
                 </button>
                 <button
                   type="button"
@@ -1425,7 +1462,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)] sm:hidden"
                 >
                   <BoardPerspectiveIcon tilted={boardPerspective !== 'tilt'} className="h-3.5 w-3.5" />
-                  <span>{boardPerspective === 'tilt' ? '切回正俯视' : '开启 2.5D 微倾'}</span>
+                  <span>{boardPerspective === 'tilt' ? t('game.tiltOff') : t('game.tiltOn')}</span>
                 </button>
                 <button
                   type="button"
@@ -1438,7 +1475,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)] sm:hidden"
                 >
                   {studyMode ? <Swords className="h-3.5 w-3.5" /> : <BookOpen className="h-3.5 w-3.5" />}
-                  <span>{studyMode ? '切回对弈模式' : '切至复盘模式'}</span>
+                  <span>{studyMode ? t('game.switchToPlay') : t('game.switchToReview')}</span>
                 </button>
                 <div className="my-1 border-t border-[var(--go-line)]" />
                 <button
@@ -1451,7 +1488,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                 >
                   <ScanLine className="h-3.5 w-3.5" />
-                  <span>拍照识谱</span>
+                  <span>{t('home.photoImport')}</span>
                 </button>
                 <button
                   type="button"
@@ -1463,7 +1500,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                 >
                   <FileUp className="h-3.5 w-3.5" />
-                  <span>导入 SGF</span>
+                  <span>{t('importSgf.title')}</span>
                 </button>
                 <button
                   type="button"
@@ -1475,7 +1512,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>导出 SGF</span>
+                  <span>{t('game.exportSgf')}</span>
                 </button>
                 <button
                   type="button"
@@ -1487,7 +1524,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                 >
                   <Link2 className="h-3.5 w-3.5" />
-                  <span>复制棋局链接</span>
+                  <span>{t('game.copyLink')}</span>
                 </button>
                 <div className="my-1 border-t border-[var(--go-line)]" />
                 {onOpenAccount && (
@@ -1501,7 +1538,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                   >
                     <User className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-                    <span>账号与资料</span>
+                    <span>{t('game.accountProfile')}</span>
                   </button>
                 )}
                 <button
@@ -1514,7 +1551,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                 >
                   <Settings className="h-3.5 w-3.5" />
-                  <span>系统设置</span>
+                  <span>{t('nav.settings')}</span>
                 </button>
               </div>
             )}
@@ -1537,7 +1574,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             passed={blackPassed}
           />
           <span className="go-seal-gold shrink-0 rounded px-2 py-0.5 text-xs font-bold tabular-nums">
-            {setupDraft ? '摆子' : `${currentDepth}手`}
+            {setupDraft ? t('game.setup') : t('game.moveBadgeCompact', { n: currentDepth })}
           </span>
           <GoBowlBadge
             color={WHITE}
@@ -1664,10 +1701,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 ) : (
                   <span className="text-[var(--go-text-2)]">
                     {aiThinking
-                      ? '佐为正在轻摇折扇推敲落点…'
+                      ? t('game.whisperThinking')
                       : studyMode
-                        ? '佐为伴弈 · 点击拆解复盘变化'
-                        : '佐为伴弈 · 点击展开棋理问答'}
+                        ? t('game.whisperReview')
+                        : t('game.whisperPlay')}
                   </span>
                 )}
               </button>
@@ -1675,7 +1712,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 <IconButton
                   size="sm"
                   onClick={() => setDismissedWhisperId(whisper.id)}
-                  aria-label="收起提示气泡"
+                  aria-label={t('game.whisperDismiss')}
                 >
                   <X className="h-3 w-3" />
                 </IconButton>
@@ -1702,10 +1739,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   >
                     <TouchTarget axis="vertical" />
                     <Flame className="h-3 w-3 text-rose-400" />
-                    <span>第{km.moveNum}手</span>
+                    <span>{t('common.moveNumberCompact', { n: km.moveNum })}</span>
                     {km.factSheet.ptLoss >= 1 && (
                       <span className="text-[var(--go-badge-rose-text)]">
-                        -{km.factSheet.ptLoss}目
+                        -{t('common.pts', { n: km.factSheet.ptLoss })}
                       </span>
                     )}
                   </button>
@@ -1725,22 +1762,28 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 <Flag className="mt-0.5 h-4 w-4 shrink-0 text-[var(--go-accent)]" />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-[var(--go-text-1)]">
-                    {aiPassNotice.reason === 'decided' ? '对方提议点目' : '对方停了一手'}
+                    {aiPassNotice.reason === 'decided'
+                      ? t('game.passProposalTitle')
+                      : t('game.enginePassTitle')}
                   </p>
                   <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
                     {aiPassNotice.reason === 'decided'
-                      ? '盘面差距已经拉开，胜负已分。你也停一手，就按中国规则数子结算；想下完也可以继续落子。'
-                      : '对方选择停了一手。你也停一手，就按中国规则数子结算；想下完也可以继续落子。'}
+                      ? t('game.passProposalDesc', {
+                          ruleset: formatRulesetNameForLocale(ruleset, locale),
+                        })
+                      : t('game.enginePassDesc', {
+                          ruleset: formatRulesetNameForLocale(ruleset, locale),
+                        })}
                   </p>
                 </div>
               </div>
               <div className="flex gap-2">
                 <Button variant="emerald" size="sm" onClick={onPass} className="flex-1 gap-1">
                   <Calculator className="h-3.5 w-3.5" />
-                  <span>停一手，点目</span>
+                  <span>{t('game.passAndCount')}</span>
                 </Button>
                 <Button variant="ghost" size="sm" onClick={onDismissAiPassNotice} className="flex-1">
-                  继续下
+                  {t('game.keepPlaying')}
                 </Button>
               </div>
             </div>
@@ -1764,7 +1807,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="gap-1.5 px-2.5 lg:w-full"
                   >
                     <span className="h-2.5 w-2.5 rounded-full bg-stone-950 ring-1 ring-white/50" />
-                    <span>黑子</span>
+                    <span>{t('game.setupBlack')}</span>
                   </Button>
                   <Button
                     variant={setupDraft.tool === 'white' ? 'primary' : 'subtle'}
@@ -1774,7 +1817,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="gap-1.5 px-2.5 lg:w-full"
                   >
                     <span className="h-2.5 w-2.5 rounded-full bg-white ring-1 ring-stone-400" />
-                    <span>白子</span>
+                    <span>{t('game.setupWhite')}</span>
                   </Button>
                   <Button
                     variant={setupDraft.tool === 'erase' ? 'primary' : 'subtle'}
@@ -1784,7 +1827,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="gap-1 px-2.5 lg:w-full"
                   >
                     <Eraser className="h-3.5 w-3.5" />
-                    <span>擦除</span>
+                    <span>{t('game.setupErase')}</span>
                   </Button>
                 </div>
                 <span className="h-5 w-px bg-[var(--go-line)] lg:hidden" aria-hidden="true" />
@@ -1795,7 +1838,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     onClick={() => onChangeSetupToPlay('black')}
                     className="lg:w-full"
                   >
-                    黑先
+                    {t('game.setupToPlayBlack')}
                   </Button>
                   <Button
                     variant={setupDraft.toPlay === 'white' ? 'warm' : 'secondary'}
@@ -1803,7 +1846,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     onClick={() => onChangeSetupToPlay('white')}
                     className="lg:w-full"
                   >
-                    白先
+                    {t('game.setupToPlayWhite')}
                   </Button>
                   <Button
                     variant="ghost"
@@ -1813,18 +1856,18 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="gap-1 lg:w-full"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">清空</span>
+                    <span className="hidden sm:inline">{t('game.setupClear')}</span>
                   </Button>
                 </div>
                 <span className="h-5 w-px bg-[var(--go-line)] lg:hidden" aria-hidden="true" />
                 <div className="flex items-center gap-1 lg:grid lg:w-full lg:grid-cols-2 lg:gap-1.5">
                   <Button variant="secondary" size="sm" onClick={onCancelSetupMode} className="gap-1 lg:w-full">
                     <X className="h-3.5 w-3.5" />
-                    <span>取消</span>
+                    <span>{t('game.setupCancel')}</span>
                   </Button>
                   <Button variant="emerald" size="sm" onClick={onCommitSetupMode} className="gap-1 px-3 lg:w-full">
                     <Check className="h-3.5 w-3.5" />
-                    <span>完成摆子</span>
+                    <span>{t('game.setupDone')}</span>
                   </Button>
                 </div>
               </>
@@ -1833,13 +1876,19 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 <span className="go-font-display max-w-[210px] truncate px-1 text-xs font-semibold text-[var(--go-text-1)] sm:max-w-xs lg:w-full lg:max-w-none lg:py-0.5 lg:text-center">
                   {drillState.status === 'solved'
                     ? drillState.solvedQuality === 'best'
-                      ? '✓ 正中最佳一选！'
-                      : '✓ 找到稳健好手！'
+                      ? t('game.drillBest')
+                      : t('game.drillGood')
                     : drillState.status === 'revealed'
-                      ? `正解 ${drillState.expectedCoord}`
+                      ? t('game.drillSolution', { coord: drillState.expectedCoord })
                       : drillState.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
-                        ? `方向提示已开启 (${drillState.wrongAttemptCount}/${REVEAL_ANSWER_THRESHOLD})`
-                        : `自主思考中 (${drillState.wrongAttemptCount}/${REVEAL_ANSWER_THRESHOLD})`}
+                        ? t('game.drillHintOn', {
+                            count: drillState.wrongAttemptCount,
+                            total: REVEAL_ANSWER_THRESHOLD,
+                          })
+                        : t('game.drillThinking', {
+                            count: drillState.wrongAttemptCount,
+                            total: REVEAL_ANSWER_THRESHOLD,
+                          })}
                 </span>
                 <div className="flex items-center gap-1 sm:gap-1.5 lg:flex lg:w-full lg:gap-1.5 [&>button]:lg:flex-1">
                   {drillState.status === 'trying' &&
@@ -1849,25 +1898,25 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                         size="sm"
                         onClick={onKeepOriginalLiveMove}
                       >
-                        保留原手继续
+                        {t('drillCard.keepOriginal')}
                       </Button>
                     ) : (
                       <span className="go-font-display px-2 text-xs text-[var(--go-text-2)] lg:w-full lg:text-center">
-                        点击棋盘落子试改
+                        {t('game.drillTapHint')}
                       </span>
                     ))}
                   {drillState.status === 'revealed' && drillState.mode === 'live_mistake' && (
                     <>
                       <Button variant="secondary" size="sm" onClick={onDrillRetry} className="gap-1">
                         <RotateCcw className="h-3.5 w-3.5" />
-                        <span>重做</span>
+                        <span>{t('drillCard.retry')}</span>
                       </Button>
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={onKeepOriginalLiveMove}
                       >
-                        保留原手
+                        {t('game.drillKeepShort')}
                       </Button>
                     </>
                   )}
@@ -1875,11 +1924,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     <>
                       <Button variant="primary" size="sm" onClick={onDrillPlaySolution} className="gap-1">
                         <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-                        <span>正解 1–5</span>
+                        <span>{t('drillCard.viewSolution')}</span>
                       </Button>
                       <Button variant="secondary" size="sm" onClick={onDrillRetry} className="gap-1">
                         <RotateCcw className="h-3.5 w-3.5" />
-                        <span>重做</span>
+                        <span>{t('drillCard.retry')}</span>
                       </Button>
                       {nextDrillMistake && (
                         <Button
@@ -1887,7 +1936,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                           size="sm"
                           onClick={() => onOpenDrillMistake(nextDrillMistake)}
                         >
-                          下一关 ({unsolvedMistakeCount})
+                          {t('drillCard.nextDrill', { n: unsolvedMistakeCount })}
                         </Button>
                       )}
                     </>
@@ -1901,7 +1950,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     size="md"
                     onClick={() => onJumpMoveNumber(0)}
                     disabled={currentDepth === 0}
-                    aria-label="回到开局"
+                    aria-label={t('game.firstMove')}
                   >
                     <ChevronFirst className="h-4 w-4" />
                   </IconButton>
@@ -1909,7 +1958,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     size="md"
                     onClick={() => onStepBy(-1)}
                     disabled={currentDepth === 0}
-                    aria-label="上一手"
+                    aria-label={t('game.prevMove')}
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </IconButton>
@@ -1922,7 +1971,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                       value={Math.min(currentDepth, totalMainLineMoves)}
                       onChange={(e) => onJumpMoveNumber(Number(e.target.value))}
                       className="h-2 w-full cursor-pointer accent-[var(--go-accent)] disabled:opacity-30"
-                      aria-label="复盘手数进度条"
+                      aria-label={t('game.reviewSliderAria')}
                     />
                     <span className="go-font-display shrink-0 text-xs font-semibold text-[var(--go-text-2)] tabular-nums">
                       {currentDepth}/{totalMainLineMoves}
@@ -1932,7 +1981,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     size="md"
                     onClick={() => onStepBy(1)}
                     disabled={currentDepth >= totalMainLineMoves && !hasChildren}
-                    aria-label="下一手"
+                    aria-label={t('game.nextMove')}
                   >
                     <ChevronRight className="h-4 w-4" />
                   </IconButton>
@@ -1940,7 +1989,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     size="md"
                     onClick={() => onJumpMoveNumber(totalMainLineMoves)}
                     disabled={currentDepth >= totalMainLineMoves}
-                    aria-label="跳至末手"
+                    aria-label={t('game.lastMove')}
                   >
                     <ChevronLast className="h-4 w-4" />
                   </IconButton>
@@ -1955,7 +2004,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="gap-1 lg:w-full"
                   >
                     <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tacticalOverlay ? '收起变化' : '推荐变化'}</span>
+                    <span>{tacticalOverlay ? t('game.hideVariations') : t('game.showVariations')}</span>
                   </Button>
                   <Button
                     variant="secondary"
@@ -1968,7 +2017,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="gap-1 lg:w-full"
                   >
                     <Scale className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">全谱扫描</span>
+                    <span className="hidden sm:inline">{t('game.scanGame')}</span>
                   </Button>
                   <Button
                     variant="secondary"
@@ -1977,7 +2026,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="gap-1 lg:w-full"
                   >
                     <Play className="h-3 w-3" />
-                    <span className="hidden sm:inline">续弈</span>
+                    <span className="hidden sm:inline">{t('game.continuePlay')}</span>
                   </Button>
                 </div>
               </>
@@ -1994,7 +2043,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   ].join(' ')}
                 >
                   <Lightbulb className="h-3.5 w-3.5" />
-                  <span>{hintLoading ? '推算中' : '支一招'}</span>
+                  <span>{hintLoading ? t('game.hintThinking') : t('game.hint')}</span>
                 </Button>
 
                 <Button
@@ -2005,7 +2054,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="gap-1 px-2 sm:px-2.5 lg:w-full"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>悔棋</span>
+                  <span>{t('game.undo')}</span>
                 </Button>
 
                 <Button
@@ -2016,7 +2065,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   className="gap-1 px-2 sm:px-2.5 lg:w-full"
                 >
                   <Scale className="h-3.5 w-3.5" />
-                  <span>形势</span>
+                  <span>{t('game.judgment')}</span>
                 </Button>
 
                 <Button
@@ -2024,11 +2073,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   size="sm"
                   disabled={!canHumanPlayNow || isPlayFinished || isCountingConfirm}
                   onClick={onPass}
-                  aria-label="停一手"
+                  aria-label={t('game.pass')}
                   className="gap-1 px-2 sm:px-2.5 lg:w-full"
                 >
                   <Pause className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">停一手</span>
+                  <span className="hidden sm:inline">{t('game.pass')}</span>
                 </Button>
 
                 {showSetupBtn && (
@@ -2036,11 +2085,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     variant="secondary"
                     size="sm"
                     onClick={onEnterSetupMode}
-                    aria-label="自由摆子"
+                    aria-label={t('game.setupTitle')}
                     className="gap-1 px-2 sm:px-2.5 lg:w-full"
                   >
                     <LayoutGrid className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">摆子</span>
+                    <span className="hidden sm:inline">{t('game.setup')}</span>
                   </Button>
                 )}
 
@@ -2049,11 +2098,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   size="sm"
                   onClick={onToggleAnnotateMode}
                   className="gap-1 px-2 sm:px-2.5 lg:w-full"
-                  aria-label="圈选提问"
-                  title="画圈框选棋盘区域向佐为提问"
+                  aria-label={t('coach.annotate')}
+                  title={t('game.cannotDropTooltip')}
                 >
                   <Lasso className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">圈选</span>
+                  <span className="hidden sm:inline">{t('coach.annotate')}</span>
                 </Button>
 
                 {isPlayFinished ? (
@@ -2064,7 +2113,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                     className="gap-1 px-2 sm:px-2.5 lg:w-full"
                   >
                     <Calculator className="h-3.5 w-3.5" />
-                    <span>结算单</span>
+                    <span>{t('game.showScoring')}</span>
                   </Button>
                 ) : (
                   <div ref={endRef} className="relative lg:flex">
@@ -2073,11 +2122,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                       size="sm"
                       disabled={isCountingConfirm}
                       onClick={() => setEndMenuOpen((v) => !v)}
-                      aria-label="终局结算"
+                      aria-label={t('game.endMenuAria')}
                       className="gap-1 px-2 hover:text-[var(--go-badge-rose-text)] sm:px-2.5 lg:w-full"
                     >
                       <Flag className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">终局</span>
+                      <span className="hidden sm:inline">{t('game.endMenu')}</span>
                     </Button>
                     {endMenuOpen && (
                       <div
@@ -2094,7 +2143,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                           className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
                         >
                           <Calculator className="h-3.5 w-3.5 text-emerald-400" />
-                          <span>点目结算</span>
+                          <span>{t('game.countSettlement')}</span>
                         </button>
                         <button
                           type="button"
@@ -2106,7 +2155,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                           className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[var(--go-badge-rose-text)] hover:bg-[var(--go-badge-rose-bg)]"
                         >
                           <Flag className="h-3.5 w-3.5" />
-                          <span>认输结算</span>
+                          <span>{t('game.resignSettlement')}</span>
                         </button>
                       </div>
                     )}
@@ -2143,7 +2192,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               <IconButton
                 size="sm"
                 onClick={() => setDismissedWhisperId(whisper.id)}
-                aria-label="收起提示气泡"
+                aria-label={t('game.whisperDismiss')}
               >
                 <X className="h-3 w-3" />
               </IconButton>
@@ -2153,8 +2202,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           <button
             type="button"
             onClick={() => onSetCoachDrawerOpen(true)}
-            aria-label="召唤藤原佐为"
-            title="点击展开藤原佐为棋理抽屉"
+            aria-label={t('game.openCoachDrawer')}
+            title={t('game.openCoachDrawerTitle')}
             className="go-glass-panel relative grid h-12 w-12 place-items-center rounded-full border-[var(--go-accent-border)] transition hover:scale-105 active:scale-95"
           >
             <CharacterAvatar character="sai" mood={spiritMood} size="md" decorative />
@@ -2172,20 +2221,20 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           />
           <aside
             role="dialog"
-            aria-label={`${SAI_CHARACTER.nameZh}棋理对话`}
+            aria-label={t('game.coachDrawerAria', { name: saiName })}
             className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[396px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-[var(--go-line)] bg-[var(--go-surface-header)]/80 px-3.5 py-2.5">
               <div className="flex items-center gap-2">
                 <CharacterAvatar character="sai" mood={spiritMood} size="sm" decorative />
                 <span className="go-font-display text-sm font-bold text-[var(--go-text-1)]">
-                  {SAI_CHARACTER.nameZh}
+                  {saiName}
                 </span>
               </div>
               <IconButton
                 size="sm"
                 onClick={() => onSetCoachDrawerOpen(false)}
-                aria-label="收起佐为抽屉"
+                aria-label={t('game.closeCoachDrawer')}
               >
                 <X className="h-4 w-4" />
               </IconButton>

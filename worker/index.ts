@@ -18,7 +18,9 @@ import { checkFamilyPasscode } from './auth';
 import { handleAuthAndProfileRequest } from './auth/routes';
 import { isAllowedMutationOrigin, resolveSessionFromRequest } from './auth/session';
 import { handleCreditsAndAdminRequest } from './credits/routes';
+import { formatHtmlLang } from '../shared/i18n';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
+import { buildLocalizedErrorJson, getWorkerT, resolveRequestLocale } from './i18n';
 import { PlayerDO } from './playerDO';
 import { handleYikeSgfRequest } from './yikeHandler';
 
@@ -174,7 +176,7 @@ export default {
           'Access-Control-Allow-Origin': origin || '*',
           ...(origin ? { 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin' } : {}),
           'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Go-Coach-Locale',
           'Cross-Origin-Resource-Policy': 'cross-origin',
         },
       });
@@ -196,21 +198,31 @@ export default {
 
     // 0a. 账号认证与个人资料接口 (/api/auth/* | /api/me/profile | /api/me/avatar)
     if (url.pathname.startsWith('/api/me/sync/')) {
+      const reqLocale = resolveRequestLocale(request, undefined, 'zh-CN');
       const method = request.method.toUpperCase();
       if (method !== 'GET' && method !== 'HEAD' && !isAllowedMutationOrigin(request, url)) {
         return withApiCors(
-          Response.json({ error: '非法跨站请求' }, { status: 403, headers: { 'Cache-Control': 'no-store' } }),
+          Response.json(buildLocalizedErrorJson(reqLocale, 'invalid_origin'), {
+            status: 403,
+            headers: { 'Cache-Control': 'no-store' },
+          }),
         );
       }
       if (!env.DB || !env.PLAYER_DO) {
         return withApiCors(
-          Response.json({ error: '云同步服务尚未配置' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }),
+          Response.json(buildLocalizedErrorJson(reqLocale, 'sync_unconfigured'), {
+            status: 503,
+            headers: { 'Cache-Control': 'no-store' },
+          }),
         );
       }
       const session = await resolveSessionFromRequest(request, env);
       if (!session) {
         return withApiCors(
-          Response.json({ error: '请先登录账号' }, { status: 401, headers: { 'Cache-Control': 'no-store' } }),
+          Response.json(buildLocalizedErrorJson(reqLocale, 'auth_required'), {
+            status: 401,
+            headers: { 'Cache-Control': 'no-store' },
+          }),
         );
       }
       const doId = env.PLAYER_DO.idFromName(session.userId);
@@ -452,10 +464,11 @@ export default {
       const session = env.DB ? await resolveSessionFromRequest(request, env) : null;
       const passcodeOk = !session && checkFamilyPasscode(request, url, env);
 
+      const reqLocale = resolveRequestLocale(request, undefined, 'zh-CN');
       if (!session && !passcodeOk) {
         return withSessionCors(
           Response.json(
-            { error: '请先登录账号，或在设置中输入正确访问口令' },
+            buildLocalizedErrorJson(reqLocale, 'auth_or_passcode_required'),
             { status: 401, headers: { 'Cache-Control': 'no-store' } },
           ),
         );
@@ -467,6 +480,7 @@ export default {
       forwardedHeaders.delete('X-Go-Coach-Can-Use-Ai');
       forwardedHeaders.delete('X-Go-Coach-Is-Unlimited');
       forwardedHeaders.delete('X-Go-Coach-Display-Name');
+      forwardedHeaders.set('X-Go-Coach-Locale', reqLocale);
 
       let doName = gameId;
       if (session) {
@@ -504,6 +518,25 @@ export default {
         isolated.headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
         isolated.headers.set('Service-Worker-Allowed', '/');
       } else if (url.pathname === '/manifest.json') {
+        const reqLocale = resolveRequestLocale(request, undefined, 'zh-CN');
+        const t = getWorkerT(reqLocale);
+        if (isolated.ok) {
+          try {
+            const manifest = (await isolated.json()) as Record<string, unknown>;
+            manifest.name = t('common.appTitle');
+            manifest.short_name = t('common.brandShort');
+            manifest.description = t('common.appDescription');
+            manifest.lang = formatHtmlLang(reqLocale);
+            const headers = new Headers(isolated.headers);
+            headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
+            headers.set('Cache-Control', 'no-cache');
+            headers.delete('Content-Length');
+            headers.set('Vary', 'Accept-Language');
+            return new Response(JSON.stringify(manifest), { status: 200, headers });
+          } catch {
+            // fall through to raw asset response
+          }
+        }
         isolated.headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
         isolated.headers.set('Cache-Control', 'no-cache');
       }

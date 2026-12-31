@@ -30,15 +30,18 @@
     "preview:cf": "pnpm run build && wrangler preview"
   },
   "dependencies": {
+    "@fontsource-variable/cormorant-garamond": "^6.0.2",
     "@huggingface/transformers": "4.3.2",
     "@tensorflow/tfjs": "^4.22.0",
     "@tensorflow/tfjs-backend-wasm": "^4.22.0",
     "@tensorflow/tfjs-backend-webgpu": "^4.22.0",
     "@uzen/kokoro-js": "^1.2.4",
+    "i18next": "^27.2.17",
     "lucide-react": "^0.544.0",
     "pako": "^2.1.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "react-i18next": "^18.0.5"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",

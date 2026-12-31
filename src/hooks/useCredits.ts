@@ -11,6 +11,7 @@ import {
   type RedeemCodeResponse,
 } from '../../shared/credits';
 import { resolveApiUrl } from './useAuth';
+import { getActiveLocale } from '../i18n';
 
 async function readApiError(res: Response, fallback: string): Promise<string> {
   try {
@@ -49,6 +50,7 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
       const res = await fetch(resolveApiUrl('/api/credits/wallet'), {
         method: 'GET',
         credentials: 'include',
+        headers: { 'X-Go-Coach-Locale': getActiveLocale() },
       });
       if (!res.ok) return;
       const data = (await res.json()) as { ok: true; wallet: CreditWalletSummary };
@@ -89,7 +91,10 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
     const res = await fetch(resolveApiUrl('/api/credits/redeem'), {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Go-Coach-Locale': getActiveLocale(),
+      },
       body: JSON.stringify({ code }),
     });
     if (!res.ok) {
@@ -105,6 +110,7 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
     const res = await fetch(resolveApiUrl('/api/admin/redemption-codes'), {
       method: 'GET',
       credentials: 'include',
+      headers: { 'X-Go-Coach-Locale': getActiveLocale() },
     });
     if (!res.ok) return;
     const data = (await res.json()) as { ok: true; rows: AdminRedemptionCodeRow[] };
@@ -116,7 +122,10 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
       const res = await fetch(resolveApiUrl('/api/admin/redemption-codes'), {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Go-Coach-Locale': getActiveLocale(),
+        },
         body: JSON.stringify(req),
       });
       if (!res.ok) {
@@ -134,7 +143,10 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
       const res = await fetch(resolveApiUrl(`/api/admin/redemption-codes/${encodeURIComponent(id)}`), {
         method: 'PATCH',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Go-Coach-Locale': getActiveLocale(),
+        },
         body: JSON.stringify({ status }),
       });
       if (!res.ok) {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Play } from 'lucide-react';
 import type { KeyMomentItem, PlayerColor } from '../../shared/types';
 import type { WinratePoint19 } from '../engine/mcts19';
@@ -30,6 +31,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
   onJumpToMove,
   onOpenMomentSlide,
 }) => {
+  const { t } = useTranslation();
   const [hoverMove, setHoverMove] = useState<number | null>(null);
   const [chartWidth, setChartWidth] = useState<number>(440);
 
@@ -137,11 +139,14 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
       {chartData && (
         <div ref={chartWrapRef}>
           <div className="mb-1 flex items-center justify-between text-xs text-[var(--go-text-2)]">
-            <span>{playerColor === 'black' ? '黑方' : '白方'}胜率走势</span>
+            <span>{t('reviewDeck.winrateTitle', { side: playerColor === 'black' ? t('common.black') : t('common.white') })}</span>
             {inspectedPoint && (!presentationOpen || hoverMove !== null) && (
               <span className="font-mono tabular-nums text-[var(--go-accent-text)]">
-                第 {inspectedPoint.moveNum} 手 · {inspectedPoint.wr.toFixed(0)}% (
-                {inspectedPoint.lead >= 0 ? `+${inspectedPoint.lead}` : inspectedPoint.lead}目)
+                {t('reviewDeck.pointTooltip', {
+                  n: inspectedPoint.moveNum,
+                  wr: inspectedPoint.wr.toFixed(0),
+                  lead: inspectedPoint.lead >= 0 ? `+${inspectedPoint.lead}` : inspectedPoint.lead,
+                })}
               </span>
             )}
           </div>
@@ -170,7 +175,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
                 onJumpToMove(m);
               }
             }}
-            aria-label="全谱胜率走势图"
+            aria-label={t('reviewDeck.chartAria')}
           >
             <defs>
               <linearGradient id="wrAreaFill" x1="0" y1="0" x2="0" y2="1">
@@ -287,7 +292,8 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
                 className="relative inline-flex min-h-8 shrink-0 items-center border-b-2 border-transparent text-[var(--go-text-2)] transition hover:text-[var(--go-accent-text)]"
               >
                 <TouchTarget axis="vertical" />
-                第{km.moveNum}手{km.isTurningPoint ? '·胜负处' : ''}
+                {t('reviewDeck.momentLabel', { n: km.moveNum })}
+                {km.isTurningPoint ? t('reviewDeck.turningPointSuffix') : ''}
               </button>
             ))}
           </div>
@@ -299,7 +305,7 @@ export const ReviewDeck: React.FC<ReviewDeckProps> = ({
             className="px-2.5 text-xs"
           >
             <Play className="h-2.5 w-2.5 fill-current" />
-            <span>棋盘幻灯</span>
+            <span>{t('reviewDeck.slideshow')}</span>
           </Button>
         </div>
       )}

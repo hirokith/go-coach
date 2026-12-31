@@ -9,6 +9,7 @@
  * 5. 未配置任何云端 API Key 时降级本地确定性棋理简评；当云端 API 调用报错时，透出明确错误诊断并附带本地 KataGo 保底解析与摆图。
  */
 import { DurableObject } from 'cloudflare:workers';
+import type { AppLocale } from '../shared/i18n';
 import type {
   ChatMessageRecord,
   ClientToServerMessage,
@@ -45,6 +46,7 @@ import {
   shouldFailoverToBackupProvider,
 } from './llmProvider';
 import { buildLocalFallbackCoachReply } from './localCoachFallback';
+import { buildLocalizedErrorJson, resolveRequestLocale } from './i18n';
 import {
   type ReasoningEffortLevel,
   type ResponseInputItem,
@@ -69,6 +71,7 @@ interface WsSessionMeta {
   canUseCloudAi: boolean;
   isUnlimited: boolean;
   displayName?: string;
+  locale: AppLocale;
 }
 
 function readTrustedSessionMeta(request: Request): WsSessionMeta {
@@ -86,7 +89,8 @@ function readTrustedSessionMeta(request: Request): WsSessionMeta {
       displayName = rawName.trim() || undefined;
     }
   }
-  return { userId, canUseCloudAi, isUnlimited, displayName };
+  const locale = resolveRequestLocale(request, undefined, 'zh-CN');
+  return { userId, canUseCloudAi, isUnlimited, displayName, locale };
 }
 
 const MAX_QUESTION_CHARS = 4_000;
@@ -115,6 +119,7 @@ interface PendingClientToolState {
   gameId: string;
   effort: ReasoningEffortLevel;
   useDeepModel: boolean;
+  locale: AppLocale;
   previousResponseId: string | null;
   priorOutputs: ResponseInputItem[];
   geminiBaseContents?: GeminiContent[];
@@ -151,7 +156,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     } catch {
       // ignore in unit test mocks
     }
-    return this.wsMetaFallback.get(ws) ?? { canUseCloudAi: true, isUnlimited: true };
+    return this.wsMetaFallback.get(ws) ?? { canUseCloudAi: true, isUnlimited: true, locale: 'zh-CN' };
   }
 
   private hasApiKey(): boolean {
@@ -591,6 +596,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               gameId: pending.gameId,
               effort: pending.effort,
               useDeepModel: pending.useDeepModel,
+              locale: pending.locale ?? 'zh-CN',
               geminiContinuationContents: nextGeminiContents,
               fallbackReply: pending.fallbackReply,
               creditUserId: pending.creditUserId,
@@ -613,6 +619,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               gameId: pending.gameId,
               effort: pending.effort,
               useDeepModel: pending.useDeepModel,
+              locale: pending.locale ?? 'zh-CN',
               previousResponseId: pending.previousResponseId,
               continuationItems: [...pending.priorOutputs, toolOutputItem],
               fallbackReply: pending.fallbackReply,
@@ -642,8 +649,9 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
 
   private async handleAskCoach(
     msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>,
-    wsMeta: WsSessionMeta = { canUseCloudAi: true, isUnlimited: true },
+    wsMeta: WsSessionMeta = { canUseCloudAi: true, isUnlimited: true, locale: 'zh-CN' },
   ): Promise<void> {
+    const locale: AppLocale = msg.locale ?? wsMeta.locale ?? 'zh-CN';
     const effort: ReasoningEffortLevel = this.resolveEffortForTurn(msg.mode);
     const useDeepModel = msg.mode !== 'move_review';
     const candidates = wsMeta.canUseCloudAi ? resolveLlmCandidates(this.env, useDeepModel) : [];
@@ -705,7 +713,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     }
 
     const assistantMsgId = `a_${msg.requestId}`;
-    const localReply = buildLocalFallbackCoachReply(msg, playerDisplayName);
+    const localReply = buildLocalFallbackCoachReply(msg, playerDisplayName, locale);
 
     // 积分预扣（普通登录用户且绑定 D1 且配置了云端 LLM 时启用两阶段扣费）
     let creditReservedMessageId: string | undefined;
@@ -754,7 +762,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         });
         this.broadcast({
           type: 'message_error',
-          error: `积分不足（需 ${cost} 点，当前可用 ${resv.available} 点）`,
+          error: buildLocalizedErrorJson(locale, 'insufficient_credits', {
+            cost,
+            available: resv.available,
+          }).error,
           insufficientCredits: true,
         });
         this.broadcast({
@@ -774,7 +785,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
 
     if (!apiKeyConfigured) {
       const content = !wsMeta.canUseCloudAi
-        ? `${localReply.text}\n\n（云端 AI 教练当前仅对受邀账号开放，以上为本地 KataGo 棋理简评）`
+        ? `${localReply.text}\n\n（${buildLocalizedErrorJson(locale, 'cloud_ai_invited_only').error}）`
         : localReply.text;
       const localRecord: ChatMessageRecord = {
         id: assistantMsgId,
@@ -811,8 +822,13 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     const contextHeader = msg.switchedBranch ? `[学生已切换至棋盘第 ${msg.moveNum} 手 (nodeId=${msg.nodeId})]\n` : '';
     const turnPayload = JSON.stringify({
       mode: msg.mode,
+      locale,
       nodeId: msg.nodeId,
       moveNum: msg.moveNum,
+      ...(msg.ruleset ? { ruleset: msg.ruleset } : {}),
+      ...(typeof msg.komi === 'number' ? { komi: msg.komi } : {}),
+      ...(typeof msg.handicap === 'number' ? { handicap: msg.handicap } : {}),
+      ...(typeof msg.handicapBonus === 'number' ? { handicapBonus: msg.handicapBonus } : {}),
       ...(playerDisplayName ? { playerDisplayName } : {}),
       ...(msg.factSheet ? { factSheet: msg.factSheet } : {}),
       ...(msg.keyMoments ? { keyMoments: msg.keyMoments } : {}),
@@ -854,6 +870,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       gameId: meta.gameId,
       effort,
       useDeepModel,
+      locale,
       fallbackReply: localReply,
       creditUserId: wsMeta.userId,
       creditMode: msg.mode,
@@ -868,6 +885,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     gameId: string;
     effort: ReasoningEffortLevel;
     useDeepModel: boolean;
+    locale: AppLocale;
     previousResponseId?: string | null;
     continuationItems?: ResponseInputItem[];
     geminiContinuationContents?: GeminiContent[];
@@ -901,6 +919,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
           baseUrl: target.baseUrl,
           model: target.model,
           effort: args.effort,
+          locale: args.locale,
           input: this.readLlmHistory(),
           continuationContents: args.geminiContinuationContents,
           onTextDelta: (delta) => {
@@ -953,6 +972,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               gameId: args.gameId,
               effort: args.effort,
               useDeepModel: args.useDeepModel,
+              locale: args.locale,
               previousResponseId: null,
               priorOutputs: [],
               geminiBaseContents: [...result.requestContents, modelTurnContent],
@@ -1009,7 +1029,8 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
           baseUrl: target.baseUrl,
           model: target.model,
           effort: args.effort,
-          promptCacheKey: `go-coach:${args.gameId}`,
+          locale: args.locale,
+          promptCacheKey: `go-coach:${args.locale}:${args.gameId}`,
           previousResponseId: args.previousResponseId,
           input: inputItems,
           onTextDelta: (delta) => {
@@ -1055,6 +1076,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               gameId: args.gameId,
               effort: args.effort,
               useDeepModel: args.useDeepModel,
+              locale: args.locale,
               previousResponseId: result.responseId,
               priorOutputs: immediateOutputs,
               fallbackReply: args.fallbackReply,

@@ -2,6 +2,7 @@
  * 导入棋谱弹窗：粘贴野狐 / 弈客分享链接、SGF 文本，或选择本地 .sgf 文件
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { FileUp, Loader2 } from 'lucide-react';
 import { classifyImportInput, fetchFoxSgf, fetchYikeSgf } from '../core/foxwq';
 import { GameTree19 } from '../core/sgf';
@@ -21,6 +22,7 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
   onClose,
   onImportSgf,
 }) => {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** 每次开关弹窗或发起新请求都会自增，丢弃过期的异步拉取结果 */
   const requestSeqRef = useRef(0);
@@ -48,7 +50,7 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
     try {
       GameTree19.fromSGF(sgf);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'SGF 棋谱解析失败');
+      setError(err instanceof Error ? err.message : t('importSgf.errParse'));
       return;
     }
     onImportSgf(sgf);
@@ -60,7 +62,7 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
     const input = classifyImportInput(text);
     if (input.kind === 'unknown') {
       setFailedYikeUrl(null);
-      setError('没有识别到野狐 / 弈客分享链接或 SGF 棋谱内容');
+      setError(t('importSgf.errUnknown'));
       return;
     }
     if (input.kind === 'sgf') {
@@ -86,8 +88,8 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
           err instanceof Error
             ? err.message
             : input.kind === 'fox'
-              ? '野狐棋谱拉取失败'
-              : '弈客棋谱提取失败',
+              ? t('importSgf.errFox')
+              : t('importSgf.errYike'),
         );
       }
     } finally {
@@ -106,17 +108,17 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
     <GameModalShell
       open={open}
       onClose={onClose}
-      badgeZh="识谱"
-      title="导入棋谱"
+      badgeZh={t('importSgf.badge')}
+      title={t('importSgf.title')}
       icon={<FileUp className="h-4 w-4" />}
       asForm
       onSubmit={(e) => void handleSubmit(e)}
-      ariaLabel="导入棋谱"
+      ariaLabel={t('importSgf.title')}
     >
       <div className="space-y-3 overflow-y-auto px-6 py-4">
         <label className="block space-y-1.5">
           <span className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
-            分享链接（野狐 / 弈客）或 SGF 文本
+            {t('importSgf.label')}
           </span>
             <textarea
               value={text}
@@ -127,12 +129,12 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
               }}
               rows={3}
               autoFocus
-              placeholder="粘贴野狐或弈客分享链接，或直接粘贴 SGF 棋谱内容"
+              placeholder={t('importSgf.placeholder')}
               className="go-input w-full resize-none rounded-xl px-3 py-2 text-sm"
             />
           </label>
           <p className="text-xs text-[var(--go-text-3)]">
-            支持野狐 App、弈客少儿围棋分享链接，或本地 .sgf 文件
+            {t('importSgf.hint')}
           </p>
 
           {error && (
@@ -145,7 +147,7 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
                   rel="noopener noreferrer"
                   className="mt-1 inline-block font-medium underline"
                 >
-                  打开弈客原网页手动点「下载」↗
+                  {t('importSgf.openYikeFallback')}
                 </a>
               )}
             </div>
@@ -154,15 +156,15 @@ export const SgfImportModal: React.FC<SgfImportModalProps> = ({
           <div className="flex items-center justify-between gap-2 border-t border-[var(--go-line)] pt-3.5">
             <Button variant="secondary" size="md" onClick={() => fileInputRef.current?.click()}>
               <FileUp className="h-3.5 w-3.5" />
-              选择本地文件
+              {t('importSgf.chooseFile')}
             </Button>
             <Button type="submit" variant="primary" size="md" disabled={!text.trim() || loading}>
               {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {loadingSource === 'yike'
-                ? '正在提取弈客棋谱…'
+                ? t('importSgf.loadingYike')
                 : loadingSource === 'fox'
-                  ? '正在拉取棋谱…'
-                  : '导入'}
+                  ? t('importSgf.loadingFox')
+                  : t('importSgf.submit')}
             </Button>
           </div>
         </div>

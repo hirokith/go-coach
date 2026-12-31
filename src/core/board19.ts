@@ -517,6 +517,105 @@ export class Board19 {
     return { black, white, owner };
   }
 
+  /** 统计当前盘面活子数（黑/白），供数目法等效贴目计算与残局校验使用 */
+  countStones(): { black: number; white: number } {
+    let black = 0;
+    let white = 0;
+    for (const p of POINTS) {
+      const c = this.color[p];
+      if (c === BLACK) black++;
+      else if (c === WHITE) white++;
+    }
+    return { black, white };
+  }
+
+  /**
+   * 数目法（日/韩规则）盘面统计：纯围空 + 提子 + 盘面死子（不含贴目）。
+   * - 黑方得分 = 黑纯围空 + captures[BLACK] + 盘面死白子
+   * - 白方得分 = 白纯围空 + captures[WHITE] + 盘面死黑子
+   */
+  territoryScore(dead?: ReadonlySet<number>): {
+    black: number;
+    white: number;
+    blackTerritory: number;
+    whiteTerritory: number;
+    blackCaptures: number;
+    whiteCaptures: number;
+    deadWhite: number;
+    deadBlack: number;
+    owner: Int8Array;
+  } {
+    const col = new Uint8Array(this.color);
+    let deadBlack = 0;
+    let deadWhite = 0;
+    if (dead) {
+      for (const p of dead) {
+        if (this.color[p] === BLACK) {
+          deadBlack++;
+          col[p] = EMPTY;
+        } else if (this.color[p] === WHITE) {
+          deadWhite++;
+          col[p] = EMPTY;
+        }
+      }
+    }
+    const owner = new Int8Array(SIZE);
+    const seen = new Uint8Array(SIZE);
+    let blackTerritory = 0;
+    let whiteTerritory = 0;
+
+    for (const p of POINTS) {
+      if (col[p] === BLACK) {
+        owner[p] = BLACK;
+        continue;
+      }
+      if (col[p] === WHITE) {
+        owner[p] = WHITE;
+        continue;
+      }
+      if (seen[p]) continue;
+      const region = [p];
+      const stack = [p];
+      seen[p] = 1;
+      let touch = 0;
+      while (stack.length > 0) {
+        const q = stack.pop()!;
+        for (const d of D4) {
+          const r = q + d;
+          const cr = col[r]!;
+          if (cr === EMPTY) {
+            if (!seen[r]) {
+              seen[r] = 1;
+              region.push(r);
+              stack.push(r);
+            }
+          } else if (cr !== EDGE) {
+            touch |= cr;
+          }
+        }
+      }
+      if (touch === BLACK || touch === WHITE) {
+        for (const q of region) owner[q] = touch;
+        if (touch === BLACK) blackTerritory += region.length;
+        else whiteTerritory += region.length;
+      }
+    }
+
+    const blackCaptures = this.captures[BLACK];
+    const whiteCaptures = this.captures[WHITE];
+    return {
+      black: blackTerritory + blackCaptures + deadWhite,
+      white: whiteTerritory + whiteCaptures + deadBlack,
+      blackTerritory,
+      whiteTerritory,
+      blackCaptures,
+      whiteCaptures,
+      deadWhite,
+      deadBlack,
+      owner,
+    };
+  }
+
   /** 导出 361 长度平铺数组（0 空，1 黑，2 白）供 KataGo 特征层使用 */
   toFlatStones(out = new Uint8Array(AREA)): Uint8Array {
     for (let i = 0; i < AREA; i++) {

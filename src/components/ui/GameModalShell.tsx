@@ -9,6 +9,7 @@
  */
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { playUiTick } from '../../core/gameSound';
 import { IconButton, TouchTarget } from './TouchControls';
 
@@ -117,13 +118,23 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
     };
   }, [open]);
 
+  const { t, i18n } = useTranslation();
+  const isLatinLocale = (i18n.resolvedLanguage ?? i18n.language ?? '').startsWith('en');
+
   if (!open) return null;
 
   const headerNode = (
     <div className="relative flex shrink-0 items-center justify-between gap-3 px-6 pt-5 pb-3.5">
       <div className="flex min-w-0 items-center gap-2.5">
         {badgeZh && (
-          <span className="go-seal shrink-0 px-2 py-0.5 text-xs font-bold">{badgeZh}</span>
+          <span
+            className={[
+              'go-seal shrink-0 px-2 py-0.5 text-xs font-bold',
+              isLatinLocale ? 'tracking-wider uppercase' : '',
+            ].join(' ')}
+          >
+            {badgeZh}
+          </span>
         )}
         <div className="flex min-w-0 items-center gap-1.5">
           {icon && <span className="shrink-0 text-[var(--go-accent)]">{icon}</span>}
@@ -136,7 +147,7 @@ export const GameModalShell: React.FC<GameModalShellProps> = ({
       <IconButton
         size="md"
         onClick={onClose}
-        aria-label="关闭弹窗"
+        aria-label={t('common.closeDialog')}
         className="-mr-1.5 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
       >
         <X className="h-4 w-4" />

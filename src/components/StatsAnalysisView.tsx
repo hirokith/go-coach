@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Award,
   BookOpen,
@@ -9,10 +10,11 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
-  describeChineseRankStage,
-  formatStandardRank,
-  type PlayerProfileState,
-} from '../../shared/types';
+  describeRankStageForLocale,
+  formatStandardRankForLocale,
+} from '../../shared/i18n';
+import type { PlayerProfileState } from '../../shared/types';
+import { useAppLocale } from '../i18n';
 import { Button } from './ui/TouchControls';
 import type { RecentGameEntry } from '../core/gameRouter';
 import {
@@ -31,50 +33,6 @@ export interface StatsAnalysisViewProps {
   onOpenGames: () => void;
 }
 
-const STAGE_MILESTONES: ReadonlyArray<{
-  title: string;
-  rangeLabel: string;
-  minKyu: number;
-  maxKyu: number;
-  focusZh: string;
-}> = [
-  {
-    title: '启蒙感知',
-    rangeLabel: '25级 ~ 18级',
-    minKyu: 18,
-    maxKyu: 25,
-    focusZh: '气与打吃、连接分断、真眼假眼基础',
-  },
-  {
-    title: '入门成型',
-    rangeLabel: '17级 ~ 10级',
-    minKyu: 10,
-    maxKyu: 17,
-    focusZh: '金角银边草肚皮、基本好形与吃子方向',
-  },
-  {
-    title: '19路围空',
-    rangeLabel: '9级 ~ 5级',
-    minKyu: 5,
-    maxKyu: 9,
-    focusZh: '先后手意识、高低配合围空与急所抢占',
-  },
-  {
-    title: '级位高阶',
-    rangeLabel: '4级 ~ 1级',
-    minKyu: 1,
-    maxKyu: 4,
-    focusZh: '厚薄攻防、弃子转换与中盘胜负处判断',
-  },
-  {
-    title: '业余段位',
-    rangeLabel: '1段 ~ 6段',
-    minKyu: -5,
-    maxKyu: 0,
-    focusZh: '全局大局观、定式后续配置与精密官子收束',
-  },
-];
-
 export function StatsAnalysisView({
   profile,
   games,
@@ -84,9 +42,11 @@ export function StatsAnalysisView({
   onPracticeMistake,
   onOpenGames,
 }: StatsAnalysisViewProps) {
-  const rankText = formatStandardRank(profile.currentKyu);
+  const { t } = useTranslation();
+  const locale = useAppLocale();
+  const rankText = formatStandardRankForLocale(profile.currentKyu, locale);
   const bestRankText =
-    profile.bestKyu !== null ? formatStandardRank(profile.bestKyu) : rankText;
+    profile.bestKyu !== null ? formatStandardRankForLocale(profile.bestKyu, locale) : rankText;
   const totalFinished = profile.wins + profile.losses;
   const winRatePct =
     totalFinished > 0 ? Math.round((profile.wins / totalFinished) * 100) : 0;
@@ -124,62 +84,72 @@ export function StatsAnalysisView({
     [games],
   );
 
+  const localizedStages = [
+    { key: 's1', title: t('stats.stages.s1Title'), rangeLabel: t('stats.stages.s1Range'), minKyu: 18, maxKyu: 25, focusZh: t('stats.stages.s1Focus') },
+    { key: 's2', title: t('stats.stages.s2Title'), rangeLabel: t('stats.stages.s2Range'), minKyu: 10, maxKyu: 17, focusZh: t('stats.stages.s2Focus') },
+    { key: 's3', title: t('stats.stages.s3Title'), rangeLabel: t('stats.stages.s3Range'), minKyu: 5, maxKyu: 9, focusZh: t('stats.stages.s3Focus') },
+    { key: 's4', title: t('stats.stages.s4Title'), rangeLabel: t('stats.stages.s4Range'), minKyu: 1, maxKyu: 4, focusZh: t('stats.stages.s4Focus') },
+    { key: 's5', title: t('stats.stages.s5Title'), rangeLabel: t('stats.stages.s5Range'), minKyu: -5, maxKyu: 0, focusZh: t('stats.stages.s5Focus') },
+  ];
+
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-5 py-6 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-xl font-bold tracking-tight text-[var(--go-text-1)]">棋力阶梯</h1>
+        <h1 className="text-xl font-bold tracking-tight text-[var(--go-text-1)]">{t('stats.title')}</h1>
 
         <Button variant="primary" size="md" onClick={onStartNewGame}>
-          <Swords className="h-3.5 w-3.5" /> 开启升降级对局
+          <Swords className="h-3.5 w-3.5" /> {t('stats.startRanked')}
         </Button>
       </div>
 
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="go-card-lit rounded-2xl p-4">
           <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--go-text-2)]">
-            <Award className="h-4 w-4 text-[var(--go-accent)]" /> 当前棋力段位
+            <Award className="h-4 w-4 text-[var(--go-accent)]" /> {t('stats.currentRank')}
           </div>
           <div className="mt-2 text-2xl font-bold text-[var(--go-text-1)]">{rankText}</div>
           <div className="mt-1 text-xs text-[var(--go-text-3)]">
-            {describeChineseRankStage(profile.currentKyu)} · 最高 {bestRankText}
+            {describeRankStageForLocale(profile.currentKyu, locale)} · {t('stats.bestRank', { rank: bestRankText })}
           </div>
         </div>
 
         <div className="go-card rounded-2xl p-4">
           <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--go-text-2)]">
-            <TrendingUp className="h-4 w-4 text-emerald-400" /> 累计完赛战绩
+            <TrendingUp className="h-4 w-4 text-emerald-400" /> {t('stats.totalRecord')}
           </div>
           <div className="mt-2 text-2xl font-bold text-[var(--go-text-1)] tabular-nums">
-            {profile.wins}胜 {profile.losses}负
+            {t('stats.winLoss', { wins: profile.wins, losses: profile.losses })}
           </div>
           <div className="mt-1 text-xs text-[var(--go-text-3)] tabular-nums">
-            {totalFinished > 0 ? `综合胜率 ${winRatePct}%` : '完成一局点目或认输后自动计入'}
-            {profile.streak > 1 ? ` · 当前 ${profile.streak} 连胜` : ''}
+            {totalFinished > 0 ? t('stats.winRate', { pct: winRatePct }) : t('stats.winRateEmpty')}
+            {profile.streak > 1 ? t('stats.streak', { n: profile.streak }) : ''}
           </div>
         </div>
 
         <div className="go-card rounded-2xl p-4">
           <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--go-text-2)]">
-            <CheckCircle2 className="h-4 w-4 text-[var(--go-badge-emerald-text)]" /> 错题攻克进度
+            <CheckCircle2 className="h-4 w-4 text-[var(--go-badge-emerald-text)]" /> {t('stats.drillProgress')}
           </div>
           <div className="mt-2 text-2xl font-bold text-[var(--go-text-1)] tabular-nums">
             {drillStats.mastered.length}{' '}
-            <span className="text-sm font-normal text-[var(--go-text-3)]">/ {mistakes.length} 题</span>
+            <span className="text-sm font-normal text-[var(--go-text-3)]">
+              {t('stats.drillTotal', { n: mistakes.length })}
+            </span>
           </div>
           <div className="mt-1 text-xs text-[var(--go-text-3)] tabular-nums">
-            掌握率 {drillStats.masteryPct}% · 待攻克 {drillStats.unsolved.length} 题
+            {t('stats.drillMastery', { pct: drillStats.masteryPct, unsolved: drillStats.unsolved.length })}
           </div>
         </div>
 
         <div className="go-card rounded-2xl p-4">
           <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--go-text-2)]">
-            <BookOpen className="h-4 w-4 text-sky-400" /> 棋谱沉淀总量
+            <BookOpen className="h-4 w-4 text-sky-400" /> {t('stats.gameVolume')}
           </div>
           <div className="mt-2 text-2xl font-bold text-[var(--go-text-1)] tabular-nums">
-            {games.length} <span className="text-sm font-normal text-[var(--go-text-3)]">局</span>
+            {games.length} <span className="text-sm font-normal text-[var(--go-text-3)]">{t('stats.gamesUnit')}</span>
           </div>
           <div className="mt-1 text-xs text-[var(--go-text-3)] tabular-nums">
-            累计行棋 {totalMovesPlayed} 手
+            {t('stats.totalMoves', { n: totalMovesPlayed })}
           </div>
         </div>
       </section>
@@ -188,22 +158,22 @@ export function StatsAnalysisView({
         <div className="go-card flex flex-col justify-between rounded-2xl p-5">
           <div>
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[var(--go-text-1)]">高频失误棋理分布</h2>
+              <h2 className="text-base font-bold text-[var(--go-text-1)]">{t('stats.weaknessTitle')}</h2>
               <button
                 type="button"
                 onClick={onOpenDrills}
                 className="text-sm font-medium text-[var(--go-accent-text)] hover:underline"
               >
-                进入错题试炼
+                {t('stats.enterDrills')}
               </button>
             </div>
             <p className="mt-1 text-sm text-[var(--go-text-2)]">
-              统计对局中的关键失误类型，优先消除排名前两项即可明显减少无谓亏损
+              {t('stats.weaknessDesc')}
             </p>
 
             {drillStats.sortedTags.length === 0 ? (
               <div className="go-subcard mt-6 rounded-xl px-4 py-10 text-center text-sm text-[var(--go-text-3)]">
-                暂无失误标签统计，完成对局或点击「整盘复盘」后将自动生成棋理画像。
+                {t('stats.weaknessEmpty')}
               </div>
             ) : (
               <div className="mt-4 space-y-3">
@@ -219,14 +189,16 @@ export function StatsAnalysisView({
                           {formatTacticalTagZh(tag)}
                         </span>
                         <div className="flex items-center gap-2.5">
-                          <span className="text-[var(--go-text-3)] tabular-nums">出现 {count} 次</span>
+                          <span className="text-[var(--go-text-3)] tabular-nums">
+                            {t('stats.occurrences', { n: count })}
+                          </span>
                           {matchedDrill && (
                             <button
                               type="button"
                               onClick={() => onPracticeMistake(matchedDrill)}
                               className="text-xs font-semibold text-[var(--go-accent-text)] hover:underline"
                             >
-                              专项重练
+                              {t('stats.practiceSpecific')}
                             </button>
                           )}
                         </div>
@@ -250,12 +222,12 @@ export function StatsAnalysisView({
           {drillStats.unsolved[0] && (
             <div className="go-subcard mt-5 flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5">
               <div className="min-w-0 text-xs text-[var(--go-text-2)]">
-                <span className="font-semibold text-[var(--go-text-1)]">推荐优先攻克：</span>
-                {drillStats.unsolved[0].gameTitle} 第 {drillStats.unsolved[0].moveNum} 手（-
-                {drillStats.unsolved[0].ptLoss.toFixed(1)}目）
+                <span className="font-semibold text-[var(--go-text-1)]">{t('stats.recommendTitle')}</span>
+                {drillStats.unsolved[0].gameTitle} · {t('common.moveNumber', { n: drillStats.unsolved[0].moveNum })} (-
+                {drillStats.unsolved[0].ptLoss.toFixed(1)})
               </div>
               <Button variant="primary" size="sm" onClick={() => onPracticeMistake(drillStats.unsolved[0]!)}>
-                <Flame className="h-3.5 w-3.5" /> 立即闯关
+                <Flame className="h-3.5 w-3.5" /> {t('stats.recommendNow')}
               </Button>
             </div>
           )}
@@ -264,24 +236,24 @@ export function StatsAnalysisView({
         <div className="go-card flex flex-col justify-between rounded-2xl p-5">
           <div>
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[var(--go-text-1)]">19 路五阶成长路线</h2>
+              <h2 className="text-base font-bold text-[var(--go-text-1)]">{t('stats.roadmapTitle')}</h2>
               <button
                 type="button"
                 onClick={onOpenGames}
                 className="text-sm font-medium text-[var(--go-text-2)] hover:text-[var(--go-text-1)]"
               >
-                历史棋谱 ({games.length})
+                {t('stats.historyGames', { n: games.length })}
               </button>
             </div>
 
             <div className="mt-4 space-y-2.5">
-              {STAGE_MILESTONES.map((st) => {
+              {localizedStages.map((st) => {
                 const isCurrent =
                   profile.currentKyu >= st.minKyu && profile.currentKyu <= st.maxKyu;
                 const isPassed = profile.currentKyu < st.minKyu;
                 return (
                   <div
-                    key={st.title}
+                    key={st.key}
                     className={[
                       'flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition',
                       isCurrent
@@ -309,7 +281,11 @@ export function StatsAnalysisView({
                             : 'bg-[var(--go-surface-3)] text-[var(--go-text-3)]',
                       ].join(' ')}
                     >
-                      {isCurrent ? `当前 · ${rankText}` : isPassed ? '已通关' : '待解锁'}
+                      {isCurrent
+                        ? t('stats.stageCurrent', { rank: rankText })
+                        : isPassed
+                          ? t('stats.stagePassed')
+                          : t('stats.stageLocked')}
                     </span>
                   </div>
                 );
@@ -319,7 +295,7 @@ export function StatsAnalysisView({
 
           <div className="mt-4 flex items-center gap-2 text-xs text-[var(--go-text-3)]">
             <Target className="h-4 w-4 shrink-0 text-[var(--go-accent)]" />
-            <span>每赢下一盘同级陪练即可稳步晋升，连负或大比分失利时会自动回调至舒适档位。</span>
+            <span>{t('stats.roadmapFoot')}</span>
           </div>
         </div>
       </section>

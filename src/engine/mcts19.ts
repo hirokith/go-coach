@@ -1,6 +1,7 @@
 /**
  * 19×19 KataGo 批量 PUCT 蒙特卡洛树搜索与拟真段位走子选择
  */
+import { type GoRuleset, isTerritoryRuleset } from '../../shared/rules';
 import {
   AREA,
   BLACK,
@@ -21,6 +22,10 @@ import {
 } from '../core/board19';
 import type { CandidateMoveAnalysis, FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import { getRankBotParams } from '../core/rankLadder';
+import {
+  computeWhiteBonusScoreTerritory,
+  scorePositionByRuleset,
+} from '../core/scoring';
 import type { PositionRecipe19 } from '../core/sgf';
 import {
   fillHumanSlMeta19,
@@ -206,6 +211,7 @@ export class MctsSearch19 {
   private readonly board: Board19;
   private readonly seenHashes: Set<number>;
   private readonly komi: number;
+  private readonly ruleset: GoRuleset;
   private readonly evaluator: BatchedNetEvaluator19;
   private readonly batchSize: number;
   private readonly recent: Array<{ move: number; color: StoneNumColor }>;
@@ -219,11 +225,12 @@ export class MctsSearch19 {
 
   constructor(
     built: BuiltRecipeState19,
-    opts: { komi: number; evaluator: BatchedNetEvaluator19; batchSize?: number },
+    opts: { komi: number; ruleset?: GoRuleset; evaluator: BatchedNetEvaluator19; batchSize?: number },
   ) {
     this.board = built.board.clone();
     this.seenHashes = built.seenHashes;
     this.komi = opts.komi;
+    this.ruleset = opts.ruleset ?? 'chinese';
     this.evaluator = opts.evaluator;
     this.batchSize = opts.batchSize ?? opts.evaluator.maxBatch;
     this.recent = built.history
@@ -334,11 +341,15 @@ export class MctsSearch19 {
       if (!node.kids && !node.terminal && b.passes >= 2) {
         const parentOwn = path[path.length - 2]?.blackOwn ?? new Float32Array(AREA);
         const dead = estimateDeadStones19(b, parentOwn);
-        const area = b.areaScore(dead);
-        const score = area.black - area.white - this.komi;
+        const scored = scorePositionByRuleset(b, dead, {
+          ruleset: this.ruleset,
+          komi: this.komi,
+          handicapBonus: 0,
+        });
+        const score = scored.margin;
         const blackOwnership = new Float32Array(AREA);
         for (let i = 0; i < AREA; i++) {
-          const o = area.owner[POINTS[i]!];
+          const o = scored.owner[POINTS[i]!];
           blackOwnership[i] = o === BLACK ? 1 : o === WHITE ? -1 : 0;
         }
         node.terminal = {
@@ -360,13 +371,17 @@ export class MctsSearch19 {
     const prevSnap = snaps[snaps.length - 2];
     const prevPrevSnap = snaps[snaps.length - 3];
     const tail = recent.slice(-6);
-    const key = `${b.hashA},${b.hashB},${b.toPlay},${curSnap.ko},${this.komi},${tail.map((m) => `${m.move}:${m.color}`).join('.')}`;
+    const effectiveKomi = isTerritoryRuleset(this.ruleset)
+      ? this.komi + computeWhiteBonusScoreTerritory(b)
+      : this.komi;
+    const key = `${b.hashA},${b.hashB},${b.toPlay},${curSnap.ko},${this.ruleset},${effectiveKomi},${tail.map((m) => `${m.move}:${m.color}`).join('.')}`;
     const pos: KataInputPosition19 = {
       stones: curSnap.stones,
       ko: curSnap.ko,
       pla: b.toPlay,
       recent: tail,
-      komi: this.komi,
+      komi: effectiveKomi,
+      ruleset: this.ruleset,
       banned,
       prev: prevSnap,
       prevPrev: prevPrevSnap,
@@ -1070,14 +1085,19 @@ export async function scanGameCrux19(args: {
 
     const prev = idx >= 1 ? snaps[idx - 1] : undefined;
     const prevPrev = idx >= 2 ? snaps[idx - 2] : undefined;
-    const key = `${cur.hashA},${cur.hashB},${cur.pla},${cur.ko},${recipe.komi},${tail.map((m) => `${m.move}:${m.color}`).join('.')}`;
+    const ruleset: GoRuleset = recipe.ruleset ?? 'chinese';
+    const effectiveKomi = isTerritoryRuleset(ruleset)
+      ? recipe.komi + computeWhiteBonusScoreTerritory(cur.board)
+      : recipe.komi;
+    const key = `${cur.hashA},${cur.hashB},${cur.pla},${cur.ko},${ruleset},${effectiveKomi},${tail.map((m) => `${m.move}:${m.color}`).join('.')}`;
     reqs.push({
       pos: {
         stones: cur.stones,
         ko: cur.ko,
         pla: cur.pla,
         recent: tail,
-        komi: recipe.komi,
+        komi: effectiveKomi,
+        ruleset,
         banned,
         prev,
         prevPrev,
@@ -1164,6 +1184,7 @@ export async function scanGameCrux19(args: {
 function buildDirectNetEvalRequest19(
   built: BuiltRecipeState19,
   komi: number,
+  ruleset: GoRuleset = 'chinese',
 ): { pos: KataInputPosition19; key: string; legal: Uint8Array } {
   const b = built.board;
   const legal = new Uint8Array(AREA + 1);
@@ -1195,15 +1216,19 @@ function buildDirectNetEvalRequest19(
     .slice(-6)
     .map((h) => ({ move: toFlatIndex(h.move), color: h.color }));
 
+  const effectiveKomi = isTerritoryRuleset(ruleset)
+    ? komi + computeWhiteBonusScoreTerritory(b)
+    : komi;
   // 与 MctsSearch19.selectLeaf 严格一致的缓存键，使 after 评估结果可被紧随其后的 bot_move 0ms 直接命中复用
-  const key = `${b.hashA},${b.hashB},${b.toPlay},${curSnap.ko},${komi},${tail.map((m) => `${m.move}:${m.color}`).join('.')}`;
+  const key = `${b.hashA},${b.hashB},${b.toPlay},${curSnap.ko},${ruleset},${effectiveKomi},${tail.map((m) => `${m.move}:${m.color}`).join('.')}`;
   return {
     pos: {
       stones: curSnap.stones,
       ko: curSnap.ko,
       pla: b.toPlay,
       recent: tail,
-      komi,
+      komi: effectiveKomi,
+      ruleset,
       banned,
       prev: snaps[snaps.length - 2],
       prevPrev: snaps[snaps.length - 3],
@@ -1297,6 +1322,7 @@ export async function fastAnalyzeFourWay19(args: {
 }): Promise<FourWayReads19> {
   const { beforeRecipe, move, evaluator, humanPolicy } = args;
   const komi = beforeRecipe.komi;
+  const ruleset: GoRuleset = beforeRecipe.ruleset ?? 'chinese';
   const beforeBuilt = buildPositionFromRecipe19(beforeRecipe);
   const mover = beforeBuilt.board.toPlay;
   const opp: StoneNumColor = mover === BLACK ? WHITE : BLACK;
@@ -1308,8 +1334,8 @@ export async function fastAnalyzeFourWay19(args: {
   };
   const afterBuilt = buildPositionFromRecipe19(afterRecipe);
 
-  const beforeReq = buildDirectNetEvalRequest19(beforeBuilt, komi);
-  const afterReq = buildDirectNetEvalRequest19(afterBuilt, komi);
+  const beforeReq = buildDirectNetEvalRequest19(beforeBuilt, komi, ruleset);
+  const afterReq = buildDirectNetEvalRequest19(afterBuilt, komi, ruleset);
 
   let threatBuilt: BuiltRecipeState19 | null = null;
   let baselineBuilt: BuiltRecipeState19 | null = null;
@@ -1329,8 +1355,8 @@ export async function fastAnalyzeFourWay19(args: {
     };
     threatBuilt = buildPositionFromRecipe19(threatRecipe);
     baselineBuilt = buildPositionFromRecipe19(baselineRecipe);
-    threatReq = buildDirectNetEvalRequest19(threatBuilt, komi);
-    baselineReq = buildDirectNetEvalRequest19(baselineBuilt, komi);
+    threatReq = buildDirectNetEvalRequest19(threatBuilt, komi, ruleset);
+    baselineReq = buildDirectNetEvalRequest19(baselineBuilt, komi, ruleset);
   }
 
   const batch1Items = [
@@ -1379,7 +1405,7 @@ export async function fastAnalyzeFourWay19(args: {
       moves: [...beforeRecipe.moves, [bestMovePt, mover]],
     };
     const bestAfterBuilt = buildPositionFromRecipe19(bestAfterRecipe);
-    const bestAfterReq = buildDirectNetEvalRequest19(bestAfterBuilt, komi);
+    const bestAfterReq = buildDirectNetEvalRequest19(bestAfterBuilt, komi, ruleset);
 
     const followItems: Array<{ pos: KataInputPosition19; key: string }> = [
       { pos: bestAfterReq.pos, key: bestAfterReq.key },
@@ -1391,7 +1417,7 @@ export async function fastAnalyzeFourWay19(args: {
         moves: [...afterRecipe.moves, [topReplyPt, opp]],
       };
       const replyAfterBuilt = buildPositionFromRecipe19(replyAfterRecipe);
-      replyAfterReq = buildDirectNetEvalRequest19(replyAfterBuilt, komi);
+      replyAfterReq = buildDirectNetEvalRequest19(replyAfterBuilt, komi, ruleset);
       followItems.push({ pos: replyAfterReq.pos, key: replyAfterReq.key });
     }
 

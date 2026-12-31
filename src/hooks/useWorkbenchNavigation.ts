@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { GoRuleset } from '../../shared/rules';
 import type {
   BoardDemoInstruction,
   KeyMomentItem,
@@ -92,6 +93,8 @@ export interface UseWorkbenchNavigationOptions {
     kyu: number;
     playerColor: PlayerColor;
     handicap: number;
+    ruleset?: GoRuleset;
+    komi?: number;
   }) => void;
   setActiveView: Dispatch<SetStateAction<AppRouteView>>;
   setGameId: Dispatch<SetStateAction<string>>;

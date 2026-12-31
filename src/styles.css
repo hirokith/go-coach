@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./fonts.css";
+@import "@fontsource-variable/cormorant-garamond";
 
 :root {
   --app-safe-top: 0px;
@@ -8,6 +9,21 @@
   --app-safe-left: 0px;
   --go-font-brush: 'Ma Shan Zheng', 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'DFKai-SB', 'KaiTi', serif;
   --go-font-display: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+}
+
+:lang(ja) {
+  --go-font-brush: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', serif;
+  --go-font-display: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', serif;
+}
+
+:lang(ko) {
+  --go-font-brush: 'AppleMyungjo', 'Nanum Myeongjo', 'Noto Serif KR', serif;
+  --go-font-display: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+}
+
+:lang(en) {
+  --go-font-brush: 'Cormorant Garamond Variable', Georgia, serif;
+  --go-font-display: 'Cormorant Garamond Variable', Georgia, serif;
 }
 
 :root,

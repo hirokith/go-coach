@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   BookOpen,
   Camera,
@@ -10,10 +11,15 @@ import {
   Swords,
   Trash2,
 } from 'lucide-react';
-import { formatStandardRank } from '../../shared/types';
+import {
+  type AppLocale,
+  formatGameResultForLocale,
+  formatStandardRankForLocale,
+  isGameFinished,
+} from '../../shared/i18n';
 import { buildGamePath, buildReviewPath, type RecentGameEntry } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
-import { formatCompactResultZh } from '../core/workbenchHelpers';
+import { useAppLocale } from '../i18n';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { Button, IconButton } from './ui/TouchControls';
 
@@ -33,16 +39,20 @@ export interface GamesLibraryViewProps {
 
 type GameFilter = 'all' | 'play' | 'review';
 
-function formatTimeAgo(ts: number): string {
+function formatTimeAgo(ts: number, locale: AppLocale): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return '刚刚';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
-  const d = new Date(ts);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  if (typeof Intl !== 'undefined' && typeof Intl.RelativeTimeFormat === 'function') {
+    const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    if (diffSec < 60) return rtf.format(-diffSec, 'second');
+    if (diffSec < 3600) return rtf.format(-Math.floor(diffSec / 60), 'minute');
+    if (diffSec < 86400) return rtf.format(-Math.floor(diffSec / 3600), 'hour');
+  }
+  return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(new Date(ts));
 }
 
 export function GamesLibraryView(props: GamesLibraryViewProps) {
+  const { t } = useTranslation();
+  const locale = useAppLocale();
   const [filter, setFilter] = useState<GameFilter>('all');
 
   const mistakeCountByGame = useMemo(() => {
@@ -65,26 +75,26 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 py-6 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold tracking-tight text-[var(--go-text-1)]">战谱馆</h1>
+        <h1 className="text-xl font-bold tracking-tight text-[var(--go-text-1)]">{t('games.title')}</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" size="md" onClick={props.onStartNewGame}>
-            <Plus className="h-3.5 w-3.5" /> 新建对局
+            <Plus className="h-3.5 w-3.5" /> {t('game.newGame')}
           </Button>
           <Button variant="secondary" size="md" onClick={props.onOpenPhotoImport}>
-            <Camera className="h-3.5 w-3.5" /> 拍照识谱
+            <Camera className="h-3.5 w-3.5" /> {t('home.photoImport')}
           </Button>
           <Button variant="secondary" size="md" onClick={props.onImportSgfClick}>
-            <FileUp className="h-3.5 w-3.5" /> 导入棋谱
+            <FileUp className="h-3.5 w-3.5" /> {t('home.importSgf')}
           </Button>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {[
-          { key: 'all' as const, label: `全部棋谱 (${props.games.length})` },
-          { key: 'play' as const, label: `对局记录 (${playCount})` },
-          { key: 'review' as const, label: `打谱研究 (${reviewCount})` },
+          { key: 'all' as const, label: `${t('games.filterAll')} (${props.games.length})` },
+          { key: 'play' as const, label: `${t('games.filterOngoing')} (${playCount})` },
+          { key: 'review' as const, label: `${t('games.filterStudy')} (${reviewCount})` },
         ].map((tab) => {
           const active = filter === tab.key;
           return (
@@ -108,10 +118,8 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
       {filteredGames.length === 0 ? (
         <div className="go-card flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-16 text-center">
           <BookOpen className="h-8 w-8 text-[var(--go-text-3)]" />
-          <p className="mt-3 text-sm font-medium text-[var(--go-text-1)]">当前分类下暂无棋谱记录</p>
-          <p className="mt-1 text-xs text-[var(--go-text-3)]">
-            开始一盘新对弈，或导入野狐 / 弈客链接、SGF、拍照识谱后会自动保存在这里
-          </p>
+          <p className="mt-3 text-sm font-medium text-[var(--go-text-1)]">{t('games.emptyTitle')}</p>
+          <p className="mt-1 text-xs text-[var(--go-text-3)]">{t('games.emptyDesc')}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -119,7 +127,7 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
             const isCurrent = g.gameId === props.currentGameId;
             const mistakeCnt = mistakeCountByGame.get(g.gameId) ?? 0;
             const canonicalPath = g.studyMode ? buildReviewPath(g.gameId) : buildGamePath(g.gameId);
-            const isOngoing = !g.studyMode && !g.resultZh;
+            const isOngoing = !g.studyMode && !isGameFinished(g);
 
             return (
               <div
@@ -149,41 +157,47 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                         ) : (
                           <Swords className="h-3.5 w-3.5" />
                         )}
-                        {g.studyMode ? '打谱复盘' : isOngoing ? '进行中' : '已完赛'}
+                        {g.studyMode
+                          ? t('games.statusStudy')
+                          : isOngoing
+                            ? t('games.statusOngoing')
+                            : t('games.statusFinished')}
                       </span>
                       <span className="truncate text-base font-bold text-[var(--go-text-1)]">{g.title}</span>
                     </div>
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--go-text-2)]">
-                      <span>第 {g.moveCount} 手</span>
+                      <span>{t('games.moveCount', { n: g.moveCount })}</span>
                       {g.opponentMode === 'human' ? (
                         <>
                           <span className="text-[var(--go-line-strong)]">·</span>
-                          <span>双人对弈</span>
+                          <span>{t('home.humanModeBtn')}</span>
                         </>
                       ) : (
                         <>
                           <span className="text-[var(--go-line-strong)]">·</span>
-                          <span>{formatStandardRank(g.kyu)}</span>
+                          <span>{formatStandardRankForLocale(g.kyu, locale)}</span>
                           <span className="text-[var(--go-line-strong)]">·</span>
-                          <span>执{g.playerColor === 'black' ? '黑' : '白'}</span>
+                          <span>{g.playerColor === 'black' ? t('common.black') : t('common.white')}</span>
                         </>
                       )}
                       {mistakeCnt > 0 && (
                         <>
                           <span className="text-[var(--go-line-strong)]">·</span>
-                          <span className="font-medium text-[var(--go-badge-rose-text)]">{mistakeCnt} 处失误</span>
+                          <span className="font-medium text-[var(--go-badge-rose-text)]">
+                            {t('games.mistakeBadge', { n: mistakeCnt })}
+                          </span>
                         </>
                       )}
                     </div>
 
                     <div className="mt-1 truncate text-xs text-[var(--go-text-3)]">
-                      {g.resultZh ? (
+                      {isGameFinished(g) ? (
                         <span className="font-medium text-[var(--go-badge-emerald-text)]">
-                          {formatCompactResultZh(g.resultZh)}
+                          {formatGameResultForLocale(g, locale)}
                         </span>
                       ) : (
-                        <span>更新于 {formatTimeAgo(g.updatedAt)}</span>
+                        <span>{formatTimeAgo(g.updatedAt, locale)}</span>
                       )}
                     </div>
                   </div>
@@ -194,20 +208,19 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                     {isOngoing ? (
                       <>
                         <Button variant="primary" size="sm" onClick={() => props.onOpenPlay(g.gameId)}>
-                          <Play className="h-3.5 w-3.5" /> 继续对弈
+                          <Play className="h-3.5 w-3.5" /> {t('games.continueBtn')}
                         </Button>
                         <Button variant="secondary" size="sm" onClick={() => props.onOpenReview(g.gameId)}>
-                          <BookOpen className="h-3.5 w-3.5" /> 复盘分析
+                          <BookOpen className="h-3.5 w-3.5" /> {t('games.reviewBtn')}
                         </Button>
                       </>
                     ) : (
                       <>
                         <Button variant="primary" size="sm" onClick={() => props.onOpenReview(g.gameId)}>
-                          <BookOpen className="h-3.5 w-3.5" /> 复盘分析
+                          <BookOpen className="h-3.5 w-3.5" /> {t('games.reviewBtn')}
                         </Button>
                         <Button variant="secondary" size="sm" onClick={() => props.onOpenPlay(g.gameId)}>
-                          <Play className="h-3.5 w-3.5" />{' '}
-                          {g.opponentMode === 'human' ? '打开棋盘' : '转人机续弈'}
+                          <Play className="h-3.5 w-3.5" /> {t('games.openBtn')}
                         </Button>
                       </>
                     )}
@@ -217,16 +230,16 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                     <IconButton
                       size="md"
                       onClick={() => props.onCopyGameLink(canonicalPath, g.title)}
-                      title="复制独立链接"
-                      aria-label="复制独立链接"
+                      title={t('games.copyLinkAria')}
+                      aria-label={t('games.copyLinkAria')}
                     >
                       <Link2 className="h-4 w-4" />
                     </IconButton>
                     <IconButton
                       size="md"
                       onClick={() => props.onExportGameSgf(g.gameId)}
-                      title="导出 SGF 棋谱"
-                      aria-label="导出 SGF 棋谱"
+                      title={t('games.exportSgfAria')}
+                      aria-label={t('games.exportSgfAria')}
                     >
                       <Download className="h-4 w-4" />
                     </IconButton>
@@ -234,8 +247,8 @@ export function GamesLibraryView(props: GamesLibraryViewProps) {
                       tone="danger"
                       size="md"
                       onClick={() => props.onDeleteGame(g.gameId)}
-                      title="删除此局记录"
-                      aria-label="删除此局记录"
+                      title={t('games.deleteAria')}
+                      aria-label={t('games.deleteAria')}
                     >
                       <Trash2 className="h-4 w-4" />
                     </IconButton>

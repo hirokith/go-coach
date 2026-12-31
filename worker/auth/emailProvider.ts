@@ -12,7 +12,9 @@
  * 4. 仅在本地回环且未配置任何 API Key 时允许 dev 日志模式。
  */
 import { normalizeEmail } from '../../shared/account';
+import { type AppLocale, formatHtmlLang } from '../../shared/i18n';
 import { isLoopbackHostname } from '../auth';
+import { getWorkerT } from '../i18n';
 import type { AuthEnv } from './session';
 
 export type EmailSendResult =
@@ -27,7 +29,6 @@ export type EmailSendResult =
 const RESEND_ENDPOINT = 'https://api.resend.com/emails';
 const BREVO_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
 const DEFAULT_FROM = 'login@mail.tensio.cc';
-const DEFAULT_FROM_NAME = '弈境';
 const DAILY_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
 const MONTHLY_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
@@ -38,29 +39,32 @@ function resolveReplyTo(env: AuthEnv): string | undefined {
   return firstAdmin || undefined;
 }
 
-export function buildOtpEmailContent(otp: string, expiresMinutes = 10): {
+export function buildOtpEmailContent(
+  otp: string,
+  expiresMinutes = 10,
+  locale: AppLocale = 'zh-CN',
+): {
   subject: string;
   text: string;
   html: string;
 } {
-  const subject = `弈境登录验证码 ${otp}`;
-  const text = [
-    '您好，',
-    '',
-    `您正在登录或注册弈境（sai.tensio.cc），验证码为：${otp}`,
-    '',
-    `验证码 ${expiresMinutes} 分钟内有效，请勿转发给他人。`,
-    '如非本人操作，请直接忽略本邮件。',
-  ].join('\n');
+  const t = getWorkerT(locale);
+  const htmlLang = formatHtmlLang(locale);
+  const subject = t('email.otpSubject', { otp });
+  const greeting = t('email.otpGreeting');
+  const intro = t('email.otpIntro');
+  const expiry = t('email.otpExpiry', { minutes: expiresMinutes });
+  const footer = t('email.otpFooter');
+  const text = [greeting, '', `${intro} ${otp}`, '', expiry].join('\n');
   const html = `<!doctype html>
-<html lang="zh-CN">
-<body style="margin:0;padding:24px 16px;background:#ffffff;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;">
+<html lang="${htmlLang}">
+<body style="margin:0;padding:24px 16px;background:#ffffff;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans','Apple SD Gothic Neo',sans-serif;">
   <div style="max-width:440px;margin:0 auto;font-size:14px;line-height:1.7;">
-    <p style="margin:0 0 12px;">您好，</p>
-    <p style="margin:0 0 16px;">您正在登录或注册弈境，请在页面输入以下 6 位验证码：</p>
+    <p style="margin:0 0 12px;">${greeting}</p>
+    <p style="margin:0 0 16px;">${intro}</p>
     <p style="margin:0 0 16px;font-size:28px;font-weight:700;letter-spacing:6px;color:#111827;">${otp}</p>
-    <p style="margin:0 0 20px;font-size:13px;color:#6b7280;">验证码 ${expiresMinutes} 分钟内有效，请勿告知他人。如非本人操作，请直接忽略本邮件。</p>
-    <p style="margin:0;font-size:12px;color:#9ca3af;border-top:1px solid #e5e7eb;padding-top:12px;">弈境 · sai.tensio.cc</p>
+    <p style="margin:0 0 20px;font-size:13px;color:#6b7280;">${expiry}</p>
+    <p style="margin:0;font-size:12px;color:#9ca3af;border-top:1px solid #e5e7eb;padding-top:12px;">${footer}</p>
   </div>
 </body>
 </html>`;
@@ -255,12 +259,14 @@ export async function sendOtpEmailWithFailover(args: {
   otp: string;
   requestId: string;
   preferBackup?: boolean;
+  locale?: AppLocale;
   now?: number;
 }): Promise<EmailSendResult> {
   const now = args.now ?? Date.now();
+  const locale = args.locale ?? 'zh-CN';
   const to = normalizeEmail(args.to);
   const from = args.env.EMAIL_FROM?.trim() || DEFAULT_FROM;
-  const fromName = args.env.EMAIL_FROM_NAME?.trim() || DEFAULT_FROM_NAME;
+  const fromName = args.env.EMAIL_FROM_NAME?.trim() || getWorkerT(locale)('email.fromName');
   const replyTo = resolveReplyTo(args.env);
   const resendKey = args.env.RESEND_API_KEY?.trim() || '';
   const brevoKey = args.env.BREVO_API_KEY?.trim() || '';
@@ -291,7 +297,7 @@ export async function sendOtpEmailWithFailover(args: {
     };
   }
 
-  const content = buildOtpEmailContent(args.otp);
+  const content = buildOtpEmailContent(args.otp, 10, locale);
   const resendCooldownUntil = await getResendQuotaExhaustedUntil(args.db, now);
   const shouldUseBrevoFirst =
     Boolean(brevoKey) && (!resendKey || resendCooldownUntil > now || Boolean(args.preferBackup));

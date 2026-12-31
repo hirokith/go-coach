@@ -507,6 +507,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         nodeId: node.id,
         moveNum: node.depth,
         factSheet: fact,
+        ruleset: tree.ruleset,
+        komi: tree.komi,
+        handicap: tree.handicap,
+        handicapBonus: tree.handicapBonus,
       });
       if (!sent) {
         appendOfflineLocalReply({
@@ -692,6 +696,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         moveNum: tree.current.depth,
         keyMoments: moments,
         gameOverview,
+        ruleset: tree.ruleset,
+        komi: tree.komi,
+        handicap: tree.handicap,
+        handicapBonus: tree.handicapBonus,
       });
 
       if (!sent) {
@@ -842,6 +850,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         mode: 'free_question' as const,
         nodeId: targetNode.id,
         moveNum: targetNode.depth,
+        ruleset: tree.ruleset,
+        komi: tree.komi,
+        handicap: tree.handicap,
+        handicapBonus: tree.handicapBonus,
         ...(fact ? { factSheet: fact } : {}),
         ...(enrichedSelection ? { boardSelection: enrichedSelection } : {}),
         question,

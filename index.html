@@ -15,6 +15,25 @@
         document.documentElement.style.colorScheme = t === 'night' ? 'dark' : 'light';
         var m = document.querySelector('meta[name="theme-color"]');
         if (m) m.content = t === 'night' ? '#07080b' : '#f3efe8';
+        var pickLoc = function(r) {
+          if (!r) return null;
+          var s = String(r).trim().toLowerCase().replace(/_/g, '-');
+          if (s === 'zh' || s.indexOf('zh-') === 0) return 'zh-CN';
+          if (s === 'ja' || s.indexOf('ja-') === 0) return 'ja';
+          if (s === 'ko' || s.indexOf('ko-') === 0) return 'ko';
+          if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+          return null;
+        };
+        var q = new URLSearchParams(location.search).get('lang');
+        var loc = pickLoc(q) || pickLoc(localStorage.getItem('go-coach:locale'));
+        if (!loc) {
+          var langs = (navigator.languages && navigator.languages.length) ? navigator.languages : (navigator.language ? [navigator.language] : []);
+          for (var i = 0; i < langs.length; i++) { loc = pickLoc(langs[i]); if (loc) break; }
+        }
+        loc = loc || 'en';
+        document.documentElement.lang = loc;
+        document.documentElement.dataset.locale = loc;
+        document.title = loc === 'en' ? 'Yijing Go' : (loc === 'ko' ? '이경' : '弈境');
       } catch (e) {}
     </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

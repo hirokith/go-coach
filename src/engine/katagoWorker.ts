@@ -230,11 +230,12 @@ async function queryHumanPolicy(recipe: PositionRecipe19, kyu: number): Promise<
           pla: b.toPlay,
           recent,
           komi: recipe.komi,
+          ruleset: recipe.ruleset ?? 'chinese',
           banned: null,
           prev: snaps[snaps.length - 2],
           prevPrev: snaps[snaps.length - 3],
         },
-        key: `hsl:${b.hashA},${b.hashB},${b.toPlay}`,
+        key: `hsl:${b.hashA},${b.hashB},${b.toPlay},${recipe.ruleset ?? 'chinese'}`,
       },
     ],
     kyuToHumanSlProfile(kyu),
@@ -250,7 +251,11 @@ async function runSingleAnalysis(
 ): Promise<PositionAnalysis19> {
   if (!mainEval) throw new Error('KataGo b18 引擎尚未初始化完成');
   const built = buildPositionFromRecipe19(recipe);
-  const search = new MctsSearch19(built, { komi: recipe.komi, evaluator: mainEval });
+  const search = new MctsSearch19(built, {
+    komi: recipe.komi,
+    ruleset: recipe.ruleset ?? 'chinese',
+    evaluator: mainEval,
+  });
   await search.runPlayouts(visits, {
     maxTimeMs: 12000,
     shouldAbort: () => cancelledIds.has(reqId),

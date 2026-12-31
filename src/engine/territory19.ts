@@ -1,6 +1,9 @@
 /**
  * 19×19 死子判定、形势判断与终局认输/点目策略（不依赖 @tensorflow/tfjs，可安全被主线程导入）
  */
+import { type GoRuleset, isTerritoryRuleset } from '../../shared/rules';
+import { type AppLocale } from '../../shared/i18n';
+import { LOCALE_MESSAGES } from '../../shared/locales';
 import {
   AREA,
   BLACK,
@@ -12,6 +15,7 @@ import {
   WHITE,
 } from '../core/board19';
 import type { PositionAnalysis19 } from '../core/explain19';
+import { scorePositionByRuleset } from '../core/scoring';
 
 const sign = (c: StoneNumColor): number => (c === BLACK ? 1 : -1);
 
@@ -47,6 +51,7 @@ export function estimateDeadStones19(
 }
 
 export interface TerritoryJudgment19 {
+  ruleset?: GoRuleset;
   moveNum: number;
   blackOwnership: Float32Array;
   deadStones: Set<number>;
@@ -64,19 +69,59 @@ export interface TerritoryJudgment19 {
   fromEngine: boolean;
 }
 
+function fmtJudgmentHeadline(
+  locale: AppLocale,
+  leader: StoneNumColor | 0,
+  netLead: number,
+  boardDiff: number,
+  fromEngine: boolean,
+): string {
+  const s = LOCALE_MESSAGES[locale].scoring;
+  const absLead = Math.abs(netLead);
+  const absDiff = Math.abs(boardDiff);
+  const sideLabel = leader === BLACK ? LOCALE_MESSAGES[locale].common.black : LOCALE_MESSAGES[locale].common.white;
+  if (!fromEngine) {
+    return leader === 0
+      ? s.fallbackEven
+      : s.fallbackLead.replace('{{side}}', sideLabel).replace('{{n}}', String(absLead));
+  }
+  const boardDiffText =
+    absDiff < 0.5
+      ? s.boardDiffEven
+      : (boardDiff > 0 ? s.boardDiffBlack : s.boardDiffWhite).replace('{{n}}', String(absDiff));
+  if (leader === 0) {
+    const edgeSide = netLead > 0 ? LOCALE_MESSAGES[locale].common.black : LOCALE_MESSAGES[locale].common.white;
+    const detail =
+      netLead === 0
+        ? s.judgmentEvenTie
+        : s.judgmentEvenEdge.replace('{{side}}', edgeSide).replace('{{n}}', String(absLead));
+    return s.judgmentEven.replace('{{detail}}', detail);
+  }
+  return s.judgmentLead
+    .replace('{{side}}', sideLabel)
+    .replace('{{n}}', String(absLead))
+    .replace('{{detail}}', boardDiffText);
+}
+
 /**
  * 基于 KataGo 逐点归属度（`blackOwnership`）生成对局中/复盘中的实时形势判断数据；
- * 若引擎尚未加载完成（`blackOwnership` 为空），平滑降级为当前已闭合围空的几何统计。
+ * 数目规则（日/韩）优先采用引擎 `blackScoreLead`，避免用数子公式算出的目差与胜率打架。
  */
 export function buildTerritoryJudgment19(args: {
   board: Board19;
   moveNum: number;
   komi: number;
+  ruleset?: GoRuleset;
+  locale?: AppLocale;
   handicapBonus?: number;
   blackOwnership?: Float32Array | number[] | null;
   blackWinrate?: number | null;
+  blackScoreLead?: number | null;
 }): TerritoryJudgment19 {
   const { board, moveNum, komi, handicapBonus = 0 } = args;
+  const ruleset: GoRuleset = args.ruleset ?? 'chinese';
+  const locale: AppLocale = args.locale ?? 'zh-CN';
+  const isTerritory = isTerritoryRuleset(ruleset);
 
   if (args.blackOwnership && args.blackOwnership.length >= AREA) {
     const ownArr = new Float32Array(AREA);
@@ -103,18 +148,16 @@ export function buildTerritoryJudgment19(args: {
 
     const blackEst = Math.round(rawBlackArea * 2) / 2;
     const whiteEst = +(AREA - blackEst).toFixed(1);
-    const boardDiff = +(blackEst - whiteEst).toFixed(1);
-    const netLead = +(boardDiff - komi - handicapBonus).toFixed(1);
+    const netLead =
+      isTerritory && typeof args.blackScoreLead === 'number' && Number.isFinite(args.blackScoreLead)
+        ? +args.blackScoreLead.toFixed(1)
+        : +((blackEst - whiteEst) - komi - (isTerritory ? 0 : handicapBonus)).toFixed(1);
+    const boardDiff = isTerritory
+      ? +(netLead + komi).toFixed(1)
+      : +(blackEst - whiteEst).toFixed(1);
     const absLead = Math.abs(netLead);
     const leader: StoneNumColor | 0 = absLead < 1.0 ? 0 : netLead > 0 ? BLACK : WHITE;
-    const boardDiffText =
-      Math.abs(boardDiff) < 0.5
-        ? '盘面相当'
-        : `${boardDiff > 0 ? '盘面黑多' : '盘面白多'} ${Math.abs(boardDiff)} 目`;
-    const headlineZh =
-      leader === 0
-        ? `双方形势接近（${netLead === 0 ? '持平' : `${netLead > 0 ? '黑' : '白'}稍优 ${absLead} 目`}）`
-        : `${leader === BLACK ? '黑' : '白'}方领先约 ${absLead} 目（${boardDiffText}）`;
+    const headlineZh = fmtJudgmentHeadline(locale, leader, netLead, boardDiff, true);
 
     const blackWinratePct =
       typeof args.blackWinrate === 'number' && Number.isFinite(args.blackWinrate)
@@ -122,15 +165,16 @@ export function buildTerritoryJudgment19(args: {
         : +(50 + Math.atan(netLead / 12) * (100 / Math.PI)).toFixed(1);
 
     return {
+      ruleset,
       moveNum,
       blackOwnership: ownArr,
       deadStones,
-      blackEst,
-      whiteEst,
+      blackEst: isTerritory ? firmBlackTerritory : blackEst,
+      whiteEst: isTerritory ? firmWhiteTerritory : whiteEst,
       firmBlackTerritory,
       firmWhiteTerritory,
       komi,
-      bonus: handicapBonus,
+      bonus: isTerritory ? 0 : handicapBonus,
       boardDiff,
       netLead,
       blackWinratePct,
@@ -142,13 +186,18 @@ export function buildTerritoryJudgment19(args: {
 
   // 引擎未就绪时的几何围空降级统计
   const deadStones = new Set<number>();
-  const { black, white, owner } = board.areaScore(deadStones);
+  const scored = scorePositionByRuleset(board, deadStones, {
+    ruleset,
+    komi,
+    handicapBonus,
+    locale,
+  });
   const ownArr = new Float32Array(AREA);
   let firmBlackTerritory = 0;
   let firmWhiteTerritory = 0;
   for (let i = 0; i < AREA; i++) {
     const p = POINTS[i]!;
-    const ow = owner[p];
+    const ow = scored.owner[p];
     if (ow === BLACK) {
       ownArr[i] = 1;
       if (board.color[p] === EMPTY) firmBlackTerritory++;
@@ -157,25 +206,23 @@ export function buildTerritoryJudgment19(args: {
       if (board.color[p] === EMPTY) firmWhiteTerritory++;
     }
   }
-  const boardDiff = +(black - white).toFixed(1);
-  const netLead = +(boardDiff - komi - handicapBonus).toFixed(1);
+  const boardDiff = +(scored.black - scored.white).toFixed(1);
+  const netLead = scored.margin;
   const absLead = Math.abs(netLead);
   const leader: StoneNumColor | 0 = absLead < 1.0 ? 0 : netLead > 0 ? BLACK : WHITE;
-  const headlineZh =
-    leader === 0
-      ? '已围闭合子空相当'
-      : `${leader === BLACK ? '黑' : '白'}方已围子空领先约 ${absLead} 目`;
+  const headlineZh = fmtJudgmentHeadline(locale, leader, netLead, boardDiff, false);
 
   return {
+    ruleset,
     moveNum,
     blackOwnership: ownArr,
     deadStones,
-    blackEst: black,
-    whiteEst: white,
+    blackEst: scored.black,
+    whiteEst: scored.white,
     firmBlackTerritory,
     firmWhiteTerritory,
     komi,
-    bonus: handicapBonus,
+    bonus: scored.bonus,
     boardDiff,
     netLead,
     blackWinratePct: 50,

@@ -8,6 +8,8 @@
  * 4. 隔离带空格统计斜杠（` / `）防止误触发分数正则，同时保留紧凑分数如 `1/4子`。
  */
 
+import type { AppLocale } from '../../shared/i18n';
+
 const CN_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
 function boardRowToChinese(rowNum: number): string {
@@ -17,7 +19,10 @@ function boardRowToChinese(rowNum: number): string {
   return `十${CN_DIGITS[rowNum - 10]!}`;
 }
 
-export function normalizeGoSpeechText(markdown: string): string {
+export function normalizeGoSpeechText(
+  markdown: string,
+  locale: AppLocale = 'zh-CN',
+): string {
   let s = markdown
     // 剔除代码块与内联反引号
     .replace(/```[\s\S]*?```/g, '')
@@ -35,7 +40,20 @@ export function normalizeGoSpeechText(markdown: string): string {
     .replace(/^\s{0,3}#{1,6}\s*/gm, '')
     .replace(/^\s*>\s?/gm, '')
     .replace(/\*\*/g, '')
-    .replace(/[•●○✓✔■□★☆]/g, '')
+    .replace(/[•●○✓✔■□★☆]/g, '');
+
+  if (locale !== 'zh-CN') {
+    return s
+      .replace(/【([^】]+)】/g, '$1. ')
+      .replace(/\s*→\s*/g, ', ')
+      .replace(/\s+\/\s+/g, ', ')
+      .replace(/[*_~]/g, '')
+      .replace(/\n+/g, locale === 'en' ? '. ' : '。')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+  }
+
+  s = s
     // 章节方括号转为自然停顿句末
     .replace(/【([^】]+)】/g, '$1。')
     // 变化图箭头转为自然停顿逗号
@@ -73,12 +91,28 @@ export function normalizeGoSpeechText(markdown: string): string {
  * 将规范化后的围棋讲解文本切分为适合流式首句快响的短句序列。
  * 优先按句末标点切分；若单句超过 `maxLen`，再按逗号/顿号切分。
  */
-export function splitGoSpeechClauses(text: string, maxLen = 110): string[] {
+export function splitGoSpeechClauses(
+  text: string,
+  maxLen = 110,
+  locale: AppLocale = 'zh-CN',
+): string[] {
   const normalized = text.trim();
   if (!normalized) return [];
 
   const limit = Math.max(20, maxLen);
-  const sentenceTokens = normalized.match(/[^。！？；\n]+[。！？；]?/g) ?? [normalized];
+  let sentenceTokens: string[];
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    const segmenter = new Intl.Segmenter(locale, { granularity: 'sentence' });
+    sentenceTokens = [...segmenter.segment(normalized)]
+      .map((s) => s.segment.trim())
+      .filter(Boolean);
+    if (sentenceTokens.length === 0) sentenceTokens = [normalized];
+  } else {
+    sentenceTokens =
+      locale === 'en'
+        ? (normalized.match(/[^.!?;。\n]+[.!?;。]?/g) ?? [normalized])
+        : (normalized.match(/[^。！？；\n]+[。！？；]?/g) ?? [normalized]);
+  }
   const clauses: string[] = [];
 
   for (const raw of sentenceTokens) {
