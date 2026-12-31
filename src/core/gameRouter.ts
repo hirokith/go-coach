@@ -336,6 +336,15 @@ export function pruneOrphanGameSnapshots(keepGameIds?: ReadonlySet<string>): num
 export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
   const existing = loadRecentGames();
   const prev = existing.find((x) => x.gameId === entry.gameId);
+  const nextResultCode = Object.prototype.hasOwnProperty.call(entry, 'resultCode')
+    ? entry.resultCode
+    : prev?.resultCode;
+  const nextResultReason = Object.prototype.hasOwnProperty.call(entry, 'resultReason')
+    ? entry.resultReason
+    : prev?.resultReason;
+  const nextResultZh = Object.prototype.hasOwnProperty.call(entry, 'resultZh')
+    ? entry.resultZh
+    : prev?.resultZh;
   const merged: RecentGameEntry = {
     ...prev,
     ...entry,
@@ -359,14 +368,13 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
       : prev?.komi !== undefined
         ? { komi: prev.komi }
         : {}),
-    ...(entry.resultCode ?? prev?.resultCode
-      ? { resultCode: entry.resultCode ?? prev?.resultCode }
-      : {}),
-    ...(entry.resultReason ?? prev?.resultReason
-      ? { resultReason: entry.resultReason ?? prev?.resultReason }
-      : {}),
-    ...(entry.resultZh ?? prev?.resultZh ? { resultZh: entry.resultZh ?? prev?.resultZh } : {}),
   };
+  if (nextResultCode) merged.resultCode = nextResultCode;
+  else delete merged.resultCode;
+  if (nextResultReason) merged.resultReason = nextResultReason;
+  else delete merged.resultReason;
+  if (nextResultZh) merged.resultZh = nextResultZh;
+  else delete merged.resultZh;
   const rest = existing.filter((x) => x.gameId !== entry.gameId);
   const allSorted = [merged, ...rest].sort((a, b) => b.updatedAt - a.updatedAt);
   const next = allSorted.slice(0, MAX_RECENT_GAMES);

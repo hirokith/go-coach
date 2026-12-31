@@ -1,7 +1,7 @@
 /**
  * 19×19 KataGo 批量 PUCT 蒙特卡洛树搜索与拟真段位走子选择
  */
-import { type GoRuleset, isTerritoryRuleset } from '../../shared/rules';
+import { type GoRuleset, isTerritoryRuleset, usesPositionalSuperko } from '../../shared/rules';
 import {
   AREA,
   BLACK,
@@ -135,6 +135,35 @@ class MctsNode {
   }
 }
 
+export function computeLegalAndBannedMoves19(
+  b: Board19,
+  ruleset: GoRuleset,
+  seenHashes: ReadonlySet<number>,
+  pathHashes?: ReadonlySet<number>,
+  tmpBoard?: Board19,
+): { legal: Uint8Array; banned: Uint8Array } {
+  const legal = new Uint8Array(AREA + 1);
+  const banned = new Uint8Array(AREA);
+  legal[PASS_FLAT] = 1;
+  const c = b.toPlay;
+  const checkSuperko = usesPositionalSuperko(ruleset);
+  const t = checkSuperko ? (tmpBoard ?? b.clone()) : null;
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (b.color[p] !== EMPTY || !b.isLegal(p, c)) continue;
+    if (checkSuperko && t) {
+      t.copyFrom(b);
+      t.play(p);
+      if (seenHashes.has(t.hash) || pathHashes?.has(t.hash)) {
+        banned[i] = 1;
+        continue;
+      }
+    }
+    legal[i] = 1;
+  }
+  return { legal, banned };
+}
+
 export class BatchedNetEvaluator19 {
   private readonly net: KataGoTfNet19;
   readonly maxBatch: number;
@@ -258,23 +287,7 @@ export class MctsSearch19 {
   }
 
   private legalAndBanned(b: Board19, pathHashes: Set<number>): { legal: Uint8Array; banned: Uint8Array } {
-    const legal = new Uint8Array(AREA + 1);
-    const banned = new Uint8Array(AREA);
-    legal[PASS_FLAT] = 1;
-    const c = b.toPlay;
-    const t = this.tmpBoard;
-    for (let i = 0; i < AREA; i++) {
-      const p = POINTS[i]!;
-      if (b.color[p] !== EMPTY || !b.isLegal(p, c)) continue;
-      t.copyFrom(b);
-      t.play(p);
-      if (this.seenHashes.has(t.hash) || pathHashes.has(t.hash)) {
-        banned[i] = 1;
-        continue;
-      }
-      legal[i] = 1;
-    }
-    return { legal, banned };
+    return computeLegalAndBannedMoves19(b, this.ruleset, this.seenHashes, pathHashes, this.tmpBoard);
   }
 
   private pickChild(node: MctsNode, c: StoneNumColor, isRoot: boolean): MctsNode {
@@ -1059,22 +1072,14 @@ export async function scanGameCrux19(args: {
   for (let idx = 0; idx < snaps.length; idx++) {
     const cur = snaps[idx]!;
     seenSoFar.add(cur.board.hash);
-
-    const legal = new Uint8Array(AREA + 1);
-    const banned = new Uint8Array(AREA);
-    legal[PASS_FLAT] = 1;
-    const c = cur.pla;
-    for (let i = 0; i < AREA; i++) {
-      const p = POINTS[i]!;
-      if (cur.board.color[p] !== EMPTY || !cur.board.isLegal(p, c)) continue;
-      tmpBoard.copyFrom(cur.board);
-      tmpBoard.play(p);
-      if (seenSoFar.has(tmpBoard.hash)) {
-        banned[i] = 1;
-        continue;
-      }
-      legal[i] = 1;
-    }
+    const ruleset: GoRuleset = recipe.ruleset ?? 'chinese';
+    const { legal, banned } = computeLegalAndBannedMoves19(
+      cur.board,
+      ruleset,
+      seenSoFar,
+      undefined,
+      tmpBoard,
+    );
 
     const tailStart = Math.max(1, idx - 5);
     const tail: Array<{ move: number; color: StoneNumColor }> = [];
@@ -1085,7 +1090,6 @@ export async function scanGameCrux19(args: {
 
     const prev = idx >= 1 ? snaps[idx - 1] : undefined;
     const prevPrev = idx >= 2 ? snaps[idx - 2] : undefined;
-    const ruleset: GoRuleset = recipe.ruleset ?? 'chinese';
     const effectiveKomi = isTerritoryRuleset(ruleset)
       ? recipe.komi + computeWhiteBonusScoreTerritory(cur.board)
       : recipe.komi;
@@ -1181,29 +1185,13 @@ export async function scanGameCrux19(args: {
   return { candidates, curve };
 }
 
-function buildDirectNetEvalRequest19(
+export function buildDirectNetEvalRequest19(
   built: BuiltRecipeState19,
   komi: number,
   ruleset: GoRuleset = 'chinese',
 ): { pos: KataInputPosition19; key: string; legal: Uint8Array } {
   const b = built.board;
-  const legal = new Uint8Array(AREA + 1);
-  const banned = new Uint8Array(AREA);
-  legal[PASS_FLAT] = 1;
-  const c = b.toPlay;
-  const tmp = b.clone();
-
-  for (let i = 0; i < AREA; i++) {
-    const p = POINTS[i]!;
-    if (b.color[p] !== EMPTY || !b.isLegal(p, c)) continue;
-    tmp.copyFrom(b);
-    tmp.play(p);
-    if (built.seenHashes.has(tmp.hash)) {
-      banned[i] = 1;
-      continue;
-    }
-    legal[i] = 1;
-  }
+  const { legal, banned } = computeLegalAndBannedMoves19(b, ruleset, built.seenHashes);
 
   const snaps = built.history.slice(-3).map((h) => ({
     stones: h.board.toFlatStones(),

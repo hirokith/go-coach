@@ -17,6 +17,11 @@ export function isTerritoryRuleset(ruleset?: GoRuleset | null): boolean {
   return ruleset === 'japanese' || ruleset === 'korean';
 }
 
+/** 中国规则采用全局同形禁着（Positional Superko）；日/韩规则采用简单劫（Simple Ko） */
+export function usesPositionalSuperko(ruleset?: GoRuleset | null): boolean {
+  return !isTerritoryRuleset(ruleset);
+}
+
 export function normalizeRuleset(raw?: string | null): GoRuleset {
   const s = (raw ?? '').trim().toLowerCase();
   if (!s) return 'chinese';

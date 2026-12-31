@@ -12,7 +12,7 @@ import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
 import '@tensorflow/tfjs-backend-webgpu';
 
 import { kyuToHumanSlProfile } from '../../shared/types';
-import { AREA, BLACK, EMPTY, PASS, POINTS, type StoneNumColor } from '../core/board19';
+import { BLACK, PASS, type StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import { getRankBotParams } from '../core/rankLadder';
 import type { PositionRecipe19 } from '../core/sgf';
@@ -20,6 +20,7 @@ import { parseKataGoModel } from './katagoParser';
 import { DEFAULT_GPU_BATCH_BUCKETS, KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
 import {
   BatchedNetEvaluator19,
+  buildDirectNetEvalRequest19,
   buildPositionFromRecipe19,
   fastAnalyzeFourWay19,
   type FastCruxCandidate19,
@@ -204,43 +205,12 @@ async function warmUpNet(
 async function queryHumanPolicy(recipe: PositionRecipe19, kyu: number): Promise<Float32Array | undefined> {
   if (!humanEval) return undefined;
   const built = buildPositionFromRecipe19(recipe);
-  const b = built.board;
-  const legal = new Uint8Array(AREA + 1);
-  legal[AREA] = 1;
-  for (let i = 0; i < AREA; i++) {
-    const p = POINTS[i]!;
-    if (b.color[p] === EMPTY && b.isLegal(p)) legal[i] = 1;
-  }
-  const snaps = built.history.slice(-3).map((h) => ({
-    stones: h.board.toFlatStones(),
-    ko: h.board.ko ? POINTS.indexOf(h.board.ko) : -1,
-  }));
-  const cur = snaps[snaps.length - 1]!;
-  const recent = built.history
-    .slice(1)
-    .slice(-6)
-    .map((h) => ({ move: h.move === PASS ? AREA : POINTS.indexOf(h.move), color: h.color }));
-
+  const req = buildDirectNetEvalRequest19(built, recipe.komi, recipe.ruleset ?? 'chinese');
   const [out] = await humanEval.evaluatePositions(
-    [
-      {
-        pos: {
-          stones: cur.stones,
-          ko: cur.ko,
-          pla: b.toPlay,
-          recent,
-          komi: recipe.komi,
-          ruleset: recipe.ruleset ?? 'chinese',
-          banned: null,
-          prev: snaps[snaps.length - 2],
-          prevPrev: snaps[snaps.length - 3],
-        },
-        key: `hsl:${b.hashA},${b.hashB},${b.toPlay},${recipe.ruleset ?? 'chinese'}`,
-      },
-    ],
+    [{ pos: req.pos, key: `hsl:${req.key}` }],
     kyuToHumanSlProfile(kyu),
   );
-  return out ? maskedPolicySoftmax(out.policyLogits, legal) : undefined;
+  return out ? maskedPolicySoftmax(out.policyLogits, req.legal) : undefined;
 }
 
 async function runSingleAnalysis(

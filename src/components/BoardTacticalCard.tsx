@@ -128,7 +128,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
                 size="sm"
                 disabled={slideNav.index <= 0}
                 onClick={() => slideNav.onSelectSlide(Math.max(0, slideNav.index - 1))}
-                aria-label="上一幕推演"
+                aria-label={t('tactical.prevSlide')}
                 className="h-6 w-6 rounded text-[var(--go-text-2)] hover:text-[var(--go-text-1)] disabled:opacity-35"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -140,7 +140,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
                 size="sm"
                 disabled={slideNav.index >= slideNav.total - 1}
                 onClick={() => slideNav.onSelectSlide(Math.min(slideNav.total - 1, slideNav.index + 1))}
-                aria-label="下一幕推演"
+                aria-label={t('tactical.nextSlide')}
                 className="h-6 w-6 rounded text-[var(--go-text-2)] hover:text-[var(--go-text-1)] disabled:opacity-35"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -150,7 +150,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
           <IconButton
             size="sm"
             onClick={onClose}
-            aria-label="关闭战术透视"
+            aria-label={t('tactical.close')}
             className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
           >
             <X className="h-4 w-4" />
@@ -176,7 +176,7 @@ export const BoardTacticalCard: React.FC<BoardTacticalCardProps> = ({
       {model.options.length > 1 && (
         <div
           role="tablist"
-          aria-label="切换推荐分支"
+          aria-label={t('tactical.switchBranch')}
           className={[
             'grid gap-2',
             model.options.length === 2 ? 'grid-cols-2' : 'grid-cols-3',

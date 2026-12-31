@@ -369,7 +369,7 @@ export function HomeView(props: HomeViewProps) {
 
           <div>
             <div className="flex items-center gap-2.5">
-              <span className="go-seal px-2 py-1.5 text-xs font-bold">指导</span>
+              <span className="go-seal px-2 py-1.5 text-xs font-bold">{t('home.aiCoachSeal')}</span>
               <div>
                 <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
                   {t('home.aiCoachCardTitle')}
@@ -591,13 +591,15 @@ export function HomeView(props: HomeViewProps) {
           <CornerFiligree />
 
           <div className="flex items-start gap-3">
-            <span className="go-seal-gold shrink-0 px-2 py-1.5 text-xs font-bold">雅集</span>
+            <span className="go-seal-gold shrink-0 px-2 py-1.5 text-xs font-bold">
+              {t('home.sandboxSeal')}
+            </span>
             <div>
               <h3 className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
-                双人博弈与摆题沙盒
+                {t('home.sandboxCardTitle')}
               </h3>
               <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
-                同屏面对面手谈，或自由摆设死活与定式局面。
+                {t('home.sandboxCardSubtitle')}
               </p>
             </div>
           </div>
@@ -612,12 +614,13 @@ export function HomeView(props: HomeViewProps) {
                   kyu: draftKyu,
                   playerColor: 'black',
                   handicap: 0,
+                  ruleset: props.defaultRuleset ?? 'chinese',
                 })
               }
               className="gap-1.5"
             >
               <Users className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-              <span>双人对弈</span>
+              <span>{t('home.humanModeBtn')}</span>
             </Button>
             <Button
               variant="warm"
@@ -628,13 +631,14 @@ export function HomeView(props: HomeViewProps) {
                   kyu: draftKyu,
                   playerColor: 'black',
                   handicap: 0,
+                  ruleset: props.defaultRuleset ?? 'chinese',
                   enterSetup: true,
                 })
               }
               className="gap-1.5"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              <span>自由摆子沙盒</span>
+              <span>{t('home.freeSetupSandboxBtn')}</span>
             </Button>
           </div>
         </article>
@@ -644,22 +648,34 @@ export function HomeView(props: HomeViewProps) {
           <CornerFiligree />
 
           <div className="flex items-start gap-3">
-            <span className="go-seal shrink-0 px-2 py-1.5 text-xs font-bold">破局</span>
+            <span className="go-seal shrink-0 px-2 py-1.5 text-xs font-bold">
+              {t('home.drillsSeal')}
+            </span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-2.5">
                 <h3 className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
-                  残局错题闯关
+                  {t('home.drillsHeroTitle')}
                 </h3>
                 {props.mistakes.length > 0 && (
                   <span className="go-font-display text-xs text-[var(--go-text-3)] tabular-nums">
-                    待破 {unsolvedMistakes.length} · 已悟 {masteredCount}
+                    {t('home.drillsProgressBadge', {
+                      pending: unsolvedMistakes.length,
+                      mastered: masteredCount,
+                    })}
                   </span>
                 )}
               </div>
               <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
                 {nextDrill
-                  ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手（${nextDrill.gradeLabelZh} · 失 ${nextDrill.ptLoss.toFixed(1)} 目）`
-                  : '实战中的关键失误会自动收录于此，供随时重练。'}
+                  ? t('home.nextDrillSummary', {
+                      title: nextDrill.gameTitle,
+                      moveNum: nextDrill.moveNum,
+                      grade: t(`grades.${nextDrill.grade}`, {
+                        defaultValue: nextDrill.gradeLabelZh,
+                      }),
+                      ptLoss: nextDrill.ptLoss.toFixed(1),
+                    })
+                  : t('home.drillsCardSubtitleEmpty')}
               </p>
             </div>
           </div>
@@ -673,7 +689,7 @@ export function HomeView(props: HomeViewProps) {
                 className="gap-1.5"
               >
                 <Flame className="h-3.5 w-3.5" />
-                <span>挑战下一关</span>
+                <span>{t('home.challengeNextDrill')}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Button>
             ) : (
@@ -684,7 +700,7 @@ export function HomeView(props: HomeViewProps) {
                 className="gap-1.5"
               >
                 <Target className="h-3.5 w-3.5 text-rose-400" />
-                <span>浏览错题集</span>
+                <span>{t('home.browseDrillsBtn')}</span>
               </Button>
             )}
             <Button
@@ -693,7 +709,7 @@ export function HomeView(props: HomeViewProps) {
               onClick={props.onOpenDrillsBook}
               className="go-font-display"
             >
-              全部关卡 ({props.mistakes.length})
+              {t('home.allDrillsCount', { count: props.mistakes.length })}
             </Button>
           </div>
         </article>

@@ -561,21 +561,42 @@ export class Board19 {
     }
     const owner = new Int8Array(SIZE);
     const seen = new Uint8Array(SIZE);
-    let blackTerritory = 0;
-    let whiteTerritory = 0;
+    const chainId = new Int16Array(SIZE).fill(-1);
+    const chainColor: StoneNumColor[] = [];
 
+    // 1. 给活棋块编号（死子已在 col 中移除）
     for (const p of POINTS) {
-      if (col[p] === BLACK) {
-        owner[p] = BLACK;
-        continue;
-      }
-      if (col[p] === WHITE) {
-        owner[p] = WHITE;
-        continue;
-      }
-      if (seen[p]) continue;
-      const region = [p];
+      const cp = col[p]!;
+      if ((cp !== BLACK && cp !== WHITE) || chainId[p] !== -1) continue;
+      const cid = chainColor.length;
+      chainColor.push(cp);
       const stack = [p];
+      chainId[p] = cid;
+      while (stack.length > 0) {
+        const q = stack.pop()!;
+        for (const d of D4) {
+          const r = q + d;
+          if (col[r] === cp && chainId[r] === -1) {
+            chainId[r] = cid;
+            stack.push(r);
+          }
+        }
+      }
+    }
+
+    // 2. 划分连通空区并记录相邻黑白棋块
+    const regions: Array<{
+      points: number[];
+      touch: number;
+      blackChains: Set<number>;
+      whiteChains: Set<number>;
+    }> = [];
+    for (const p of POINTS) {
+      if (col[p] !== EMPTY || seen[p]) continue;
+      const points = [p];
+      const stack = [p];
+      const blackChains = new Set<number>();
+      const whiteChains = new Set<number>();
       seen[p] = 1;
       let touch = 0;
       while (stack.length > 0) {
@@ -586,19 +607,79 @@ export class Board19 {
           if (cr === EMPTY) {
             if (!seen[r]) {
               seen[r] = 1;
-              region.push(r);
+              points.push(r);
               stack.push(r);
             }
-          } else if (cr !== EDGE) {
+          } else if (cr === BLACK || cr === WHITE) {
             touch |= cr;
+            const cid = chainId[r]!;
+            if (cr === BLACK) blackChains.add(cid);
+            else whiteChains.add(cid);
           }
         }
       }
-      if (touch === BLACK || touch === WHITE) {
-        for (const q of region) owner[q] = touch;
-        if (touch === BLACK) blackTerritory += region.length;
-        else whiteTerritory += region.length;
+      regions.push({ points, touch, blackChains, whiteChains });
+    }
+
+    // 3. 记录每个棋块相邻的单色围空区，判断独立活棋（≥2 眼或围空 ≥5）
+    const chainRegions: number[][] = chainColor.map(() => []);
+    for (let idx = 0; idx < regions.length; idx++) {
+      const reg = regions[idx]!;
+      if (reg.touch === BLACK) {
+        for (const cid of reg.blackChains) chainRegions[cid]!.push(idx);
+      } else if (reg.touch === WHITE) {
+        for (const cid of reg.whiteChains) chainRegions[cid]!.push(idx);
       }
+    }
+    const chainIndepAlive = new Uint8Array(chainColor.length);
+    for (let cid = 0; cid < chainColor.length; cid++) {
+      const regs = chainRegions[cid]!;
+      if (regs.length >= 2 || regs.some((ri) => regions[ri]!.points.length >= 5)) {
+        chainIndepAlive[cid] = 1;
+      }
+    }
+
+    // 4. 识别双活（Seki）：局部共享公气区同时接触未独立做活的黑白棋块
+    const inSeki = new Uint8Array(chainColor.length);
+    for (const reg of regions) {
+      if (reg.touch !== (BLACK | WHITE)) continue;
+      let hasDirectSharedPoint = false;
+      if (reg.points.length <= 3) {
+        for (const q of reg.points) {
+          let adjColors = 0;
+          for (const d of D4) {
+            const cr = col[q + d]!;
+            if (cr === BLACK || cr === WHITE) adjColors |= cr;
+          }
+          if (adjColors === (BLACK | WHITE)) {
+            hasDirectSharedPoint = true;
+            break;
+          }
+        }
+      }
+      if (reg.points.length > 2 && !(reg.points.length <= 3 && hasDirectSharedPoint)) continue;
+      const nonAliveB = [...reg.blackChains].filter((cid) => !chainIndepAlive[cid]);
+      const nonAliveW = [...reg.whiteChains].filter((cid) => !chainIndepAlive[cid]);
+      if (nonAliveB.length > 0 && nonAliveW.length > 0) {
+        for (const cid of nonAliveB) inSeki[cid] = 1;
+        for (const cid of nonAliveW) inSeki[cid] = 1;
+      }
+    }
+
+    // 5. 日韩数目：排除双活棋块围住的小眼位（≤4 目且无独立活棋相邻）
+    let blackTerritory = 0;
+    let whiteTerritory = 0;
+    for (const reg of regions) {
+      if (reg.touch !== BLACK && reg.touch !== WHITE) continue;
+      const borderChains = reg.touch === BLACK ? reg.blackChains : reg.whiteChains;
+      const hasSekiBorder = [...borderChains].some((cid) => inSeki[cid] === 1);
+      const hasIndepAliveBorder = [...borderChains].some((cid) => chainIndepAlive[cid] === 1);
+      if (reg.points.length <= 4 && hasSekiBorder && !hasIndepAliveBorder) {
+        continue;
+      }
+      for (const q of reg.points) owner[q] = reg.touch;
+      if (reg.touch === BLACK) blackTerritory += reg.points.length;
+      else whiteTerritory += reg.points.length;
     }
 
     const blackCaptures = this.captures[BLACK];

@@ -83,7 +83,7 @@ import {
   REVEAL_ANSWER_THRESHOLD,
 } from '../core/progressiveHint19';
 import { getSeatCharacterMeta } from '../core/characters';
-import { useAppLocale } from '../i18n';
+import { getActiveLocale, i18n, useAppLocale } from '../i18n';
 import { CharacterAvatar } from './CharacterAvatar';
 import { GoBowlBadge } from './GoBowlBadge';
 import {
@@ -358,12 +358,25 @@ export function buildSolvedBriefDetailQuestion(brief: LiveMistakeSolvedBrief): {
   label: string;
   opts: { targetMoveNum: number };
 } {
-  const playedPart = brief.playedCoord ? `我原本下错了 ${brief.playedCoord}，` : '';
+  const t = i18n.getFixedT(getActiveLocale());
+  const playedPart = brief.playedCoord
+    ? t('game.askSolvedPlayedPart', { coord: brief.playedCoord })
+    : '';
   const bestPart =
-    brief.solvedCoord !== brief.expectedCoord ? `（佐为一选是 ${brief.expectedCoord}）` : '';
+    brief.solvedCoord !== brief.expectedCoord
+      ? t('game.askSolvedBestPart', { coord: brief.expectedCoord })
+      : '';
   return {
-    question: `刚才第 ${brief.moveNum} 手${playedPart}改下 ${brief.solvedCoord}${bestPart} 化解了失误，请简要讲讲为什么这步棋好、以及原手为何吃亏。`,
-    label: `细讲第 ${brief.moveNum} 手 ${brief.solvedCoord}`,
+    question: t('game.askSolvedDetailQuestion', {
+      n: brief.moveNum,
+      played: playedPart,
+      solved: brief.solvedCoord,
+      best: bestPart,
+    }),
+    label: t('game.askSolvedDetailLabel', {
+      n: brief.moveNum,
+      coord: brief.solvedCoord,
+    }),
     opts: { targetMoveNum: brief.moveNum },
   };
 }

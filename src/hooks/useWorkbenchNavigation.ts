@@ -485,6 +485,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
           playerColor,
           opponentMode,
           studyMode: persistedStudyMode,
+          ruleset: tree.ruleset,
           handicap: tree.handicap,
           komi: tree.komi,
           updatedAt: now,

@@ -5,7 +5,9 @@ import type { AuthUserProfile } from '../shared/account';
 import { AI_CREDIT_COST, type CreditWalletSummary } from '../shared/credits';
 import type { CloudSyncSnapshot } from '../shared/sync';
 import { AccountModal } from '../src/components/AccountModal';
+import { GoBowlBadge } from '../src/components/GoBowlBadge';
 import { GuestImportModal } from '../src/components/GuestImportModal';
+import { setUserLocale } from '../src/i18n';
 import {
   clearLocalAccountScopedData,
   shouldAutoSyncBoardToSession,
@@ -925,5 +927,141 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     rerender({ userId: 'u_bob', profile: resetProfile });
     await waitFor(() => expect(result.current.syncedUserId).toBe('u_bob'));
     expect(pushSpy).not.toHaveBeenCalled();
+  });
+
+  it('triggers debounced sync push when only locale or defaultRuleset changes (P1 #5)', async () => {
+    const pushedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) {
+          return Response.json({
+            hasCloudData: true,
+            serverTime: 1000,
+            profile: {
+              profile: {
+                currentKyu: 15,
+                wins: 1,
+                losses: 0,
+                streak: 1,
+                bestKyu: 15,
+                mistakeTagCounts: {},
+              },
+              updatedAt: 1000,
+            },
+            prefs: {
+              themeMode: 'night',
+              soundEnabled: true,
+              boardPerspective: 'tilt',
+              showMoveNumbers: false,
+              locale: 'zh-CN',
+              defaultRuleset: 'chinese',
+              updatedAt: 1000,
+            },
+            games: [],
+            deletedGameIds: [],
+            mistakes: [],
+            deletedMistakeIds: [],
+          } satisfies CloudSyncSnapshot);
+        }
+        if (url.endsWith('/api/me/sync/push')) {
+          pushedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          return Response.json({
+            hasCloudData: true,
+            serverTime: 2000,
+            profile: null,
+            prefs: null,
+            games: [],
+            deletedGameIds: [],
+            mistakes: [],
+            deletedMistakeIds: [],
+          } satisfies CloudSyncSnapshot);
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const profile = {
+      currentKyu: 15,
+      wins: 1,
+      losses: 0,
+      streak: 1,
+      bestKyu: 15,
+      mistakeTagCounts: {},
+    };
+
+    const { result, rerender } = renderHook(
+      ({
+        locale,
+        defaultRuleset,
+      }: {
+        locale: 'zh-CN' | 'ja' | 'ko' | 'en';
+        defaultRuleset: 'chinese' | 'japanese' | 'korean';
+      }) =>
+        useCloudSync({
+          userId: 'u_pref_sync',
+          authEnabled: true,
+          profile,
+          recentGames: [],
+          mistakes: [],
+          prefs: {
+            themeMode: 'night',
+            soundEnabled: true,
+            boardPerspective: 'tilt',
+            showMoveNumbers: false,
+            locale,
+            defaultRuleset,
+          },
+          onApplyCloudSnapshot: () => {},
+        }),
+      {
+        initialProps: {
+          locale: 'zh-CN' as 'zh-CN' | 'ja' | 'ko' | 'en',
+          defaultRuleset: 'chinese' as 'chinese' | 'japanese' | 'korean',
+        },
+      },
+    );
+
+    await waitFor(() => expect(result.current.syncedUserId).toBe('u_pref_sync'));
+    expect(pushedBodies.length).toBe(0);
+
+    // 仅修改语言，等待超过 1200ms 防抖窗口
+    rerender({ locale: 'ja', defaultRuleset: 'chinese' });
+    await waitFor(() => expect(pushedBodies.length).toBe(1), { timeout: 2500 });
+    expect((pushedBodies[0]!.prefs as Record<string, unknown>).locale).toBe('ja');
+
+    // 仅修改默认规则，等待超过 1200ms 防抖窗口
+    rerender({ locale: 'ja', defaultRuleset: 'japanese' });
+    await waitFor(() => expect(pushedBodies.length).toBe(2), { timeout: 2500 });
+    expect((pushedBodies[1]!.prefs as Record<string, unknown>).defaultRuleset).toBe('japanese');
+  });
+
+  it('renders GoBowlBadge captures label across all 4 locales (P1 #6)', () => {
+    const cases = [
+      { locale: 'zh-CN' as const, zero: '提 0', plus: '提 +2' },
+      { locale: 'en' as const, zero: 'Cap 0', plus: 'Cap +2' },
+      { locale: 'ja' as const, zero: '取 0', plus: '取 +2' },
+      { locale: 'ko' as const, zero: '사석 0', plus: '사석 +2' },
+    ];
+    for (const c of cases) {
+      act(() => {
+        setUserLocale(c.locale, { persist: false });
+      });
+      const { unmount } = render(
+        <GoBowlBadge color={1} label="P1" captures={0} active={false} />,
+      );
+      expect(screen.getByText(c.zero)).toBeTruthy();
+      unmount();
+
+      const { unmount: unmount2 } = render(
+        <GoBowlBadge color={2} label="P2" captures={2} active />,
+      );
+      expect(screen.getByText(c.plus)).toBeTruthy();
+      unmount2();
+    }
+    act(() => {
+      setUserLocale('zh-CN', { persist: false });
+    });
   });
 });

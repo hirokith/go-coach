@@ -7,6 +7,7 @@ import {
   getHandicapBonusForRuleset,
   type GoRuleset,
   normalizeRuleset,
+  usesPositionalSuperko,
 } from '../../shared/rules';
 import type { AppLocale } from '../../shared/i18n';
 import { getActiveLocale, i18n } from '../i18n';
@@ -188,9 +189,11 @@ export class GameTree19 {
     if (b.color[p] !== EMPTY) return { ok: false, reason: 'occupied' };
     if (p === b.ko) return { ok: false, reason: 'ko' };
     if (!b.isLegal(p)) return { ok: false, reason: 'suicide' };
-    const t = b.clone();
-    t.play(p);
-    if (this.hashesTo(node).has(t.hash)) return { ok: false, reason: 'superko' };
+    if (usesPositionalSuperko(this.ruleset)) {
+      const t = b.clone();
+      t.play(p);
+      if (this.hashesTo(node).has(t.hash)) return { ok: false, reason: 'superko' };
+    }
     return { ok: true };
   }
 

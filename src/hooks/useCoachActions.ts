@@ -9,6 +9,7 @@ import type {
   PlayerColor,
 } from '../../shared/types';
 import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
+import { getActiveLocale, i18n } from '../i18n';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
 import { BLACK, coordToPt, EMPTY, PASS, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
@@ -466,7 +467,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     setReviewTask({
       kind: 'move_review',
       stage: 'deep_checking',
-      detail: `正在四路验算第 ${node.depth} 手棋理得失...`,
+      detail: i18n.getFixedT(getActiveLocale())('reviewProgress.moveChecking', { n: node.depth }),
       percent: 35,
       startedAt,
     });
@@ -497,7 +498,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setReviewTask({
         kind: 'move_review',
         stage: 'waiting_coach',
-        detail: `已锁定第 ${node.depth} 手关键变化，佐为正在组织讲评...`,
+        detail: i18n.getFixedT(getActiveLocale())('reviewProgress.moveWaitingCoach', { n: node.depth }),
         percent: 82,
         startedAt,
       });
@@ -526,7 +527,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setReviewTask({
         kind: 'move_review',
         stage: 'error',
-        detail: '单手点评分析出错',
+        detail: i18n.getFixedT(getActiveLocale())('reviewProgress.moveError'),
         percent: 100,
         startedAt,
         error: err instanceof Error ? err.message : String(err),
@@ -550,10 +551,11 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   ]);
 
   const handleRequestGameSummary = useCallback(async () => {
+    const t = i18n.getFixedT(getActiveLocale());
     const tree = treeRef.current;
     const line = tree.mainLine(tree.root).filter((n) => n.parent !== null);
     if (line.length < 4) {
-      showToast('棋局手数太少，多下几步再生成整盘复盘吧');
+      showToast(t('reviewProgress.summaryTooShort'));
       return;
     }
 
@@ -566,10 +568,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setReviewTask({
         kind: 'game_summary',
         stage: 'error',
-        detail: '棋力引擎准备中，请稍候',
+        detail: t('reviewProgress.enginePreparingDetail'),
         percent: 100,
         startedAt: Date.now(),
-        error: engineError ?? '请等待顶部引擎权重加载完成后再点击整盘复盘',
+        error: engineError ?? t('reviewProgress.enginePreparingError'),
       });
       return;
     }
@@ -579,7 +581,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     setReviewTask({
       kind: 'game_summary',
       stage: 'scanning',
-      detail: `① 正在扫描全谱胜率波动 (0 / ${line.length} 手)...`,
+      detail: t('reviewProgress.summaryScanningInit', { total: line.length }),
       percent: 8,
       startedAt,
     });
@@ -599,7 +601,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           setReviewTask({
             kind: 'game_summary',
             stage: 'scanning',
-            detail: `① 正在快速扫描全谱胜率曲线 (${completed} / ${total} 手)...`,
+            detail: t('reviewProgress.summaryScanningProgress', { completed, total }),
             percent: Math.round(8 + ratio * 38),
             startedAt,
           });
@@ -631,7 +633,11 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         setReviewTask({
           kind: 'game_summary',
           stage: 'deep_checking',
-          detail: `② 正在四路精算第 ${nd.depth} 手胜负处变化 (${i + 1} / ${suspectNodes.length})...`,
+          detail: t('reviewProgress.summaryDeepChecking', {
+            moveNum: nd.depth,
+            index: i + 1,
+            total: suspectNodes.length,
+          }),
           percent: Math.round(48 + ((i + 0.5) / Math.max(1, suspectNodes.length)) * 34),
           startedAt,
         });
@@ -684,8 +690,10 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         stage: 'waiting_coach',
         detail:
           moments.length > 0
-            ? `③ 已锁定第 ${moments.map((m) => m.moveNum).join('、')} 手关键转折，佐为正在撰写复盘报告...`
-            : '③ 全谱扫描完毕（发挥稳健无大失误），佐为正在生成总结...',
+            ? t('reviewProgress.summaryWaitingCoachMoments', {
+                moves: moments.map((m) => m.moveNum).join(getActiveLocale() === 'en' ? ', ' : '、'),
+              })
+            : t('reviewProgress.summaryWaitingCoachClean'),
         percent: 88,
         startedAt,
       });
@@ -717,7 +725,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       setReviewTask({
         kind: 'game_summary',
         stage: 'error',
-        detail: '整盘复盘过程中出现异常',
+        detail: t('reviewProgress.summaryError'),
         percent: 100,
         startedAt,
         error: err instanceof Error ? err.message : String(err),

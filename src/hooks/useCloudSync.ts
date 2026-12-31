@@ -764,6 +764,8 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     opts.prefs.soundEnabled,
     opts.prefs.boardPerspective,
     opts.prefs.showMoveNumbers,
+    opts.prefs.locale,
+    opts.prefs.defaultRuleset,
     markDirtyGroupsFromCurrentState,
     pushNow,
   ]);

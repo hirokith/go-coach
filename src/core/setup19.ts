@@ -6,6 +6,7 @@
  * - 暂态允许无气棋子留在草稿盘面上方便继续摆棋，完成摆子时统一拦截 0 气棋块；
  * - 复用 GameTree19 的标准 AB/AW/PL 静态摆子能力，从第 0 手开始试下。
  */
+import type { GoRuleset } from '../../shared/rules';
 import type { PlayerColor } from '../../shared/types';
 import {
   BLACK,
@@ -186,6 +187,7 @@ export function buildSetupPreviewBoard19(draft: BoardSetupDraft): Board19 {
 export function buildGameTreeFromSetupDraft(
   draft: BoardSetupDraft,
   komi = 7.5,
+  ruleset: GoRuleset = 'chinese',
 ): { ok: true; tree: GameTree19 } | { ok: false; zeroLibertyPoints: number[] } {
   const zeroLibertyPoints = findZeroLibertySetupStones(draft.stones);
   if (zeroLibertyPoints.length > 0) {
@@ -202,6 +204,7 @@ export function buildGameTreeFromSetupDraft(
   const setup = [...blackStones, ...whiteStones];
 
   const tree = new GameTree19({
+    ruleset,
     komi,
     setup: setup.length > 0 ? setup : undefined,
     handicap: 0,

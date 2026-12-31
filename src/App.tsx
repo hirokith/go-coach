@@ -909,6 +909,7 @@ export default function App() {
     opponentMode,
     opponentModeRef,
     setOpponentMode,
+    defaultRuleset,
     setupDraft,
     setSetupDraft,
     currentKyu: session.profile.currentKyu,
