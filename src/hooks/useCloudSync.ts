@@ -160,6 +160,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
 
   const cloudSnapshotRef = useRef<CloudSyncSnapshot | null>(null);
   const activeSyncedUserRef = useRef<string | null>(null);
+  const suspendedForUserIdRef = useRef<string | null>(null);
   const pendingDeletedGamesRef = useRef<Array<{ gameId: string; deletedAt: number }>>([]);
   const pendingDeletedMistakesRef = useRef<Array<{ id: string; deletedAt: number }>>([]);
 
@@ -345,9 +346,36 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     [applySnapshotLocally, resetBaselines],
   );
 
+  const suspendSyncForLogout = useCallback(() => {
+    suspendedForUserIdRef.current = optsRef.current.userId;
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    activeSyncedUserRef.current = null;
+    setSyncedUserId(null);
+    pendingDeletedGamesRef.current = [];
+    pendingDeletedMistakesRef.current = [];
+    guestImportProfileAtRef.current = null;
+    guestImportPrefsAtRef.current = null;
+    baselineProfileSigRef.current = null;
+    baselinePrefsSigRef.current = null;
+    baselineGamesSigRef.current = null;
+    baselineMistakesSigRef.current = null;
+    dirtyProfileSigRef.current = null;
+    dirtyProfileAtRef.current = null;
+    dirtyPrefsSigRef.current = null;
+    dirtyPrefsAtRef.current = null;
+    dirtyGamesRef.current = false;
+    dirtyMistakesRef.current = false;
+    setPendingGuestImport(null);
+    setStatus('idle');
+  }, []);
+
   const pushNow = useCallback(async (): Promise<CloudSyncSnapshot | null> => {
     const curUserId = optsRef.current.userId;
     if (!curUserId || !optsRef.current.authEnabled) return null;
+    if (suspendedForUserIdRef.current === curUserId) return null;
     if (pendingGuestImport) return null;
 
     markDirtyGroupsFromCurrentState();
@@ -418,6 +446,10 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         deletedGameIds: sentDelGames,
         deletedMistakeIds: sentDelMistakes,
       });
+      // 发送前再次校验是否已进入退出登录流程，避免慢登出期间重置资料被误写入云端
+      if (suspendedForUserIdRef.current === curUserId) {
+        return null;
+      }
       const res = await fetch(resolveApiUrl('/api/me/sync/push'), {
         method: 'POST',
         credentials: 'include',
@@ -483,6 +515,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
   useEffect(() => {
     if (!opts.userId || !opts.authEnabled) {
       activeSyncedUserRef.current = null;
+      suspendedForUserIdRef.current = null;
       pendingDeletedGamesRef.current = [];
       pendingDeletedMistakesRef.current = [];
       guestImportProfileAtRef.current = null;
@@ -501,6 +534,10 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       setSyncedUserId(null);
       setStatus('idle');
       return;
+    }
+    if (suspendedForUserIdRef.current === opts.userId) return;
+    if (suspendedForUserIdRef.current && suspendedForUserIdRef.current !== opts.userId) {
+      suspendedForUserIdRef.current = null;
     }
     if (activeSyncedUserRef.current === opts.userId) return;
 
@@ -613,6 +650,10 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         includeGames: summary.gameCount > 0,
         includeMistakes: summary.mistakeCount > 0,
       });
+      // 发送前再次校验是否已进入退出登录流程，避免慢登出期间重置资料被误写入云端
+      if (suspendedForUserIdRef.current === uid) {
+        return;
+      }
       const res = await fetch(resolveApiUrl('/api/me/sync/push'), {
         method: 'POST',
         credentials: 'include',
@@ -669,6 +710,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     if (
       !opts.userId ||
       !opts.authEnabled ||
+      suspendedForUserIdRef.current === opts.userId ||
       pendingGuestImport ||
       activeSyncedUserRef.current !== opts.userId
     ) {
@@ -690,6 +732,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     }
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = null;
+      if (suspendedForUserIdRef.current === optsRef.current.userId) return;
       void pushNow();
     }, 1200);
     return () => {
@@ -722,6 +765,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     confirmGuestImport,
     skipGuestImport,
     pushNow,
+    suspendSyncForLogout,
     recordDeletedGame,
     recordDeletedMistake,
   };

@@ -842,4 +842,88 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
       }),
     );
   });
+
+  it('suspends cloud sync during slow logout so resetting local state never wipes server rank', async () => {
+    const pushSpy = vi.fn();
+    const aliceProfile = {
+      currentKyu: 5,
+      wins: 20,
+      losses: 3,
+      streak: 5,
+      bestKyu: 5 as number | null,
+      mistakeTagCounts: {} as Record<string, number>,
+    };
+    const resetProfile = {
+      currentKyu: 15,
+      wins: 0,
+      losses: 0,
+      streak: 0,
+      bestKyu: null as number | null,
+      mistakeTagCounts: {} as Record<string, number>,
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) {
+          return Response.json({
+            hasCloudData: true,
+            serverTime: 1000,
+            profile: { profile: aliceProfile, updatedAt: 1000 },
+            prefs: null,
+            games: [],
+            deletedGameIds: [],
+            mistakes: [],
+            deletedMistakeIds: [],
+          } satisfies CloudSyncSnapshot);
+        }
+        if (url.endsWith('/api/me/sync/push')) {
+          pushSpy();
+          return Response.json({});
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ userId, profile }: { userId: string | null; profile: typeof aliceProfile }) =>
+        useCloudSync({
+          userId,
+          authEnabled: true,
+          profile,
+          recentGames: [],
+          mistakes: [],
+          prefs: {
+            themeMode: 'night',
+            soundEnabled: true,
+            boardPerspective: 'tilt',
+            showMoveNumbers: false,
+          },
+          onApplyCloudSnapshot: () => {},
+        }),
+      { initialProps: { userId: 'u_alice' as string | null, profile: aliceProfile } },
+    );
+
+    await waitFor(() => expect(result.current.syncedUserId).toBe('u_alice'));
+
+    // 模拟慢登出：先挂起同步，再在 userId 仍为 Alice 时重置本地状态并等待超过 1200ms 防抖窗口
+    act(() => {
+      result.current.suspendSyncForLogout();
+    });
+    expect(result.current.syncedUserId).toBeNull();
+
+    rerender({ userId: 'u_alice', profile: resetProfile });
+    await act(async () => {
+      await result.current.pushNow();
+    });
+    await new Promise((r) => setTimeout(r, 1350));
+    expect(pushSpy).not.toHaveBeenCalled();
+
+    // 登出完成并切换至 Bob 后恢复正常同步
+    rerender({ userId: null, profile: resetProfile });
+    rerender({ userId: 'u_bob', profile: resetProfile });
+    await waitFor(() => expect(result.current.syncedUserId).toBe('u_bob'));
+    expect(pushSpy).not.toHaveBeenCalled();
+  });
 });

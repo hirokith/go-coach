@@ -1927,6 +1927,7 @@ export default function App() {
         onSendOtp={auth.sendEmailOtp}
         onVerifyOtp={auth.verifyEmailOtp}
         onLogout={async () => {
+          cloudSync.suspendSyncForLogout();
           resetActiveBoardContext();
           clearLocalAccountScopedData();
           setRecentGames([]);
