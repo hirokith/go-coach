@@ -48,6 +48,7 @@ export type ClientToServerMessage =
       gameOverview?: GameReviewOverview;
       question?: string;
       displayQuestion?: string;
+      playerDisplayName?: string;
       boardSelection?: BoardSelectionContext;
     }
   | {
@@ -86,6 +87,7 @@ export type ServerToClientMessage =
       profile: PlayerProfileState;
       messages: ChatMessageRecord[];
       llmConfigured: boolean;
+      aiAccessDenied?: boolean;
     }
   | {
       type: 'profile_updated';

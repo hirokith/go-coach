@@ -55,6 +55,9 @@ export interface CoachPanelProps {
   llmConfigured: boolean;
   authRequired?: boolean;
   onOpenSettings?: () => void;
+  onOpenAccount?: () => void;
+  playerDisplayName?: string;
+  playerAvatarUrl?: string | null;
   messages: ChatMessageRecord[];
   latestFact: MoveFactSheet | null;
   keyMoments: KeyMomentItem[];
@@ -199,6 +202,9 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   hideHeader = false,
   authRequired = false,
   onOpenSettings,
+  onOpenAccount,
+  playerDisplayName,
+  playerAvatarUrl,
   messages,
   latestFact,
   keyMoments,
@@ -284,6 +290,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   }, []);
 
   const hasVisualReviewDeck = winrateCurve.length > 1 || keyMoments.length > 0;
+  const addressedName = (playerDisplayName ?? '').trim() || '小光';
+  const bubbleUserName = (playerDisplayName ?? '').trim() || HIKARU_CHARACTER.nameZh;
 
   useEffect(() => {
     if (reviewTask?.kind === 'game_summary') {
@@ -508,17 +516,33 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           {authRequired && (
             <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--go-accent-text)]">
               <span className="min-w-0 flex-1">
-                访问口令未填写或不正确，暂使用本地引擎复盘；填写正确口令后可启用云端 AI 深度讲评。
+                {onOpenAccount
+                  ? '尚未登录或访问口令无效，暂使用本地引擎复盘；登录账号或填写口令后可启用云端 AI 讲评。'
+                  : '访问口令未填写或不正确，暂使用本地引擎复盘；填写正确口令后可启用云端 AI 深度讲评。'}
               </span>
-              {onOpenSettings && (
-                <Button
-                  variant="warm"
-                  size="xs"
-                  onClick={onOpenSettings}
-                  className="shrink-0 whitespace-nowrap"
-                >
-                  设置口令
-                </Button>
+              {(onOpenAccount || onOpenSettings) && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {onOpenAccount && (
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      onClick={onOpenAccount}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      登录账号
+                    </Button>
+                  )}
+                  {onOpenSettings && (
+                    <Button
+                      variant="warm"
+                      size="xs"
+                      onClick={onOpenSettings}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      设置口令
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -618,7 +642,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             >
               <SaiSpiritFigure variant="empty_stage" tone="calm" className="mb-2" />
               <p className="go-font-display text-base font-medium text-[var(--go-text-1)]">
-                小光，落子开局吧，关键处我会在身旁为你支招
+                {addressedName}，落子开局吧，关键处我会在身旁为你支招
               </p>
               <p className="mt-1.5 max-w-[280px] text-sm text-[var(--go-text-3)]">
                 看不清某块棋时，可点“圈选”画圈问佐为
@@ -691,11 +715,13 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                           <CharacterAvatar
                             character={isUser ? 'hikaru' : 'sai'}
                             size="xs"
+                            customAvatarUrl={isUser ? playerAvatarUrl : undefined}
+                            customAlt={isUser ? bubbleUserName : undefined}
                             decorative
                           />
                         )}
                         {isUser
-                          ? `${HIKARU_CHARACTER.nameZh}`
+                          ? bubbleUserName
                           : isError
                             ? '异常提示 / 保底复盘'
                             : SAI_CHARACTER.nameZh}{' '}

@@ -17,6 +17,8 @@ export interface CharacterAvatarProps {
   mood?: SpiritOrbMood;
   active?: boolean;
   decorative?: boolean;
+  customAvatarUrl?: string | null;
+  customAlt?: string;
   className?: string;
 }
 
@@ -54,11 +56,15 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   mood,
   active = false,
   decorative = false,
+  customAvatarUrl,
+  customAlt,
   className = '',
 }) => {
   const meta = CHARACTER_MAP[character];
   const dim = SIZE_CLASSES[size];
   const isBlackStone = stoneColor === BLACK;
+  const resolvedSrc = character === 'hikaru' && customAvatarUrl ? customAvatarUrl : meta.avatarUrl;
+  const resolvedAlt = decorative ? '' : (character === 'hikaru' && customAlt ? customAlt : meta.nameZh);
 
   const ringClass = active
     ? 'ring-[var(--go-accent-border)] shadow-[0_0_14px_-2px_rgba(255,168,72,0.5)]'
@@ -92,8 +98,8 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
         className={`relative h-full w-full overflow-hidden rounded-full bg-[var(--go-surface-2)] ${dim.ringOffset} ${ringClass}`}
       >
         <img
-          src={meta.avatarUrl}
-          alt={decorative ? '' : meta.nameZh}
+          src={resolvedSrc}
+          alt={resolvedAlt}
           draggable={false}
           className="h-full w-full object-cover object-top select-none"
         />

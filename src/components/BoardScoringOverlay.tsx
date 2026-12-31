@@ -24,6 +24,8 @@ export interface BoardScoringOverlayProps {
   mode: 'judgment' | 'confirming' | 'finished';
   opponentMode?: OpponentMode;
   playerNumColor: StoneNumColor;
+  playerDisplayName?: string;
+  playerAvatarUrl?: string | null;
   headlineZh: string;
   sublineZh?: string;
   winner?: StoneNumColor | 0;
@@ -122,6 +124,8 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   mode,
   opponentMode = 'ai',
   playerNumColor,
+  playerDisplayName,
+  playerAvatarUrl,
   headlineZh,
   sublineZh,
   winner,
@@ -182,24 +186,25 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
     return `本局惜败 ${marginText}`;
   })();
 
-  // 精炼副文案：仅终局态展示佐为对小光的温润寄语
+  // 精炼副文案：仅终局态展示佐为对学生的温润寄语
+  const addressedName = (playerDisplayName ?? '').trim() || '小光';
   const moodSublineZh = (() => {
     if (mode !== 'finished') return null;
-    if (isDraw) return '小光，棋逢对手、平分秋色！每一目官子你都拼到了最后。';
+    if (isDraw) return `${addressedName}，棋逢对手、平分秋色！每一目官子你都拼到了最后。`;
     if (!isHumanVsAi) return '纹枰论道，精彩手谈。';
     if (isPlayerWin) {
       if (marginVal !== null && marginVal >= 25) {
-        return '小光，真是势如破竹的大捷！你的全局视野愈发开阔了。';
+        return `${addressedName}，真是势如破竹的大捷！你的全局视野愈发开阔了。`;
       }
       if (marginVal !== null && marginVal <= 2.5) {
-        return '小光，毫厘之间的收官算路滴水不漏，这一局赢得极漂亮！';
+        return `${addressedName}，毫厘之间的收官算路滴水不漏，这一局赢得极漂亮！`;
       }
-      return '小光，攻守有度、好棋连连！佐为由衷为你高兴。';
+      return `${addressedName}，攻守有度、好棋连连！佐为由衷为你高兴。`;
     }
     if (marginVal !== null && marginVal <= 3.5) {
-      return '小光，胜负只在一两处官子，随佐为复盘看看定能更进一步。';
+      return `${addressedName}，胜负只在一两处官子，随佐为复盘看看定能更进一步。`;
     }
-    return '小光，胜败乃常事，局中已见灵光，让佐为陪你复盘找胜负手。';
+    return `${addressedName}，胜败乃常事，局中已见灵光，让佐为陪你复盘找胜负手。`;
   })();
 
   const headerMetaZh =
@@ -242,14 +247,15 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 
   const blackIsPlayer = playerNumColor === BLACK;
   const whiteIsPlayer = playerNumColor === WHITE;
+  const humanSeatLabel = (playerDisplayName ?? '').trim() || HIKARU_CHARACTER.nameZh;
   const blackSeatLabel = isHumanVsAi
     ? blackIsPlayer
-      ? HIKARU_CHARACTER.nameZh
+      ? humanSeatLabel
       : SAI_CHARACTER.nameZh
     : '黑棋';
   const whiteSeatLabel = isHumanVsAi
     ? whiteIsPlayer
-      ? HIKARU_CHARACTER.nameZh
+      ? humanSeatLabel
       : SAI_CHARACTER.nameZh
     : '白棋';
 
@@ -424,6 +430,8 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                         character={blackIsPlayer ? 'hikaru' : 'sai'}
                         size="xs"
                         stoneColor={BLACK}
+                        customAvatarUrl={blackIsPlayer ? playerAvatarUrl : undefined}
+                        customAlt={blackIsPlayer ? humanSeatLabel : undefined}
                         decorative
                       />
                     ) : (
@@ -457,6 +465,8 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                         character={whiteIsPlayer ? 'hikaru' : 'sai'}
                         size="xs"
                         stoneColor={WHITE}
+                        customAvatarUrl={whiteIsPlayer ? playerAvatarUrl : undefined}
+                        customAlt={whiteIsPlayer ? humanSeatLabel : undefined}
                         decorative
                       />
                     ) : (

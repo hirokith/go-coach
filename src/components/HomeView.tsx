@@ -45,6 +45,7 @@ import { type MistakeDrillItem, sortMistakesByPriority } from '../core/mistakeBo
 import type { GoThemeMode } from '../core/theme';
 import { formatCompactResultZh, formatGameRuleSummary } from '../core/workbenchHelpers';
 import { BrandLogoIcon } from './BrandLogoIcon';
+import { CharacterAvatar } from './CharacterAvatar';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
 import { CornerFiligree } from './ui/GameModalShell';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
@@ -61,6 +62,10 @@ export interface HomeViewProps {
   onToggleTheme: () => void;
   onToggleSound: () => void;
   onOpenSettings: () => void;
+  accountLabel?: string;
+  accountAvatarUrl?: string | null;
+  accountLoggedIn?: boolean;
+  onOpenAccount?: () => void;
   onStartQuickGame: (opts: {
     opponentMode?: OpponentMode;
     kyu: number;
@@ -263,6 +268,25 @@ export function HomeView(props: HomeViewProps) {
           >
             <Settings className="h-4 w-4" />
           </IconButton>
+          {props.onOpenAccount && (
+            <button
+              type="button"
+              onClick={props.onOpenAccount}
+              aria-label={props.accountLoggedIn ? `账号：${props.accountLabel ?? '小光'}` : '登录账号'}
+              title={props.accountLoggedIn ? `账号资料 · ${props.accountLabel ?? '小光'}` : '登录 / 注册账号'}
+              className="go-font-display inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--go-line-strong)] bg-[var(--go-surface-2)]/85 py-1 pr-2.5 pl-1 text-xs font-semibold text-[var(--go-text-1)] transition hover:border-[var(--go-accent-border)] hover:text-[var(--go-accent-text)]"
+            >
+              <CharacterAvatar
+                character="hikaru"
+                size="xs"
+                customAvatarUrl={props.accountAvatarUrl}
+                decorative
+              />
+              <span className="max-w-[72px] truncate">
+                {props.accountLoggedIn ? (props.accountLabel ?? '小光') : '登录'}
+              </span>
+            </button>
+          )}
         </nav>
       </header>
 

@@ -40,6 +40,7 @@ import {
   Sun,
   Swords,
   Trash2,
+  User,
   Volume2,
   VolumeX,
   X,
@@ -275,6 +276,9 @@ export interface GameTableViewProps {
   onShareLink: () => void;
   onOpenNewGame: () => void;
   onOpenSettings: () => void;
+  onOpenAccount?: () => void;
+  playerDisplayName?: string;
+  playerAvatarUrl?: string | null;
   onPlayPoint: (p: number) => void;
   onChangeSelectedPoints: (pts: number[]) => void;
   onExitAnnotateMode: () => void;
@@ -450,6 +454,9 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   onShareLink,
   onOpenNewGame,
   onOpenSettings,
+  onOpenAccount,
+  playerDisplayName,
+  playerAvatarUrl,
   onPlayPoint,
   onChangeSelectedPoints,
   onExitAnnotateMode,
@@ -668,15 +675,18 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   }, [moreMenuOpen, endMenuOpen, rankMenuOpen]);
 
   const isHumanVsHuman = opponentMode === 'human';
+  const addressedPlayerName = (playerDisplayName ?? '').trim() || '小光';
   const blackSeat = getSeatCharacterMeta({
     color: BLACK,
     opponentMode,
     playerColor,
+    playerDisplayName,
   });
   const whiteSeat = getSeatCharacterMeta({
     color: WHITE,
     opponentMode,
     playerColor,
+    playerDisplayName,
   });
   const blackSeatLabel = blackSeat.label;
   const whiteSeatLabel = whiteSeat.label;
@@ -803,7 +813,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
       if (!studyMode && !isHumanVsHuman && isBad && freshActiveFact.ptLoss >= 3.5) {
         return {
           id: `fact_guard_${freshActiveFact.moveNum}_${freshActiveFact.playedCoord}`,
-          text: `小光，第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}，先想想有没有更好的下法`,
+          text: `${addressedPlayerName}，第${freshActiveFact.moveNum}手 ${freshActiveFact.gradeLabelZh}，先想想有没有更好的下法`,
           tone: 'warn',
           coord: null,
           autoSpotlight: false,
@@ -1019,6 +1029,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         drillState={drillState}
         unsolvedMistakeCount={unsolvedMistakeCount}
         hasNextDrill={Boolean(nextDrillMistake)}
+        playerDisplayName={playerDisplayName}
         onKeepOriginalLiveMove={onKeepOriginalLiveMove}
         onViewSolution={onDrillPlaySolution}
         onRetryDrill={onDrillRetry}
@@ -1032,6 +1043,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           mode={scoringState.mode}
           opponentMode={opponentMode}
           playerNumColor={playerNumColor}
+          playerDisplayName={playerDisplayName}
+          playerAvatarUrl={playerAvatarUrl}
           headlineZh={scoringState.headlineZh}
           sublineZh={scoringState.sublineZh}
           winner={scoringState.winner}
@@ -1051,6 +1064,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           mode="judgment"
           opponentMode={opponentMode}
           playerNumColor={playerNumColor}
+          playerDisplayName={playerDisplayName}
+          playerAvatarUrl={playerAvatarUrl}
           headlineZh={judgmentData.headlineZh}
           judgment={judgmentData}
           judgmentLoading={judgmentLoading}
@@ -1209,6 +1224,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 label={blackSeatLabel}
                 avatarCharacter={blackSeat.character}
                 avatarMood={blackSeat.character === 'sai' ? spiritMood : undefined}
+                customAvatarUrl={blackSeat.character === 'hikaru' ? playerAvatarUrl : undefined}
                 captures={currentBoard.captures[BLACK]}
                 active={blackActive}
                 thinking={blackActive && aiThinking}
@@ -1224,6 +1240,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 label={whiteSeatLabel}
                 avatarCharacter={whiteSeat.character}
                 avatarMood={whiteSeat.character === 'sai' ? spiritMood : undefined}
+                customAvatarUrl={whiteSeat.character === 'hikaru' ? playerAvatarUrl : undefined}
                 captures={currentBoard.captures[WHITE]}
                 active={whiteActive}
                 thinking={whiteActive && aiThinking}
@@ -1469,6 +1486,20 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   <span>复制棋局链接</span>
                 </button>
                 <div className="my-1 border-t border-[var(--go-line)]" />
+                {onOpenAccount && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenAccount();
+                    }}
+                    className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--go-surface-2)]"
+                  >
+                    <User className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+                    <span>账号与资料</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -1495,6 +1526,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             label={blackSeat.compactLabel}
             avatarCharacter={blackSeat.character}
             avatarMood={blackSeat.character === 'sai' ? spiritMood : undefined}
+            customAvatarUrl={blackSeat.character === 'hikaru' ? playerAvatarUrl : undefined}
             captures={currentBoard.captures[BLACK]}
             active={blackActive}
             thinking={blackActive && aiThinking}
@@ -1508,6 +1540,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             label={whiteSeat.compactLabel}
             avatarCharacter={whiteSeat.character}
             avatarMood={whiteSeat.character === 'sai' ? spiritMood : undefined}
+            customAvatarUrl={whiteSeat.character === 'hikaru' ? playerAvatarUrl : undefined}
             captures={currentBoard.captures[WHITE]}
             active={whiteActive}
             thinking={whiteActive && aiThinking}
@@ -2161,6 +2194,16 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 connected={connected}
                 llmConfigured={llmConfigured}
                 authRequired={authRequired}
+                playerDisplayName={playerDisplayName}
+                playerAvatarUrl={playerAvatarUrl}
+                onOpenAccount={
+                  onOpenAccount
+                    ? () => {
+                        onSetCoachDrawerOpen(false);
+                        onOpenAccount();
+                      }
+                    : undefined
+                }
                 onOpenSettings={() => {
                   onSetCoachDrawerOpen(false);
                   onOpenSettings();

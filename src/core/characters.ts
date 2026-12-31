@@ -57,8 +57,9 @@ export function getSeatCharacterMeta(args: {
   color: StoneNumColor;
   opponentMode: OpponentMode;
   playerColor: PlayerColor;
+  playerDisplayName?: string;
 }): SeatCharacterMeta {
-  const { color, opponentMode, playerColor } = args;
+  const { color, opponentMode, playerColor, playerDisplayName } = args;
   const isBlack = color === BLACK;
 
   if (opponentMode === 'human') {
@@ -70,10 +71,11 @@ export function getSeatCharacterMeta(args: {
     (playerColor === 'black' && isBlack) || (playerColor === 'white' && !isBlack);
 
   if (isPlayerSeat) {
+    const label = (playerDisplayName ?? '').trim() || HIKARU_CHARACTER.nameZh;
     return {
       character: 'hikaru',
-      label: HIKARU_CHARACTER.nameZh,
-      compactLabel: HIKARU_CHARACTER.nameZh,
+      label,
+      compactLabel: label,
     };
   }
 
@@ -91,14 +93,16 @@ export function getSgfPlayerNames(args: {
   opponentMode: OpponentMode;
   playerColor: PlayerColor;
   currentKyu: number;
+  playerDisplayName?: string;
 }): { blackName: string; whiteName: string } {
-  const { opponentMode, playerColor, currentKyu } = args;
+  const { opponentMode, playerColor, currentKyu, playerDisplayName } = args;
   if (opponentMode === 'human') {
     return { blackName: '黑方', whiteName: '白方' };
   }
+  const humanName = (playerDisplayName ?? '').trim() || HIKARU_CHARACTER.nameZh;
   const saiName = `${SAI_CHARACTER.nameZh} (${formatStandardRank(currentKyu)})`;
   return {
-    blackName: playerColor === 'black' ? HIKARU_CHARACTER.nameZh : saiName,
-    whiteName: playerColor === 'white' ? HIKARU_CHARACTER.nameZh : saiName,
+    blackName: playerColor === 'black' ? humanName : saiName,
+    whiteName: playerColor === 'white' ? humanName : saiName,
   };
 }

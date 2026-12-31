@@ -23,6 +23,7 @@ import {
   type PlayerColor,
   type PlayerProfileState,
 } from '../shared/types';
+import type { AuthEnv } from './auth/session';
 import {
   type GeminiContent,
   type GeminiPart,
@@ -42,7 +43,7 @@ import {
   streamOpenAiResponses,
 } from './openaiResponses';
 
-export interface WorkerEnv extends LlmEnvVars {
+export interface WorkerEnv extends LlmEnvVars, AuthEnv {
   ASSETS: Fetcher;
   GAME_COACH_DO: DurableObjectNamespace<GameCoachDO>;
   MODEL_BUCKET?: R2Bucket;
@@ -52,6 +53,28 @@ export interface WorkerEnv extends LlmEnvVars {
   HF_LOCAL_PROXY_PORT?: string;
   JSDELIVR_LOCAL_PROXY_PORT?: string;
   GSTATIC_LOCAL_PROXY_PORT?: string;
+}
+
+interface WsSessionMeta {
+  userId?: string;
+  canUseCloudAi: boolean;
+  displayName?: string;
+}
+
+function readTrustedSessionMeta(request: Request): WsSessionMeta {
+  const userId = request.headers.get('X-Go-Coach-User-Id')?.trim() || undefined;
+  const rawCanUseAi = request.headers.get('X-Go-Coach-Can-Use-Ai');
+  const canUseCloudAi = rawCanUseAi === null ? true : rawCanUseAi === '1';
+  const rawName = request.headers.get('X-Go-Coach-Display-Name');
+  let displayName: string | undefined;
+  if (rawName) {
+    try {
+      displayName = decodeURIComponent(rawName).trim() || undefined;
+    } catch {
+      displayName = rawName.trim() || undefined;
+    }
+  }
+  return { userId, canUseCloudAi, displayName };
 }
 
 const MAX_QUESTION_CHARS = 4_000;
@@ -90,6 +113,30 @@ interface PendingClientToolState {
 export class GameCoachDO extends DurableObject<WorkerEnv> {
   private initialized = false;
   private pendingTool: PendingClientToolState | null = null;
+  private wsMetaFallback = new WeakMap<WebSocket, WsSessionMeta>();
+
+  private setWsMeta(ws: WebSocket, meta: WsSessionMeta): void {
+    this.wsMetaFallback.set(ws, meta);
+    try {
+      (ws as unknown as { serializeAttachment?: (v: unknown) => void }).serializeAttachment?.(meta);
+    } catch {
+      // ignore in unit test mocks
+    }
+  }
+
+  private getWsMeta(ws: WebSocket): WsSessionMeta {
+    try {
+      const attached = (
+        ws as unknown as { deserializeAttachment?: () => unknown }
+      ).deserializeAttachment?.();
+      if (attached && typeof attached === 'object' && 'canUseCloudAi' in attached) {
+        return attached as WsSessionMeta;
+      }
+    } catch {
+      // ignore in unit test mocks
+    }
+    return this.wsMetaFallback.get(ws) ?? { canUseCloudAi: true };
+  }
 
   private hasApiKey(): boolean {
     return resolveLlmCandidates(this.env, false).length > 0;
@@ -356,10 +403,13 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     this.ensureSchema();
     const url = new URL(request.url);
 
+    const wsMeta = readTrustedSessionMeta(request);
+
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
       this.ctx.acceptWebSocket(server);
+      this.setWsMeta(server, wsMeta);
 
       const meta = this.readGameMeta();
       const stateMsg: ServerToClientMessage = {
@@ -370,7 +420,8 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         opponentMode: meta.opponentMode,
         profile: this.readProfile(),
         messages: this.readUiMessages(),
-        llmConfigured: this.hasApiKey(),
+        llmConfigured: wsMeta.canUseCloudAi && this.hasApiKey(),
+        ...(!wsMeta.canUseCloudAi ? { aiAccessDenied: true } : {}),
       };
       server.send(JSON.stringify(stateMsg));
       return new Response(null, { status: 101, webSocket: client });
@@ -386,7 +437,8 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         opponentMode: meta.opponentMode,
         profile: this.readProfile(),
         messages: this.readUiMessages(),
-        llmConfigured: this.hasApiKey(),
+        llmConfigured: wsMeta.canUseCloudAi && this.hasApiKey(),
+        ...(!wsMeta.canUseCloudAi ? { aiAccessDenied: true } : {}),
       } satisfies ServerToClientMessage);
     }
 
@@ -470,7 +522,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         ws.send(JSON.stringify({ type: 'message_error', error: '提问参数不完整' } satisfies ServerToClientMessage));
         return;
       }
-      this.ctx.waitUntil(this.handleAskCoach(msg));
+      this.ctx.waitUntil(this.handleAskCoach(msg, this.getWsMeta(ws)));
       return;
     }
 
@@ -564,11 +616,16 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     return 'low';
   }
 
-  private async handleAskCoach(msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>): Promise<void> {
+  private async handleAskCoach(
+    msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>,
+    wsMeta: WsSessionMeta = { canUseCloudAi: true },
+  ): Promise<void> {
     const effort: ReasoningEffortLevel = this.resolveEffortForTurn(msg.mode);
     const useDeepModel = msg.mode !== 'move_review';
-    const candidates = resolveLlmCandidates(this.env, useDeepModel);
-    const apiKeyConfigured = candidates.length > 0;
+    const candidates = wsMeta.canUseCloudAi ? resolveLlmCandidates(this.env, useDeepModel) : [];
+    const apiKeyConfigured = wsMeta.canUseCloudAi && candidates.length > 0;
+    const playerDisplayName =
+      (wsMeta.displayName || msg.playerDisplayName || '').trim() || undefined;
 
     if (!apiKeyConfigured && msg.autoTriggered) {
       return;
@@ -624,16 +681,19 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     }
 
     const assistantMsgId = `a_${msg.requestId}`;
-    const localReply = buildLocalFallbackCoachReply(msg);
+    const localReply = buildLocalFallbackCoachReply(msg, playerDisplayName);
 
     if (!apiKeyConfigured) {
+      const content = !wsMeta.canUseCloudAi
+        ? `${localReply.text}\n\n（云端 AI 教练当前仅对受邀账号开放，以上为本地 KataGo 棋理简评）`
+        : localReply.text;
       const localRecord: ChatMessageRecord = {
         id: assistantMsgId,
         gameId: meta.gameId,
         nodeId: msg.nodeId,
         moveNum: msg.moveNum,
         role: 'assistant',
-        content: localReply.text,
+        content,
         status: 'done',
         ...(localReply.demo ? { demo: localReply.demo } : {}),
         createdAt: now + 1,
@@ -653,7 +713,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       this.broadcast({
         type: 'message_done',
         messageId: assistantMsgId,
-        content: localReply.text,
+        content,
         ...(localReply.demo ? { demo: localReply.demo } : {}),
       });
       return;
@@ -664,6 +724,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       mode: msg.mode,
       nodeId: msg.nodeId,
       moveNum: msg.moveNum,
+      ...(playerDisplayName ? { playerDisplayName } : {}),
       ...(msg.factSheet ? { factSheet: msg.factSheet } : {}),
       ...(msg.keyMoments ? { keyMoments: msg.keyMoments } : {}),
       ...(msg.gameOverview ? { gameOverview: msg.gameOverview } : {}),

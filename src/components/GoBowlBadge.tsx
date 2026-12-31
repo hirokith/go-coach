@@ -20,6 +20,7 @@ export interface GoBowlBadgeProps {
   passed?: boolean;
   avatarCharacter?: CharacterId;
   avatarMood?: SpiritOrbMood;
+  customAvatarUrl?: string | null;
 }
 
 export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
@@ -32,6 +33,7 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
   passed = false,
   avatarCharacter,
   avatarMood,
+  customAvatarUrl,
 }) => {
   const uid = useId().replace(/:/g, '');
   const isBlack = color === BLACK;
@@ -67,6 +69,8 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
             stoneColor={color}
             active={active}
             mood={thinking ? 'thinking' : avatarMood}
+            customAvatarUrl={avatarCharacter === 'hikaru' ? customAvatarUrl : undefined}
+            customAlt={avatarCharacter === 'hikaru' ? label : undefined}
             decorative
           />
         ) : (

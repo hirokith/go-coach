@@ -24,6 +24,8 @@ import { loadLocalPlayerProfile, saveLocalPlayerProfile } from '../core/gameRout
 export interface UseCoachSessionOptions {
   gameId: string;
   passcode: string;
+  authSessionKey?: string;
+  playerDisplayName?: string;
   onSocketReadyForGame?: (gameId: string) => void;
   onRemoteSessionHydrate?: (data: {
     gameId: string;
@@ -75,6 +77,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   const [connected, setConnected] = useState(false);
   const [llmConfigured, setLlmConfigured] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [aiAccessDenied, setAiAccessDenied] = useState(false);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
   const [profile, setProfileState] = useState<PlayerProfileState>(() => loadLocalPlayerProfile(15));
   const profileRef = useRef<PlayerProfileState>(profile);
@@ -137,6 +140,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     const boundGameId = opts.gameId;
     setConnected(false);
     setAuthRequired(false);
+    setAiAccessDenied(false);
     setRunningToolLabel(null);
     setMessages([]);
     lastAskModeRef.current = null;
@@ -173,6 +177,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
 
         if (data.type === 'session_state') {
           setLlmConfigured(Boolean(data.llmConfigured));
+          setAiAccessDenied(Boolean(data.aiAccessDenied));
           // 每局一个 GameCoachDO 实例，不具备全局档案事实源资格；云同步 PlayerDO 落地前以本机 profile 为准
           messageMoveNumRef.current.clear();
           for (const m of data.messages) {
@@ -282,7 +287,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         // 握手前即断开时探测一次 /state 是否为 401 口令鉴权拦截，避免静默重试与无声降级
         if (!opened && !authBlocked) {
           void fetch(resolveStateEndpoint(boundGameId, opts.passcode), {
-            credentials: 'same-origin',
+            credentials: 'include',
           })
             .then((res) => {
               if (disposed || activeGameIdRef.current !== boundGameId) return;
@@ -362,7 +367,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
     };
-  }, [opts.gameId, opts.passcode, sendRaw, setProfile]);
+  }, [opts.gameId, opts.passcode, opts.authSessionKey, sendRaw, setProfile]);
 
   const syncGame = useCallback(
     (args: {
@@ -398,9 +403,11 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       lastAskModeRef.current = args.mode;
       lastAskMoveNumRef.current = args.moveNum;
       const requestId = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const displayName = callbacksRef.current.playerDisplayName?.trim();
       return sendRaw({
         type: 'ask_coach',
         requestId,
+        ...(displayName ? { playerDisplayName: displayName } : {}),
         ...args,
       });
     },
@@ -419,6 +426,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       connected,
       llmConfigured,
       authRequired,
+      aiAccessDenied,
       messages,
       setMessages,
       profile,
@@ -434,6 +442,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       connected,
       llmConfigured,
       authRequired,
+      aiAccessDenied,
       messages,
       profile,
       setProfile,

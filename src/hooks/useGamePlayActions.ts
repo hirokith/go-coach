@@ -98,6 +98,7 @@ export interface UseGamePlayActionsOptions {
   setSetupDraft: Dispatch<SetStateAction<BoardSetupDraft | null>>;
   currentKyu: number;
   currentKyuRef: MutableRefObject<number>;
+  playerDisplayName?: string;
   aiThinking: boolean;
   setAiThinking: Dispatch<SetStateAction<boolean>>;
   aiInFlightNodeIdRef: MutableRefObject<string | null>;
@@ -169,6 +170,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     setSetupDraft,
     currentKyu,
     currentKyuRef,
+    playerDisplayName,
     aiThinking,
     setAiThinking,
     aiInFlightNodeIdRef,
@@ -983,10 +985,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       opponentMode: opponentModeRef.current,
       playerColor,
       currentKyu,
+      playerDisplayName,
     });
     const sgf = treeRef.current.toSGF(sgfNames);
     downloadSgfString(sgf, `${gameId}-${new Date().toISOString().slice(0, 10)}`);
-  }, [currentKyu, gameId, opponentModeRef, playerColor, treeRef]);
+  }, [currentKyu, gameId, opponentModeRef, playerColor, playerDisplayName, treeRef]);
 
   const handleExportSavedGameSgf = useCallback(
     (targetGameId: string) => {

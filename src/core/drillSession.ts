@@ -98,11 +98,13 @@ export function buildLiveMistakeSolvedBrief(args: {
   quality: 'best' | 'good';
   tryFact?: MoveFactSheet | null;
   explanation: FullMistakeExplanation;
+  playerDisplayName?: string;
 }): LiveMistakeSolvedBrief {
   const { drill, solvedCoord, quality, tryFact, explanation } = args;
+  const playerName = (args.playerDisplayName ?? '').trim() || '小光';
   const headlineZh =
     quality === 'best'
-      ? `漂亮，小光！${solvedCoord} 正是最佳一选`
+      ? `漂亮，${playerName}！${solvedCoord} 正是最佳一选`
       : `好手！${solvedCoord} 已化解失误`;
   const chosenMoveNoteZh = extractChosenGoodMoveNoteZh(
     solvedCoord,

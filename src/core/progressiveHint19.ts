@@ -112,8 +112,10 @@ export function evaluateRetryAttempt19(args: {
   originalPtLoss?: number;
   kyu: number;
   tryFact?: MoveFactSheet | null;
+  playerDisplayName?: string;
 }): RetryAttemptEvaluation {
   const { triedCoord, expectedCoord, acceptableCoords, originalPtLoss, kyu, tryFact } = args;
+  const playerName = (args.playerDisplayName ?? '').trim() || '小光';
   const normalizedTried = triedCoord.toUpperCase();
   const normalizedExpected = expectedCoord.toUpperCase();
 
@@ -123,7 +125,7 @@ export function evaluateRetryAttempt19(args: {
       quality: 'best',
       ptLoss: 0,
       wrLossPct: 0,
-      feedbackZh: `漂亮，小光！${normalizedTried} 正是全局最佳一选`,
+      feedbackZh: `漂亮，${playerName}！${normalizedTried} 正是全局最佳一选`,
     };
   }
 
@@ -164,7 +166,7 @@ export function evaluateRetryAttempt19(args: {
         quality: 'good',
         ptLoss: tryFact.ptLoss,
         wrLossPct: tryFact.wrLossPct,
-        feedbackZh: `好手，小光！${normalizedTried} 已明显改善局面${gapText}`,
+        feedbackZh: `好手，${playerName}！${normalizedTried} 已明显改善局面${gapText}`,
       };
     }
 
@@ -210,7 +212,7 @@ export function evaluateRetryAttempt19(args: {
     return {
       accepted: true,
       quality: 'good',
-      feedbackZh: `好手，小光！${normalizedTried} 也是不错的思路`,
+      feedbackZh: `好手，${playerName}！${normalizedTried} 也是不错的思路`,
     };
   }
 

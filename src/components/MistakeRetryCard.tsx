@@ -92,6 +92,7 @@ export interface MistakeRetryCardProps {
   drillState: DrillSessionState;
   unsolvedMistakeCount: number;
   hasNextDrill: boolean;
+  playerDisplayName?: string;
   onKeepOriginalLiveMove?: () => void;
   onViewSolution?: () => void;
   onRetryDrill?: () => void;
@@ -102,11 +103,13 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
   drillState,
   unsolvedMistakeCount,
   hasNextDrill,
+  playerDisplayName,
   onKeepOriginalLiveMove,
   onViewSolution,
   onRetryDrill,
   onNextDrill,
 }) => {
+  const addressedName = (playerDisplayName ?? '').trim() || '小光';
   const isLive = drillState.mode === 'live_mistake';
   const isSolved = drillState.status === 'solved';
   const isRevealed = drillState.status === 'revealed';
@@ -232,7 +235,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
                 {drillState.solvedQuality === 'good' &&
                   drillState.solvedCoord !== drillState.expectedCoord && (
                     <p className="mt-1 text-sm text-[var(--go-text-2)]">
-                      小光，这一手也很稳健（佐为一选是{' '}
+                      {addressedName}，这一手也很稳健（佐为一选是{' '}
                       <span className="font-mono font-bold text-[var(--go-text-1)]">
                         {drillState.expectedCoord}
                       </span>
@@ -263,8 +266,8 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           ) : (
             <span className="text-[var(--go-text-2)]">
               {drillState.playedCoord
-                ? `小光，刚才 ${drillState.playedCoord} 略显吃亏。先静心观察全盘，为${moverZh}棋重找一步更好的着法（不限于一选）。`
-                : `小光，请静心观察全盘，为${moverZh}棋寻找一步更好的着法（不限于一选）。`}
+                ? `${addressedName}，刚才 ${drillState.playedCoord} 略显吃亏。先静心观察全盘，为${moverZh}棋重找一步更好的着法（不限于一选）。`
+                : `${addressedName}，请静心观察全盘，为${moverZh}棋寻找一步更好的着法（不限于一选）。`}
             </span>
           )}
         </div>

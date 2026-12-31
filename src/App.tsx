@@ -20,7 +20,9 @@ import type {
   PlayerColor,
 } from '../shared/types';
 import { formatStandardRank } from '../shared/types';
+import { AccountModal } from './components/AccountModal';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
+import { CharacterAvatar } from './components/CharacterAvatar';
 import type { ReviewTaskProgress } from './components/CoachPanel';
 import { deriveBoardMode } from './core/boardMode';
 import {
@@ -84,6 +86,7 @@ import {
   hydrateTreeFromLocal,
 } from './core/workbenchHelpers';
 import type { WinratePoint19 } from './engine/territory19';
+import { useAuth } from './hooks/useAuth';
 import { type EvaluateMoveNodeFn, useCoachActions } from './hooks/useCoachActions';
 import { useCoachSession } from './hooks/useCoachSession';
 import { useDrillSession } from './hooks/useDrillSession';
@@ -182,11 +185,15 @@ export default function App() {
   const [boardDemo, setBoardDemo] = useState<BoardDemoInstruction | null>(null);
   const [spotlightCoord, setSpotlightCoord] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [openDialog, setOpenDialog] = useState<'new_game' | 'settings' | 'sgf_import' | 'photo_import' | null>(null);
+  const [openDialog, setOpenDialog] = useState<
+    'new_game' | 'settings' | 'sgf_import' | 'photo_import' | 'account' | null
+  >(null);
   const photoModalOpen = openDialog === 'photo_import';
   const sgfImportOpen = openDialog === 'sgf_import';
   const newGameOpen = openDialog === 'new_game';
   const settingsOpen = openDialog === 'settings';
+  const accountOpen = openDialog === 'account';
+  const auth = useAuth();
   const {
     themeMode,
     handleToggleTheme,
@@ -391,6 +398,8 @@ export default function App() {
   const session = useCoachSession({
     gameId,
     passcode,
+    authSessionKey: auth.accountSessionKey,
+    playerDisplayName: auth.displayName,
     onSocketReadyForGame: (readyGameId) => {
       if (
         pendingInitialSyncGameRef.current === readyGameId ||
@@ -713,6 +722,7 @@ export default function App() {
     factsMapRef,
     presentationState: presentation.presentationState,
     currentKyuRef,
+    playerDisplayName: auth.displayName,
     abortAiInFlight,
     bumpTree,
     getCurrentGameTitle,
@@ -753,6 +763,7 @@ export default function App() {
     setSetupDraft,
     currentKyu: session.profile.currentKyu,
     currentKyuRef,
+    playerDisplayName: auth.displayName,
     aiThinking,
     setAiThinking,
     aiInFlightNodeIdRef,
@@ -816,7 +827,7 @@ export default function App() {
     pendingRouteJumpRef,
     photoModalOpen,
     newGameOpen,
-    settingsOpen,
+    settingsOpen: settingsOpen || accountOpen,
     drillState: drill.drillState,
     setDrillState: drill.setDrillState,
     presentationState: presentation.presentationState,
@@ -1223,6 +1234,22 @@ export default function App() {
           >
             <Settings className="h-4 w-4" />
           </IconButton>
+          <button
+            type="button"
+            onClick={() => setOpenDialog('account')}
+            aria-label={auth.user ? `账号：${auth.displayName}` : '登录账号'}
+            className="go-font-display inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--go-line-strong)] bg-[var(--go-surface-2)]/85 py-1 pr-2.5 pl-1 text-xs font-semibold text-[var(--go-text-1)] transition hover:border-[var(--go-accent-border)] hover:text-[var(--go-accent-text)]"
+          >
+            <CharacterAvatar
+              character="hikaru"
+              size="xs"
+              customAvatarUrl={auth.avatarUrl}
+              decorative
+            />
+            <span className="max-w-[72px] truncate">
+              {auth.user ? auth.displayName : '登录'}
+            </span>
+          </button>
         </nav>
       </div>
     </header>
@@ -1272,6 +1299,10 @@ export default function App() {
             onToggleTheme={handleToggleTheme}
             onToggleSound={handleToggleSound}
             onOpenSettings={() => setOpenDialog('settings')}
+            accountLabel={auth.displayName}
+            accountAvatarUrl={auth.avatarUrl}
+            accountLoggedIn={Boolean(auth.user)}
+            onOpenAccount={() => setOpenDialog('account')}
             onStartQuickGame={gameActions.handleStartNewGame}
             onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
             onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
@@ -1506,6 +1537,9 @@ export default function App() {
             }}
             onOpenNewGame={() => setOpenDialog('new_game')}
             onOpenSettings={() => setOpenDialog('settings')}
+            onOpenAccount={() => setOpenDialog('account')}
+            playerDisplayName={auth.displayName}
+            playerAvatarUrl={auth.avatarUrl}
             onPlayPoint={gameActions.handlePlayPoint}
             onChangeSelectedPoints={(pts) => {
               presentation.setPresentationState(null);
@@ -1698,7 +1732,7 @@ export default function App() {
           speech.supported
             ? () =>
                 speech.speakText(
-                  '小光，我是藤原佐为。落子无悔，让我们一起复盘 Q16 与 D4 的精彩变化吧。',
+                  `${auth.displayName}，我是藤原佐为。落子无悔，让我们一起复盘 Q16 与 D4 的精彩变化吧。`,
                   'settings_preview',
                 )
             : undefined
@@ -1729,6 +1763,20 @@ export default function App() {
         onEnableHumanNet={() => void handleEnableHumanNet()}
         onUploadModelFile={(slot, file) => void handleUploadModelFile(slot, file)}
         onClearModelCache={() => void handleClearModelCache(() => setOpenDialog(null))}
+      />
+
+      <AccountModal
+        open={accountOpen}
+        user={auth.user}
+        authEnabled={auth.authEnabled}
+        turnstileSiteKey={auth.turnstileSiteKey}
+        onClose={() => setOpenDialog(null)}
+        onSendOtp={auth.sendEmailOtp}
+        onVerifyOtp={auth.verifyEmailOtp}
+        onLogout={auth.logout}
+        onUpdateDisplayName={auth.updateDisplayName}
+        onUploadAvatar={auth.uploadAvatar}
+        onResetAvatar={auth.resetAvatar}
       />
     </div>
   );

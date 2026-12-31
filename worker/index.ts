@@ -15,6 +15,8 @@ import {
 } from '../shared/kokoroModelKeys';
 import { isAllowedKataGoModelKey, resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { checkFamilyPasscode } from './auth';
+import { handleAuthAndProfileRequest } from './auth/routes';
+import { resolveSessionFromRequest } from './auth/session';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 import { handleYikeSgfRequest } from './yikeHandler';
 
@@ -163,15 +165,37 @@ export default {
 
     // CORS 预检（支持本地 Vite 5173 直连 Wrangler 8787 调试）
     if (request.method === 'OPTIONS') {
+      const origin = request.headers.get('Origin');
       return new Response(null, {
         status: 204,
         headers: {
-          'Access-Control-Allow-Origin': request.headers.get('Origin') || '*',
-          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          'Access-Control-Allow-Origin': origin || '*',
+          ...(origin ? { 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin' } : {}),
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type, Authorization',
           'Cross-Origin-Resource-Policy': 'cross-origin',
         },
       });
+    }
+
+    const withApiCors = (res: Response): Response => {
+      const originHeader = request.headers.get('Origin');
+      if (!originHeader) return res;
+      const headers = new Headers(res.headers);
+      headers.set('Access-Control-Allow-Origin', originHeader);
+      headers.set('Access-Control-Allow-Credentials', 'true');
+      headers.set('Vary', 'Origin');
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    };
+
+    // 0. 账号认证与个人资料接口 (/api/auth/* | /api/me/*)
+    if (url.pathname.startsWith('/api/auth/') || url.pathname.startsWith('/api/me/')) {
+      const res = await handleAuthAndProfileRequest(request, url, env);
+      return withApiCors(res);
     }
 
     // 1. 同源 R2 字体分片白名单代理回源与边缘永久缓存（彻底消除首屏海外外链依赖）
@@ -373,10 +397,12 @@ export default {
 
     // 2. 弈客公开棋谱分享链接提取 (/api/yike-sgf)
     if (url.pathname === '/api/yike-sgf') {
+      const session = env.DB ? await resolveSessionFromRequest(request, env) : null;
+      const isAuthorized = Boolean(session?.profile.canUseCloudAi) || checkFamilyPasscode(request, url, env);
       return handleYikeSgfRequest(request, url, {
         browser: env.BROWSER,
         bucket: env.MODEL_BUCKET,
-        isAuthorized: checkFamilyPasscode(request, url, env),
+        isAuthorized,
         waitUntil: (p) => ctx.waitUntil(p),
       });
     }
@@ -384,34 +410,54 @@ export default {
     // 3. Durable Object 会话路由 (/api/session/:gameId/ws | /api/session/:gameId/state)
     const sessionMatch = /^\/api\/session\/([a-zA-Z0-9_-]+)\/(ws|state)$/.exec(url.pathname);
     if (sessionMatch) {
-      const originHeader = request.headers.get('Origin');
       const withSessionCors = (res: Response): Response => {
-        if (!originHeader) return res;
-        const headers = new Headers(res.headers);
-        headers.set('Access-Control-Allow-Origin', originHeader);
-        headers.set('Access-Control-Allow-Credentials', 'true');
-        headers.set('Vary', 'Origin');
-        headers.set('Cache-Control', 'no-store');
-        return new Response(res.body, {
-          status: res.status,
-          statusText: res.statusText,
-          headers,
-        });
+        const out = withApiCors(res);
+        out.headers.set('Cache-Control', 'no-store');
+        return out;
       };
 
-      if (!checkFamilyPasscode(request, url, env)) {
+      const gameId = sessionMatch[1]!;
+      const endpoint = sessionMatch[2]!;
+      const session = env.DB ? await resolveSessionFromRequest(request, env) : null;
+      const passcodeOk = !session && checkFamilyPasscode(request, url, env);
+
+      if (!session && !passcodeOk) {
         return withSessionCors(
           Response.json(
-            { error: '家庭访问口令不正确，请在设置中输入正确口令' },
+            { error: '请先登录账号，或在设置中输入正确访问口令' },
             { status: 401, headers: { 'Cache-Control': 'no-store' } },
           ),
         );
       }
-      const gameId = sessionMatch[1]!;
-      const endpoint = sessionMatch[2]!;
-      const doId = env.GAME_COACH_DO.idFromName(gameId);
+
+      // 剥离任何客户端伪造的 X-Go-Coach-* 头，按已认证 user_id 强隔离 DO 实例
+      const forwardedHeaders = new Headers(request.headers);
+      forwardedHeaders.delete('X-Go-Coach-User-Id');
+      forwardedHeaders.delete('X-Go-Coach-Can-Use-Ai');
+      forwardedHeaders.delete('X-Go-Coach-Display-Name');
+
+      let doName = gameId;
+      if (session) {
+        doName = `u:${session.userId}:g:${gameId}`;
+        forwardedHeaders.set('X-Go-Coach-User-Id', session.userId);
+        forwardedHeaders.set('X-Go-Coach-Can-Use-Ai', session.profile.canUseCloudAi ? '1' : '0');
+        forwardedHeaders.set(
+          'X-Go-Coach-Display-Name',
+          encodeURIComponent(session.profile.effectiveDisplayName),
+        );
+      } else {
+        forwardedHeaders.set('X-Go-Coach-Can-Use-Ai', '1');
+      }
+
+      const forwardedReq = new Request(request.url, {
+        method: request.method,
+        headers: forwardedHeaders,
+        body: request.body,
+      });
+
+      const doId = env.GAME_COACH_DO.idFromName(doName);
       const stub = env.GAME_COACH_DO.get(doId);
-      const res = await stub.fetch(request);
+      const res = await stub.fetch(forwardedReq);
       return endpoint === 'state' ? withSessionCors(res) : res;
     }
 

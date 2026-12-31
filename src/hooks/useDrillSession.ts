@@ -56,6 +56,7 @@ export interface UseDrillSessionOptions {
   factsMapRef: MutableRefObject<Map<string, FactCacheEntry>>;
   presentationState: PresentationPlaybackState | null;
   currentKyuRef: MutableRefObject<number>;
+  playerDisplayName?: string;
   abortAiInFlight: () => void;
   bumpTree: () => void;
   getCurrentGameTitle: (isReview: boolean, kyu: number) => string;
@@ -99,6 +100,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     factsMapRef,
     presentationState,
     currentKyuRef,
+    playerDisplayName,
     abortAiInFlight,
     bumpTree,
     getCurrentGameTitle,
@@ -436,6 +438,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         originalPtLoss: latest.ptLoss,
         kyu,
         tryFact,
+        playerDisplayName,
       });
 
       if (evalRes.accepted) {
@@ -473,6 +476,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
               quality: solvedQuality,
               tryFact,
               explanation,
+              playerDisplayName,
             }),
           );
           return;
