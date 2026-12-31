@@ -52,6 +52,7 @@ import { Button, IconButton } from './components/ui/TouchControls';
 import { BLACK, PASS, type StoneNumColor, WHITE } from './core/board19';
 import {
   type AppRouteView,
+  createGameId,
   loadRecentGames,
   pushAppRoute,
   type RecentGameEntry,
@@ -90,7 +91,11 @@ import {
 } from './core/workbenchHelpers';
 import type { WinratePoint19 } from './engine/territory19';
 import { useAuth } from './hooks/useAuth';
-import { clearLocalAccountScopedData, useCloudSync } from './hooks/useCloudSync';
+import {
+  clearLocalAccountScopedData,
+  shouldAutoSyncBoardToSession,
+  useCloudSync,
+} from './hooks/useCloudSync';
 import { type EvaluateMoveNodeFn, useCoachActions } from './hooks/useCoachActions';
 import { useCoachSession } from './hooks/useCoachSession';
 import { useCredits } from './hooks/useCredits';
@@ -206,6 +211,8 @@ export default function App() {
     setAccountTab(tab);
     setOpenDialog('account');
   }, []);
+  const canAutoSyncBoardToSessionRef = useRef(true);
+  const resetActiveBoardContextRef = useRef<() => void>(() => {});
   const hasAutoPromptedAuthRef = useRef(false);
   const {
     themeMode,
@@ -429,6 +436,10 @@ export default function App() {
     playerDisplayName: auth.displayName,
     onCreditsUpdated: credits.applyRealtimeBalance,
     onSocketReadyForGame: (readyGameId) => {
+      // 账号归属未确认（正在拉取云端或待游客导入确认）时，严禁自动向新账号 DO 发送旧棋谱
+      if (!canAutoSyncBoardToSessionRef.current) {
+        return;
+      }
       if (
         pendingInitialSyncGameRef.current === readyGameId ||
         treeRef.current.root.children.length > 0 ||
@@ -548,6 +559,9 @@ export default function App() {
     mistakes,
     prefs: syncedPrefs,
     onApplyCloudSnapshot: (snap) => {
+      if (snap.resetBoardContext) {
+        resetActiveBoardContextRef.current();
+      }
       if (snap.profile) setProfile(snap.profile);
       setRecentGames(snap.recentGames);
       setMistakes(snap.mistakes);
@@ -560,6 +574,12 @@ export default function App() {
         }
       }
     },
+  });
+  canAutoSyncBoardToSessionRef.current = shouldAutoSyncBoardToSession({
+    authEnabled: auth.authEnabled,
+    userId: auth.user?.id ?? null,
+    syncedUserId: cloudSync.syncedUserId,
+    localDataOwner: readStorageString(STORAGE_KEYS.localDataOwner, ''),
   });
   const accountCreditsBadge =
     auth.user && (credits.wallet?.isUnlimited || auth.user.isUnlimitedAi)
@@ -616,6 +636,27 @@ export default function App() {
     setReviewTask(null);
     return gameEpochRef.current;
   }, [abortAiInFlight, clearBoardOverlays, scoring.resetJudgmentForGameSwitch]);
+
+  const resetActiveBoardContext = useCallback(() => {
+    beginGameSwitch();
+    treeRef.current = new GameTree19();
+    pendingInitialSyncGameRef.current = null;
+    pendingRouteJumpRef.current = null;
+    lastSavedSgfRef.current.clear();
+    settledGamesRef.current.clear();
+    scoring.setScoringState(null);
+    setMessages([]);
+    setPlayerColor('black');
+    setOpponentMode('ai');
+    const nextGameId = createGameId();
+    setGameId(nextGameId);
+    if (activeViewRef.current === 'play' || activeViewRef.current === 'review') {
+      setActiveView('home');
+      pushAppRoute({ view: 'home', gameId: nextGameId });
+    }
+    bumpTree();
+  }, [beginGameSwitch, bumpTree, scoring.setScoringState, setMessages]);
+  resetActiveBoardContextRef.current = resetActiveBoardContext;
 
   const handleBeforeLaunchSlides = useCallback(
     (keepDrill: boolean) => {
@@ -1857,11 +1898,13 @@ export default function App() {
         onSendOtp={auth.sendEmailOtp}
         onVerifyOtp={auth.verifyEmailOtp}
         onLogout={async () => {
-          await auth.logout();
+          resetActiveBoardContext();
           clearLocalAccountScopedData();
           setRecentGames([]);
           setMistakes([]);
           setProfile(createInitialProfile(15));
+          await auth.logout();
+          clearLocalAccountScopedData();
         }}
         onUpdateDisplayName={auth.updateDisplayName}
         onUploadAvatar={auth.uploadAvatar}

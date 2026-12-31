@@ -8,6 +8,7 @@ import { AccountModal } from '../src/components/AccountModal';
 import { GuestImportModal } from '../src/components/GuestImportModal';
 import {
   clearLocalAccountScopedData,
+  shouldAutoSyncBoardToSession,
   useCloudSync,
 } from '../src/hooks/useCloudSync';
 import { useCredits } from '../src/hooks/useCredits';
@@ -593,6 +594,230 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
       profile: expect.objectContaining({ currentKyu: 15, wins: 0, losses: 0 }),
       recentGames: [],
       mistakes: [],
+      resetBoardContext: true,
     });
+  });
+
+  it('resets missing profile and board context when switching to account with cloud prefs only', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.localDataOwner, 'u_alice');
+    writeStorageJson(STORAGE_KEYS.playerProfile, {
+      currentKyu: 5,
+      wins: 20,
+      losses: 3,
+      streak: 5,
+      bestKyu: 5,
+      mistakeTagCounts: {},
+    });
+    writeStorageJson(STORAGE_KEYS.recentGames, [
+      {
+        gameId: 'alice_g2',
+        title: 'Alice 棋局',
+        kyu: 5,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        moveCount: 15,
+        updatedAt: 9000,
+      },
+    ]);
+
+    const pushBodies: Array<Record<string, unknown>> = [];
+    const bobCloudPrefsOnly: CloudSyncSnapshot = {
+      hasCloudData: true,
+      serverTime: 12000,
+      profile: null,
+      prefs: {
+        themeMode: 'day',
+        soundEnabled: false,
+        boardPerspective: 'pedestal',
+        showMoveNumbers: true,
+        updatedAt: 11000,
+      },
+      games: [],
+      deletedGameIds: [],
+      mistakes: [],
+      deletedMistakeIds: [],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) return Response.json(bobCloudPrefsOnly);
+        if (url.endsWith('/api/me/sync/push')) {
+          pushBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          return Response.json(bobCloudPrefsOnly);
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const onApply = vi.fn();
+    const { result, rerender } = renderHook(
+      ({
+        profile,
+        prefs,
+      }: {
+        profile: {
+          currentKyu: number;
+          wins: number;
+          losses: number;
+          streak: number;
+          bestKyu: number | null;
+          mistakeTagCounts: Record<string, number>;
+        };
+        prefs: {
+          themeMode: 'night' | 'day';
+          soundEnabled: boolean;
+          boardPerspective: 'pedestal' | 'tilt';
+          showMoveNumbers: boolean;
+        };
+      }) =>
+        useCloudSync({
+          userId: 'u_bob',
+          authEnabled: true,
+          profile,
+          recentGames: [],
+          mistakes: [],
+          prefs,
+          onApplyCloudSnapshot: onApply,
+        }),
+      {
+        initialProps: {
+          profile: {
+            currentKyu: 5,
+            wins: 20,
+            losses: 3,
+            streak: 5,
+            bestKyu: 5 as number | null,
+            mistakeTagCounts: {} as Record<string, number>,
+          },
+          prefs: {
+            themeMode: 'night',
+            soundEnabled: true,
+            boardPerspective: 'tilt',
+            showMoveNumbers: false,
+          },
+        },
+      },
+    );
+
+    await waitFor(() => expect(result.current.syncedUserId).toBe('u_bob'));
+    expect(result.current.pendingGuestImport).toBeNull();
+    expect(onApply).toHaveBeenCalledWith({
+      profile: expect.objectContaining({ currentKyu: 15, wins: 0, losses: 0 }),
+      recentGames: [],
+      mistakes: [],
+      prefs: bobCloudPrefsOnly.prefs,
+      resetBoardContext: true,
+    });
+    expect(window.localStorage.getItem(STORAGE_KEYS.localDataOwner)).toBe('u_bob');
+
+    // 应用重置后的默认档案与云端偏好后，pushNow 不应认为任何字段为脏，更不会回写 Alice 的旧战绩
+    rerender({
+      profile: { currentKyu: 15, wins: 0, losses: 0, streak: 0, bestKyu: null, mistakeTagCounts: {} },
+      prefs: {
+        themeMode: 'day',
+        soundEnabled: false,
+        boardPerspective: 'pedestal',
+        showMoveNumbers: true,
+      },
+    });
+    await act(async () => {
+      await result.current.pushNow();
+    });
+    expect(pushBodies).toHaveLength(0);
+  });
+
+  it('gates auto-syncing board to session until ownership is confirmed and resets board on skip', async () => {
+    expect(
+      shouldAutoSyncBoardToSession({
+        authEnabled: true,
+        userId: 'u_bob',
+        syncedUserId: null,
+        localDataOwner: '',
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoSyncBoardToSession({
+        authEnabled: true,
+        userId: 'u_bob',
+        syncedUserId: 'u_bob',
+        localDataOwner: 'u_alice',
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoSyncBoardToSession({
+        authEnabled: true,
+        userId: 'u_bob',
+        syncedUserId: 'u_bob',
+        localDataOwner: 'u_bob',
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoSyncBoardToSession({
+        authEnabled: true,
+        userId: null,
+        syncedUserId: null,
+        localDataOwner: '',
+      }),
+    ).toBe(true);
+
+    writeStorageJson(STORAGE_KEYS.recentGames, [
+      {
+        gameId: 'guest_g9',
+        title: '游客待确认局',
+        kyu: 15,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        moveCount: 3,
+        updatedAt: 1000,
+      },
+    ]);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          hasCloudData: false,
+          serverTime: 2000,
+          profile: null,
+          prefs: null,
+          games: [],
+          deletedGameIds: [],
+          mistakes: [],
+          deletedMistakeIds: [],
+        } satisfies CloudSyncSnapshot),
+      ),
+    );
+    const onApply = vi.fn();
+    const { result } = renderHook(() =>
+      useCloudSync({
+        userId: 'u_new',
+        authEnabled: true,
+        profile: { currentKyu: 15, wins: 0, losses: 0, streak: 0, bestKyu: null, mistakeTagCounts: {} },
+        recentGames: [],
+        mistakes: [],
+        prefs: {
+          themeMode: 'night',
+          soundEnabled: true,
+          boardPerspective: 'tilt',
+          showMoveNumbers: false,
+        },
+        onApplyCloudSnapshot: onApply,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.pendingGuestImport?.gameCount).toBe(1));
+    expect(result.current.syncedUserId).toBeNull();
+    act(() => {
+      result.current.skipGuestImport();
+    });
+    expect(result.current.syncedUserId).toBe('u_new');
+    expect(onApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profile: expect.objectContaining({ currentKyu: 15, wins: 0, losses: 0 }),
+        recentGames: [],
+        mistakes: [],
+        resetBoardContext: true,
+      }),
+    );
   });
 });

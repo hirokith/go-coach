@@ -123,6 +123,16 @@ function collectLocalSyncPayload(args: {
   return payload;
 }
 
+export function shouldAutoSyncBoardToSession(args: {
+  authEnabled: boolean;
+  userId: string | null;
+  syncedUserId: string | null;
+  localDataOwner: string;
+}): boolean {
+  if (!args.authEnabled || !args.userId) return true;
+  return args.syncedUserId === args.userId && args.localDataOwner === args.userId;
+}
+
 export interface UseCloudSyncOptions {
   userId: string | null;
   authEnabled: boolean;
@@ -135,11 +145,13 @@ export interface UseCloudSyncOptions {
     recentGames: RecentGameEntry[];
     mistakes: MistakeDrillItem[];
     prefs?: SyncedPreferences | null;
+    resetBoardContext?: boolean;
   }) => void;
 }
 
 export function useCloudSync(opts: UseCloudSyncOptions) {
   const [status, setStatus] = useState<CloudSyncStatus>('idle');
+  const [syncedUserId, setSyncedUserId] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [pendingGuestImport, setPendingGuestImport] = useState<GuestLocalSummary | null>(null);
   const [importing, setImporting] = useState(false);
@@ -229,7 +241,10 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
   }, []);
 
   const applySnapshotLocally = useCallback(
-    (snap: CloudSyncSnapshot) => {
+    (
+      snap: CloudSyncSnapshot,
+      options?: { resetMissingProfile?: boolean; resetBoardContext?: boolean },
+    ) => {
       const nextRecent: RecentGameEntry[] = [];
       for (const g of snap.games) {
         nextRecent.push(g.entry);
@@ -256,12 +271,14 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       const nextMistakes = snap.mistakes as unknown as MistakeDrillItem[];
       writeStorageJson(STORAGE_KEYS.mistakeBook, nextMistakes);
 
-      if (snap.profile?.profile) {
-        saveLocalPlayerProfile(snap.profile.profile);
+      const cur = optsRef.current;
+      const shouldResetProfile = Boolean(!snap.profile?.profile && options?.resetMissingProfile);
+      const nextProfile =
+        snap.profile?.profile ?? (shouldResetProfile ? createInitialProfile(15) : cur.profile);
+      if (snap.profile?.profile || shouldResetProfile) {
+        saveLocalPlayerProfile(nextProfile);
       }
 
-      const cur = optsRef.current;
-      const nextProfile = snap.profile?.profile ?? cur.profile;
       const nextPrefs: PrefsValue = snap.prefs
         ? {
             themeMode: snap.prefs.themeMode ?? cur.prefs.themeMode,
@@ -277,7 +294,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
           }
         : cur.prefs;
 
-      // 应用云端快照前同步更新基线，避免把云端回填误判为本地新改动
+      // 应用云端快照前同步更新基线，避免把云端回填误判为本地新改动或残留前账号战绩
       resetBaselines({
         profile: nextProfile,
         prefs: nextPrefs,
@@ -286,10 +303,11 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       });
 
       cur.onApplyCloudSnapshot({
-        ...(snap.profile?.profile ? { profile: snap.profile.profile } : {}),
+        ...(snap.profile?.profile || shouldResetProfile ? { profile: nextProfile } : {}),
         recentGames: trimmedRecent,
         mistakes: nextMistakes,
         prefs: snap.prefs,
+        ...(options?.resetBoardContext ? { resetBoardContext: true } : {}),
       });
     },
     [resetBaselines],
@@ -304,7 +322,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       guestImportPrefsAtRef.current = null;
 
       if (snap?.hasCloudData) {
-        applySnapshotLocally(snap);
+        applySnapshotLocally(snap, { resetMissingProfile: true, resetBoardContext: true });
         return;
       }
 
@@ -319,6 +337,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         profile: freshProfile,
         recentGames: [],
         mistakes: [],
+        resetBoardContext: true,
       });
     },
     [applySnapshotLocally, resetBaselines],
@@ -447,6 +466,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       }
 
       activeSyncedUserRef.current = curUserId;
+      setSyncedUserId(curUserId);
       writeStorageString(STORAGE_KEYS.localDataOwner, curUserId);
       setLastSyncedAt(snap.serverTime);
       setStatus('synced');
@@ -476,12 +496,14 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       dirtyGamesRef.current = false;
       dirtyMistakesRef.current = false;
       setPendingGuestImport(null);
+      setSyncedUserId(null);
       setStatus('idle');
       return;
     }
     if (activeSyncedUserRef.current === opts.userId) return;
 
     let cancelled = false;
+    setSyncedUserId(null);
     setStatus('syncing');
     void (async () => {
       try {
@@ -505,6 +527,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
           isolateForeignCacheAndResetState(snap);
           writeStorageString(STORAGE_KEYS.localDataOwner, opts.userId!);
           activeSyncedUserRef.current = opts.userId;
+          setSyncedUserId(opts.userId);
           setPendingGuestImport(null);
           setLastSyncedAt(snap.serverTime);
           setStatus('synced');
@@ -532,6 +555,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         }
         writeStorageString(STORAGE_KEYS.localDataOwner, opts.userId!);
         activeSyncedUserRef.current = opts.userId;
+        setSyncedUserId(opts.userId);
         setLastSyncedAt(snap.serverTime);
         setStatus('synced');
       } catch {
@@ -560,6 +584,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       isolateForeignCacheAndResetState(cloudSnapshotRef.current);
       writeStorageString(STORAGE_KEYS.localDataOwner, uid);
       activeSyncedUserRef.current = uid;
+      setSyncedUserId(uid);
       setPendingGuestImport(null);
       setStatus('synced');
       return;
@@ -603,6 +628,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       applySnapshotLocally(merged);
       writeStorageString(STORAGE_KEYS.localDataOwner, uid);
       activeSyncedUserRef.current = uid;
+      setSyncedUserId(uid);
       setPendingGuestImport(null);
       setLastSyncedAt(merged.serverTime);
       setStatus('synced');
@@ -620,6 +646,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     isolateForeignCacheAndResetState(snap);
     writeStorageString(STORAGE_KEYS.localDataOwner, uid);
     activeSyncedUserRef.current = uid;
+    setSyncedUserId(uid);
     setPendingGuestImport(null);
     setLastSyncedAt(snap?.serverTime ?? Date.now());
     setStatus('synced');
@@ -686,6 +713,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
 
   return {
     status,
+    syncedUserId,
     lastSyncedAt,
     pendingGuestImport,
     importing,
