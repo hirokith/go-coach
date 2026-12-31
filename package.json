@@ -26,7 +26,8 @@
     "test:e2e": "playwright test",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test:coverage && pnpm run build",
     "check:all": "pnpm run check && pnpm run test:e2e",
-    "deploy": "pnpm run typecheck && pnpm test && pnpm run build && wrangler deploy"
+    "deploy": "pnpm run typecheck && pnpm test && pnpm run build && wrangler deploy",
+    "preview:cf": "pnpm run build && wrangler preview"
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
@@ -55,6 +56,6 @@
     "typescript": "~5.9.3",
     "vite": "^7.2.4",
     "vitest": "^4.1.12",
-    "wrangler": "^4.40.0"
+    "wrangler": "^4.135.0"
   }
 }

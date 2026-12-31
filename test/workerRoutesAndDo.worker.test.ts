@@ -16,6 +16,7 @@ import worker, { GameCoachDO, resolveUpstreamModelStoreKey } from '../worker/ind
 import type { WorkerEnv } from '../worker/gameCoachDO';
 import { buildLocalFallbackCoachReply } from '../worker/localCoachFallback';
 import { streamOpenAiResponses } from '../worker/openaiResponses';
+import { ORT_WEB_VERSION } from '../shared/kokoroModelKeys';
 import type { MoveFactSheet } from '../shared/types';
 
 function makeExecutionContext() {
@@ -602,9 +603,17 @@ describe('GameCoachDO runtime flows', () => {
   });
 
   it('covers /r2-models hf/ and ort/ R2 hits and upstream streaming', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response('upstream-stream', {
+          status: 200,
+          headers: { 'Content-Length': '15' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
     const bucket = makeFakeBucket({
       'kokoro-v1.1-zh/config.json': '{"ok":true}',
-      'ort/ort-wasm-simd-threaded.asyncify.mjs': 'export default 1;',
+      [`ort-${ORT_WEB_VERSION}/ort-wasm-simd-threaded.asyncify.mjs`]: 'export default 1;',
     });
     const ctx = makeExecutionContext();
     const env = {
@@ -626,6 +635,18 @@ describe('GameCoachDO runtime flows', () => {
       ctx as unknown as ExecutionContext,
     );
     expect(ortHit.status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Uncached allowed key streams from upstream and caches back to R2
+    const ortMiss = await worker.fetch(
+      new Request('https://example.test/r2-models/ort/ort-wasm-simd-threaded.mjs'),
+      env,
+      ctx as unknown as ExecutionContext,
+    );
+    expect(ortMiss.status).toBe(200);
+    expect(await ortMiss.text()).toBe('upstream-stream');
+    await ctx.flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('falls back gracefully with diagnostic when upstream LLM returns HTTP 500', async () => {
