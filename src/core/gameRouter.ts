@@ -9,6 +9,8 @@
  * 4. `/drills`：独立错题训练视图 (`view = 'drills'`)
  * 5. `/stats`：独立棋力分析视图 (`view = 'stats'`)
  */
+import type { GameResultReason } from '../../shared/i18n';
+import type { GoRuleset } from '../../shared/rules';
 import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
 import { clampKyu } from '../../shared/types';
 import { createInitialProfile } from './rankLadder';
@@ -51,8 +53,11 @@ export interface RecentGameEntry {
   playerColor: PlayerColor;
   opponentMode?: OpponentMode;
   studyMode: boolean;
+  ruleset?: GoRuleset;
   handicap?: number;
   komi?: number;
+  resultCode?: string;
+  resultReason?: GameResultReason;
   resultZh?: string;
   updatedAt: number;
 }
@@ -63,6 +68,7 @@ export interface LocalGameSnapshot {
   opponentMode?: OpponentMode;
   studyMode: boolean;
   cursorDepth?: number;
+  deadStoneCoords?: string[];
   updatedAt: number;
 }
 
@@ -331,6 +337,15 @@ export function pruneOrphanGameSnapshots(keepGameIds?: ReadonlySet<string>): num
 export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
   const existing = loadRecentGames();
   const prev = existing.find((x) => x.gameId === entry.gameId);
+  const nextResultCode = Object.prototype.hasOwnProperty.call(entry, 'resultCode')
+    ? entry.resultCode
+    : prev?.resultCode;
+  const nextResultReason = Object.prototype.hasOwnProperty.call(entry, 'resultReason')
+    ? entry.resultReason
+    : prev?.resultReason;
+  const nextResultZh = Object.prototype.hasOwnProperty.call(entry, 'resultZh')
+    ? entry.resultZh
+    : prev?.resultZh;
   const merged: RecentGameEntry = {
     ...prev,
     ...entry,
@@ -338,6 +353,11 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
       ? { opponentMode: entry.opponentMode }
       : prev?.opponentMode !== undefined
         ? { opponentMode: prev.opponentMode }
+        : {}),
+    ...(entry.ruleset !== undefined
+      ? { ruleset: entry.ruleset }
+      : prev?.ruleset !== undefined
+        ? { ruleset: prev.ruleset }
         : {}),
     ...(entry.handicap !== undefined
       ? { handicap: entry.handicap }
@@ -349,8 +369,13 @@ export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
       : prev?.komi !== undefined
         ? { komi: prev.komi }
         : {}),
-    ...(entry.resultZh ?? prev?.resultZh ? { resultZh: entry.resultZh ?? prev?.resultZh } : {}),
   };
+  if (nextResultCode) merged.resultCode = nextResultCode;
+  else delete merged.resultCode;
+  if (nextResultReason) merged.resultReason = nextResultReason;
+  else delete merged.resultReason;
+  if (nextResultZh) merged.resultZh = nextResultZh;
+  else delete merged.resultZh;
   const rest = existing.filter((x) => x.gameId !== entry.gameId);
   const allSorted = [merged, ...rest].sort((a, b) => b.updatedAt - a.updatedAt);
   const next = allSorted.slice(0, MAX_RECENT_GAMES);
@@ -391,12 +416,18 @@ export function loadLocalGameSnapshot(gameId: string): LocalGameSnapshot | null 
       parsed.cursorDepth >= 0
         ? parsed.cursorDepth
         : undefined;
+    const deadStoneCoords = Array.isArray(parsed.deadStoneCoords)
+      ? parsed.deadStoneCoords.filter(
+          (c): c is string => typeof c === 'string' && c.trim().length > 0,
+        )
+      : undefined;
     return {
       sgf: parsed.sgf,
       playerColor: parsed.playerColor === 'white' ? 'white' : 'black',
       opponentMode: parsed.opponentMode === 'human' ? 'human' : 'ai',
       studyMode: Boolean(parsed.studyMode),
       ...(cursorDepth !== undefined ? { cursorDepth } : {}),
+      ...(deadStoneCoords !== undefined ? { deadStoneCoords } : {}),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     };
   } catch {

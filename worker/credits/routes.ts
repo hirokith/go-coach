@@ -6,6 +6,7 @@ import type {
   CreateRedemptionCodeResponse,
   RedeemCodeResponse,
 } from '../../shared/credits';
+import { buildLocalizedErrorJson, resolveRequestLocale } from '../i18n';
 import {
   type AuthEnv,
   isAllowedMutationOrigin,
@@ -42,17 +43,18 @@ export async function handleCreditsAndAdminRequest(
 ): Promise<Response> {
   const method = request.method.toUpperCase();
   const path = url.pathname;
+  const locale = resolveRequestLocale(request, undefined, 'zh-CN');
 
   if (method !== 'GET' && method !== 'HEAD' && !isAllowedMutationOrigin(request, url)) {
-    return jsonNoStore({ error: '非法跨站请求' }, 403);
+    return jsonNoStore(buildLocalizedErrorJson(locale, 'invalid_origin'), 403);
   }
   if (!env.DB) {
-    return jsonNoStore({ error: '数据库（D1）尚未配置' }, 503);
+    return jsonNoStore(buildLocalizedErrorJson(locale, 'db_unconfigured'), 503);
   }
 
   const session = await resolveSessionFromRequest(request, env);
   if (!session) {
-    return jsonNoStore({ error: '请先登录账号' }, 401);
+    return jsonNoStore(buildLocalizedErrorJson(locale, 'auth_required'), 401);
   }
 
   const isUnlimited = Boolean(session.profile.isUnlimitedAi);
@@ -82,7 +84,7 @@ export async function handleCreditsAndAdminRequest(
   // 以下接口仅限管理员
   if (path.startsWith('/api/admin/')) {
     if (session.profile.role !== 'admin') {
-      return jsonNoStore({ error: '仅管理员可执行此操作' }, 403);
+      return jsonNoStore(buildLocalizedErrorJson(locale, 'admin_only'), 403);
     }
 
     if (path === '/api/admin/redemption-codes' && method === 'GET') {
@@ -92,7 +94,7 @@ export async function handleCreditsAndAdminRequest(
 
     if (path === '/api/admin/redemption-codes' && method === 'POST') {
       const body = await readJsonBody(request);
-      if (!body) return jsonNoStore({ error: '无效的请求体' }, 400);
+      if (!body) return jsonNoStore(buildLocalizedErrorJson(locale, 'invalid_body'), 400);
       const req: CreateRedemptionCodeRequest = {
         mode: body.mode === 'custom' ? 'custom' : 'batch',
         customCode: typeof body.customCode === 'string' ? body.customCode : undefined,
@@ -120,7 +122,7 @@ export async function handleCreditsAndAdminRequest(
       const body = await readJsonBody(request);
       const status = body?.status === 'active' ? 'active' : 'disabled';
       const ok = await setRedemptionCodeStatus(env.DB, patchMatch[1]!, status);
-      if (!ok) return jsonNoStore({ error: '兑换码不存在' }, 404);
+      if (!ok) return jsonNoStore(buildLocalizedErrorJson(locale, 'code_not_found'), 404);
       return jsonNoStore({ ok: true, status });
     }
   }

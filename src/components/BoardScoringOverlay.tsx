@@ -7,11 +7,13 @@
  * - 去冗余：客观比分与唯一一行规则微注分离，告别重复贴目与公文腔。
  */
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Calculator, Check, X } from 'lucide-react';
+import { isTerritoryRuleset } from '../../shared/rules';
 import type { OpponentMode } from '../../shared/types';
 import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
-import { HIKARU_CHARACTER, SAI_CHARACTER } from '../core/characters';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
+import { useAppLocale } from '../i18n';
 import { CharacterAvatar } from './CharacterAvatar';
 import { CornerFiligree } from './ui/GameModalShell';
 import { YiLingSigilIcon } from './ui/GoIcons';
@@ -29,6 +31,8 @@ export interface BoardScoringOverlayProps {
   headlineZh: string;
   sublineZh?: string;
   winner?: StoneNumColor | 0;
+  resultCode?: string;
+  resultMarginAbs?: number | null;
   score?: ScoringBreakdown | null;
   judgment?: TerritoryJudgment19 | null;
   judgmentLoading?: boolean;
@@ -129,6 +133,8 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   headlineZh,
   sublineZh,
   winner,
+  resultCode,
+  resultMarginAbs,
   score,
   judgment,
   judgmentLoading = false,
@@ -139,84 +145,111 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   onRequestGameSummary,
   onClose,
 }) => {
-  const winnerColor: StoneNumColor | 0 = score
-    ? score.winner
-    : winner !== undefined
+  const { t } = useTranslation();
+  const locale = useAppLocale();
+  const winnerColor: StoneNumColor | 0 =
+    winner !== undefined
       ? winner
-      : headlineZh.includes('和棋')
-        ? 0
-        : headlineZh.startsWith('黑')
-          ? BLACK
-          : headlineZh.startsWith('白')
-            ? WHITE
-            : headlineZh.includes('恭喜')
-              ? playerNumColor
-              : playerNumColor === BLACK
-                ? WHITE
-                : BLACK;
+      : score
+        ? score.winner
+        : headlineZh.includes('和棋')
+          ? 0
+          : headlineZh.startsWith('黑')
+            ? BLACK
+            : headlineZh.startsWith('白')
+              ? WHITE
+              : headlineZh.includes('恭喜')
+                ? playerNumColor
+                : playerNumColor === BLACK
+                  ? WHITE
+                  : BLACK;
 
   const isDraw = winnerColor === 0;
   const isHumanVsAi = opponentMode !== 'human';
   const isPlayerWin = !isDraw && winnerColor === playerNumColor;
-  const marginVal = score ? Math.abs(score.margin) : null;
-  const marginText =
-    marginVal !== null
-      ? `${Number.isInteger(marginVal) ? Math.round(marginVal) : marginVal.toFixed(1)} 目`
-      : '';
-  const winnerColorZh = winnerColor === BLACK ? '黑' : '白';
+  const isResignResult = Boolean(resultCode && /^[BW]\+R(?:esign)?$/i.test(resultCode.trim()));
+  const parsedReMargin = (() => {
+    if (isResignResult) return null;
+    if (resultMarginAbs !== undefined && resultMarginAbs !== null) {
+      return Math.abs(resultMarginAbs);
+    }
+    if (resultCode) {
+      const trimmed = resultCode.trim();
+      if (trimmed === '0') return 0;
+      const m = /^[BW]\+([0-9]+(?:\.[0-9]+)?)$/i.exec(trimmed);
+      if (m) return Number(m[1]);
+    }
+    return null;
+  })();
+  const marginVal =
+    mode === 'finished' && parsedReMargin !== null
+      ? parsedReMargin
+      : score
+        ? Math.abs(score.margin)
+        : null;
+  const hasPointResult = marginVal !== null && !isResignResult;
 
   // 情绪化直觉主标题
   const heroTitleZh = (() => {
-    if (isDraw) return '旗鼓相当 · 握手言和';
+    const marginTxt = marginVal !== null ? t('common.pts', { n: marginVal }) : '';
+    const winnerLabel = winnerColor === BLACK ? t('common.black') : t('common.white');
+    if (isDraw) return t('scoring.drawHeadline');
     if (!isHumanVsAi) {
-      if (mode === 'confirming') return `${winnerColorZh}棋领先 ${marginText}`;
-      return score ? `${winnerColorZh}棋胜 ${marginText}` : `${winnerColorZh}棋中盘胜`;
+      if (mode === 'confirming') return t('scoring.twoPlayerLead', { winner: winnerLabel, margin: marginTxt });
+      return hasPointResult
+        ? t('scoring.twoPlayerWin', { winner: winnerLabel, margin: marginTxt })
+        : t('scoring.twoPlayerResignWin', { winner: winnerLabel });
     }
     if (mode === 'confirming') {
-      return isPlayerWin ? `当前你领先 ${marginText}` : `当前落后 ${marginText}`;
+      return isPlayerWin
+        ? t('scoring.playerLeading', { margin: marginTxt })
+        : t('scoring.playerTrailing', { margin: marginTxt });
     }
     if (isPlayerWin) {
-      if (!score) return '漂亮！对手投子认负';
-      if (marginVal !== null && marginVal >= 25) return `太棒了！大胜 ${marginText}`;
-      if (marginVal !== null && marginVal <= 2.5) return `精彩收官！险胜 ${marginText}`;
-      return `太棒了！你赢了 ${marginText}`;
+      if (!hasPointResult) return t('scoring.playerWinResign');
+      if (marginVal !== null && marginVal >= 25) return t('scoring.playerWinBig', { margin: marginTxt });
+      if (marginVal !== null && marginVal <= 2.5) return t('scoring.playerWinClose', { margin: marginTxt });
+      return t('scoring.playerWin', { margin: marginTxt });
     }
-    if (!score) return '投子认负 · 虽败犹荣';
-    if (marginVal !== null && marginVal <= 3.5) return `仅差 ${marginText} · 惜败毫厘`;
-    return `本局惜败 ${marginText}`;
+    if (!hasPointResult) return t('scoring.playerLossResign');
+    if (marginVal !== null && marginVal <= 3.5) return t('scoring.playerLossClose', { margin: marginTxt });
+    return t('scoring.playerLoss', { margin: marginTxt });
   })();
 
   // 精炼副文案：仅终局态展示佐为对学生的温润寄语
-  const addressedName = (playerDisplayName ?? '').trim() || '小光';
+  const addressedName = (playerDisplayName ?? '').trim() || t('common.characters.hikaruShort');
   const moodSublineZh = (() => {
     if (mode !== 'finished') return null;
-    if (isDraw) return `${addressedName}，棋逢对手、平分秋色！每一目官子你都拼到了最后。`;
-    if (!isHumanVsAi) return '纹枰论道，精彩手谈。';
+    if (isDraw) return t('scoring.moodDraw', { name: addressedName });
+    if (!isHumanVsAi) return t('scoring.moodTwoPlayer');
     if (isPlayerWin) {
       if (marginVal !== null && marginVal >= 25) {
-        return `${addressedName}，真是势如破竹的大捷！你的全局视野愈发开阔了。`;
+        return t('scoring.moodWinBig', { name: addressedName });
       }
       if (marginVal !== null && marginVal <= 2.5) {
-        return `${addressedName}，毫厘之间的收官算路滴水不漏，这一局赢得极漂亮！`;
+        return t('scoring.moodWinClose', { name: addressedName });
       }
-      return `${addressedName}，攻守有度、好棋连连！佐为由衷为你高兴。`;
+      return t('scoring.moodWin', { name: addressedName });
     }
     if (marginVal !== null && marginVal <= 3.5) {
-      return `${addressedName}，胜负只在一两处官子，随佐为复盘看看定能更进一步。`;
+      return t('scoring.moodLossClose', { name: addressedName });
     }
-    return `${addressedName}，胜败乃常事，局中已见灵光，让佐为陪你复盘找胜负手。`;
+    return t('scoring.moodLoss', { name: addressedName });
   })();
 
+  const isTerritory = isTerritoryRuleset(score?.ruleset);
   const headerMetaZh =
     mode === 'judgment'
       ? judgment
         ? judgment.moveNum > 0
-          ? `第 ${judgment.moveNum} 手`
-          : '开局盘面'
+          ? t('scoring.moveMeta', { n: judgment.moveNum })
+          : t('scoring.openingBoard')
         : ''
       : score
-        ? `${score.komi > 0 ? `黑贴 ${score.komi} 目` : '无贴目'}${score.bonus > 0 ? ` · 还子 ${score.bonus}` : ''}`
-        : '中盘终局';
+        ? `${score.komi > 0 ? t('scoring.komiMeta', { komi: score.komi }) : t('scoring.noKomi')}${score.bonus > 0 ? ` · ${t('scoring.bonusMeta', { bonus: score.bonus })}` : ''}${score.ruleset ? ` · ${t(`common.rulesets.${score.ruleset}`)}` : ''}`
+        : hasPointResult
+          ? headlineZh
+          : t('scoring.middlegameEnd');
 
   const ambientGlowStyle = (() => {
     if (mode === 'judgment') return undefined;
@@ -241,23 +274,28 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   const animatedWhite = useCountUpNumber(score?.white ?? 0, mode === 'finished' && Boolean(score));
 
   const dialogLabel =
-    mode === 'judgment' ? '形势判断' : mode === 'confirming' ? '点目确认' : '对局结算结果';
+    mode === 'judgment'
+      ? t('scoring.dialogJudgment')
+      : mode === 'confirming'
+        ? t('scoring.dialogConfirm')
+        : t('scoring.dialogResult');
 
   const lossStampChar = marginVal !== null && marginVal <= 3.5 ? '惜' : '悟';
 
   const blackIsPlayer = playerNumColor === BLACK;
   const whiteIsPlayer = playerNumColor === WHITE;
-  const humanSeatLabel = (playerDisplayName ?? '').trim() || HIKARU_CHARACTER.nameZh;
+  const humanSeatLabel = (playerDisplayName ?? '').trim() || t('common.characters.hikaru');
+  const saiSeatLabel = t('common.characters.sai');
   const blackSeatLabel = isHumanVsAi
     ? blackIsPlayer
       ? humanSeatLabel
-      : SAI_CHARACTER.nameZh
-    : '黑棋';
+      : saiSeatLabel
+    : t('scoring.blackSeat');
   const whiteSeatLabel = isHumanVsAi
     ? whiteIsPlayer
       ? humanSeatLabel
-      : SAI_CHARACTER.nameZh
-    : '白棋';
+      : saiSeatLabel
+    : t('scoring.whiteSeat');
 
   const blackWon = !isDraw && winnerColor === BLACK;
   const whiteWon = !isDraw && winnerColor === WHITE;
@@ -293,7 +331,11 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                       : 'go-seal-gold',
             ].join(' ')}
           >
-            {mode === 'judgment' ? '形势' : mode === 'confirming' ? '点目' : '战报'}
+            {mode === 'judgment'
+              ? t('scoring.sealJudgment')
+              : mode === 'confirming'
+                ? t('scoring.sealConfirm')
+                : t('scoring.sealResult')}
           </span>
           <span className="go-font-display truncate text-xs text-[var(--go-text-3)] tabular-nums">
             {headerMetaZh}
@@ -304,8 +346,8 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           size="sm"
           onClick={onClose}
           className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
-          title="关闭卡片"
-          aria-label="关闭"
+          title={t('common.close')}
+          aria-label={t('common.close')}
         >
           <X className="h-3.5 w-3.5" />
         </IconButton>
@@ -319,14 +361,16 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             </p>
             {judgmentLoading || judgment.fromEngine ? (
               <span className="go-seal-gold go-font-display shrink-0 rounded px-2 py-0.5 text-xs tabular-nums">
-                {judgmentLoading ? '推算中' : `黑 ${judgment.blackWinratePct}%`}
+                {judgmentLoading
+                  ? t('game.analyzing')
+                  : `${t('scoring.blackShort')} ${judgment.blackWinratePct}%`}
               </span>
             ) : (
               <span
                 className="go-font-display shrink-0 rounded border border-[var(--go-line)] bg-[var(--go-surface-2)] px-2 py-0.5 text-xs text-[var(--go-text-3)]"
-                title="按当前盘面粗略估算"
+                title={t('scoring.dialogJudgment')}
               >
-                初估
+                {t('scoring.roughEstimate')}
               </span>
             )}
           </div>
@@ -340,23 +384,31 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
 
           <div className="go-font-display mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-sm text-[var(--go-text-2)] tabular-nums">
             <span>
-              ● 黑 {judgment.blackEst}
-              <span className="text-[var(--go-text-3)]">（空 {judgment.firmBlackTerritory}）</span>
+              ● {t('scoring.blackSeat')} {judgment.blackEst}
+              <span className="text-[var(--go-text-3)]">
+                {' '}({t('scoring.territoryScoreLabel')} {judgment.firmBlackTerritory})
+              </span>
             </span>
             <span>
-              ○ 白 {judgment.whiteEst}
-              <span className="text-[var(--go-text-3)]">（空 {judgment.firmWhiteTerritory}）</span>
+              ○ {t('scoring.whiteSeat')} {judgment.whiteEst}
+              <span className="text-[var(--go-text-3)]">
+                {' '}({t('scoring.territoryScoreLabel')} {judgment.firmWhiteTerritory})
+              </span>
             </span>
           </div>
 
           <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-[var(--go-text-3)]">
             <span className="truncate">
-              {sublineZh ?? `贴 ${judgment.komi} 目${judgment.bonus > 0 ? `（让子还 ${judgment.bonus}）` : ''}`}
+              {sublineZh ??
+                `${t('scoring.judgmentSubline', {
+                  komi: judgment.komi,
+                  bonus: judgment.bonus > 0 ? t('scoring.judgmentSublineBonus', { bonus: judgment.bonus }) : '',
+                })}${judgment.ruleset ? ` · ${t(`common.rulesets.${judgment.ruleset}`)}` : ''}`}
             </span>
             {canEnterCounting && onEnterCounting && (
               <Button variant="secondary" size="sm" onClick={onEnterCounting} className="px-2.5 text-xs">
                 <Calculator className="h-3.5 w-3.5 text-emerald-400" />
-                <span>点目结算</span>
+                <span>{t('scoring.judgmentManualCount')}</span>
               </Button>
             )}
           </div>
@@ -489,29 +541,50 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             </div>
           )}
 
+          {score && isTerritory && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/50 px-3 py-1.5 text-[11px] text-[var(--go-text-3)] tabular-nums">
+              <span>
+                {t('scoring.blackSeat')}: {t('scoring.territoryScoreLabel')} {score.blackTerritory ?? 0} ·{' '}
+                {t('scoring.capturesLabel')} {score.blackCaptures ?? 0} · {t('scoring.deadStonesLabel')}{' '}
+                {score.deadWhite ?? 0}
+              </span>
+              <span>
+                {t('scoring.whiteSeat')}: {t('scoring.territoryScoreLabel')} {score.whiteTerritory ?? 0} ·{' '}
+                {t('scoring.capturesLabel')} {score.whiteCaptures ?? 0} · {t('scoring.deadStonesLabel')}{' '}
+                {score.deadBlack ?? 0} · {t('scoring.komiLabel')} {score.komi}
+              </span>
+              {score.captureHistoryIncomplete && (
+                <span className="w-full text-[var(--go-accent-text)]">
+                  {t('scoring.captureIncompleteNote')}
+                </span>
+              )}
+            </div>
+          )}
+
           {mode === 'confirming' ? (
             <div className="mt-3.5 flex items-center justify-end gap-2">
               <Button variant="secondary" size="sm" onClick={onCancelConfirm}>
-                继续对弈
+                {t('scoring.cancelBtn')}
               </Button>
               <Button variant="emerald" size="sm" onClick={onConfirmScore}>
                 <Check className="h-3.5 w-3.5" />
-                <span>确认结算</span>
+                <span>{t('scoring.confirmBtn')}</span>
               </Button>
             </div>
           ) : (
             <div className="mt-3.5 flex items-center justify-end gap-2">
               <Button variant="secondary" size="sm" onClick={onClose}>
-                查看盘面
+                {t('scoring.hideOverlay')}
               </Button>
               {onRequestGameSummary && (
                 <Button variant="primary" size="sm" onClick={onRequestGameSummary}>
                   <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span>整盘复盘</span>
+                  <span>{t('scoring.reviewBtn')}</span>
                 </Button>
               )}
             </div>
           )}
+          <span className="sr-only" data-locale={locale} />
         </div>
       )}
     </div>

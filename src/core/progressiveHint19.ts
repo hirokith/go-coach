@@ -7,8 +7,10 @@
  * - 满 7 遍：揭晓正解答案与三段式完整原因说明
  * - 判定通过不限于一选：允许符合对应级段位标准的好手通过
  */
+import type { AppLocale } from '../../shared/i18n';
 import type { BoardRegion19, MoveFactSheet } from '../../shared/types';
 import { formatRefutationClauseZh, kyuToCoachTier } from '../../shared/types';
+import { getActiveLocale, i18n } from '../i18n';
 import { type Board19, coordToPt, PASS } from './board19';
 import { describeImmediateTacticZh, REGION_ZH, regionOf19 } from './explain19';
 
@@ -48,21 +50,27 @@ export interface RetryAttemptEvaluation {
 }
 
 export const GO_COORD_REGEX = /\b[A-HJ-T](?:1[0-9]|[1-9])\b/gi;
+const MOVE_NUM_MENTION_REGEX =
+  /第\s*\d{1,3}\s*手|\d{1,3}\s*手目|\d{1,3}\s*수|\b[Mm]ove\s+\d{1,3}\b/g;
 
 /**
- * 清除文本中可能泄露答案的具体 GTP 坐标（可保留白名单坐标如用户刚试下的位置）
+ * 清除文本中可能泄露答案的具体 GTP 坐标与手数引用（可保留白名单坐标如用户刚试下的位置）
  */
 export function sanitizeNoCoords(
   text: string,
   allowedCoords?: readonly string[],
+  opts?: { stripMoveNumbers?: boolean },
 ): string {
   if (!text) return '';
   const allowSet = new Set(
     (allowedCoords ?? []).filter((c): c is string => typeof c === 'string').map((c) => c.toUpperCase()),
   );
-  const replaced = text.replace(GO_COORD_REGEX, (matched) =>
+  let replaced = text.replace(GO_COORD_REGEX, (matched) =>
     allowSet.has(matched.toUpperCase()) ? matched : '__COORD__',
   );
+  if (opts?.stripMoveNumbers) {
+    replaced = replaced.replace(MOVE_NUM_MENTION_REGEX, '');
+  }
   return replaced
     .replace(/在\s*__COORD__\s*一带/g, '在该区域')
     .replace(/__COORD__\s*一带/g, '该区域')
@@ -232,22 +240,38 @@ export function buildDirectionHint19(args: {
   playedCoord?: string;
   fact?: MoveFactSheet | null;
   tacticalTags?: readonly string[];
+  locale?: AppLocale;
 }): DirectionHintInfo {
   const { beforeBoard, expectedCoord, playedCoord, fact, tacticalTags } = args;
+  const activeLocale = args.locale ?? getActiveLocale();
+  const t = i18n.getFixedT(activeLocale);
   const bestPt = coordToPt(expectedCoord);
   const playedPt = playedCoord ? coordToPt(playedCoord) : null;
 
   const region: BoardRegion19 =
     bestPt !== null && bestPt !== PASS ? regionOf19(bestPt) : 'center';
-  const regionZh = REGION_ZH[region];
+  const regionZh =
+    activeLocale === 'zh-CN' ? REGION_ZH[region] : t(`regions.${region}`);
   const zoneBounds = getRegionZoneBounds19(region);
   const playedRegion =
     playedPt !== null && playedPt !== PASS ? regionOf19(playedPt) : null;
 
   const headlineZh =
-    playedRegion !== null && playedRegion !== region
-      ? `大方向在【${regionZh}】一带，不必局限在原局部`
-      : `大方向就在【${regionZh}】附近，但具体着法可以更有力`;
+    activeLocale === 'zh-CN'
+      ? playedRegion !== null && playedRegion !== region
+        ? `大方向在【${regionZh}】一带，不必局限在原局部`
+        : `大方向就在【${regionZh}】附近，但具体着法可以更有力`
+      : activeLocale === 'ja'
+        ? playedRegion !== null && playedRegion !== region
+          ? `大局の方向は【${regionZh}】方面です。局所にとらわれず見てみましょう`
+          : `方向は【${regionZh}】付近ですが、より有力な着手があります`
+        : activeLocale === 'ko'
+          ? playedRegion !== null && playedRegion !== region
+            ? `큰 방향은 [${regionZh}] 방면입니다. 기존 국지전에 얽매이지 마세요`
+            : `방향은 [${regionZh}] 근처이지만 더 강력한 수가 있습니다`
+          : playedRegion !== null && playedRegion !== region
+            ? `Look toward the ${regionZh} rather than staying local.`
+            : `The right idea is around the ${regionZh}, with a stronger move available.`;
 
   const ledger = fact?.ownershipLedger;
   const primaryLoss =
@@ -317,15 +341,22 @@ export function buildDirectionHint19(args: {
   }
 
   if (!detailZh) {
-    detailZh = `围绕${regionZh}比较局部急所与大场价值，重点留意双方气紧与薄弱之处`;
+    detailZh =
+      activeLocale === 'zh-CN'
+        ? `围绕${regionZh}比较局部急所与大场价值，重点留意双方气紧与薄弱之处`
+        : activeLocale === 'ja'
+          ? `${regionZh}周辺の急所と大場を比較し、ダメ詰まりや薄みに注意しましょう`
+          : activeLocale === 'ko'
+            ? `${regionZh} 부근의 급소와 큰 자리를 비교하며 활로와 얇은 곳을 살펴보세요`
+            : `Compare local vital points and big points around the ${regionZh}, checking liberties and weak shapes.`;
   }
 
   return {
     region,
     regionZh,
     zoneBounds,
-    headlineZh: sanitizeNoCoords(headlineZh),
-    detailZh: sanitizeNoCoords(detailZh),
+    headlineZh: sanitizeNoCoords(headlineZh, undefined, { stripMoveNumbers: true }),
+    detailZh: sanitizeNoCoords(detailZh, undefined, { stripMoveNumbers: true }),
   };
 }
 

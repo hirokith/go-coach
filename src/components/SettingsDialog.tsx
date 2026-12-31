@@ -5,9 +5,11 @@
  * 外壳统一使用 `<GameModalShell>` 双层描金乌木漆匣。
  */
 import React, { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Download,
   DownloadCloud,
+  Globe,
   Moon,
   RefreshCw,
   Settings,
@@ -19,14 +21,25 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import {
+  APP_LOCALES,
+  type AppLocale,
+  LOCALE_NATIVE_LABELS,
+} from '../../shared/i18n';
 import { KOKORO_VOICE_OPTIONS, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
+import { GO_RULESETS, type GoRuleset } from '../../shared/rules';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
+import { useAppLocale } from '../i18n';
 import { GameModalShell, GameSwitch, GameTokenPicker } from './ui/GameModalShell';
 import { BoardPerspectiveIcon } from './ui/GoIcons';
 import { Button } from './ui/TouchControls';
 
 export interface SettingsDialogProps {
   open: boolean;
+  locale?: AppLocale;
+  onChangeLocale?: (locale: AppLocale) => void;
+  defaultRuleset?: GoRuleset;
+  onChangeDefaultRuleset?: (ruleset: GoRuleset) => void;
   passcode: string;
   confirmTap: boolean;
   showLiberties: boolean;
@@ -63,6 +76,10 @@ export interface SettingsDialogProps {
 
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
+  locale: propLocale,
+  onChangeLocale,
+  defaultRuleset = 'chinese',
+  onChangeDefaultRuleset,
   passcode,
   confirmTap,
   showLiberties,
@@ -96,6 +113,9 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onUploadModelFile,
   onClearModelCache,
 }) => {
+  const { t } = useTranslation();
+  const hookLocale = useAppLocale();
+  const activeLocale = propLocale ?? hookLocale;
   const mainFileRef = useRef<HTMLInputElement>(null);
   const humanFileRef = useRef<HTMLInputElement>(null);
   const onStopPreviewVoiceRef = useRef(onStopPreviewVoice);
@@ -118,12 +138,54 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     <GameModalShell
       open={open}
       onClose={handleClose}
-      badgeZh="机关"
-      title="棋境设置"
+      badgeZh={t('settings.badge')}
+      title={t('settings.title')}
       icon={<Settings className="h-4 w-4" />}
-      ariaLabel="棋境设置"
+      ariaLabel={t('settings.title')}
     >
       <div className="space-y-4 overflow-y-auto px-6 py-4 text-sm">
+        {/* 语言与默认围棋规则 */}
+        {(onChangeLocale || onChangeDefaultRuleset) && (
+          <div className="space-y-3 border-b border-[var(--go-line)] pb-3.5">
+            {onChangeLocale && (
+              <div className="space-y-1.5">
+                <span className="go-font-display flex items-center gap-1.5 text-xs font-semibold text-[var(--go-text-2)]">
+                  <Globe className="h-3.5 w-3.5 text-[var(--go-accent)]" />
+                  {t('common.language')}
+                </span>
+                <GameTokenPicker
+                  ariaLabel={t('common.selectLanguage')}
+                  columnsClass="grid-cols-2 sm:grid-cols-4"
+                  value={activeLocale}
+                  onChange={onChangeLocale}
+                  options={APP_LOCALES.map((loc) => ({
+                    value: loc,
+                    label: LOCALE_NATIVE_LABELS[loc],
+                  }))}
+                />
+              </div>
+            )}
+            {onChangeDefaultRuleset && (
+              <div className="space-y-1.5">
+                <span className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
+                  {t('settings.defaultRulesetLabel')}
+                </span>
+                <GameTokenPicker
+                  ariaLabel={t('settings.defaultRulesetAria')}
+                  columnsClass="grid-cols-3"
+                  value={defaultRuleset}
+                  onChange={onChangeDefaultRuleset}
+                  options={GO_RULESETS.map((r) => ({
+                    value: r,
+                    label: t(`common.rulesets.${r}`),
+                    sublabel: r === 'chinese' ? '7.5' : '6.5',
+                  }))}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 意境与视角令牌 */}
         <div className="space-y-3">
           <div className="space-y-1.5">
@@ -133,16 +195,16 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               ) : (
                 <Sun className="h-3.5 w-3.5 text-[var(--go-accent)]" />
               )}
-              棋室意境
+              {t('settings.themeLabel')}
             </span>
             <GameTokenPicker
-              ariaLabel="选择棋室意境"
+              ariaLabel={t('settings.themeAria')}
               columnsClass="grid-cols-2"
               value={themeMode}
               onChange={onChangeTheme}
               options={[
-                { value: 'night', label: '夜弈暖灯', sublabel: '花窗幽室 · 鎏金' },
-                { value: 'day', label: '昼弈茶室', sublabel: '宣纸轩窗 · 竹影' },
+                { value: 'night', label: t('settings.themeNight'), sublabel: t('settings.themeNightSub') },
+                { value: 'day', label: t('settings.themeDay'), sublabel: t('settings.themeDaySub') },
               ]}
             />
           </div>
@@ -150,16 +212,16 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           <div className="space-y-1.5">
             <span className="go-font-display flex items-center gap-1.5 text-xs font-semibold text-[var(--go-text-2)]">
               <BoardPerspectiveIcon tilted={boardPerspective === 'tilt'} className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-              棋案视角
+              {t('settings.perspectiveLabel')}
             </span>
             <GameTokenPicker
-              ariaLabel="选择棋盘视角"
+              ariaLabel={t('settings.perspectiveAria')}
               columnsClass="grid-cols-2"
               value={boardPerspective}
               onChange={onChangePerspective}
               options={[
-                { value: 'pedestal', label: '厚木正俯视' },
-                { value: 'tilt', label: '微倾立体棋桌' },
+                { value: 'pedestal', label: t('settings.perspectivePedestal') },
+                { value: 'tilt', label: t('settings.perspectiveTilt') },
               ]}
             />
           </div>
@@ -170,20 +232,20 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           <GameSwitch
             checked={soundEnabled}
             onChange={() => onToggleSound()}
-            label="木石落子 / 器物声效"
-            description="那智黑石、蛤碁石叩击榧木与竹木玉牌声"
+            label={t('settings.soundLabel')}
+            description={t('settings.soundDesc')}
           />
           <GameSwitch
             checked={confirmTap}
             onChange={onToggleConfirmTap}
-            label="防误触二段落子确认"
-            description="平板/触屏落子时弹出十字准星与确认浮标"
+            label={t('settings.confirmTapLabel')}
+            description={t('settings.confirmTapDesc')}
           />
           <GameSwitch
             checked={showLiberties}
             onChange={onToggleShowLiberties}
-            label="紧气预警数字提示"
-            description="当棋块仅剩 1–3 口气时在棋子中央提示"
+            label={t('settings.libertiesLabel')}
+            description={t('settings.libertiesDesc')}
           />
         </div>
 
@@ -193,7 +255,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="go-font-display flex items-center gap-1.5 text-xs font-semibold text-[var(--go-text-2)]">
                 <Volume2 className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-                弈境语音音色
+                {t('settings.voiceLabel')}
               </span>
               {onPreviewVoice && (
                 <Button
@@ -207,26 +269,28 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   {isPreviewingVoice ? (
                     <>
                       <Square className="h-2.5 w-2.5" />
-                      <span>{ttsStatusLabel ?? '停止试听'}</span>
+                      <span>{ttsStatusLabel ?? t('settings.stopPreview')}</span>
                     </>
                   ) : (
                     <>
                       <Volume2 className="h-3 w-3" />
-                      <span>试听音色</span>
+                      <span>{t('settings.previewVoice')}</span>
                     </>
                   )}
                 </Button>
               )}
             </div>
             <GameTokenPicker
-              ariaLabel="选择弈境语音音色"
+              ariaLabel={t('settings.voiceAria')}
               columnsClass="grid-cols-2"
               value={voiceId}
               onChange={onChangeVoiceId}
-              options={KOKORO_VOICE_OPTIONS.map((opt) => ({
+              options={KOKORO_VOICE_OPTIONS.filter(
+                (opt) => activeLocale === 'zh-CN' || opt.value === 'system',
+              ).map((opt) => ({
                 value: opt.value,
-                label: opt.label,
-                sublabel: opt.sublabel,
+                label: t(`settings.voices.${opt.value}`),
+                sublabel: t(`settings.voices.${opt.value}_sub`),
               }))}
             />
           </div>
@@ -235,13 +299,13 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         {/* 家庭口令 */}
         <div className="space-y-1.5 border-t border-[var(--go-line)] pt-3.5">
           <label className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
-            云端密令（连接 AI 老师）
+            {t('settings.passcodeLabel')}
           </label>
           <input
             type="password"
             value={passcode}
             onChange={(e) => onChangePasscode(e.target.value)}
-            placeholder="输入访问口令（未设置可留空）"
+            placeholder={t('settings.passcodePlaceholder')}
             className="go-input w-full rounded-md px-3 py-2 text-xs"
           />
         </div>
@@ -250,7 +314,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         <div className="space-y-2.5 border-t border-[var(--go-line)] pt-3.5">
           <div className="flex items-center justify-between text-sm">
             <span className="go-font-display font-semibold text-[var(--go-text-2)]">
-              本地对弈引擎
+              {t('settings.engineLabel')}
             </span>
             <span className="go-font-display text-xs text-[var(--go-text-3)]">
               {engineSummary}
@@ -268,21 +332,21 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               <DownloadCloud className="h-3.5 w-3.5" />
               <span>
                 {loadingHumanNet
-                  ? '正在下载拟真棋风模型…'
-                  : '下载拟真棋风模型 (~47MB)'}
+                  ? t('settings.downloadingHumanNet')
+                  : t('settings.downloadHumanNet')}
               </span>
             </Button>
           )}
 
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="sm" onClick={() => mainFileRef.current?.click()}>
-              <Upload className="h-3.5 w-3.5" /> 导入主模型
+              <Upload className="h-3.5 w-3.5" /> {t('settings.importMainModel')}
             </Button>
             <Button variant="secondary" size="sm" onClick={() => humanFileRef.current?.click()}>
-              <Upload className="h-3.5 w-3.5" /> 导入棋风模型
+              <Upload className="h-3.5 w-3.5" /> {t('settings.importHumanModel')}
             </Button>
             <Button variant="danger" size="sm" onClick={onClearModelCache} className="ml-auto">
-              <Trash2 className="h-3.5 w-3.5" /> 清理缓存
+              <Trash2 className="h-3.5 w-3.5" /> {t('settings.clearCache')}
             </Button>
             <input
               ref={mainFileRef}
@@ -311,10 +375,10 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         <div className="space-y-2.5 border-t border-[var(--go-line)] pt-3.5">
           <div className="flex items-center justify-between text-xs">
             <span className="go-font-display font-semibold text-[var(--go-text-2)]">
-              应用与连接状态
+              {t('settings.appStatusLabel')}
             </span>
             <span className="inline-flex items-center gap-1.5 text-[var(--go-text-1)]">
-              <span>{isStandalone ? '独立应用 (PWA)' : '浏览器窗口'}</span>
+              <span>{isStandalone ? t('settings.standaloneMode') : t('settings.browserMode')}</span>
               <span className="text-[var(--go-text-3)]">·</span>
               <span
                 className={[
@@ -326,11 +390,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               >
                 {isOffline ? (
                   <>
-                    <WifiOff className="h-3 w-3" /> 离线
+                    <WifiOff className="h-3 w-3" /> {t('common.offline')}
                   </>
                 ) : (
                   <>
-                    <Wifi className="h-3 w-3" /> 在线
+                    <Wifi className="h-3 w-3" /> {t('common.online')}
                   </>
                 )}
               </span>
@@ -350,13 +414,13 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                   className="px-3 aria-disabled:opacity-60"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>{installingPwa ? '正在安装…' : '安装应用'}</span>
+                  <span>{installingPwa ? t('nav.installing') : t('nav.installApp')}</span>
                 </Button>
               )}
               {updateAvailable && onApplyPwaUpdate && (
                 <Button variant="primary" size="sm" onClick={onApplyPwaUpdate} className="px-3">
                   <RefreshCw className="h-3.5 w-3.5" />
-                  <span>立即更新</span>
+                  <span>{t('settings.updateNow')}</span>
                 </Button>
               )}
             </div>

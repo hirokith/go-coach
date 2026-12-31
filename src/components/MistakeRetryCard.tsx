@@ -8,6 +8,7 @@
  * - 思考期严格不放提前偷看提示/答案按钮
  */
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowRight,
   CheckCircle2,
@@ -34,6 +35,7 @@ const MistakeExplanationBlock: React.FC<{
   expectedCoord: string;
   chosenMoveNoteZh?: string;
 }> = ({ explanation, solvedCoord, expectedCoord, chosenMoveNoteZh }) => {
+  const { t } = useTranslation();
   const isAlternateGood = Boolean(solvedCoord && solvedCoord !== expectedCoord);
   const badLines = explanation.whyPlayedBadZh.slice(0, 2);
   const goodLines = explanation.whyBestGoodZh.slice(0, 2);
@@ -43,7 +45,7 @@ const MistakeExplanationBlock: React.FC<{
       {chosenMoveNoteZh && isAlternateGood && (
         <div className="space-y-1">
           <div className="text-sm font-bold text-[var(--go-badge-emerald-text)]">
-            你下的 {solvedCoord} 亮点
+            {t('drillCard.yourMoveHighlight', { coord: solvedCoord })}
           </div>
           <p className="text-[0.9375rem] leading-[1.6] text-[var(--go-text-1)]/92 [text-wrap:pretty]">
             {chosenMoveNoteZh}
@@ -59,7 +61,9 @@ const MistakeExplanationBlock: React.FC<{
           ].join(' ')}
         >
           <div className="text-sm font-bold text-[var(--go-badge-emerald-text)]">
-            {isAlternateGood ? `佐为一选 ${expectedCoord} 思路` : '这手妙处'}
+            {isAlternateGood
+              ? t('drillCard.saiFirstChoice', { coord: expectedCoord })
+              : t('drillCard.goodPoints')}
           </div>
           <ul className="list-disc space-y-1 pl-4 text-[0.9375rem] leading-[1.6] text-[var(--go-text-1)]/92 [text-wrap:pretty]">
             {goodLines.map((line, i) => (
@@ -71,7 +75,9 @@ const MistakeExplanationBlock: React.FC<{
 
       {badLines.length > 0 && (
         <div className="space-y-1 border-t border-[var(--go-line)] pt-2">
-          <div className="text-sm font-bold text-[var(--go-badge-rose-text)]">原手为何吃亏</div>
+          <div className="text-sm font-bold text-[var(--go-badge-rose-text)]">
+            {t('drillCard.whyOriginalBad')}
+          </div>
           <ul className="list-disc space-y-1 pl-4 text-[0.9375rem] leading-[1.6] text-[var(--go-text-1)]/92 [text-wrap:pretty]">
             {badLines.map((line, i) => (
               <li key={`bad-${i}`}>{line}</li>
@@ -81,7 +87,7 @@ const MistakeExplanationBlock: React.FC<{
       )}
 
       <div className="rounded-r-md border-l-[3px] border-[var(--go-accent)] bg-[var(--go-accent-soft)] py-2 pr-3 pl-3 text-sm leading-[1.6] font-medium text-[var(--go-accent-text)] [text-wrap:pretty]">
-        <span className="font-bold">棋理要点：</span>
+        <span className="font-bold">{t('drillCard.takeaway')}</span>
         {explanation.takeawayZh}
       </div>
     </div>
@@ -109,7 +115,8 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
   onRetryDrill,
   onNextDrill,
 }) => {
-  const addressedName = (playerDisplayName ?? '').trim() || '小光';
+  const { t } = useTranslation();
+  const addressedName = (playerDisplayName ?? '').trim() || t('common.characters.hikaruShort');
   const isLive = drillState.mode === 'live_mistake';
   const isSolved = drillState.status === 'solved';
   const isRevealed = drillState.status === 'revealed';
@@ -117,18 +124,23 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
   const hintUnlocked = !isSolved && !isRevealed && wrongCount >= DIRECTION_HINT_THRESHOLD;
   const remainForHint = Math.max(0, DIRECTION_HINT_THRESHOLD - wrongCount);
   const remainForReveal = Math.max(0, REVEAL_ANSWER_THRESHOLD - wrongCount);
-  const moverZh = drillState.mover === 'black' ? '黑' : '白';
+  const moverLabel =
+    drillState.mover === 'black' ? t('common.blackStone') : t('common.whiteStone');
 
   const stageLabel = isRevealed
-    ? `已揭晓正解 ${drillState.expectedCoord}`
+    ? t('drillCard.stageRevealed', { coord: drillState.expectedCoord })
     : hintUnlocked
-      ? `方向提示已开启 · 再试 ${remainForReveal} 遍揭晓解析`
-      : `自主思考 · 再试 ${remainForHint} 遍解锁方向提示`;
+      ? t('drillCard.stageHint', { remain: remainForReveal })
+      : t('drillCard.stageThink', { remain: remainForHint });
+
+  const cardTitle = isLive
+    ? t('drillCard.titleLive', { n: drillState.mistakeMoveNum })
+    : t('drillCard.titleDrill', { n: drillState.mistakeMoveNum });
 
   return (
     <aside
       role="region"
-      aria-label={`第 ${drillState.mistakeMoveNum} 手失误反思`}
+      aria-label={cardTitle}
       className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:max-h-full lg:min-h-0 lg:w-full lg:max-w-none lg:shrink-0"
     >
       <CornerFiligree />
@@ -139,16 +151,24 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           <span
             className={`${isSolved ? 'go-seal-jade' : isRevealed ? 'go-seal-gold' : isLive ? 'go-seal' : 'go-seal-gold'} shrink-0 px-2 py-0.5 text-xs font-bold`}
           >
-            {isSolved ? '破题' : isRevealed ? '揭晓' : isLive ? '警策' : '破局'}
+            {isSolved
+              ? t('drillCard.sealSolved')
+              : isRevealed
+                ? t('drillCard.sealRevealed')
+                : isLive
+                  ? t('drillCard.sealLive')
+                  : t('drillCard.sealDrill')}
           </span>
           <h3 className="go-font-display truncate text-base font-bold text-[var(--go-text-1)]">
-            第 {drillState.mistakeMoveNum} 手 · {isLive ? '失误反思' : '错题闯关'}
+            {cardTitle}
           </h3>
         </div>
         {!isSolved && !isRevealed && (drillState.gradeLabelZh || (drillState.ptLoss && drillState.ptLoss >= 1)) && (
           <span className="shrink-0 rounded-full bg-rose-500/18 px-2.5 py-0.5 text-xs font-semibold text-[var(--go-badge-rose-text)] ring-1 ring-rose-500/35 tabular-nums">
-            {drillState.gradeLabelZh ?? '失误'}
-            {drillState.ptLoss && drillState.ptLoss >= 1 ? ` -${drillState.ptLoss.toFixed(1)}目` : ''}
+            {drillState.gradeLabelZh ?? t('grades.mistake')}
+            {drillState.ptLoss && drillState.ptLoss >= 1
+              ? ` -${t('common.pts', { n: drillState.ptLoss.toFixed(1) })}`
+              : ''}
           </span>
         )}
         <div
@@ -210,7 +230,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           <div className="mb-1 flex items-center gap-1.5 text-sm font-bold text-[var(--go-accent-text)]">
             <Compass className="h-4 w-4 shrink-0" />
             <span className="go-font-display">
-              佐为指点 · 方向提示 · {drillState.directionHint.regionZh}
+              {t('drillCard.hintTitle', { region: drillState.directionHint.regionZh })}
             </span>
           </div>
           <p className="font-semibold text-[var(--go-text-1)] [text-wrap:pretty]">
@@ -230,16 +250,16 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
               <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-400" />
               <div className="min-w-0 flex-1">
                 <p className="font-semibold text-[var(--go-badge-emerald-text)] [text-wrap:pretty]">
-                  {drillState.feedback ?? `改对了！${drillState.solvedCoord} 是好手`}
+                  {drillState.feedback ??
+                    t('drillCard.solvedFallback', { coord: drillState.solvedCoord })}
                 </p>
                 {drillState.solvedQuality === 'good' &&
                   drillState.solvedCoord !== drillState.expectedCoord && (
                     <p className="mt-1 text-sm text-[var(--go-text-2)]">
-                      {addressedName}，这一手也很稳健（佐为一选是{' '}
-                      <span className="font-mono font-bold text-[var(--go-text-1)]">
-                        {drillState.expectedCoord}
-                      </span>
-                      ，可按需对比两手区别）。
+                      {t('drillCard.solvedAltNote', {
+                        name: addressedName,
+                        coord: drillState.expectedCoord,
+                      })}
                     </p>
                   )}
               </div>
@@ -259,15 +279,22 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           {drillState.evaluatingAttempt ? (
             <span className="inline-flex items-center gap-2 text-[var(--go-text-2)]">
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--go-accent)]" />
-              <span>佐为正在审视这一手…</span>
+              <span>{t('drillCard.evaluating')}</span>
             </span>
           ) : drillState.feedback ? (
             <span>{drillState.feedback}</span>
           ) : (
             <span className="text-[var(--go-text-2)]">
               {drillState.playedCoord
-                ? `${addressedName}，刚才 ${drillState.playedCoord} 略显吃亏。先静心观察全盘，为${moverZh}棋重找一步更好的着法（不限于一选）。`
-                : `${addressedName}，请静心观察全盘，为${moverZh}棋寻找一步更好的着法（不限于一选）。`}
+                ? t('drillCard.promptPlayed', {
+                    name: addressedName,
+                    coord: drillState.playedCoord,
+                    mover: moverLabel,
+                  })
+                : t('drillCard.promptNoPlayed', {
+                    name: addressedName,
+                    mover: moverLabel,
+                  })}
             </span>
           )}
         </div>
@@ -276,7 +303,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
       {/* 已试错点位紧凑胶囊记录 */}
       {!isSolved && !isRevealed && drillState.triedCoords.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 px-0.5">
-          <span className="text-xs text-[var(--go-text-3)]">已试：</span>
+          <span className="text-xs text-[var(--go-text-3)]">{t('drillCard.triedLabel')}</span>
           {drillState.triedCoords.map((c) => (
             <span
               key={c}
@@ -298,18 +325,18 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
               {onViewSolution && (
                 <Button variant="primary" size="sm" onClick={onViewSolution} className="gap-1">
                   <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span>正解 1–5</span>
+                  <span>{t('drillCard.viewSolution')}</span>
                 </Button>
               )}
               {onRetryDrill && (
                 <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1">
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>重做</span>
+                  <span>{t('drillCard.retry')}</span>
                 </Button>
               )}
               {hasNextDrill && onNextDrill && (
                 <Button variant="emerald" size="sm" onClick={onNextDrill} className="ml-auto gap-1">
-                  <span>下一关 ({unsolvedMistakeCount})</span>
+                  <span>{t('drillCard.nextDrill', { n: unsolvedMistakeCount })}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
               )}
@@ -319,25 +346,25 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
               {onViewSolution && (
                 <Button variant="primary" size="sm" onClick={onViewSolution} className="gap-1">
                   <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span>正解 1–5</span>
+                  <span>{t('drillCard.viewSolution')}</span>
                 </Button>
               )}
               {onRetryDrill && (
                 <Button variant="secondary" size="sm" onClick={onRetryDrill} className="gap-1">
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>重做</span>
+                  <span>{t('drillCard.retry')}</span>
                 </Button>
               )}
               {isLive
                 ? onKeepOriginalLiveMove && (
                     <Button variant="ghost" size="sm" onClick={onKeepOriginalLiveMove} className="ml-auto">
-                      保留原手继续
+                      {t('drillCard.keepOriginal')}
                     </Button>
                   )
                 : hasNextDrill &&
                   onNextDrill && (
                     <Button variant="emerald" size="sm" onClick={onNextDrill} className="ml-auto gap-1">
-                      <span>下一关 ({unsolvedMistakeCount})</span>
+                      <span>{t('drillCard.nextDrill', { n: unsolvedMistakeCount })}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Button>
                   )}
@@ -350,7 +377,7 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
                 onClick={onKeepOriginalLiveMove}
                 className="w-full"
               >
-                保留原手继续
+                {t('drillCard.keepOriginal')}
               </Button>
             )
           )}
@@ -376,6 +403,7 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
   onAskCoachDetail,
   onClose,
 }) => {
+  const { t } = useTranslation();
   const isAlternateGood = brief.solvedCoord !== brief.expectedCoord;
   const recoveredPts =
     brief.ptLoss !== undefined
@@ -387,16 +415,16 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
       : undefined;
   const lossBadgeText =
     recoveredPts !== undefined && recoveredPts >= 1
-      ? `挽回约 ${recoveredPts.toFixed(1)} 目`
+      ? t('drillCard.briefRecovered', { pts: recoveredPts.toFixed(1) })
       : brief.ptLoss !== undefined && brief.ptLoss >= 1
-        ? `原手约亏 ${brief.ptLoss.toFixed(1)} 目`
+        ? t('drillCard.briefOriginalLoss', { pts: brief.ptLoss.toFixed(1) })
         : null;
 
   return (
     <aside
       role="region"
       aria-live="polite"
-      aria-label={`第 ${brief.moveNum} 手破题简析`}
+      aria-label={t('drillCard.briefTitle', { n: brief.moveNum })}
       data-live-solved-brief="true"
       className="go-lacquer-frame go-modal-unfold relative flex w-full max-w-[440px] flex-col gap-2.5 overflow-hidden rounded-lg p-4 text-[var(--go-text-1)] lg:max-h-full lg:min-h-0 lg:w-full lg:max-w-none lg:shrink-0"
     >
@@ -405,9 +433,11 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
       {/* 顶栏：翠玉破题印 + 手数标题 + 挽回目数 + 显式关闭 */}
       <div className="relative flex shrink-0 items-center justify-between gap-2 pb-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="go-seal-jade shrink-0 px-2 py-0.5 text-xs font-bold">破题</span>
+          <span className="go-seal-jade shrink-0 px-2 py-0.5 text-xs font-bold">
+            {t('drillCard.sealSolved')}
+          </span>
           <h3 className="go-font-display truncate text-base font-bold text-[var(--go-text-1)]">
-            第 {brief.moveNum} 手
+            {t('drillCard.briefTitle', { n: brief.moveNum })}
           </h3>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -416,7 +446,7 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
               {lossBadgeText}
             </span>
           )}
-          <IconButton size="sm" onClick={onClose} aria-label="收起破题简析">
+          <IconButton size="sm" onClick={onClose} aria-label={t('drillCard.briefClose')}>
             <X className="h-3.5 w-3.5" />
           </IconButton>
         </div>
@@ -445,11 +475,7 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
               </p>
               {isAlternateGood && (
                 <p className="mt-1 text-sm text-[var(--go-text-2)]">
-                  这一手已稳妥化解危机（佐为一选是{' '}
-                  <span className="font-mono font-bold text-[var(--go-text-1)]">
-                    {brief.expectedCoord}
-                  </span>
-                  ，可对照下方思路）。
+                  {t('drillCard.briefAltNote', { coord: brief.expectedCoord })}
                 </p>
               )}
             </div>
@@ -470,11 +496,11 @@ export const MistakeSolvedBriefCard: React.FC<MistakeSolvedBriefCardProps> = ({
         {onAskCoachDetail && (
           <Button variant="secondary" size="sm" onClick={onAskCoachDetail} className="gap-1.5">
             <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />
-            <span>请佐为细讲</span>
+            <span>{t('drillCard.askCoach')}</span>
           </Button>
         )}
         <span className="ml-auto text-xs text-[var(--go-text-3)]">
-          已落子继续 · 落下一手自动收起
+          {t('drillCard.briefFooter')}
         </span>
       </div>
     </aside>

@@ -2,6 +2,7 @@
  * 拍照识谱转 SGF 校准台弹窗（支持实体棋盘静态局面 & 印刷带手数棋谱双模式）
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Camera, Check, Eraser, Image as ImageIcon, Wand2 } from 'lucide-react';
 import type { PlayerColor } from '../../shared/types';
 import { COLS_19, N, STAR_POINTS_19 } from '../core/board19';
@@ -59,6 +60,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
   onClose,
   onImportSgf,
 }) => {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -100,7 +102,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
     const url = URL.createObjectURL(file);
     imageUrlRef.current = url;
     setImageUrl(url);
-    setStatusText('请将四个蓝点拖到棋盘最外圈四个角点，再点击“自动识别”');
+    setStatusText(t('photoImport.statusAlign'));
     setIssues([]);
   };
 
@@ -125,13 +127,13 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
     const img = imgRef.current;
     if (!img || !naturalSize || !corners) return;
     setRecognizing(true);
-    setStatusText('正在进行透视矫正与 361 交叉点分析...');
+    setStatusText(t('photoImport.statusProcessing'));
     try {
       const canvas = document.createElement('canvas');
       canvas.width = naturalSize.w;
       canvas.height = naturalSize.h;
       const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('浏览器不支持 Canvas 图像读取');
+      if (!ctx) throw new Error(t('photoImport.statusNoCanvas'));
       ctx.drawImage(img, 0, 0);
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
@@ -152,15 +154,18 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
         const countStones = nextStones.filter(Boolean).length;
         setStatusText(
           ocrRes.moveNumbers.size > 0
-            ? `已识别 ${countStones} 颗棋子、${ocrRes.moveNumbers.size} 个手数，请核对右侧预览后导入`
-            : `已识别 ${countStones} 颗黑白棋子；可切到“标手数”工具顺次点选棋子标注手数后导入`,
+            ? t('photoImport.statusNumberedOk', {
+                stones: countStones,
+                nums: ocrRes.moveNumbers.size,
+              })
+            : t('photoImport.statusNumberedFallback', { stones: countStones }),
         );
       } else {
         const total = nextStones.filter(Boolean).length;
-        setStatusText(`已自动识别 ${total} 颗棋子，点击右侧小棋盘可随时增删修正`);
+        setStatusText(t('photoImport.statusPositionOk', { stones: total }));
       }
     } catch (err) {
-      setStatusText(err instanceof Error ? err.message : '识别失败');
+      setStatusText(err instanceof Error ? err.message : t('photoImport.statusFail'));
     } finally {
       setRecognizing(false);
     }
@@ -204,7 +209,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
       const sgf = buildStaticPositionSgf19({
         stones,
         nextPlayer,
-        title: '实拍导入局面',
+        title: t('photoImport.staticTitle'),
       });
       onImportSgf(sgf, 'position');
       onClose();
@@ -215,7 +220,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
       stones,
       moveNumbers,
       samePointNotes: parseSamePointAnnotations(captionNotes),
-      title: '书本拍谱复盘',
+      title: t('photoImport.numberedTitle'),
     });
     onImportSgf(res.sgf, 'numbered');
     onClose();
@@ -225,23 +230,23 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
     <GameModalShell
       open={open}
       onClose={onClose}
-      badgeZh="识谱"
-      title="拍照导入棋谱"
+      badgeZh={t('photoImport.badge')}
+      title={t('photoImport.title')}
       icon={<Camera className="h-4 w-4" />}
       maxWidthClass="max-w-5xl"
-      ariaLabel="拍照导入棋谱"
+      ariaLabel={t('photoImport.title')}
     >
       {/* 模式切换 */}
       <div className="shrink-0 px-6 pt-3">
         <div className="max-w-xs">
           <GameTokenPicker
-            ariaLabel="选择拍照识谱模式"
+            ariaLabel={t('photoImport.modeAria')}
             columnsClass="grid-cols-2"
             value={mode}
             onChange={setMode}
             options={[
-              { value: 'position', label: '棋盘摆子局面' },
-              { value: 'numbered', label: '书本带手数棋谱' },
+              { value: 'position', label: t('photoImport.modePosition') },
+              { value: 'numbered', label: t('photoImport.modeNumbered') },
             ]}
           />
         </div>
@@ -253,10 +258,10 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <Button variant="secondary" size="md" onClick={() => cameraInputRef.current?.click()}>
-                <Camera className="h-4 w-4" /> 拍照
+                <Camera className="h-4 w-4" /> {t('photoImport.takePhoto')}
               </Button>
               <Button variant="secondary" size="md" onClick={() => fileInputRef.current?.click()}>
-                <ImageIcon className="h-4 w-4" /> 选择相册图片
+                <ImageIcon className="h-4 w-4" /> {t('photoImport.pickImage')}
               </Button>
               <Button
                 variant="primary"
@@ -266,7 +271,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                 className="ml-auto"
               >
                 <Wand2 className="h-4 w-4" />
-                {recognizing ? '识别中...' : '自动识别'}
+                {recognizing ? t('photoImport.recognizing') : t('photoImport.autoRecognize')}
               </Button>
               <input
                 ref={cameraInputRef}
@@ -303,7 +308,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                   <img
                     ref={imgRef}
                     src={imageUrl}
-                    alt="待识别棋谱"
+                    alt={t('photoImport.imgAlt')}
                     onLoad={handleImageLoaded}
                     className="max-h-[46vh] w-auto object-contain select-none"
                   />
@@ -343,27 +348,27 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                           touchAction: 'none',
                         }}
                         className="absolute grid h-9 w-9 -translate-x-1/2 -translate-y-1/2 place-items-center"
-                        aria-label={`棋盘角点 ${idx + 1}`}
+                        aria-label={t('photoImport.cornerAria', { n: idx + 1 })}
                       >
                         <span className="h-4 w-4 rounded-full border-2 border-white bg-sky-500 shadow-md" />
                       </button>
                     ))}
                 </div>
               ) : (
-                <p className="text-xs text-[var(--go-text-3)]">上传棋盘或棋书照片后在此对齐四个边角</p>
+                <p className="text-xs text-[var(--go-text-3)]">{t('photoImport.uploadHint')}</p>
               )}
             </div>
 
             {mode === 'numbered' && (
               <div className="space-y-1">
                 <label className="text-xs font-medium text-[var(--go-text-2)]">
-                  谱底同位附注（选填，如：112同45，153粘于87）
+                  {t('photoImport.captionLabel')}
                 </label>
                 <input
                   type="text"
                   value={captionNotes}
                   onChange={(e) => setCaptionNotes(e.target.value)}
-                  placeholder="例如：112同45 153同87"
+                  placeholder={t('photoImport.captionPlaceholder')}
                   className="go-input w-full rounded-lg px-3 py-1.5 text-xs"
                 />
               </div>
@@ -380,21 +385,21 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                 size="sm"
                 onClick={() => setTool('black')}
               >
-                <span className="h-3 w-3 rounded-full bg-black ring-1 ring-white/40" /> 补黑子
+                <span className="h-3 w-3 rounded-full bg-black ring-1 ring-white/40" /> {t('photoImport.addBlack')}
               </Button>
               <Button
                 variant={tool === 'white' ? 'primary' : 'subtle'}
                 size="sm"
                 onClick={() => setTool('white')}
               >
-                <span className="h-3 w-3 rounded-full bg-white ring-1 ring-stone-400" /> 补白子
+                <span className="h-3 w-3 rounded-full bg-white ring-1 ring-stone-400" /> {t('photoImport.addWhite')}
               </Button>
               <Button
                 variant={tool === 'erase' ? 'primary' : 'subtle'}
                 size="sm"
                 onClick={() => setTool('erase')}
               >
-                <Eraser className="h-3.5 w-3.5" /> 擦除
+                <Eraser className="h-3.5 w-3.5" /> {t('photoImport.erase')}
               </Button>
               {mode === 'numbered' ? (
                 <div className="ml-auto flex items-center gap-1.5">
@@ -408,7 +413,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                         : 'bg-[var(--go-surface-2)] text-[var(--go-text-2)] hover:text-[var(--go-text-1)]',
                     ].join(' ')}
                   >
-                    标手数 (#{nextNumberToAssign})
+                    {t('photoImport.markNumber', { n: nextNumberToAssign })}
                   </button>
                   <input
                     type="number"
@@ -427,7 +432,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                     className={`relative inline-flex min-h-8 items-center rounded-lg px-2.5 ${nextPlayer === 'black' ? 'go-segmented-active font-semibold' : 'text-[var(--go-text-2)]'}`}
                   >
                     <TouchTarget axis="vertical" />
-                    轮黑下
+                    {t('photoImport.blackToPlay')}
                   </button>
                   <button
                     type="button"
@@ -435,7 +440,7 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
                     className={`relative inline-flex min-h-8 items-center rounded-lg px-2.5 ${nextPlayer === 'white' ? 'go-segmented-active font-semibold' : 'text-[var(--go-text-2)]'}`}
                   >
                     <TouchTarget axis="vertical" />
-                    轮白下
+                    {t('photoImport.whiteToPlay')}
                   </button>
                 </div>
               )}
@@ -490,10 +495,10 @@ export const PhotoImportModal: React.FC<PhotoImportModalProps> = ({
       {/* 底部确认栏 */}
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--go-line)] px-6 py-3.5">
         <Button variant="secondary" size="md" onClick={onClose}>
-          取消
+          {t('common.cancel')}
         </Button>
         <Button variant="emerald" size="md" onClick={handleConfirmImport}>
-          <Check className="h-4 w-4" /> 导入棋盘并开始分析
+          <Check className="h-4 w-4" /> {t('photoImport.confirmImport')}
         </Button>
       </div>
     </GameModalShell>

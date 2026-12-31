@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import { getDefaultKomiForRuleset, type GoRuleset, isTerritoryRuleset } from '../../shared/rules';
+import { getActiveLocale, i18n } from '../i18n';
+import { formatStandardRankForLocale, type GameResultReason } from '../../shared/i18n';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type {
   KeyMomentItem,
@@ -59,6 +62,7 @@ import type { EvaluateMoveNodeFn } from './useCoachActions';
 export interface FinalizeSettlementArgs {
   resultCode: string;
   resultZh: string;
+  resultReason?: GameResultReason;
   sublineZh?: string;
   winner: StoneNumColor | 0;
   marginAbs: number;
@@ -94,6 +98,7 @@ export interface UseGamePlayActionsOptions {
   opponentMode: OpponentMode;
   opponentModeRef: MutableRefObject<OpponentMode>;
   setOpponentMode: Dispatch<SetStateAction<OpponentMode>>;
+  defaultRuleset?: GoRuleset;
   setupDraft: BoardSetupDraft | null;
   setSetupDraft: Dispatch<SetStateAction<BoardSetupDraft | null>>;
   currentKyu: number;
@@ -166,6 +171,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     opponentMode,
     opponentModeRef,
     setOpponentMode,
+    defaultRuleset = 'chinese',
     setupDraft,
     setSetupDraft,
     currentKyu,
@@ -283,10 +289,15 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (shouldAiResign19({ board: targetNode.board, kyu, analysis })) {
         aiInFlightNodeIdRef.current = null;
         setAiThinking(false);
+        const locale = getActiveLocale();
+        const t = i18n.getFixedT(locale);
         finalizeGameSettlement({
           resultCode: playerNumColor === BLACK ? 'B+R' : 'W+R',
-          resultZh: `${playerNumColor === BLACK ? '黑' : '白'}中盘胜（AI 投子认输）`,
-          sublineZh: '盘面差距已难以挽回，AI 主动投子认输',
+          resultZh: t('scoring.aiResignResult', {
+            winner: playerNumColor === BLACK ? t('common.black') : t('common.white'),
+          }),
+          resultReason: 'ai_resign',
+          sublineZh: t('scoring.resignSubline'),
           winner: playerNumColor,
           marginAbs: Math.max(20, Math.abs(analysis.blackScoreLead)),
         });
@@ -316,11 +327,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         }
         if (tree.isOver()) {
           const dead = estimateDeadStones19(tree.board, analysis.blackOwnership);
-          const sc = tree.scoreChinese(dead);
+          const locale = getActiveLocale();
+          const t = i18n.getFixedT(locale);
+          const sc = tree.scoreByRuleset(dead, tree.current, locale);
+          const baseSub = isTerritoryRuleset(tree.ruleset)
+            ? t('scoring.confirmedTerritory', { ruleset: t(`common.rulesets.${tree.ruleset}`) })
+            : t('scoring.confirmedChinese');
           finalizeGameSettlement({
             resultCode: sc.resultCode,
             resultZh: sc.resultZh,
-            sublineZh: '双方连续停一手，按中国规则自动数子结算',
+            resultReason: 'count',
+            sublineZh: `${baseSub}${sc.captureHistoryIncomplete ? t('scoring.captureIncompleteNote') : ''}`,
             winner: sc.winner,
             marginAbs: Math.abs(sc.margin),
             deadStones: dead,
@@ -337,7 +354,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     } catch (err) {
       if (isEngineCancelledError(err)) return;
       if (aiEpochRef.current === myEpoch && gameEpochRef.current === myGameEpoch) {
-        showToast(err instanceof Error ? err.message : 'AI 思考出错');
+        showToast(
+          err instanceof Error
+            ? err.message
+            : i18n.getFixedT(getActiveLocale())('game.toastAiError'),
+        );
       }
     } finally {
       if (aiEpochRef.current === myEpoch && aiInFlightNodeIdRef.current === targetNodeId) {
@@ -546,11 +567,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (gameEpochRef.current !== myGameEpoch || treeRef.current !== tree) {
         return;
       }
-      const sc = tree.scoreChinese(dead);
+      const locale = getActiveLocale();
+      const t = i18n.getFixedT(locale);
+      const sc = tree.scoreByRuleset(dead, tree.current, locale);
+      const baseSub = isTerritoryRuleset(tree.ruleset)
+        ? t('scoring.confirmedTerritory', { ruleset: t(`common.rulesets.${tree.ruleset}`) })
+        : t('scoring.confirmedChinese');
       finalizeGameSettlement({
         resultCode: sc.resultCode,
         resultZh: sc.resultZh,
-        sublineZh: '双方连续停一手，按中国规则自动数子结算',
+        resultReason: 'count',
+        sublineZh: `${baseSub}${sc.captureHistoryIncomplete ? t('scoring.captureIncompleteNote') : ''}`,
         winner: sc.winner,
         marginAbs: Math.abs(sc.margin),
         deadStones: dead,
@@ -672,6 +699,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       kyu: number;
       playerColor: PlayerColor;
       handicap: number;
+      ruleset?: GoRuleset;
+      komi?: number;
       enterSetup?: boolean;
     }) => {
       clearMistakeGate();
@@ -691,8 +720,10 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       }
       setMessages([]);
 
+      const nextRuleset: GoRuleset = startOpts.ruleset ?? defaultRuleset;
       const nextTree = new GameTree19({
-        komi: startOpts.handicap >= 2 ? 0.5 : 7.5,
+        ruleset: nextRuleset,
+        komi: startOpts.komi ?? getDefaultKomiForRuleset(nextRuleset, startOpts.handicap),
         handicap: startOpts.handicap,
       });
       treeRef.current = nextTree;
@@ -728,6 +759,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       beginGameSwitch,
       bumpTree,
       currentKyuRef,
+      defaultRuleset,
       lastSavedSgfRef,
       opponentModeRef,
       pendingInitialSyncGameRef,
@@ -785,8 +817,9 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
 
   const handleCommitSetupMode = useCallback(() => {
     if (!setupDraft) return;
+    const t = i18n.getFixedT(getActiveLocale());
     const komi = treeRef.current.komi;
-    const built = buildGameTreeFromSetupDraft(setupDraft, komi);
+    const built = buildGameTreeFromSetupDraft(setupDraft, komi, treeRef.current.ruleset);
     if (!built.ok) {
       const samplePt = built.zeroLibertyPoints[0];
       const sampleCoord = samplePt !== undefined ? ptToCoord(samplePt) : '';
@@ -795,8 +828,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       }
       showToast(
         sampleCoord && sampleCoord !== 'PASS'
-          ? `盘面存在无气棋子（如 ${sampleCoord}），请先留气或擦除后再完成`
-          : '盘面存在无气棋子，请先留气或擦除后再完成',
+          ? t('game.toastSetupZeroLibCoord', { coord: sampleCoord })
+          : t('game.toastSetupZeroLib'),
       );
       return;
     }
@@ -841,7 +874,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
             prevEntry?.title ||
             built.tree.info.EV ||
             built.tree.info.GN ||
-            (mode === 'human' ? '人人对弈' : `人机对弈 (${formatStandardRank(currentKyuRef.current)})`),
+            (mode === 'human'
+              ? t('game.humanPlayingTitle')
+              : t('game.aiPlayingTitle', {
+                  rank: formatStandardRankForLocale(currentKyuRef.current, getActiveLocale()),
+                })),
           moveCount: 0,
           kyu: prevEntry?.kyu ?? currentKyuRef.current,
           playerColor,
@@ -849,6 +886,9 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
           studyMode: prevEntry?.studyMode ?? studyMode,
           handicap: built.tree.handicap,
           komi: built.tree.komi,
+          ruleset: built.tree.ruleset,
+          resultCode: undefined,
+          resultReason: undefined,
           resultZh: undefined,
           updatedAt: now,
         }),
@@ -862,7 +902,14 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       currentKyu: currentKyuRef.current,
     });
     bumpTree();
-    showToast(`已设为初始局面，${setupDraft.toPlay === 'white' ? '白先' : '黑先'}从第 0 手开始试下`);
+    showToast(
+      t('game.toastSetupCommitted', {
+        side:
+          setupDraft.toPlay === 'white'
+            ? t('game.setupToPlayWhite')
+            : t('game.setupToPlayBlack'),
+      }),
+    );
   }, [
     beginGameSwitch,
     bumpTree,
@@ -937,12 +984,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
             title:
               loaded.info.EV ||
               loaded.info.GN ||
-              (asStudy ? '棋谱复盘研究' : `人机对弈 (${formatStandardRank(currentKyu)})`),
+              (asStudy
+                ? i18n.getFixedT(getActiveLocale())('game.studyTitle')
+                : i18n.getFixedT(getActiveLocale())('game.aiPlayingTitle', {
+                    rank: formatStandardRankForLocale(currentKyu, getActiveLocale()),
+                  })),
             moveCount: Math.max(0, loaded.mainLine(loaded.root).length - 1),
             kyu: currentKyu,
             playerColor,
             opponentMode: 'ai',
             studyMode: asStudy,
+            ruleset: loaded.ruleset,
             handicap: loaded.handicap,
             komi: loaded.komi,
             updatedAt: now,
@@ -953,9 +1005,17 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         pushAppRoute({ view: targetView, gameId: newId, moveNum: asStudy ? endMoveNum : null });
         bumpTree();
 
-        showToast(asStudy ? '棋谱已导入' : '实拍局面已导入');
+        showToast(
+          i18n.getFixedT(getActiveLocale())(
+            asStudy ? 'game.toastSgfImported' : 'game.toastPhotoImported',
+          ),
+        );
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'SGF 棋谱解析失败');
+        showToast(
+          err instanceof Error
+            ? err.message
+            : i18n.getFixedT(getActiveLocale())('game.toastSgfParseFailed'),
+        );
       }
     },
     [
@@ -999,7 +1059,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       }
       const snap = loadLocalGameSnapshot(targetGameId);
       if (!snap?.sgf) {
-        showToast('本地暂未缓存该局 SGF，请先点进该局加载后再导出');
+        showToast(i18n.getFixedT(getActiveLocale())('game.toastNoCachedSgf'));
         return;
       }
       downloadSgfString(snap.sgf, targetGameId);
@@ -1022,7 +1082,10 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
           setPlayerColor(hydrated.playerColor);
           setOpponentMode(hydrated.opponentMode);
           opponentModeRef.current = hydrated.opponentMode;
-          const derivedScoring = deriveFinishedScoringFromTree(hydrated.tree);
+          const derivedScoring = deriveFinishedScoringFromTree(
+            hydrated.tree,
+            hydrated.deadStoneCoords,
+          );
           setScoringState(derivedScoring);
           if (derivedScoring) settledGamesRef.current.add(fallback.gameId);
           if (hydrated.hydrated && hydrated.sgf) {
@@ -1039,7 +1102,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
           setGameId(fallback.gameId);
         } else {
           const freshId = createGameId();
-          treeRef.current = new GameTree19({ komi: 7.5 });
+          treeRef.current = new GameTree19({ ruleset: defaultRuleset });
           setOpponentMode('ai');
           opponentModeRef.current = 'ai';
           setScoringState(null);
@@ -1047,11 +1110,12 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         }
         bumpTree();
       }
-      showToast('已删除该局棋谱记录');
+      showToast(i18n.getFixedT(getActiveLocale())('game.toastGameDeleted'));
     },
     [
       beginGameSwitch,
       bumpTree,
+      defaultRuleset,
       gameId,
       lastSavedSgfRef,
       opponentModeRef,
@@ -1105,7 +1169,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       if (wasAiThinking) {
         bumpTree();
       }
-      showToast(`AI 陪练已调为 ${formatStandardRank(nextKyu)}`);
+      showToast(
+        i18n.getFixedT(getActiveLocale())('game.toastRankAdjusted', {
+          rank: formatStandardRankForLocale(nextKyu, getActiveLocale()),
+        }),
+      );
     },
     [
       abortAiInFlight,

@@ -8,6 +8,7 @@
  * 缓存落地后二次打开自动从本地 OPFS / Cache 唤醒，确保进入棋桌即满血双核就绪。
  */
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -21,6 +22,7 @@ import {
   MAIN_B18_CACHE_KEY,
   type ModelLoadProgress,
 } from '../engine/modelCache';
+import { i18n } from '../i18n';
 import { BrandLogoIcon } from './BrandLogoIcon';
 import { CornerFiligree } from './ui/GameModalShell';
 import { Button } from './ui/TouchControls';
@@ -132,34 +134,36 @@ function formatMb(bytes: number): string {
 /** 将底层网络/文件报错转化为普通用户易懂的友好提示，避免暴露技术术语与内部路径 */
 export function formatUserFacingBootError(rawError: string): string {
   if (/failed to fetch|networkerror|network|offline|load failed/i.test(rawError)) {
-    return '网络连接中断，请检查网络后重新加载。';
+    return i18n.t('boot.errNetwork');
   }
   if (/http\s+\d+|html|二进制|权重|无法加载模型/i.test(rawError)) {
-    return '对局资源暂时无法获取，请检查网络或稍后重新加载。';
+    return i18n.t('boot.errFetch');
   }
-  return '对局资源加载未完成，请点击重新加载再试一次。';
+  return i18n.t('boot.errGeneric');
 }
 
 function describeSlotStatus(slot: BootModelSlotProgress, hasError: boolean): string {
   switch (slot.phase) {
     case 'waiting':
-      return hasError ? '尚未开始' : '等待中';
+      return hasError ? i18n.t('boot.statusNotStarted') : i18n.t('boot.statusWaiting');
     case 'checking_cache':
-      return '准备中…';
+      return i18n.t('boot.statusPreparing');
     case 'downloading': {
       const loaded = slot.loadedBytes ?? 0;
       const total = slot.totalBytes ?? 0;
       if (total > 0) {
-        return `下载中 ${formatMb(loaded)} / ${formatMb(total)} MB`;
+        return i18n.t('boot.statusDownloading', { loaded: formatMb(loaded), total: formatMb(total) });
       }
-      return loaded > 0 ? `下载中 ${formatMb(loaded)} MB` : '连接中…';
+      return loaded > 0
+        ? i18n.t('boot.statusDownloadingUnknown', { loaded: formatMb(loaded) })
+        : i18n.t('boot.statusConnecting');
     }
     case 'decompressing':
-      return slot.fromCache ? '正在载入…' : '整理数据中…';
+      return slot.fromCache ? i18n.t('boot.statusLoadingCache') : i18n.t('boot.statusUnpacking');
     case 'compiling_gpu':
-      return '即将就绪…';
+      return i18n.t('boot.statusCompiling');
     case 'ready':
-      return '已就绪';
+      return i18n.t('boot.statusReady');
   }
 }
 
@@ -176,23 +180,29 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
   retrying,
   onRetry,
 }) => {
+  const { t } = useTranslation();
   const overallPct = computeOverallBootPercent(progress);
   const slots = [progress.main, progress.human] as const;
   const activeSlot = slots.find((s) => s.phase !== 'ready' && s.phase !== 'waiting') ?? slots[0];
   const anyDownloading = slots.some((s) => s.phase === 'downloading');
   const allFromCacheSoFar = !anyDownloading && slots.some((s) => s.fromCache === true);
 
+  const slotTitle = (s: BootModelSlotProgress) =>
+    s.slot === 'main' ? t('boot.mainTitle') : t('boot.humanTitle');
+  const slotSub = (s: BootModelSlotProgress) =>
+    s.slot === 'main' ? t('boot.mainSub') : t('boot.humanSub');
+
   const headlineZh = error
-    ? '资源加载中断，请重试'
+    ? t('boot.headlineError')
     : allFromCacheSoFar
-      ? '正在唤醒本地棋局，马上就好'
-      : '首次进入，正在准备对局资源';
+      ? t('boot.headlineWake')
+      : t('boot.headlineFirst');
 
   const activeStepZh = error
-    ? '两项对局资源全部完成后即可入座'
+    ? t('boot.stepError')
     : activeSlot.phase === 'waiting'
-      ? '正在整理棋盘，请稍候…'
-      : `${activeSlot.titleZh} · ${describeSlotStatus(activeSlot, false)}`;
+      ? t('boot.stepWaiting')
+      : `${slotTitle(activeSlot)} · ${describeSlotStatus(activeSlot, false)}`;
 
   return (
     <div
@@ -215,7 +225,7 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
               id="engine-boot-gate-title"
               className="go-font-display text-xl font-bold tracking-wide text-[var(--go-text-1)]"
             >
-              弈境
+              {t('common.brand')}
             </h1>
             <p className="mt-0.5 text-sm text-[var(--go-text-2)]">{headlineZh}</p>
           </div>
@@ -233,7 +243,7 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
           </div>
           <div
             role="progressbar"
-            aria-label="对局资源加载总进度"
+            aria-label={t('boot.progressAria')}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={overallPct}
@@ -288,13 +298,13 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="go-font-display text-sm font-bold text-[var(--go-text-1)]">
-                          {idx + 1}/2 {slot.titleZh}
+                          {idx + 1}/2 {slotTitle(slot)}
                         </span>
                         <span className="font-mono text-xs text-[var(--go-text-3)] tabular-nums">
-                          约 {slot.approxSizeMb}MB
+                          {t('boot.approxSize', { mb: slot.approxSizeMb })}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-xs text-[var(--go-text-3)]">{slot.subtitleZh}</p>
+                      <p className="mt-0.5 text-xs text-[var(--go-text-3)]">{slotSub(slot)}</p>
                     </div>
                   </div>
                   <span
@@ -309,7 +319,7 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
                             : 'text-[var(--go-text-3)]',
                     ].join(' ')}
                   >
-                    {isFailedSlot ? '下载中断' : describeSlotStatus(slot, Boolean(error))}
+                    {isFailedSlot ? t('boot.statusFailed') : describeSlotStatus(slot, Boolean(error))}
                   </span>
                 </div>
 
@@ -344,19 +354,19 @@ export const EngineBootGate: React.FC<EngineBootGateProps> = ({
                 className="gap-1.5"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${retrying ? 'animate-spin' : ''}`} />
-                <span>{retrying ? '正在加载…' : '重新加载'}</span>
+                <span>{retrying ? t('boot.retrying') : t('boot.retry')}</span>
               </Button>
             </div>
             <details className="pt-0.5 text-xs text-[var(--go-text-3)]">
               <summary className="cursor-pointer select-none hover:text-[var(--go-text-2)]">
-                查看错误详情
+                {t('boot.errorDetails')}
               </summary>
               <p className="mt-1.5 break-all font-mono text-xs text-[var(--go-text-3)]">{error}</p>
             </details>
           </div>
         ) : (
           <p className="text-center text-xs leading-relaxed text-[var(--go-text-3)]">
-            首次加载约 95 MB，完成后将保存在本机，下次打开无需等待。
+            {t('boot.footerNote')}
           </p>
         )}
       </div>

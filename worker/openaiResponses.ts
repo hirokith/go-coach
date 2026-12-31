@@ -5,9 +5,10 @@
  * 原生支持多档 `reasoning.effort`、`previous_response_id` 推理链续接、`prompt_cache_key`
  * 以及分阶段流式空闲看门狗（收到任意 SSE 数据块即自动续期，绝不因固定总时长误杀推理流）。
  */
+import type { AppLocale } from '../shared/i18n';
 import type { LlmTokenUsage } from '../shared/credits';
 import { createStreamWatchdog } from './llmProvider';
-import { COACH_CLIENT_TOOLS_SCHEMA, STATIC_COACH_INSTRUCTIONS } from './prompt';
+import { COACH_CLIENT_TOOLS_SCHEMA, getStaticCoachInstructions } from './prompt';
 
 export type ReasoningEffortLevel = 'none' | 'low' | 'medium' | 'high';
 
@@ -40,6 +41,7 @@ export interface StreamResponsesOptions {
   model: string;
   effort: ReasoningEffortLevel;
   promptCacheKey: string;
+  locale?: AppLocale;
   previousResponseId?: string | null;
   input: ResponseInputItem[];
   onTextDelta: (delta: string) => void;
@@ -59,7 +61,7 @@ export async function streamOpenAiResponses(
 
   const body: Record<string, unknown> = {
     model: opts.model,
-    instructions: STATIC_COACH_INSTRUCTIONS,
+    instructions: getStaticCoachInstructions(opts.locale ?? 'zh-CN'),
     input: opts.input,
     tools: COACH_CLIENT_TOOLS_SCHEMA,
     prompt_cache_key: opts.promptCacheKey,

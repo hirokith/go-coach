@@ -1,6 +1,8 @@
 /**
  * PlayerDO 云同步共享数据结构（段位档案 / 偏好 / 对局列表与 SGF / 错题本）
  */
+import type { AppLocale, GameResultReason } from './i18n';
+import type { GoRuleset } from './rules';
 import type { OpponentMode, PlayerColor, PlayerProfileState } from './types';
 
 export interface SyncedPreferences {
@@ -8,6 +10,8 @@ export interface SyncedPreferences {
   soundEnabled?: boolean;
   boardPerspective?: 'pedestal' | 'tilt';
   showMoveNumbers?: boolean;
+  locale?: AppLocale;
+  defaultRuleset?: GoRuleset;
   updatedAt: number;
 }
 
@@ -19,8 +23,11 @@ export interface SyncedGameEntry {
   playerColor: PlayerColor;
   opponentMode?: OpponentMode;
   studyMode: boolean;
+  ruleset?: GoRuleset;
   handicap?: number;
   komi?: number;
+  resultCode?: string;
+  resultReason?: GameResultReason;
   resultZh?: string;
   updatedAt: number;
 }
@@ -31,6 +38,7 @@ export interface SyncedGameSnapshot {
   opponentMode?: OpponentMode;
   studyMode: boolean;
   cursorDepth?: number;
+  deadStoneCoords?: string[];
   updatedAt: number;
 }
 

@@ -8,6 +8,7 @@
  * 4. 完整保留工具调用轮次的原始 `parts`（含 `thought: true` 与 `thoughtSignature`），同时严禁内部思考文本混入对外讲评流；
  * 5. 采用分阶段流式活跃看门狗（收到任意思考块或正文增量即自动续期），避免固定总时长截断长回复。
  */
+import type { AppLocale } from '../shared/i18n';
 import type { LlmTokenUsage } from '../shared/credits';
 import { createStreamWatchdog } from './llmProvider';
 import type {
@@ -15,7 +16,7 @@ import type {
   ReasoningEffortLevel,
   ResponseInputItem,
 } from './openaiResponses';
-import { COACH_CLIENT_TOOLS_SCHEMA, STATIC_COACH_INSTRUCTIONS } from './prompt';
+import { COACH_CLIENT_TOOLS_SCHEMA, getStaticCoachInstructions } from './prompt';
 
 export interface GeminiFunctionCallPart {
   name: string;
@@ -52,6 +53,7 @@ export interface StreamGeminiOptions {
   baseUrl: string;
   model: string;
   effort: ReasoningEffortLevel;
+  locale?: AppLocale;
   input: ResponseInputItem[];
   /** 工具续接轮次传入的完整上下文（含上一轮 model 的原始 parts 及 thoughtSignature） */
   continuationContents?: GeminiContent[];
@@ -161,7 +163,7 @@ export async function streamGeminiResponses(
 
   const body: Record<string, unknown> = {
     systemInstruction: {
-      parts: [{ text: STATIC_COACH_INSTRUCTIONS }],
+      parts: [{ text: getStaticCoachInstructions(opts.locale ?? 'zh-CN') }],
     },
     contents: requestContents,
     tools: [{ functionDeclarations: GEMINI_FUNCTION_DECLARATIONS }],

@@ -4,59 +4,106 @@
  * 直接基于浏览器本地 KataGo b18 产出的 `MoveFactSheet`、`KeyMoments` 与 `BoardSelectionContext`
  * 生成自然中文简评与棋盘动态摆图指令 (`BoardDemoInstruction`)，绝不反复弹出配置报错刷屏。
  */
+import type { AppLocale } from '../shared/i18n';
+import { formatRulesetNameForLocale } from '../shared/i18n';
 import type { ClientToServerMessage } from '../shared/protocol';
 import { type BoardDemoInstruction, formatRefutationClauseZh } from '../shared/types';
+import { getWorkerT } from './i18n';
 
 export function buildLocalFallbackCoachReply(
   msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>,
   playerNameRaw?: string,
+  localeOverride?: AppLocale,
 ): { text: string; demo?: BoardDemoInstruction } {
-  const playerName = (playerNameRaw ?? '').trim() || '小光';
+  const locale: AppLocale = localeOverride ?? msg.locale ?? 'zh-CN';
+  const t = getWorkerT(locale);
+  const playerName = (playerNameRaw ?? '').trim() || t('common.characters.hikaruShort');
+  const ruleSuffix =
+    msg.ruleset && typeof msg.komi === 'number'
+      ? `\n${t('fallbackCoach.summaryRuleTag', {
+          ruleset: formatRulesetNameForLocale(msg.ruleset, locale),
+          komi: msg.komi,
+        })}`
+      : '';
   // 1. 棋盘手指圈选 / 候选点提问
   if (msg.boardSelection) {
     const sel = msg.boardSelection;
     if (sel.kind === 'single_empty' && sel.candidateMoveFact) {
       const cf = sel.candidateMoveFact;
+      const gradeLabel =
+        locale === 'zh-CN' && cf.gradeLabelZh ? cf.gradeLabelZh : t(`grades.${cf.grade}`);
       const notes = cf.tacticalNotesZh.length > 0 ? `${cf.tacticalNotesZh.join('；')}。` : '';
+      const pvText =
+        cf.playedPv.length > 0
+          ? t('fallbackCoach.singlePv', { pv: cf.playedPv.slice(0, 4).join(' → ') })
+          : '';
       if (cf.grade === 'best' || cf.grade === 'good') {
-        const openingText =
-          cf.grade === 'best'
-            ? `${playerName}，你选的 ${cf.playedCoord} 正是${cf.gradeLabelZh}！`
-            : `${playerName}，你选的 ${cf.playedCoord} 下法较为${cf.gradeLabelZh}。`;
         return {
-          text: `${openingText}${notes}${
-            cf.playedPv.length > 0 ? `后续预期应对大致为：${cf.playedPv.slice(0, 4).join(' → ')}。` : ''
-          }`,
+          text: `${t(cf.grade === 'best' ? 'fallbackCoach.singleBest' : 'fallbackCoach.singleGood', {
+            name: playerName,
+            coord: cf.playedCoord,
+            grade: gradeLabel,
+            notes,
+            pv: pvText,
+          })}${ruleSuffix}`,
           demo: {
             fromNodeId: msg.nodeId,
             moves: [cf.playedCoord, ...cf.playedPv.slice(0, 3)],
             highlights: [
-              { coord: cf.playedCoord, tone: 'good', label: cf.grade === 'best' ? '最佳' : '稳健' },
+              {
+                coord: cf.playedCoord,
+                tone: 'good',
+                label: cf.grade === 'best' ? t('fallbackCoach.hlBest') : t('fallbackCoach.hlGood'),
+              },
             ],
           },
         };
       }
       return {
-        text: `${playerName}，如果下一步走 ${cf.playedCoord}，评估为“${cf.gradeLabelZh}”（约亏 ${cf.ptLoss} 目）。${notes}相比之下，佐为更推荐下在 ${cf.bestCoord}，已在棋盘上为你标出绿圈变化。`,
+        text: `${t('fallbackCoach.singleBad', {
+          name: playerName,
+          coord: cf.playedCoord,
+          grade: gradeLabel,
+          loss: cf.ptLoss,
+          notes,
+          best: cf.bestCoord,
+        })}${ruleSuffix}`,
         demo: {
           fromNodeId: msg.nodeId,
           moves: cf.bestPv.slice(0, 4),
           highlights: [
-            { coord: cf.bestCoord, tone: 'good', label: '推荐' },
-            { coord: cf.playedCoord, tone: 'bad', label: '偏缓' },
+            { coord: cf.bestCoord, tone: 'good', label: t('fallbackCoach.hlRec') },
+            { coord: cf.playedCoord, tone: 'bad', label: t('fallbackCoach.hlSlow') },
           ],
         },
       };
     }
 
-    const parts: string[] = [`【${sel.summaryZh} 读盘分析】`];
+    const parts: string[] = [t('fallbackCoach.selectionHeader', { summary: sel.summaryZh })];
     if (sel.chains.length > 0) {
       for (const ch of sel.chains.slice(0, 4)) {
-        const colZh = ch.color === 'black' ? '黑棋' : '白棋';
-        const statusZh = ch.inAtari
-          ? '正处于被打吃状态（仅剩1气！）'
-          : `当前 ${ch.liberties} 口气${ch.survivalZh ? `，引擎判定“${ch.survivalZh}”` : ''}`;
-        parts.push(`• ${ch.repCoord} 一带${colZh}（${ch.stoneCount}子）：${statusZh}。`);
+        const colLabel = ch.color === 'black' ? t('common.blackStone') : t('common.whiteStone');
+        if (ch.inAtari) {
+          parts.push(
+            t('fallbackCoach.chainAtari', {
+              coord: ch.repCoord,
+              color: colLabel,
+              count: ch.stoneCount,
+            }),
+          );
+        } else {
+          parts.push(
+            t('fallbackCoach.chainLiberties', {
+              coord: ch.repCoord,
+              color: colLabel,
+              count: ch.stoneCount,
+              libs: ch.liberties,
+              survival: ch.survivalZh
+                ? t('fallbackCoach.survivalSuffix', { status: ch.survivalZh })
+                : '',
+            }),
+          );
+        }
       }
     }
 
@@ -66,27 +113,31 @@ export function buildLocalFallbackCoachReply(
 
     if (inAreaBest) {
       parts.push(
-        `局部关键选点建议关注 ${inAreaBest.coord}${
-          inAreaBest.pv.length > 0 ? `（后续变化：${[inAreaBest.coord, ...inAreaBest.pv.slice(0, 3)].join(' → ')}）` : ''
-        }。`,
+        t('fallbackCoach.localBest', {
+          coord: inAreaBest.coord,
+          pv:
+            inAreaBest.pv.length > 0
+              ? t('fallbackCoach.pvSuffix', {
+                  pv: [inAreaBest.coord, ...inAreaBest.pv.slice(0, 3)].join(' → '),
+                })
+              : '',
+        }),
       );
       demo = {
         fromNodeId: msg.nodeId,
         moves: [inAreaBest.coord, ...inAreaBest.pv.slice(0, 3)],
-        highlights: [{ coord: inAreaBest.coord, tone: 'good', label: '急所' }],
+        highlights: [{ coord: inAreaBest.coord, tone: 'good', label: t('fallbackCoach.hlKey') }],
       };
     } else if (globalBest) {
-      parts.push(
-        `这片区域暂时不急于动手，当前全局最大要点在 ${globalBest.coord}。`,
-      );
+      parts.push(t('fallbackCoach.globalBest', { coord: globalBest.coord }));
       demo = {
         fromNodeId: msg.nodeId,
         moves: [globalBest.coord, ...globalBest.pv.slice(0, 2)],
-        highlights: [{ coord: globalBest.coord, tone: 'good', label: '大场' }],
+        highlights: [{ coord: globalBest.coord, tone: 'good', label: t('fallbackCoach.hlBig') }],
       };
     }
 
-    return { text: parts.join('\n'), ...(demo ? { demo } : {}) };
+    return { text: `${parts.join('\n')}${ruleSuffix}`, ...(demo ? { demo } : {}) };
   }
 
   // 2. 赛后整盘关键手复盘（三段式深度棋理报告）
@@ -94,14 +145,41 @@ export function buildLocalFallbackCoachReply(
     const kms = msg.keyMoments ?? [];
     const overview = msg.gameOverview;
     const phaseLabelMap: Record<'opening' | 'middlegame' | 'endgame', string> = {
-      opening: '布局',
-      middlegame: '中盘',
-      endgame: '官子',
+      opening: t('phases.opening'),
+      middlegame: t('phases.middlegame'),
+      endgame: t('phases.endgame'),
     };
 
     if (kms.length === 0 && !overview) {
       return {
-        text: `${playerName}，这盘棋你的发挥非常稳健，没有检测到明显的失误手！继续保持对大场和棋形连接的敏锐度。`,
+        text: `${t('fallbackCoach.summaryPerfect', { name: playerName })}${ruleSuffix}`,
+      };
+    }
+
+    if (locale !== 'zh-CN') {
+      const lines: string[] = [];
+      if (overview?.headlineZh) lines.push(overview.headlineZh);
+      for (const km of kms) {
+        const f = km.factSheet;
+        lines.push(
+          `• ${t('common.moveNumber', { n: km.moveNum })} (${phaseLabelMap[f.phase]} · ${t(`grades.${f.grade}`)}): ${km.playedCoord} (-${km.ptLoss}) → ${km.bestCoord}`,
+        );
+      }
+      const first = kms[0];
+      return {
+        text: `${lines.join('\n')}${ruleSuffix}`,
+        ...(first
+          ? {
+              demo: {
+                fromNodeId: first.factSheet.beforeNodeId ?? first.nodeId,
+                moves: first.factSheet.bestPv.slice(0, 4),
+                highlights: [
+                  { coord: first.bestCoord, tone: 'good', label: t('fallbackCoach.hlBetter') },
+                  { coord: first.playedCoord, tone: 'bad', label: t('fallbackCoach.hlActual') },
+                ],
+              },
+            }
+          : {}),
       };
     }
 
@@ -195,39 +273,63 @@ export function buildLocalFallbackCoachReply(
   // 3. 单手棋理点评
   if (msg.factSheet) {
     const f = msg.factSheet;
+    const gradeLabel =
+      locale === 'zh-CN' && f.gradeLabelZh ? f.gradeLabelZh : t(`grades.${f.grade}`);
     const notes = f.tacticalNotesZh.length > 0 ? `${f.tacticalNotesZh.slice(0, 2).join('；')}。` : '';
-    const area = f.areaPurpose
-      ? `这步棋在${f.areaPurpose.regionZh}起到“${f.areaPurpose.kindZh}”作用（约 +${f.areaPurpose.gainPts} 目）。`
-      : '';
+    const area =
+      locale === 'zh-CN' && f.areaPurpose
+        ? `这步棋在${f.areaPurpose.regionZh}起到“${f.areaPurpose.kindZh}”作用（约 +${f.areaPurpose.gainPts} 目）。`
+        : '';
 
     if (f.grade === 'best') {
       return {
-        text: `${playerName}，第 ${f.moveNum} 手 (${f.playedCoord}) 下得非常精准，属于${f.gradeLabelZh}！${notes}${area}`,
+        text: `${t('fallbackCoach.moveBest', {
+          name: playerName,
+          n: f.moveNum,
+          coord: f.playedCoord,
+          grade: gradeLabel,
+          notes,
+        })}${area}${ruleSuffix}`,
       };
     }
 
     if (f.grade === 'good') {
       return {
-        text: `${playerName}，第 ${f.moveNum} 手 (${f.playedCoord}) 行棋较为${f.gradeLabelZh}。${notes}${area}`,
+        text: `${t('fallbackCoach.moveGood', {
+          name: playerName,
+          n: f.moveNum,
+          coord: f.playedCoord,
+          grade: gradeLabel,
+          notes,
+        })}${area}${ruleSuffix}`,
       };
     }
 
-    const rootCause = f.rootCauseZh ? `${f.rootCauseZh}。` : notes;
-    const refut = f.refutation
-      ? `实战走后${formatRefutationClauseZh(f.refutation, '对手可紧接着')}。`
-      : '';
+    const rootCause = locale === 'zh-CN' && f.rootCauseZh ? `${f.rootCauseZh}。` : notes;
+    const refut =
+      locale === 'zh-CN' && f.refutation
+        ? `实战走后${formatRefutationClauseZh(f.refutation, '对手可紧接着')}。`
+        : '';
     const bestWhy =
-      f.bestMoveNotesZh && f.bestMoveNotesZh.length > 0
+      locale === 'zh-CN' && f.bestMoveNotesZh && f.bestMoveNotesZh.length > 0
         ? `（${f.bestMoveNotesZh.join('，')}）`
         : '';
     return {
-      text: `${playerName}，第 ${f.moveNum} 手 (${f.playedCoord}) 属于${f.gradeLabelZh}（约亏损 ${f.ptLoss} 目）。${rootCause}${refut}佐为更推荐下在 ${f.bestCoord}${bestWhy}，已在棋盘上标出推荐选点与后续变化。`,
+      text: `${t('fallbackCoach.moveBad', {
+        name: playerName,
+        n: f.moveNum,
+        coord: f.playedCoord,
+        grade: gradeLabel,
+        loss: f.ptLoss,
+        notes: `${rootCause}${refut}`,
+        best: `${f.bestCoord}${bestWhy}`,
+      })}${ruleSuffix}`,
       demo: {
         fromNodeId: f.beforeNodeId ?? msg.nodeId,
         moves: f.bestPv.slice(0, 4),
         highlights: [
-          { coord: f.bestCoord, tone: 'good', label: '好点' },
-          { coord: f.playedCoord, tone: 'bad', label: '实战' },
+          { coord: f.bestCoord, tone: 'good', label: t('fallbackCoach.hlBetter') },
+          { coord: f.playedCoord, tone: 'bad', label: t('fallbackCoach.hlActual') },
         ],
       },
     };
@@ -235,6 +337,6 @@ export function buildLocalFallbackCoachReply(
 
   // 4. 纯自由文字提问（无圈选且未配 API Key）：仅在用户主动发问时温和说明一次
   return {
-    text: '当前处于本地 KataGo 棋理简评模式（可用“圈选”直接在棋盘画圈看局部死活与推荐选点，或点“请老师讲这手”）。如需开启自然语言深度多轮追问，在 `.dev.vars` 中填入 `OPENAI_API_KEY` 即可。',
+    text: `${t('fallbackCoach.freeLocalHint')}${ruleSuffix}`,
   };
 }

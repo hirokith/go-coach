@@ -5,6 +5,7 @@
  * - 当前轮走方点亮琥珀光环；提子数量增长时触发 300ms 弹簧跳动反馈。
  */
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { BLACK, type StoneNumColor } from '../core/board19';
 import type { CharacterId } from '../core/characters';
 import { CharacterAvatar } from './CharacterAvatar';
@@ -35,6 +36,7 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
   avatarMood,
   customAvatarUrl,
 }) => {
+  const { t } = useTranslation();
   const uid = useId().replace(/:/g, '');
   const isBlack = color === BLACK;
   const prevCapturesRef = useRef(captures);
@@ -146,17 +148,19 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
         </span>
 
         {passed ? (
-          <span className="go-seal shrink-0 px-1 py-0.5 text-[10px] font-bold sm:px-1.5 sm:text-xs">停手</span>
+          <span className="go-seal shrink-0 px-1 py-0.5 text-[10px] font-bold sm:px-1.5 sm:text-xs">
+            {t('game.passedSeal')}
+          </span>
         ) : thinking ? (
           <span className="go-font-display shrink-0 text-[11px] text-[var(--go-badge-sky-text)] sm:text-xs">
-            思索…
+            {t('game.thinkingLabel')}
           </span>
         ) : subtitle ? (
           <span className="go-font-display truncate text-[11px] text-[var(--go-text-3)] sm:text-xs">
             {subtitle}
           </span>
         ) : null}
-        {active && !passed && <span className="sr-only">当前轮走</span>}
+        {active && !passed && <span className="sr-only">{t('game.currentTurnSr')}</span>}
       </div>
 
       <span
@@ -168,9 +172,11 @@ export const GoBowlBadge: React.FC<GoBowlBadgeProps> = ({
               ? 'border-[var(--go-accent-border)]/50 bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
               : 'border-[var(--go-line)] bg-[var(--go-surface-1)]/65 text-[var(--go-text-3)]',
         ].join(' ')}
-        title={`提子 ${captures} 目`}
+        title={t('game.capturesTitle', { count: captures })}
       >
-        {captures > 0 ? `提 +${captures}` : '提 0'}
+        {captures > 0
+          ? t('game.capturesPlus', { count: captures })
+          : t('game.capturesZero')}
       </span>
     </div>
   );

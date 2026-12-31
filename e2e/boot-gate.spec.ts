@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+test.use({ locale: 'zh-CN' });
+
 test.describe('EngineBootGate (unmocked)', () => {
   test('renders error & retry UI when models fail to load, and keeps main bundle free of tfjs', async ({
     page,

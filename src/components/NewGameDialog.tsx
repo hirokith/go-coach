@@ -7,17 +7,27 @@
  * - 九枚让子令牌阵 `<GameTokenPicker>` + 黑白云子先后手棋牌。
  */
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Minus, Plus, Shuffle, Swords } from 'lucide-react';
 import {
+  describeRankStageForLocale,
+  formatStandardRankForLocale,
+} from '../../shared/i18n';
+import {
+  getDefaultKomiForRuleset,
+  GO_RULESETS,
+  type GoRuleset,
+  isTerritoryRuleset,
+} from '../../shared/rules';
+import {
   clampKyu,
-  describeChineseRankStage,
-  formatStandardRank,
   type OpponentMode,
   type PlayerColor,
   STRONGEST_KYU,
   WEAKEST_KYU,
 } from '../../shared/types';
 import { playUiTick } from '../core/gameSound';
+import { useAppLocale } from '../i18n';
 import { GameModalShell, GameTokenPicker } from './ui/GameModalShell';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
@@ -26,34 +36,17 @@ export interface NewGameDialogProps {
   currentKyu: number;
   playerColor: PlayerColor;
   handicap: number;
+  defaultRuleset?: GoRuleset;
   onClose: () => void;
   onStartNewGame: (opts: {
     opponentMode?: OpponentMode;
     kyu: number;
     playerColor: PlayerColor;
     handicap: number;
+    ruleset?: GoRuleset;
+    komi?: number;
   }) => void;
 }
-
-const QUICK_RANK_PRESETS: ReadonlyArray<{ value: number; label: string; sublabel: string }> = [
-  { value: 22, label: '22级', sublabel: '启蒙' },
-  { value: 15, label: '15级', sublabel: '入门' },
-  { value: 10, label: '10级', sublabel: '围空' },
-  { value: 5, label: '5级', sublabel: '进阶' },
-  { value: 0, label: '1段', sublabel: '初段' },
-];
-
-const HANDICAP_TOKENS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 0, label: '分先' },
-  { value: 2, label: '让2' },
-  { value: 3, label: '让3' },
-  { value: 4, label: '让4' },
-  { value: 5, label: '让5' },
-  { value: 6, label: '让6' },
-  { value: 7, label: '让7' },
-  { value: 8, label: '让8' },
-  { value: 9, label: '让9' },
-];
 
 type ColorChoice = PlayerColor | 'random';
 
@@ -62,13 +55,17 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
   currentKyu,
   playerColor,
   handicap,
+  defaultRuleset = 'chinese',
   onClose,
   onStartNewGame,
 }) => {
+  const { t } = useTranslation();
+  const locale = useAppLocale();
   const [draftMode, setDraftMode] = useState<OpponentMode>('ai');
   const [draftKyu, setDraftKyu] = useState(currentKyu);
   const [draftColor, setDraftColor] = useState<ColorChoice>(playerColor);
   const [draftHandicap, setDraftHandicap] = useState(handicap);
+  const [draftRuleset, setDraftRuleset] = useState<GoRuleset>(defaultRuleset);
 
   useEffect(() => {
     if (open) {
@@ -76,8 +73,11 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
       setDraftKyu(currentKyu);
       setDraftColor(playerColor);
       setDraftHandicap(handicap);
+      setDraftRuleset(defaultRuleset);
     }
-  }, [open, currentKyu, playerColor, handicap]);
+  }, [open, currentKyu, playerColor, handicap, defaultRuleset]);
+
+  const effectiveKomi = getDefaultKomiForRuleset(draftRuleset, draftHandicap);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,6 +87,8 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
         kyu: draftKyu,
         playerColor: 'black',
         handicap: draftHandicap,
+        ruleset: draftRuleset,
+        komi: effectiveKomi,
       });
       onClose();
       return;
@@ -98,31 +100,49 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
       kyu: draftKyu,
       playerColor: resolvedColor,
       handicap: draftHandicap,
+      ruleset: draftRuleset,
+      komi: effectiveKomi,
     });
     onClose();
   };
+
+  const quickRankPresets = [
+    { value: 22, label: formatStandardRankForLocale(22, locale), sublabel: t('newGame.preset22') },
+    { value: 15, label: formatStandardRankForLocale(15, locale), sublabel: t('newGame.preset15') },
+    { value: 10, label: formatStandardRankForLocale(10, locale), sublabel: t('newGame.preset10') },
+    { value: 5, label: formatStandardRankForLocale(5, locale), sublabel: t('newGame.preset5') },
+    { value: 0, label: formatStandardRankForLocale(0, locale), sublabel: t('newGame.preset0') },
+  ];
+
+  const handicapTokens = [
+    { value: 0, label: t('newGame.evenGame') },
+    ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
+      value: n,
+      label: t('newGame.handicapToken', { n }),
+    })),
+  ];
 
   return (
     <GameModalShell
       open={open}
       onClose={onClose}
-      badgeZh="弈局"
-      title="新开一局"
+      badgeZh={t('newGame.badge')}
+      title={t('newGame.title')}
       icon={<Swords className="h-4.5 w-4.5" />}
       asForm
       onSubmit={handleSubmit}
-      ariaLabel="新开一局"
+      ariaLabel={t('newGame.title')}
     >
       <div className="space-y-4 overflow-y-auto px-6 py-4 text-sm">
         {/* 模式对决令牌 */}
         <GameTokenPicker
-          ariaLabel="对弈模式"
+          ariaLabel={t('newGame.modeLabel')}
           columnsClass="grid-cols-2"
           value={draftMode}
           onChange={setDraftMode}
           options={[
-            { value: 'ai', label: '佐为指导棋', sublabel: '近藤光 vs 藤原佐为 · 计入段位与错题' },
-            { value: 'human', label: '同屏双人博弈', sublabel: '可自由摆题试下' },
+            { value: 'ai', label: t('newGame.aiMode'), sublabel: t('newGame.aiModeDesc') },
+            { value: 'human', label: t('newGame.humanMode'), sublabel: t('newGame.humanModeDesc') },
           ]}
         />
 
@@ -131,9 +151,11 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
             {/* 立体段位步进坛 + 五阶境界直达 */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-sm">
-                <span className="go-font-display font-semibold text-[var(--go-text-2)]">佐为指导棋力</span>
+                <span className="go-font-display font-semibold text-[var(--go-text-2)]">
+                  {t('newGame.strengthLabel')}
+                </span>
                 <span className="text-xs text-[var(--go-text-3)]">
-                  {describeChineseRankStage(draftKyu)}
+                  {describeRankStageForLocale(draftKyu, locale)}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--go-accent-border)] bg-[var(--go-surface-2)]/75 px-3 py-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.35)]">
@@ -145,13 +167,13 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
                     playUiTick('switch');
                     setDraftKyu((k) => clampKyu(k + 1));
                   }}
-                  aria-label="降低对手棋力"
+                  aria-label={t('home.decreaseStrength')}
                 >
                   <Minus className="h-4 w-4" />
                 </IconButton>
 
                 <span className="go-font-brush text-3xl leading-none text-[var(--go-accent-text)]">
-                  {formatStandardRank(draftKyu)}
+                  {formatStandardRankForLocale(draftKyu, locale)}
                 </span>
 
                 <IconButton
@@ -162,39 +184,39 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
                     playUiTick('switch');
                     setDraftKyu((k) => clampKyu(k - 1));
                   }}
-                  aria-label="提高对手棋力"
+                  aria-label={t('home.increaseStrength')}
                 >
                   <Plus className="h-4 w-4" />
                 </IconButton>
               </div>
               <GameTokenPicker
-                ariaLabel="快速选择棋力境界"
+                ariaLabel={t('newGame.quickRankLabel')}
                 columnsClass="grid-cols-5"
                 value={draftKyu}
                 onChange={(k) => setDraftKyu(clampKyu(k))}
-                options={QUICK_RANK_PRESETS}
+                options={quickRankPresets}
               />
             </div>
 
             {/* 执子棋牌 */}
             <div className="space-y-2">
               <span className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
-                猜先执子
+                {t('newGame.colorLabel')}
               </span>
-              <div role="radiogroup" aria-label="选择执子颜色" className="grid grid-cols-3 gap-2">
+              <div role="radiogroup" aria-label={t('newGame.selectColorAria')} className="grid grid-cols-3 gap-2">
                 {(
                   [
                     {
                       value: 'black',
-                      label: draftHandicap >= 2 ? '执黑受让' : '执黑先行',
+                      label: draftHandicap >= 2 ? t('newGame.playBlackHandicap') : t('newGame.playBlack'),
                       stone: 'black' as const,
                     },
                     {
                       value: 'white',
-                      label: draftHandicap >= 2 ? '执白让子' : '执白后行',
+                      label: draftHandicap >= 2 ? t('newGame.playWhiteHandicap') : t('newGame.playWhite'),
                       stone: 'white' as const,
                     },
-                    { value: 'random', label: '猜先随机', stone: null },
+                    { value: 'random', label: t('newGame.playRandom'), stone: null },
                   ] as const
                 ).map((item) => {
                   const selected = draftColor === item.value;
@@ -237,33 +259,55 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
           </>
         )}
 
+        {/* 计分规则选择 */}
+        <div className="space-y-2">
+          <span className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
+            {t('newGame.rulesetLabel')}
+          </span>
+          <GameTokenPicker
+            ariaLabel={t('newGame.rulesetLabel')}
+            columnsClass="grid-cols-3"
+            value={draftRuleset}
+            onChange={setDraftRuleset}
+            options={GO_RULESETS.map((r) => ({
+              value: r,
+              label: t(`common.rulesets.${r}`),
+              sublabel: r === 'chinese' ? '7.5' : '6.5',
+            }))}
+          />
+        </div>
+
         {/* 让子令牌阵 */}
         <div className="space-y-2">
           <div className="flex items-center justify-between text-sm">
             <span className="go-font-display font-semibold text-[var(--go-text-2)]">
-              让子规制（十九路）
+              {t('newGame.handicapLabel')}
             </span>
             <span className="text-xs text-[var(--go-text-3)]">
-              {draftHandicap >= 2 ? `让 ${draftHandicap} 子 · 贴 0.5 目` : '分先 · 黑贴 7.5 目'}
+              {draftHandicap >= 2
+                ? isTerritoryRuleset(draftRuleset)
+                  ? t('newGame.ruleHintHandicapTerritory', { n: draftHandicap, komi: effectiveKomi })
+                  : t('newGame.ruleHintHandicapChinese', { n: draftHandicap, komi: effectiveKomi })
+                : t('newGame.ruleHintEven', { komi: effectiveKomi })}
             </span>
           </div>
           <GameTokenPicker
-            ariaLabel="让子设置"
+            ariaLabel={t('newGame.selectHandicapAria')}
             columnsClass="grid-cols-5 sm:grid-cols-9"
             value={draftHandicap}
             onChange={setDraftHandicap}
-            options={HANDICAP_TOKENS}
+            options={handicapTokens}
           />
         </div>
 
         {/* 底部主战开局键 */}
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <Button variant="secondary" size="md" onClick={onClose}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button type="submit" variant="primary" size="md" className="min-w-[140px] gap-2">
             <Swords className="h-4 w-4" />
-            <span>开始对弈</span>
+            <span>{t('newGame.start')}</span>
           </Button>
         </div>
       </div>

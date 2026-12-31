@@ -1,3 +1,5 @@
+import type { AppLocale } from './i18n';
+import type { GoRuleset } from './rules';
 import type {
   BoardDemoInstruction,
   BoardSelectionContext,
@@ -50,6 +52,11 @@ export type ClientToServerMessage =
       displayQuestion?: string;
       playerDisplayName?: string;
       boardSelection?: BoardSelectionContext;
+      locale?: AppLocale;
+      ruleset?: GoRuleset;
+      komi?: number;
+      handicap?: number;
+      handicapBonus?: number;
     }
   | {
       type: 'tool_result';

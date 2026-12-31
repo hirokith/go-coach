@@ -46,11 +46,21 @@ function serializePrefs(prefs: PrefsValue): string {
     soundEnabled: prefs.soundEnabled,
     boardPerspective: prefs.boardPerspective,
     showMoveNumbers: prefs.showMoveNumbers,
+    locale: prefs.locale,
+    defaultRuleset: prefs.defaultRuleset,
   });
 }
 
 function serializeGames(games: RecentGameEntry[]): string {
-  return JSON.stringify(games.map((g) => [g.gameId, g.updatedAt, g.moveCount, g.resultZh ?? '']));
+  return JSON.stringify(
+    games.map((g) => [
+      g.gameId,
+      g.updatedAt,
+      g.moveCount,
+      g.resultCode ?? g.resultZh ?? '',
+      g.ruleset ?? '',
+    ]),
+  );
 }
 
 function serializeMistakes(mistakes: MistakeDrillItem[]): string {
@@ -260,6 +270,9 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
             ...(g.snapshot.cursorDepth !== undefined
               ? { cursorDepth: g.snapshot.cursorDepth }
               : {}),
+            ...(g.snapshot.deadStoneCoords !== undefined
+              ? { deadStoneCoords: g.snapshot.deadStoneCoords }
+              : {}),
             updatedAt: g.snapshot.updatedAt || g.updatedAt,
           });
         }
@@ -294,6 +307,8 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
               typeof snap.prefs.showMoveNumbers === 'boolean'
                 ? snap.prefs.showMoveNumbers
                 : cur.prefs.showMoveNumbers,
+            locale: snap.prefs.locale ?? cur.prefs.locale,
+            defaultRuleset: snap.prefs.defaultRuleset ?? cur.prefs.defaultRuleset,
           }
         : cur.prefs;
 
@@ -752,6 +767,8 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     opts.prefs.soundEnabled,
     opts.prefs.boardPerspective,
     opts.prefs.showMoveNumbers,
+    opts.prefs.locale,
+    opts.prefs.defaultRuleset,
     markDirtyGroupsFromCurrentState,
     pushNow,
   ]);

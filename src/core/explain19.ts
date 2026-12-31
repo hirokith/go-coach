@@ -22,7 +22,9 @@ import type {
   RefutationFact,
   SenteThreatFact,
 } from '../../shared/types';
+import type { AppLocale } from '../../shared/i18n';
 import { formatStandardRank, kyuToCoachTier } from '../../shared/types';
+import { getActiveLocale, i18n } from '../i18n';
 import {
   AREA,
   BLACK,
@@ -108,6 +110,14 @@ export const GRADE_ZH: Record<MoveGrade, string> = {
   mistake: '失误',
   blunder: '恶手',
 };
+
+export function getGradeLabel(grade: MoveGrade, locale?: AppLocale): string {
+  return i18n.getFixedT(locale ?? getActiveLocale())(`grades.${grade}`);
+}
+
+export function getRegionLabel(region: BoardRegion19, locale?: AppLocale): string {
+  return i18n.getFixedT(locale ?? getActiveLocale())(`regions.${region}`);
+}
 
 /** 19 路九大区域划分：0..5 为角边线带，6..12 为中腹段，13..18 为对侧角边线带 */
 export function regionIndex19(p: number): number {

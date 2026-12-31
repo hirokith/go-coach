@@ -1,9 +1,11 @@
 /**
- * 终局数子结算明细数据结构（领域核心共享类型，避免 core 层反向依赖 UI 组件）
+ * 终局结算明细数据结构（支持中国数子法与日韩数目法）
  */
+import type { GoRuleset } from '../../shared/rules';
 import type { StoneNumColor } from './board19';
 
 export interface ScoringBreakdown {
+  ruleset?: GoRuleset;
   black: number;
   white: number;
   komi: number;
@@ -13,4 +15,11 @@ export interface ScoringBreakdown {
   resultCode: string;
   resultZh: string;
   deadCount: number;
+  blackTerritory?: number;
+  whiteTerritory?: number;
+  blackCaptures?: number;
+  whiteCaptures?: number;
+  deadWhite?: number;
+  deadBlack?: number;
+  captureHistoryIncomplete?: boolean;
 }

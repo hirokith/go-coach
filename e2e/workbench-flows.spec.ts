@@ -26,6 +26,8 @@ async function waitNoHorizontalOverflow(page: Page): Promise<void> {
   expect(overflow).toBeLessThanOrEqual(1);
 }
 
+test.use({ locale: 'zh-CN' });
+
 test.describe('Go Coach E2E flows (mocked KataGo Worker)', () => {
   test.beforeEach(async ({ page }) => {
     await installMockKataGoWorker(page);

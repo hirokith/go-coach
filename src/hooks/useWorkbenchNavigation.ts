@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { GoRuleset } from '../../shared/rules';
 import type {
   BoardDemoInstruction,
   KeyMomentItem,
@@ -8,9 +9,11 @@ import type {
   PlayerColor,
 } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
+import { ptToCoord } from '../core/board19';
 import { buildDrillStateFromMistake, type DrillSessionState } from '../core/drillSession';
 import {
   type AppRouteView,
+  loadLocalGameSnapshot,
   loadRecentGames,
   parseAppRoute,
   pushAppRoute,
@@ -92,6 +95,8 @@ export interface UseWorkbenchNavigationOptions {
     kyu: number;
     playerColor: PlayerColor;
     handicap: number;
+    ruleset?: GoRuleset;
+    komi?: number;
   }) => void;
   setActiveView: Dispatch<SetStateAction<AppRouteView>>;
   setGameId: Dispatch<SetStateAction<string>>;
@@ -196,7 +201,10 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
         treeRef.current = hydrated.tree;
         setPlayerColor(hydrated.playerColor);
         setOpponentMode(hydrated.opponentMode);
-        const derivedScoring = deriveFinishedScoringFromTree(hydrated.tree);
+        const derivedScoring = deriveFinishedScoringFromTree(
+          hydrated.tree,
+          hydrated.deadStoneCoords,
+        );
         setScoringState(derivedScoring);
         if (derivedScoring) {
           settledGamesRef.current.add(targetGameId);
@@ -462,12 +470,23 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       ? prevEntry.title
       : getCurrentGameTitle(persistedStudyMode, currentKyu);
 
+    const existingDeadStoneCoords = tree.info.RE
+      ? (loadLocalGameSnapshot(gameId)?.deadStoneCoords ??
+        (scoringState?.mode === 'finished'
+          ? [...scoringState.deadStones]
+              .map((p) => ptToCoord(p))
+              .filter((c) => c && c !== 'PASS')
+          : undefined))
+      : undefined;
     saveLocalGameSnapshot(gameId, {
       sgf,
       playerColor,
       opponentMode,
       studyMode: persistedStudyMode,
       cursorDepth,
+      ...(existingDeadStoneCoords !== undefined
+        ? { deadStoneCoords: existingDeadStoneCoords }
+        : {}),
       updatedAt: now,
     });
     lastSavedSgfRef.current.set(gameId, sig);
@@ -482,6 +501,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
           playerColor,
           opponentMode,
           studyMode: persistedStudyMode,
+          ruleset: tree.ruleset,
           handicap: tree.handicap,
           komi: tree.komi,
           updatedAt: now,
@@ -498,6 +518,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     lastSavedSgfRef,
     opponentMode,
     playerColor,
+    scoringState,
     setRecentGames,
     setupDraft,
     treeRef,

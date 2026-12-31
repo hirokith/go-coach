@@ -29,10 +29,21 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import {
+  APP_LOCALES,
+  type AppLocale,
+  describeRankStageForLocale,
+  formatGameResultForLocale,
+  formatGameRuleSummaryForLocale,
+  formatStandardRankForLocale,
+  isGameFinished,
+  LOCALE_NATIVE_LABELS,
+  LOCALE_SHORT_LABELS,
+} from '../../shared/i18n';
+import type { GoRuleset } from '../../shared/rules';
 import {
   clampKyu,
-  describeChineseRankStage,
-  formatStandardRank,
   type OpponentMode,
   type PlayerColor,
   type PlayerProfileState,
@@ -43,7 +54,7 @@ import { playUiTick } from '../core/gameSound';
 import type { RecentGameEntry } from '../core/gameRouter';
 import { type MistakeDrillItem, sortMistakesByPriority } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
-import { formatCompactResultZh, formatGameRuleSummary } from '../core/workbenchHelpers';
+import { useAppLocale } from '../i18n';
 import { BrandLogoIcon } from './BrandLogoIcon';
 import { CharacterAvatar } from './CharacterAvatar';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
@@ -62,6 +73,8 @@ export interface HomeViewProps {
   onToggleTheme: () => void;
   onToggleSound: () => void;
   onOpenSettings: () => void;
+  defaultRuleset?: GoRuleset;
+  onChangeLocale?: (locale: AppLocale) => void;
   accountLabel?: string;
   accountAvatarUrl?: string | null;
   accountLoggedIn?: boolean;
@@ -72,6 +85,7 @@ export interface HomeViewProps {
     kyu: number;
     playerColor: PlayerColor;
     handicap: number;
+    ruleset?: GoRuleset;
     enterSetup?: boolean;
   }) => void;
   onOpenPlay: (gameId: string) => void;
@@ -87,6 +101,8 @@ export interface HomeViewProps {
 type ColorChoice = PlayerColor | 'random';
 
 export function HomeView(props: HomeViewProps) {
+  const { t } = useTranslation();
+  const locale = useAppLocale();
   const [draftKyu, setDraftKyu] = useState<number>(props.profile.currentKyu);
   const [draftColor, setDraftColor] = useState<ColorChoice>('black');
 
@@ -96,7 +112,7 @@ export function HomeView(props: HomeViewProps) {
 
   const featuredGame = useMemo(() => {
     return (
-      props.recentGames.find((g) => !g.studyMode && !g.resultZh) ??
+      props.recentGames.find((g) => !g.studyMode && !isGameFinished(g)) ??
       props.recentGames[0] ??
       null
     );
@@ -113,10 +129,12 @@ export function HomeView(props: HomeViewProps) {
   const masteredCount = prioritizedMistakes.length - unsolvedMistakes.length;
   const nextDrill = unsolvedMistakes[0] ?? prioritizedMistakes[0] ?? null;
 
-  const rankText = formatStandardRank(props.profile.currentKyu);
+  const rankText = formatStandardRankForLocale(props.profile.currentKyu, locale);
   const nextTargetKyu = clampKyu(Math.max(STRONGEST_KYU, props.profile.currentKyu - 1));
   const nextRankText =
-    props.profile.currentKyu <= STRONGEST_KYU ? '满段' : formatStandardRank(nextTargetKyu);
+    props.profile.currentKyu <= STRONGEST_KYU
+      ? t('home.maxRank')
+      : formatStandardRankForLocale(nextTargetKyu, locale);
   const totalPlayed = props.profile.wins + props.profile.losses;
   const rankProgressPct =
     props.profile.currentKyu <= STRONGEST_KYU
@@ -135,6 +153,7 @@ export function HomeView(props: HomeViewProps) {
       kyu: draftKyu,
       playerColor: resolvedColor,
       handicap: 0,
+      ruleset: props.defaultRuleset,
     });
   };
 
@@ -149,7 +168,7 @@ export function HomeView(props: HomeViewProps) {
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="go-font-brush text-3xl leading-none tracking-wider text-[var(--go-text-1)] sm:text-[34px]">
-                弈境
+                {t('common.brand')}
               </h1>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-[var(--go-text-3)]">
@@ -166,25 +185,27 @@ export function HomeView(props: HomeViewProps) {
                     }}
                   />
                 </div>
-                <span className="go-font-display tabular-nums">冲刺 {nextRankText}</span>
+                <span className="go-font-display tabular-nums">
+                  {t('home.nextGoal', { rank: nextRankText })}
+                </span>
               </div>
               <span className="hidden sm:inline">·</span>
               <span className="go-font-display hidden tabular-nums sm:inline">
-                {props.profile.wins}胜 {props.profile.losses}负
+                {t('home.recordSummary', { wins: props.profile.wins, losses: props.profile.losses })}
               </span>
             </div>
           </div>
         </div>
 
         {/* 游戏场馆入口 + 外观/声效/设置 */}
-        <nav aria-label="场馆导航" className="flex flex-wrap items-center gap-1.5">
+        <nav aria-label={t('nav.home')} className="flex flex-wrap items-center gap-1.5">
           <Button variant="ghost" size="sm" onClick={props.onOpenGamesLibrary} className="go-font-display gap-1.5">
             <ScrollText className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-            <span>战谱馆</span>
+            <span>{t('nav.games')}</span>
           </Button>
           <Button variant="ghost" size="sm" onClick={props.onOpenDrillsBook} className="go-font-display gap-1.5">
             <Target className="h-3.5 w-3.5 text-rose-400" />
-            <span>错题集</span>
+            <span>{t('nav.drills')}</span>
             {unsolvedMistakes.length > 0 && (
               <span className="go-seal px-1.5 py-0.5 text-xs font-bold tabular-nums">
                 {unsolvedMistakes.length}
@@ -195,19 +216,19 @@ export function HomeView(props: HomeViewProps) {
             variant="ghost"
             size="sm"
             onClick={props.onOpenStats}
-            aria-label="修行战绩"
+            aria-label={t('nav.stats')}
             className="go-font-display gap-1.5"
           >
             <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
-            <span className="hidden sm:inline">战绩</span>
+            <span className="hidden sm:inline">{t('nav.stats')}</span>
           </Button>
           <span className="hidden h-5 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
           <IconButton
             tone="outlined"
             size="md"
             onClick={props.onOpenPhotoImport}
-            title="拍照识谱"
-            aria-label="拍照识谱"
+            title={t('home.photoImport')}
+            aria-label={t('home.photoImport')}
           >
             <ScanLine className="h-4 w-4" />
           </IconButton>
@@ -215,31 +236,65 @@ export function HomeView(props: HomeViewProps) {
             tone="outlined"
             size="md"
             onClick={props.onImportSgfClick}
-            title="导入 SGF 棋谱"
-            aria-label="导入 SGF 棋谱"
+            title={t('home.importSgf')}
+            aria-label={t('home.importSgf')}
           >
             <FileUp className="h-4 w-4" />
           </IconButton>
+          {props.onChangeLocale && (
+            <div
+              role="group"
+              aria-label={t('common.selectLanguage')}
+              className="hidden items-center gap-0.5 rounded-full border border-[var(--go-line-strong)] bg-[var(--go-surface-2)]/80 p-0.5 sm:inline-flex"
+            >
+              {APP_LOCALES.map((loc) => {
+                const active = locale === loc;
+                return (
+                  <button
+                    key={loc}
+                    type="button"
+                    aria-pressed={active}
+                    title={LOCALE_NATIVE_LABELS[loc]}
+                    aria-label={LOCALE_NATIVE_LABELS[loc]}
+                    onClick={() => {
+                      playUiTick('switch');
+                      props.onChangeLocale?.(loc);
+                    }}
+                    className={[
+                      'min-h-7 min-w-7 rounded-full px-2 text-xs font-semibold transition',
+                      active
+                        ? 'bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                        : 'text-[var(--go-text-3)] hover:text-[var(--go-text-1)]',
+                    ].join(' ')}
+                  >
+                    {LOCALE_SHORT_LABELS[loc]}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {props.canInstallPwa && props.onInstallPwa && (
             <Button
               variant="warm"
               size="xs"
               disabled={props.installingPwa}
               onClick={props.onInstallPwa}
-              aria-label="安装应用"
-              title="安装应用"
+              aria-label={t('nav.installApp')}
+              title={t('nav.installApp')}
               className="gap-1"
             >
               <Download className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">安装应用</span>
+              <span className="hidden md:inline">
+                {props.installingPwa ? t('nav.installing') : t('nav.installApp')}
+              </span>
             </Button>
           )}
           <IconButton
             tone="outlined"
             size="md"
             onClick={props.onToggleTheme}
-            title={props.themeMode === 'night' ? '切换昼弈茶室' : '切换夜弈暖灯'}
-            aria-label="切换昼夜主题"
+            title={t('nav.themeToggle')}
+            aria-label={t('nav.themeToggle')}
           >
             {props.themeMode === 'night' ? (
               <Sun className="h-4 w-4 text-[var(--go-accent)]" />
@@ -251,8 +306,8 @@ export function HomeView(props: HomeViewProps) {
             tone="outlined"
             size="md"
             onClick={props.onToggleSound}
-            title={props.soundEnabled ? '关闭落子音效' : '开启落子音效'}
-            aria-label="切换落子音效"
+            title={t('nav.soundToggle')}
+            aria-label={t('nav.soundToggle')}
           >
             {props.soundEnabled ? (
               <Volume2 className="h-4 w-4 text-[var(--go-accent)]" />
@@ -264,8 +319,8 @@ export function HomeView(props: HomeViewProps) {
             tone="outlined"
             size="md"
             onClick={props.onOpenSettings}
-            title="系统设置"
-            aria-label="系统设置"
+            title={t('nav.settings')}
+            aria-label={t('nav.settings')}
           >
             <Settings className="h-4 w-4" />
           </IconButton>
@@ -273,8 +328,16 @@ export function HomeView(props: HomeViewProps) {
             <button
               type="button"
               onClick={props.onOpenAccount}
-              aria-label={props.accountLoggedIn ? `账号：${props.accountLabel ?? '小光'}` : '登录账号'}
-              title={props.accountLoggedIn ? `账号资料 · ${props.accountLabel ?? '小光'}` : '登录 / 注册账号'}
+              aria-label={
+                props.accountLoggedIn
+                  ? `${t('nav.account')}: ${props.accountLabel ?? t('common.characters.hikaruShort')}`
+                  : t('nav.login')
+              }
+              title={
+                props.accountLoggedIn
+                  ? `${t('nav.account')} · ${props.accountLabel ?? t('common.characters.hikaruShort')}`
+                  : t('nav.login')
+              }
               className="go-font-display inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--go-line-strong)] bg-[var(--go-surface-2)]/85 py-1 pr-2.5 pl-1 text-xs font-semibold text-[var(--go-text-1)] transition hover:border-[var(--go-accent-border)] hover:text-[var(--go-accent-text)]"
             >
               <CharacterAvatar
@@ -284,7 +347,9 @@ export function HomeView(props: HomeViewProps) {
                 decorative
               />
               <span className="max-w-[72px] truncate">
-                {props.accountLoggedIn ? (props.accountLabel ?? '小光') : '登录'}
+                {props.accountLoggedIn
+                  ? (props.accountLabel ?? t('common.characters.hikaruShort'))
+                  : t('nav.login')}
               </span>
               {props.accountLoggedIn && props.accountCreditsBadge && (
                 <span className="rounded-full bg-[var(--go-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--go-accent-text)] tabular-nums">
@@ -304,10 +369,10 @@ export function HomeView(props: HomeViewProps) {
 
           <div>
             <div className="flex items-center gap-2.5">
-              <span className="go-seal px-2 py-1.5 text-xs font-bold">指导</span>
+              <span className="go-seal px-2 py-1.5 text-xs font-bold">{t('home.aiCoachSeal')}</span>
               <div>
                 <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
-                  道场试炼
+                  {t('home.aiCoachCardTitle')}
                 </h2>
               </div>
             </div>
@@ -322,17 +387,17 @@ export function HomeView(props: HomeViewProps) {
                   playUiTick('switch');
                   setDraftKyu((k) => clampKyu(k + 1));
                 }}
-                aria-label="降低对手强度"
+                aria-label={t('home.decreaseStrength')}
               >
                 <Minus className="h-4 w-4" />
               </IconButton>
 
               <div className="flex flex-col items-center text-center">
                 <span className="go-font-brush text-4xl leading-none tracking-wide text-[var(--go-accent-text)]">
-                  {formatStandardRank(draftKyu)}
+                  {formatStandardRankForLocale(draftKyu, locale)}
                 </span>
                 <span className="go-font-display mt-1 text-xs text-[var(--go-text-3)]">
-                  {describeChineseRankStage(draftKyu)}
+                  {describeRankStageForLocale(draftKyu, locale)}
                 </span>
               </div>
 
@@ -344,7 +409,7 @@ export function HomeView(props: HomeViewProps) {
                   playUiTick('switch');
                   setDraftKyu((k) => clampKyu(k - 1));
                 }}
-                aria-label="提高对手强度"
+                aria-label={t('home.increaseStrength')}
               >
                 <Plus className="h-4 w-4" />
               </IconButton>
@@ -353,14 +418,14 @@ export function HomeView(props: HomeViewProps) {
             {/* 黑白执子棋牌 */}
             <div
               role="radiogroup"
-              aria-label="选择执子颜色"
+              aria-label={t('home.sideChoice')}
               className="mt-3.5 grid grid-cols-3 gap-2"
             >
               {(
                 [
-                  { value: 'black', label: '执黑先行', stone: 'black' as const },
-                  { value: 'white', label: '执白后行', stone: 'white' as const },
-                  { value: 'random', label: '猜先', stone: null },
+                  { value: 'black', label: t('home.playBlack'), stone: 'black' as const },
+                  { value: 'white', label: t('home.playWhite'), stone: 'white' as const },
+                  { value: 'random', label: t('home.playRandom'), stone: null },
                 ] as const
               ).map((item) => {
                 const selected = draftColor === item.value;
@@ -406,7 +471,7 @@ export function HomeView(props: HomeViewProps) {
             className="h-12 w-full justify-center gap-2 rounded-md text-base tracking-widest"
           >
             <Swords className="h-4.5 w-4.5" />
-            <span>开始对弈</span>
+            <span>{t('home.startGame')}</span>
           </Button>
         </article>
 
@@ -425,24 +490,37 @@ export function HomeView(props: HomeViewProps) {
                   {featuredGame.title}
                 </h2>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-[var(--go-text-2)]">
-                  <span className="go-font-display tabular-nums">第 {featuredGame.moveCount} 手</span>
+                  <span className="go-font-display tabular-nums">
+                    {t('common.moveNumber', { n: featuredGame.moveCount })}
+                  </span>
                   <span className="text-[var(--go-line-strong)]">|</span>
                   <span>
                     {featuredGame.opponentMode === 'human'
-                      ? '双人博弈'
-                      : `执${featuredGame.playerColor === 'black' ? '黑' : '白'}`}
+                      ? t('home.humanModeBtn')
+                      : featuredGame.playerColor === 'black'
+                        ? t('common.black')
+                        : t('common.white')}
                   </span>
                   <span className="text-[var(--go-line-strong)]">|</span>
-                  <span>{formatGameRuleSummary(featuredGame.handicap, featuredGame.komi)}</span>
+                  <span>
+                    {formatGameRuleSummaryForLocale(
+                      {
+                        ruleset: featuredGame.ruleset,
+                        handicap: featuredGame.handicap,
+                        komi: featuredGame.komi,
+                      },
+                      locale,
+                    )}
+                  </span>
                 </div>
-                {featuredGame.resultZh && (
+                {isGameFinished(featuredGame) && (
                   <p className="go-font-display mt-1.5 text-sm font-bold text-[var(--go-badge-emerald-text)]">
-                    {formatCompactResultZh(featuredGame.resultZh)}
+                    {formatGameResultForLocale(featuredGame, locale)}
                   </p>
                 )}
 
                 <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                  {!featuredGame.studyMode && !featuredGame.resultZh ? (
+                  {!featuredGame.studyMode && !isGameFinished(featuredGame) ? (
                     <>
                       <Button
                         variant="emerald"
@@ -451,7 +529,7 @@ export function HomeView(props: HomeViewProps) {
                         className="gap-1.5"
                       >
                         <Play className="h-3.5 w-3.5 fill-current" />
-                        <span>重返棋桌</span>
+                        <span>{t('home.resumeGame')}</span>
                       </Button>
                       <Button
                         variant="secondary"
@@ -460,7 +538,7 @@ export function HomeView(props: HomeViewProps) {
                         className="gap-1.5"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
-                        <span>复盘透视</span>
+                        <span>{t('home.reviewGame')}</span>
                       </Button>
                     </>
                   ) : (
@@ -472,7 +550,7 @@ export function HomeView(props: HomeViewProps) {
                         className="gap-1.5"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
-                        <span>复盘透视</span>
+                        <span>{t('home.reviewGame')}</span>
                       </Button>
                       <Button
                         variant="secondary"
@@ -481,7 +559,7 @@ export function HomeView(props: HomeViewProps) {
                         className="gap-1.5"
                       >
                         <Play className="h-3.5 w-3.5" />
-                        <span>打开棋盘</span>
+                        <span>{t('games.openBtn')}</span>
                       </Button>
                     </>
                   )}
@@ -495,10 +573,10 @@ export function HomeView(props: HomeViewProps) {
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="go-font-display text-xl font-bold text-[var(--go-text-1)]">
-                  榧木棋案已备好
+                  {t('home.continueTitle')}
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-[var(--go-text-2)]">
-                  从左侧开始你的第一局对弈。
+                  {t('home.noGamesYet')}
                 </p>
               </div>
             </div>
@@ -513,13 +591,15 @@ export function HomeView(props: HomeViewProps) {
           <CornerFiligree />
 
           <div className="flex items-start gap-3">
-            <span className="go-seal-gold shrink-0 px-2 py-1.5 text-xs font-bold">雅集</span>
+            <span className="go-seal-gold shrink-0 px-2 py-1.5 text-xs font-bold">
+              {t('home.sandboxSeal')}
+            </span>
             <div>
               <h3 className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
-                双人博弈与摆题沙盒
+                {t('home.sandboxCardTitle')}
               </h3>
               <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
-                同屏面对面手谈，或自由摆设死活与定式局面。
+                {t('home.sandboxCardSubtitle')}
               </p>
             </div>
           </div>
@@ -534,12 +614,13 @@ export function HomeView(props: HomeViewProps) {
                   kyu: draftKyu,
                   playerColor: 'black',
                   handicap: 0,
+                  ruleset: props.defaultRuleset ?? 'chinese',
                 })
               }
               className="gap-1.5"
             >
               <Users className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-              <span>双人对弈</span>
+              <span>{t('home.humanModeBtn')}</span>
             </Button>
             <Button
               variant="warm"
@@ -550,13 +631,14 @@ export function HomeView(props: HomeViewProps) {
                   kyu: draftKyu,
                   playerColor: 'black',
                   handicap: 0,
+                  ruleset: props.defaultRuleset ?? 'chinese',
                   enterSetup: true,
                 })
               }
               className="gap-1.5"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              <span>自由摆子沙盒</span>
+              <span>{t('home.freeSetupSandboxBtn')}</span>
             </Button>
           </div>
         </article>
@@ -566,22 +648,34 @@ export function HomeView(props: HomeViewProps) {
           <CornerFiligree />
 
           <div className="flex items-start gap-3">
-            <span className="go-seal shrink-0 px-2 py-1.5 text-xs font-bold">破局</span>
+            <span className="go-seal shrink-0 px-2 py-1.5 text-xs font-bold">
+              {t('home.drillsSeal')}
+            </span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-2.5">
                 <h3 className="go-font-display text-lg font-bold tracking-wide text-[var(--go-text-1)]">
-                  残局错题闯关
+                  {t('home.drillsHeroTitle')}
                 </h3>
                 {props.mistakes.length > 0 && (
                   <span className="go-font-display text-xs text-[var(--go-text-3)] tabular-nums">
-                    待破 {unsolvedMistakes.length} · 已悟 {masteredCount}
+                    {t('home.drillsProgressBadge', {
+                      pending: unsolvedMistakes.length,
+                      mastered: masteredCount,
+                    })}
                   </span>
                 )}
               </div>
               <p className="mt-1 text-sm leading-relaxed text-[var(--go-text-2)]">
                 {nextDrill
-                  ? `${nextDrill.gameTitle} · 第 ${nextDrill.moveNum} 手（${nextDrill.gradeLabelZh} · 失 ${nextDrill.ptLoss.toFixed(1)} 目）`
-                  : '实战中的关键失误会自动收录于此，供随时重练。'}
+                  ? t('home.nextDrillSummary', {
+                      title: nextDrill.gameTitle,
+                      moveNum: nextDrill.moveNum,
+                      grade: t(`grades.${nextDrill.grade}`, {
+                        defaultValue: nextDrill.gradeLabelZh,
+                      }),
+                      ptLoss: nextDrill.ptLoss.toFixed(1),
+                    })
+                  : t('home.drillsCardSubtitleEmpty')}
               </p>
             </div>
           </div>
@@ -595,7 +689,7 @@ export function HomeView(props: HomeViewProps) {
                 className="gap-1.5"
               >
                 <Flame className="h-3.5 w-3.5" />
-                <span>挑战下一关</span>
+                <span>{t('home.challengeNextDrill')}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Button>
             ) : (
@@ -606,7 +700,7 @@ export function HomeView(props: HomeViewProps) {
                 className="gap-1.5"
               >
                 <Target className="h-3.5 w-3.5 text-rose-400" />
-                <span>浏览错题集</span>
+                <span>{t('home.browseDrillsBtn')}</span>
               </Button>
             )}
             <Button
@@ -615,7 +709,7 @@ export function HomeView(props: HomeViewProps) {
               onClick={props.onOpenDrillsBook}
               className="go-font-display"
             >
-              全部关卡 ({props.mistakes.length})
+              {t('home.allDrillsCount', { count: props.mistakes.length })}
             </Button>
           </div>
         </article>
