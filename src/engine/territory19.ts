@@ -185,25 +185,44 @@ export function buildTerritoryJudgment19(args: {
   };
 }
 
-/** 大局已定：110 手后轮到 AI 时，AI 胜率低于 1% 且落后至少 35 目 */
-function isGameDecidedAgainstAi19(board: Board19, analysis: PositionAnalysis19): boolean {
-  if (board.moveCount < 110) return false;
-  const aiWinrate = board.toPlay === BLACK ? analysis.blackWinrate : 1 - analysis.blackWinrate;
-  const aiLead = analysis.blackScoreLead * sign(board.toPlay);
-  return aiWinrate < 0.01 && aiLead <= -35;
+/** 计算全盘 361 个交叉点中，归属已明确（|ownership| >= threshold）的比例（0..1） */
+export function computeSettledOwnershipRatio19(
+  blackOwnership: Float32Array | number[] | undefined,
+  threshold = 0.55,
+): number {
+  if (!blackOwnership || blackOwnership.length < AREA) return 0;
+  let settled = 0;
+  for (let i = 0; i < AREA; i++) {
+    if (Math.abs(blackOwnership[i] ?? 0) >= threshold) settled++;
+  }
+  return settled / AREA;
 }
 
-/** 中高段位（2级 ~ 6段）大局已定时投子认输，避免无意义的垃圾时间 */
+/** 大局已定判定：按手数、AI 胜率与目差阈值判断是否已大幅落后 */
+function isGameDecidedAgainstAi19(
+  board: Board19,
+  analysis: PositionAnalysis19,
+  minMoveCount: number,
+  minDeficitPts: number,
+): boolean {
+  if (board.moveCount < minMoveCount) return false;
+  const aiWinrate = board.toPlay === BLACK ? analysis.blackWinrate : 1 - analysis.blackWinrate;
+  const aiLead = analysis.blackScoreLead * sign(board.toPlay);
+  return aiWinrate < 0.01 && aiLead <= -minDeficitPts;
+}
+
+/** 中高段位（2级 ~ 6段）120 手后大局已定时投子认输，避免无意义的垃圾时间 */
 export function shouldAiResign19(args: {
   board: Board19;
   kyu: number;
   analysis: PositionAnalysis19;
 }): boolean {
-  return args.kyu <= 2 && isGameDecidedAgainstAi19(args.board, args.analysis);
+  return args.kyu <= 2 && isGameDecidedAgainstAi19(args.board, args.analysis, 120, 35);
 }
 
 /**
  * 初中级（25级 ~ 3级）大局已定时不认输，而是停一手提议点目，让学棋者照样走完数子结算；
+ * 要求手数 >= 160、落后 >= 45 目且全盘明确归属占比 >= 70%，避免大片空白时提前停手。
  * 每条分支只提议一次：对手拒绝继续下后，AI 恢复正常应对。
  */
 export function shouldAiRequestCounting19(args: {
@@ -212,5 +231,7 @@ export function shouldAiRequestCounting19(args: {
   analysis: PositionAnalysis19;
   aiHasPassed: boolean;
 }): boolean {
-  return args.kyu > 2 && !args.aiHasPassed && isGameDecidedAgainstAi19(args.board, args.analysis);
+  if (args.kyu <= 2 || args.aiHasPassed) return false;
+  if (!isGameDecidedAgainstAi19(args.board, args.analysis, 160, 45)) return false;
+  return computeSettledOwnershipRatio19(args.analysis.blackOwnership, 0.55) >= 0.7;
 }

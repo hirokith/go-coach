@@ -763,7 +763,44 @@ describe('标准级段位升降与 19 路棋理提取', () => {
       b.toPlay = WHITE;
       b.play(pt(10, y));
     }
-    b.moveCount = 120;
+    // 100 手时即便 passProb=0.30 / humanPassProb=0.40 也不主动提前停一手
+    b.moveCount = 100;
+    b.toPlay = WHITE;
+    const midgamePolicy = new Float32Array(362).fill(0.001);
+    midgamePolicy[0] = 0.35;
+    midgamePolicy[361] = 0.30;
+    const midgameHumanPolicy = new Float32Array(362).fill(0.001);
+    midgameHumanPolicy[361] = 0.40;
+    const unsettledOwnership = new Float32Array(361);
+    expect(
+      selectBotMoveForKyu19({
+        board: b,
+        komi: 7.5,
+        kyu: 5,
+        analysis: {
+          toPlay: WHITE,
+          visits: 16,
+          blackWinrate: 0.96,
+          blackScoreLead: 12.5,
+          blackOwnership: unsettledOwnership,
+          moves: [
+            {
+              move: pt(0, 0),
+              visits: 10,
+              winrate: 0.04,
+              blackWinrate: 0.96,
+              blackScoreLead: 12.5,
+              prior: 0.35,
+              pv: [],
+            },
+          ],
+          policy: midgamePolicy,
+          humanPolicy: midgameHumanPolicy,
+        },
+      }),
+    ).not.toBe(PASS);
+
+    b.moveCount = 160;
     b.toPlay = WHITE;
 
     const settledOwnership = new Float32Array(361);

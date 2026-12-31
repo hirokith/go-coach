@@ -35,6 +35,7 @@ import type { KataGoTfNet19, NetEvalOutput19 } from './katagoTfNet';
 import { maskedPolicySoftmax } from './policyMath';
 import {
   buildTerritoryJudgment19,
+  computeSettledOwnershipRatio19,
   estimateDeadStones19,
   shouldAiRequestCounting19,
   shouldAiResign19,
@@ -44,6 +45,7 @@ import {
 
 export {
   buildTerritoryJudgment19,
+  computeSettledOwnershipRatio19,
   estimateDeadStones19,
   shouldAiRequestCounting19,
   shouldAiResign19,
@@ -775,7 +777,7 @@ export function isTerritorySettledForPass19(
   mode: 'proactive' | 'reply_to_pass',
 ): boolean {
   if (findNoviceOneLibReflexMove(board) !== null) return false;
-  if (mode === 'proactive' && board.moveCount < 60) return false;
+  if (mode === 'proactive' && board.moveCount < 150) return false;
   if (mode === 'reply_to_pass' && board.moveCount < 20) return false;
 
   const me = board.toPlay;
@@ -873,9 +875,9 @@ export function selectBotMoveForKyu19(args: {
     }
   }
 
-  // 2. 官子与单官已全部收完：AI 主动停一手提示终局点目
-  if (board.moveCount >= 60) {
-    if (passProb >= 0.24 || humanPassProb >= 0.24) return PASS;
+  // 2. 官子与单官已全部收完：AI 主动停一手提示终局点目（19 路至少 150 手后，且不凭低阈值 humanPassProb 提前停手）
+  if (board.moveCount >= 150) {
+    if (passProb >= 0.55) return PASS;
     if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'proactive')) {
       return PASS;
     }
