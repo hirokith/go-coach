@@ -71,13 +71,14 @@ describe('AccountModal & custom profile propagation', () => {
       user: SAMPLE_USER,
     }));
 
+    const onClose = vi.fn();
     render(
       <AccountModal
         open
         user={null}
         authEnabled
         turnstileSiteKey={null}
-        onClose={vi.fn()}
+        onClose={onClose}
         onSendOtp={onSendOtp}
         onVerifyOtp={onVerifyOtp}
         onLogout={vi.fn()}
@@ -87,15 +88,23 @@ describe('AccountModal & custom profile propagation', () => {
       />,
     );
 
+    const otpInput = screen.getByLabelText(/6 位验证码/);
+    expect(otpInput.className).toContain('placeholder:tracking-normal');
+    expect(otpInput.className).not.toContain('tracking-[0.35em]');
+
     fireEvent.change(screen.getByLabelText(/邮箱地址/), { target: { value: 'kid@qq.com' } });
     fireEvent.click(screen.getByRole('button', { name: '获取验证码' }));
     await waitFor(() => expect(onSendOtp).toHaveBeenCalledWith({ email: 'kid@qq.com' }));
 
-    fireEvent.change(screen.getByLabelText(/6 位验证码/), { target: { value: '654321' } });
+    fireEvent.change(otpInput, { target: { value: '654321' } });
+    expect(otpInput.className).toContain('tracking-[0.35em]');
     fireEvent.click(screen.getByRole('button', { name: '登录 / 注册' }));
     await waitFor(() =>
       expect(onVerifyOtp).toHaveBeenCalledWith({ email: 'kid@qq.com', code: '654321' }),
     );
+
+    fireEvent.click(screen.getByRole('button', { name: '暂不登录，先以游客下棋' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('edits nickname, resets to 小光, resets avatar, and logs out in AccountModal', async () => {

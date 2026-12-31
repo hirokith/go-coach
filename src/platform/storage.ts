@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   sound: 'go-coach:sound-fx',
   perspective: 'go-coach:board-perspective',
   moveNumbers: 'go-coach:show-move-numbers',
+  authPromptDismissed: 'go-coach:auth-prompt-dismissed-v1',
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

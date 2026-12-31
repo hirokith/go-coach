@@ -329,7 +329,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="输入邮件中的 6 位数字"
-                className="go-input w-full rounded-md px-3 py-2 font-mono text-base tracking-[0.35em]"
+                className={[
+                  'go-input w-full rounded-md px-3 py-2 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal',
+                  code ? 'font-mono text-base tracking-[0.35em]' : 'text-sm tracking-normal',
+                ].join(' ')}
               />
             </div>
 
@@ -353,6 +356,16 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             >
               {authBusy ? '验证中…' : '登录 / 注册'}
             </Button>
+
+            <div className="flex justify-center pt-0.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="text-xs text-[var(--go-text-3)] transition hover:text-[var(--go-text-1)]"
+              >
+                暂不登录，先以游客下棋
+              </button>
+            </div>
           </form>
         ) : (
           <div className="space-y-5">

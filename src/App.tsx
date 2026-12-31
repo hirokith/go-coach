@@ -98,6 +98,7 @@ import { usePwa } from './hooks/usePwa';
 import { useScoringAndJudgment } from './hooks/useScoringAndJudgment';
 import { useSmartHint } from './hooks/useSmartHint';
 import { useSpeechSynthesis } from './hooks/useSpeechSynthesis';
+import { readStorageString, STORAGE_KEYS, writeStorageString } from './platform/storage';
 import { useWorkbenchNavigation } from './hooks/useWorkbenchNavigation';
 
 const INITIAL_ROUTE = resolveInitialGameRoute();
@@ -194,6 +195,7 @@ export default function App() {
   const settingsOpen = openDialog === 'settings';
   const accountOpen = openDialog === 'account';
   const auth = useAuth();
+  const hasAutoPromptedAuthRef = useRef(false);
   const {
     themeMode,
     handleToggleTheme,
@@ -387,6 +389,18 @@ export default function App() {
       document.documentElement.classList.remove('workbench-locked');
     };
   }, [dualEngineReady, isWorkbenchView]);
+
+  // 首次访问自动弹出一次邮箱登录窗（关闭后记录在本地，不再打扰游客下棋）
+  useEffect(() => {
+    if (hasAutoPromptedAuthRef.current || !dualEngineReady || auth.loading) return;
+    if (auth.user || readStorageString(STORAGE_KEYS.authPromptDismissed, '') === '1') {
+      hasAutoPromptedAuthRef.current = true;
+      return;
+    }
+    if (!auth.authEnabled) return;
+    hasAutoPromptedAuthRef.current = true;
+    setOpenDialog((prev) => prev ?? 'account');
+  }, [dualEngineReady, auth.loading, auth.authEnabled, auth.user]);
 
   const handleInstallPwa = useCallback(async () => {
     const outcome = await pwa.installApp();
@@ -1770,7 +1784,12 @@ export default function App() {
         user={auth.user}
         authEnabled={auth.authEnabled}
         turnstileSiteKey={auth.turnstileSiteKey}
-        onClose={() => setOpenDialog(null)}
+        onClose={() => {
+          if (!auth.user) {
+            writeStorageString(STORAGE_KEYS.authPromptDismissed, '1');
+          }
+          setOpenDialog(null);
+        }}
         onSendOtp={auth.sendEmailOtp}
         onVerifyOtp={auth.verifyEmailOtp}
         onLogout={auth.logout}
