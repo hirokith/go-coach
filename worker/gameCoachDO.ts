@@ -23,7 +23,15 @@ import {
   type PlayerColor,
   type PlayerProfileState,
 } from '../shared/types';
+import { getCoachCreditCost, type LlmTokenUsage } from '../shared/credits';
 import type { AuthEnv } from './auth/session';
+import {
+  recordUnlimitedAiUsage,
+  refundAiCredits,
+  reserveAiCredits,
+  settleAiCredits,
+} from './credits/ledger';
+import type { PlayerDO } from './playerDO';
 import {
   type GeminiContent,
   type GeminiPart,
@@ -46,6 +54,7 @@ import {
 export interface WorkerEnv extends LlmEnvVars, AuthEnv {
   ASSETS: Fetcher;
   GAME_COACH_DO: DurableObjectNamespace<GameCoachDO>;
+  PLAYER_DO?: DurableObjectNamespace<PlayerDO>;
   MODEL_BUCKET?: R2Bucket;
   BROWSER?: BrowserRun;
   FAMILY_PASSCODE?: string;
@@ -58,6 +67,7 @@ export interface WorkerEnv extends LlmEnvVars, AuthEnv {
 interface WsSessionMeta {
   userId?: string;
   canUseCloudAi: boolean;
+  isUnlimited: boolean;
   displayName?: string;
 }
 
@@ -65,6 +75,8 @@ function readTrustedSessionMeta(request: Request): WsSessionMeta {
   const userId = request.headers.get('X-Go-Coach-User-Id')?.trim() || undefined;
   const rawCanUseAi = request.headers.get('X-Go-Coach-Can-Use-Ai');
   const canUseCloudAi = rawCanUseAi === null ? true : rawCanUseAi === '1';
+  const rawUnlimited = request.headers.get('X-Go-Coach-Is-Unlimited');
+  const isUnlimited = rawUnlimited === null ? true : rawUnlimited === '1';
   const rawName = request.headers.get('X-Go-Coach-Display-Name');
   let displayName: string | undefined;
   if (rawName) {
@@ -74,7 +86,7 @@ function readTrustedSessionMeta(request: Request): WsSessionMeta {
       displayName = rawName.trim() || undefined;
     }
   }
-  return { userId, canUseCloudAi, displayName };
+  return { userId, canUseCloudAi, isUnlimited, displayName };
 }
 
 const MAX_QUESTION_CHARS = 4_000;
@@ -108,6 +120,10 @@ interface PendingClientToolState {
   geminiBaseContents?: GeminiContent[];
   geminiPriorResponseParts?: GeminiPart[];
   fallbackReply?: { text: string; demo?: BoardDemoInstruction };
+  creditUserId?: string;
+  creditMode?: CoachTriggerMode;
+  creditIsUnlimited?: boolean;
+  creditReservedMessageId?: string;
 }
 
 export class GameCoachDO extends DurableObject<WorkerEnv> {
@@ -135,7 +151,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     } catch {
       // ignore in unit test mocks
     }
-    return this.wsMetaFallback.get(ws) ?? { canUseCloudAi: true };
+    return this.wsMetaFallback.get(ws) ?? { canUseCloudAi: true, isUnlimited: true };
   }
 
   private hasApiKey(): boolean {
@@ -577,6 +593,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               useDeepModel: pending.useDeepModel,
               geminiContinuationContents: nextGeminiContents,
               fallbackReply: pending.fallbackReply,
+              creditUserId: pending.creditUserId,
+              creditMode: pending.creditMode,
+              creditIsUnlimited: pending.creditIsUnlimited,
+              creditReservedMessageId: pending.creditReservedMessageId,
               depth: 1,
             }),
           );
@@ -596,6 +616,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               previousResponseId: pending.previousResponseId,
               continuationItems: [...pending.priorOutputs, toolOutputItem],
               fallbackReply: pending.fallbackReply,
+              creditUserId: pending.creditUserId,
+              creditMode: pending.creditMode,
+              creditIsUnlimited: pending.creditIsUnlimited,
+              creditReservedMessageId: pending.creditReservedMessageId,
               depth: 1,
             }),
           );
@@ -618,7 +642,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
 
   private async handleAskCoach(
     msg: Extract<ClientToServerMessage, { type: 'ask_coach' }>,
-    wsMeta: WsSessionMeta = { canUseCloudAi: true },
+    wsMeta: WsSessionMeta = { canUseCloudAi: true, isUnlimited: true },
   ): Promise<void> {
     const effort: ReasoningEffortLevel = this.resolveEffortForTurn(msg.mode);
     const useDeepModel = msg.mode !== 'move_review';
@@ -682,6 +706,71 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
 
     const assistantMsgId = `a_${msg.requestId}`;
     const localReply = buildLocalFallbackCoachReply(msg, playerDisplayName);
+
+    // 积分预扣（普通登录用户且绑定 D1 且配置了云端 LLM 时启用两阶段扣费）
+    let creditReservedMessageId: string | undefined;
+    const shouldBillCredits = Boolean(
+      apiKeyConfigured && this.env.DB && wsMeta.userId && !wsMeta.isUnlimited,
+    );
+    if (shouldBillCredits && this.env.DB && wsMeta.userId) {
+      const cost = getCoachCreditCost(msg.mode);
+      const resv = await reserveAiCredits(this.env.DB, {
+        messageId: assistantMsgId,
+        userId: wsMeta.userId,
+        mode: msg.mode,
+        amount: cost,
+      });
+      if (!resv.ok) {
+        if (msg.autoTriggered) return;
+        const content = `${localReply.text}\n\n（当前积分不足：本操作需 ${cost} 点，当前可用 ${resv.available} 点。可在右上角「账号 → 积分与兑换」输入兑换码后使用云端 AI 讲评）`;
+        const localRecord: ChatMessageRecord = {
+          id: assistantMsgId,
+          gameId: meta.gameId,
+          nodeId: msg.nodeId,
+          moveNum: msg.moveNum,
+          role: 'assistant',
+          content,
+          status: 'done',
+          ...(localReply.demo ? { demo: localReply.demo } : {}),
+          createdAt: now + 1,
+        };
+        this.ctx.storage.sql.exec(
+          `INSERT OR REPLACE INTO ui_messages (id, game_id, node_id, move_num, role, content, status, demo_json, created_at)
+           VALUES (?, ?, ?, ?, 'assistant', ?, 'done', ?, ?)`,
+          localRecord.id,
+          localRecord.gameId,
+          localRecord.nodeId,
+          localRecord.moveNum,
+          localRecord.content,
+          localReply.demo ? JSON.stringify(localReply.demo) : null,
+          localRecord.createdAt,
+        );
+        this.broadcast({ type: 'message_start', message: localRecord });
+        this.broadcast({
+          type: 'message_done',
+          messageId: assistantMsgId,
+          content,
+          ...(localReply.demo ? { demo: localReply.demo } : {}),
+        });
+        this.broadcast({
+          type: 'message_error',
+          error: `积分不足（需 ${cost} 点，当前可用 ${resv.available} 点）`,
+          insufficientCredits: true,
+        });
+        this.broadcast({
+          type: 'credits_updated',
+          available: resv.available,
+          isUnlimited: false,
+        });
+        return;
+      }
+      creditReservedMessageId = assistantMsgId;
+      this.broadcast({
+        type: 'credits_updated',
+        available: resv.available,
+        isUnlimited: false,
+      });
+    }
 
     if (!apiKeyConfigured) {
       const content = !wsMeta.canUseCloudAi
@@ -766,6 +855,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
       effort,
       useDeepModel,
       fallbackReply: localReply,
+      creditUserId: wsMeta.userId,
+      creditMode: msg.mode,
+      creditIsUnlimited: wsMeta.isUnlimited,
+      creditReservedMessageId,
     });
   }
 
@@ -779,6 +872,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     continuationItems?: ResponseInputItem[];
     geminiContinuationContents?: GeminiContent[];
     fallbackReply?: { text: string; demo?: BoardDemoInstruction };
+    creditUserId?: string;
+    creditMode?: CoachTriggerMode;
+    creditIsUnlimited?: boolean;
+    creditReservedMessageId?: string;
     depth?: number;
   }): Promise<void> {
     const depth = args.depth ?? 0;
@@ -795,6 +892,7 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
     const initialLen = accumulated.length;
 
     let capturedDemo: BoardDemoInstruction | undefined;
+    let capturedUsage: LlmTokenUsage | undefined;
 
     try {
       if (target.provider === 'gemini') {
@@ -810,6 +908,8 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
             this.broadcast({ type: 'message_delta', messageId: args.messageId, delta });
           },
         });
+
+        if (result.usage) capturedUsage = result.usage;
 
         if (result.fullText.trim()) {
           this.appendLlmItem({ role: 'assistant', content: result.fullText });
@@ -858,6 +958,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               geminiBaseContents: [...result.requestContents, modelTurnContent],
               geminiPriorResponseParts: immediateResponseParts,
               fallbackReply: args.fallbackReply,
+              creditUserId: args.creditUserId,
+              creditMode: args.creditMode,
+              creditIsUnlimited: args.creditIsUnlimited,
+              creditReservedMessageId: args.creditReservedMessageId,
             });
             this.ctx.storage.sql.exec(
               `UPDATE ui_messages SET content = ?, status = 'waiting_client_tool' WHERE id = ?`,
@@ -914,6 +1018,8 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
           },
         });
 
+        if (result.usage) capturedUsage = result.usage;
+
         if (result.fullText.trim()) {
           this.appendLlmItem({ role: 'assistant', content: result.fullText });
         }
@@ -952,6 +1058,10 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
               previousResponseId: result.responseId,
               priorOutputs: immediateOutputs,
               fallbackReply: args.fallbackReply,
+              creditUserId: args.creditUserId,
+              creditMode: args.creditMode,
+              creditIsUnlimited: args.creditIsUnlimited,
+              creditReservedMessageId: args.creditReservedMessageId,
             });
             this.ctx.storage.sql.exec(
               `UPDATE ui_messages SET content = ?, status = 'waiting_client_tool' WHERE id = ?`,
@@ -1010,6 +1120,27 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         content: accumulated,
         ...(capturedDemo ? { demo: capturedDemo } : {}),
       });
+
+      if (this.env.DB && args.creditReservedMessageId) {
+        const settled = await settleAiCredits(this.env.DB, {
+          messageId: args.creditReservedMessageId,
+          usage: capturedUsage,
+        });
+        if (settled.available !== null) {
+          this.broadcast({
+            type: 'credits_updated',
+            available: settled.available,
+            isUnlimited: false,
+          });
+        }
+      } else if (this.env.DB && args.creditUserId && args.creditIsUnlimited && args.creditMode) {
+        await recordUnlimitedAiUsage(this.env.DB, {
+          userId: args.creditUserId,
+          messageId: args.messageId,
+          mode: args.creditMode,
+          usage: capturedUsage,
+        });
+      }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
 
@@ -1057,6 +1188,20 @@ export class GameCoachDO extends DurableObject<WorkerEnv> {
         messageId: args.messageId,
         error: finalErrorContent,
       });
+
+      if (this.env.DB && args.creditReservedMessageId) {
+        const refunded = await refundAiCredits(this.env.DB, {
+          messageId: args.creditReservedMessageId,
+          reason: errMsg.slice(0, 200),
+        });
+        if (refunded.available !== null) {
+          this.broadcast({
+            type: 'credits_updated',
+            available: refunded.available,
+            isUnlimited: false,
+          });
+        }
+      }
     }
   }
 }

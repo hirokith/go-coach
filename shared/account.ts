@@ -22,6 +22,7 @@ export interface AuthUserProfile {
   avatarUrl: string | null;
   role: UserRole;
   canUseCloudAi: boolean;
+  isUnlimitedAi?: boolean;
 }
 
 export interface AuthSessionResponse {

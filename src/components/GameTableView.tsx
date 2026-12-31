@@ -294,6 +294,8 @@ export interface GameTableViewProps {
   connected: boolean;
   llmConfigured: boolean;
   authRequired?: boolean;
+  insufficientCredits?: boolean;
+  onOpenCredits?: () => void;
   messages: ChatMessageRecord[];
   activeFact: MoveFactSheet | null;
   keyMoments: KeyMomentItem[];
@@ -471,6 +473,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   connected,
   llmConfigured,
   authRequired = false,
+  insufficientCredits = false,
+  onOpenCredits,
   messages,
   activeFact,
   keyMoments,
@@ -2194,8 +2198,17 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 connected={connected}
                 llmConfigured={llmConfigured}
                 authRequired={authRequired}
+                insufficientCredits={insufficientCredits}
                 playerDisplayName={playerDisplayName}
                 playerAvatarUrl={playerAvatarUrl}
+                onOpenCredits={
+                  onOpenCredits
+                    ? () => {
+                        onSetCoachDrawerOpen(false);
+                        onOpenCredits();
+                      }
+                    : undefined
+                }
                 onOpenAccount={
                   onOpenAccount
                     ? () => {

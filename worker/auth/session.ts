@@ -21,6 +21,7 @@ export interface AuthEnv {
   BREVO_API_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_FROM_NAME?: string;
+  EMAIL_REPLY_TO?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
   ADMIN_EMAILS?: string;
@@ -91,6 +92,7 @@ export function buildAvatarVersionToken(avatarKey: string, updatedAt: number): s
 export function buildAuthUserProfile(row: DbUserRow, env: AuthEnv): AuthUserProfile {
   const role: UserRole =
     isAdminEmail(row.primary_email, env) ? 'admin' : normalizeUserRole(row.role);
+  const isUnlimitedAi = role === 'admin' || role === 'vip_unlimited';
   const effectiveDisplayName = resolveEffectiveDisplayName(row.display_name);
   const avatarUrl = row.avatar_key
     ? `/api/me/avatar?v=${encodeURIComponent(buildAvatarVersionToken(row.avatar_key, row.updated_at))}`
@@ -104,6 +106,7 @@ export function buildAuthUserProfile(row: DbUserRow, env: AuthEnv): AuthUserProf
     avatarUrl,
     role,
     canUseCloudAi: resolveUserAiAccess(row, env),
+    isUnlimitedAi,
   };
 }
 

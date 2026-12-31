@@ -226,6 +226,7 @@ function makeBaseEnv(overrides: Partial<WorkerEnv> = {}) {
             doName: String(name),
             userId: req.headers.get('X-Go-Coach-User-Id'),
             canUseAi: req.headers.get('X-Go-Coach-Can-Use-Ai'),
+            isUnlimited: req.headers.get('X-Go-Coach-Is-Unlimited'),
             displayName: req.headers.get('X-Go-Coach-Display-Name'),
           });
         }),
@@ -573,7 +574,7 @@ describe('Phase 1 Account & Email OTP API', () => {
   });
 
   it('isolates /api/session/:gameId DO instances by user_id, strips spoofed headers, and blocks cloud AI for non-allowlisted accounts', async () => {
-    const { env, doCalls } = makeBaseEnv({ AI_ALLOWLIST_EMAILS: 'vip@qq.com' });
+    const { env, doCalls } = makeBaseEnv({ ADMIN_EMAILS: 'vip@qq.com' });
     const ctx = makeCtx();
 
     const userA = await loginWithDevOtp(env, 'a@qq.com');
@@ -590,10 +591,16 @@ describe('Phase 1 Account & Email OTP API', () => {
       env,
       ctx as unknown as ExecutionContext,
     );
-    const dataA = (await resA.json()) as { doName: string; userId: string; canUseAi: string };
+    const dataA = (await resA.json()) as {
+      doName: string;
+      userId: string;
+      canUseAi: string;
+      isUnlimited: string;
+    };
     expect(dataA.doName).toBe(`u:${userA.userId}:g:same_game`);
     expect(dataA.userId).toBe(userA.userId);
-    expect(dataA.canUseAi).toBe('0');
+    expect(dataA.canUseAi).toBe('1');
+    expect(dataA.isUnlimited).toBe('0');
 
     const resB = await worker.fetch(
       new Request('http://127.0.0.1:8787/api/session/same_game/state', {
@@ -602,10 +609,16 @@ describe('Phase 1 Account & Email OTP API', () => {
       env,
       ctx as unknown as ExecutionContext,
     );
-    const dataB = (await resB.json()) as { doName: string; userId: string; canUseAi: string };
+    const dataB = (await resB.json()) as {
+      doName: string;
+      userId: string;
+      canUseAi: string;
+      isUnlimited: string;
+    };
     expect(dataB.doName).toBe(`u:${userB.userId}:g:same_game`);
     expect(dataB.doName).not.toBe(dataA.doName);
     expect(dataB.canUseAi).toBe('1');
+    expect(dataB.isUnlimited).toBe('1');
     expect(doCalls).toHaveLength(2);
 
     // GameCoachDO refuses to call cloud LLM when X-Go-Coach-Can-Use-Ai is '0'

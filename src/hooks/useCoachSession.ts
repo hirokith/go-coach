@@ -26,6 +26,7 @@ export interface UseCoachSessionOptions {
   passcode: string;
   authSessionKey?: string;
   playerDisplayName?: string;
+  onCreditsUpdated?: (available: number, isUnlimited: boolean) => void;
   onSocketReadyForGame?: (gameId: string) => void;
   onRemoteSessionHydrate?: (data: {
     gameId: string;
@@ -78,6 +79,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
   const [llmConfigured, setLlmConfigured] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [aiAccessDenied, setAiAccessDenied] = useState(false);
+  const [insufficientCredits, setInsufficientCredits] = useState(false);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
   const [profile, setProfileState] = useState<PlayerProfileState>(() => loadLocalPlayerProfile(15));
   const profileRef = useRef<PlayerProfileState>(profile);
@@ -141,6 +143,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     setConnected(false);
     setAuthRequired(false);
     setAiAccessDenied(false);
+    setInsufficientCredits(false);
     setRunningToolLabel(null);
     setMessages([]);
     lastAskModeRef.current = null;
@@ -260,8 +263,19 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
           return;
         }
 
+        if (data.type === 'credits_updated') {
+          if (data.available > 0 || data.isUnlimited) {
+            setInsufficientCredits(false);
+          }
+          callbacksRef.current.onCreditsUpdated?.(data.available, data.isUnlimited);
+          return;
+        }
+
         if (data.type === 'message_error') {
           setRunningToolLabel(null);
+          if (data.insufficientCredits) {
+            setInsufficientCredits(true);
+          }
           if (data.messageId) {
             messageMoveNumRef.current.delete(data.messageId);
             setMessages((prev) =>
@@ -427,6 +441,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       llmConfigured,
       authRequired,
       aiAccessDenied,
+      insufficientCredits,
       messages,
       setMessages,
       profile,
@@ -443,6 +458,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       llmConfigured,
       authRequired,
       aiAccessDenied,
+      insufficientCredits,
       messages,
       profile,
       setProfile,

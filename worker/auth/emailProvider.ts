@@ -26,37 +26,41 @@ export type EmailSendResult =
 
 const RESEND_ENDPOINT = 'https://api.resend.com/emails';
 const BREVO_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
-const DEFAULT_FROM = 'noreply@mail.tensio.cc';
+const DEFAULT_FROM = 'login@mail.tensio.cc';
 const DEFAULT_FROM_NAME = '弈境';
 const DAILY_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
 const MONTHLY_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+function resolveReplyTo(env: AuthEnv): string | undefined {
+  const explicit = env.EMAIL_REPLY_TO?.trim();
+  if (explicit) return explicit;
+  const firstAdmin = env.ADMIN_EMAILS?.split(',').map((s) => s.trim()).find(Boolean);
+  return firstAdmin || undefined;
+}
 
 export function buildOtpEmailContent(otp: string, expiresMinutes = 10): {
   subject: string;
   text: string;
   html: string;
 } {
-  const subject = `【弈境】您的登录验证码：${otp}`;
+  const subject = `弈境登录验证码 ${otp}`;
   const text = [
-    '您好！',
+    '您好，',
     '',
-    `您正在登录或注册弈境（go-coach），本次验证码为：${otp}`,
+    `您正在登录或注册弈境（sai.tensio.cc），验证码为：${otp}`,
     '',
-    `验证码将在 ${expiresMinutes} 分钟内有效，请勿转发给他人。`,
-    '如果这不是您本人的操作，请忽略此邮件。',
+    `验证码 ${expiresMinutes} 分钟内有效，请勿转发给他人。`,
+    '如非本人操作，请直接忽略本邮件。',
   ].join('\n');
   const html = `<!doctype html>
 <html lang="zh-CN">
-<body style="margin:0;padding:24px;background:#f7f4ee;color:#1f1c18;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
-  <div style="max-width:460px;margin:0 auto;padding:28px 24px;background:#ffffff;border:1px solid #e5dccb;border-radius:12px;">
-    <p style="margin:0 0 12px;font-size:15px;color:#5c5346;">您好，欢迎来到弈境</p>
-    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;">请在登录窗口输入以下 6 位验证码：</p>
-    <div style="margin:0 0 20px;padding:14px 18px;text-align:center;font-size:28px;font-weight:700;letter-spacing:8px;background:#faf6ee;border:1px solid #e7d8bc;border-radius:8px;color:#9a5b13;">
-      ${otp}
-    </div>
-    <p style="margin:0;font-size:12px;line-height:1.6;color:#787065;">
-      验证码 ${expiresMinutes} 分钟内有效，请勿告知他人。如非本人操作，请直接忽略此邮件。
-    </p>
+<body style="margin:0;padding:24px 16px;background:#ffffff;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;">
+  <div style="max-width:440px;margin:0 auto;font-size:14px;line-height:1.7;">
+    <p style="margin:0 0 12px;">您好，</p>
+    <p style="margin:0 0 16px;">您正在登录或注册弈境，请在页面输入以下 6 位验证码：</p>
+    <p style="margin:0 0 16px;font-size:28px;font-weight:700;letter-spacing:6px;color:#111827;">${otp}</p>
+    <p style="margin:0 0 20px;font-size:13px;color:#6b7280;">验证码 ${expiresMinutes} 分钟内有效，请勿告知他人。如非本人操作，请直接忽略本邮件。</p>
+    <p style="margin:0;font-size:12px;color:#9ca3af;border-top:1px solid #e5e7eb;padding-top:12px;">弈境 · sai.tensio.cc</p>
   </div>
 </body>
 </html>`;
@@ -113,6 +117,7 @@ async function callResend(args: {
   apiKey: string;
   from: string;
   fromName: string;
+  replyTo?: string;
   to: string;
   subject: string;
   text: string;
@@ -129,10 +134,14 @@ async function callResend(args: {
       },
       body: JSON.stringify({
         from: `${args.fromName} <${args.from}>`,
+        ...(args.replyTo ? { reply_to: args.replyTo } : {}),
         to: [args.to],
         subject: args.subject,
         text: args.text,
         html: args.html,
+        headers: {
+          'X-Entity-Ref-ID': args.idempotencyKey,
+        },
       }),
     });
     if (res.ok) return { ok: true };
@@ -155,6 +164,7 @@ async function callBrevo(args: {
   apiKey: string;
   from: string;
   fromName: string;
+  replyTo?: string;
   to: string;
   subject: string;
   text: string;
@@ -169,6 +179,7 @@ async function callBrevo(args: {
       },
       body: JSON.stringify({
         sender: { name: args.fromName, email: args.from },
+        ...(args.replyTo ? { replyTo: { email: args.replyTo } } : {}),
         to: [{ email: args.to }],
         subject: args.subject,
         textContent: args.text,
@@ -250,6 +261,7 @@ export async function sendOtpEmailWithFailover(args: {
   const to = normalizeEmail(args.to);
   const from = args.env.EMAIL_FROM?.trim() || DEFAULT_FROM;
   const fromName = args.env.EMAIL_FROM_NAME?.trim() || DEFAULT_FROM_NAME;
+  const replyTo = resolveReplyTo(args.env);
   const resendKey = args.env.RESEND_API_KEY?.trim() || '';
   const brevoKey = args.env.BREVO_API_KEY?.trim() || '';
 
@@ -289,6 +301,7 @@ export async function sendOtpEmailWithFailover(args: {
       apiKey: brevoKey,
       from,
       fromName,
+      replyTo,
       to,
       ...content,
     });
@@ -321,6 +334,7 @@ export async function sendOtpEmailWithFailover(args: {
     apiKey: resendKey,
     from,
     fromName,
+    replyTo,
     to,
     ...content,
     idempotencyKey: args.requestId,
@@ -371,6 +385,7 @@ export async function sendOtpEmailWithFailover(args: {
       apiKey: resendKey,
       from,
       fromName,
+      replyTo,
       to,
       ...content,
       idempotencyKey: args.requestId,

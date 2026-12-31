@@ -54,8 +54,10 @@ export interface CoachPanelProps {
   connected: boolean;
   llmConfigured: boolean;
   authRequired?: boolean;
+  insufficientCredits?: boolean;
   onOpenSettings?: () => void;
   onOpenAccount?: () => void;
+  onOpenCredits?: () => void;
   playerDisplayName?: string;
   playerAvatarUrl?: string | null;
   messages: ChatMessageRecord[];
@@ -201,8 +203,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   embedded = false,
   hideHeader = false,
   authRequired = false,
+  insufficientCredits = false,
   onOpenSettings,
   onOpenAccount,
+  onOpenCredits,
   playerDisplayName,
   playerAvatarUrl,
   messages,
@@ -513,6 +517,24 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           onScroll={handleScroll}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
+          {insufficientCredits && (
+            <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--go-accent-text)]">
+              <span className="min-w-0 flex-1">
+                积分不足，暂使用本地 KataGo 简评；兑换积分后可启用云端 AI 讲评。
+              </span>
+              {onOpenCredits && (
+                <Button
+                  variant="primary"
+                  size="xs"
+                  onClick={onOpenCredits}
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  去兑换积分
+                </Button>
+              )}
+            </div>
+          )}
+
           {authRequired && (
             <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--go-accent-text)]">
               <span className="min-w-0 flex-1">

@@ -16,11 +16,13 @@ import {
 import { isAllowedKataGoModelKey, resolveUpstreamModelStoreKey } from '../shared/modelKeys';
 import { checkFamilyPasscode } from './auth';
 import { handleAuthAndProfileRequest } from './auth/routes';
-import { resolveSessionFromRequest } from './auth/session';
+import { isAllowedMutationOrigin, resolveSessionFromRequest } from './auth/session';
+import { handleCreditsAndAdminRequest } from './credits/routes';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
+import { PlayerDO } from './playerDO';
 import { handleYikeSgfRequest } from './yikeHandler';
 
-export { GameCoachDO, resolveUpstreamModelStoreKey };
+export { GameCoachDO, PlayerDO, resolveUpstreamModelStoreKey };
 
 // 仅对 ≤ 64 MiB 的资产在回源时通过 tee() 落盘 R2，避免超大权重双流缓冲突破 Worker 128 MB 内存限制
 const MAX_R2_TEE_CACHE_BYTES = 64 * 1024 * 1024;
@@ -192,7 +194,36 @@ export default {
       });
     };
 
-    // 0. 账号认证与个人资料接口 (/api/auth/* | /api/me/*)
+    // 0a. 账号认证与个人资料接口 (/api/auth/* | /api/me/profile | /api/me/avatar)
+    if (url.pathname.startsWith('/api/me/sync/')) {
+      const method = request.method.toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD' && !isAllowedMutationOrigin(request, url)) {
+        return withApiCors(
+          Response.json({ error: '非法跨站请求' }, { status: 403, headers: { 'Cache-Control': 'no-store' } }),
+        );
+      }
+      if (!env.DB || !env.PLAYER_DO) {
+        return withApiCors(
+          Response.json({ error: '云同步服务尚未配置' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }),
+        );
+      }
+      const session = await resolveSessionFromRequest(request, env);
+      if (!session) {
+        return withApiCors(
+          Response.json({ error: '请先登录账号' }, { status: 401, headers: { 'Cache-Control': 'no-store' } }),
+        );
+      }
+      const doId = env.PLAYER_DO.idFromName(session.userId);
+      const stub = env.PLAYER_DO.get(doId);
+      const res = await stub.fetch(request);
+      return withApiCors(res);
+    }
+
+    if (url.pathname.startsWith('/api/credits/') || url.pathname.startsWith('/api/admin/')) {
+      const res = await handleCreditsAndAdminRequest(request, url, env);
+      return withApiCors(res);
+    }
+
     if (url.pathname.startsWith('/api/auth/') || url.pathname.startsWith('/api/me/')) {
       const res = await handleAuthAndProfileRequest(request, url, env);
       return withApiCors(res);
@@ -434,19 +465,23 @@ export default {
       const forwardedHeaders = new Headers(request.headers);
       forwardedHeaders.delete('X-Go-Coach-User-Id');
       forwardedHeaders.delete('X-Go-Coach-Can-Use-Ai');
+      forwardedHeaders.delete('X-Go-Coach-Is-Unlimited');
       forwardedHeaders.delete('X-Go-Coach-Display-Name');
 
       let doName = gameId;
       if (session) {
         doName = `u:${session.userId}:g:${gameId}`;
         forwardedHeaders.set('X-Go-Coach-User-Id', session.userId);
-        forwardedHeaders.set('X-Go-Coach-Can-Use-Ai', session.profile.canUseCloudAi ? '1' : '0');
+        // 有登录态的普通用户允许进入 DO，由 GameCoachDO 按 Credit 账本两阶段扣费门控
+        forwardedHeaders.set('X-Go-Coach-Can-Use-Ai', '1');
+        forwardedHeaders.set('X-Go-Coach-Is-Unlimited', session.profile.isUnlimitedAi ? '1' : '0');
         forwardedHeaders.set(
           'X-Go-Coach-Display-Name',
           encodeURIComponent(session.profile.effectiveDisplayName),
         );
       } else {
         forwardedHeaders.set('X-Go-Coach-Can-Use-Ai', '1');
+        forwardedHeaders.set('X-Go-Coach-Is-Unlimited', '1');
       }
 
       const forwardedReq = new Request(request.url, {

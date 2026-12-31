@@ -20,10 +20,11 @@ import type {
   PlayerColor,
 } from '../shared/types';
 import { formatStandardRank } from '../shared/types';
-import { AccountModal } from './components/AccountModal';
+import { AccountModal, type AccountModalTab } from './components/AccountModal';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import { CharacterAvatar } from './components/CharacterAvatar';
 import type { ReviewTaskProgress } from './components/CoachPanel';
+import { GuestImportModal } from './components/GuestImportModal';
 import { deriveBoardMode } from './core/boardMode';
 import {
   buildDrillStateFromMistake,
@@ -62,6 +63,7 @@ import {
   loadMistakeBook,
   type MistakeDrillItem,
 } from './core/mistakeBook';
+import { createInitialProfile } from './core/rankLadder';
 import { buildFullExplanation19 } from './core/progressiveHint19';
 import { buildBoardSelectionContext19 } from './core/selection19';
 import {
@@ -87,8 +89,10 @@ import {
 } from './core/workbenchHelpers';
 import type { WinratePoint19 } from './engine/territory19';
 import { useAuth } from './hooks/useAuth';
+import { clearLocalAccountScopedData, useCloudSync } from './hooks/useCloudSync';
 import { type EvaluateMoveNodeFn, useCoachActions } from './hooks/useCoachActions';
 import { useCoachSession } from './hooks/useCoachSession';
+import { useCredits } from './hooks/useCredits';
 import { useDrillSession } from './hooks/useDrillSession';
 import { useEngineBoot } from './hooks/useEngineBoot';
 import { useGamePlayActions } from './hooks/useGamePlayActions';
@@ -195,6 +199,12 @@ export default function App() {
   const settingsOpen = openDialog === 'settings';
   const accountOpen = openDialog === 'account';
   const auth = useAuth();
+  const credits = useCredits(auth.user?.id ?? null, auth.user?.role === 'admin');
+  const [accountTab, setAccountTab] = useState<AccountModalTab>('profile');
+  const openAccountModal = useCallback((tab: AccountModalTab = 'profile') => {
+    setAccountTab(tab);
+    setOpenDialog('account');
+  }, []);
   const hasAutoPromptedAuthRef = useRef(false);
   const {
     themeMode,
@@ -202,11 +212,13 @@ export default function App() {
     handleChangeTheme,
     soundEnabled,
     handleToggleSound,
+    handleChangeSound,
     boardPerspective,
     handleTogglePerspective,
     handleChangePerspective,
     showMoveNumbers,
     handleToggleMoveNumbers,
+    handleChangeShowMoveNumbers,
     confirmTap,
     setConfirmTap,
     showLiberties,
@@ -414,6 +426,7 @@ export default function App() {
     passcode,
     authSessionKey: auth.accountSessionKey,
     playerDisplayName: auth.displayName,
+    onCreditsUpdated: credits.applyRealtimeBalance,
     onSocketReadyForGame: (readyGameId) => {
       if (
         pendingInitialSyncGameRef.current === readyGameId ||
@@ -516,6 +529,43 @@ export default function App() {
 
   currentKyuRef.current = session.profile.currentKyu;
   const { syncGame, askCoach, recordOutcome, setProfile, setMessages, triggerLevelBanner } = session;
+
+  const syncedPrefs = useMemo(
+    () => ({
+      themeMode,
+      soundEnabled,
+      boardPerspective,
+      showMoveNumbers,
+    }),
+    [themeMode, soundEnabled, boardPerspective, showMoveNumbers],
+  );
+  const cloudSync = useCloudSync({
+    userId: auth.user?.id ?? null,
+    authEnabled: auth.authEnabled,
+    profile: session.profile,
+    recentGames,
+    mistakes,
+    prefs: syncedPrefs,
+    onApplyCloudSnapshot: (snap) => {
+      if (snap.profile) setProfile(snap.profile);
+      setRecentGames(snap.recentGames);
+      setMistakes(snap.mistakes);
+      if (snap.prefs) {
+        if (snap.prefs.themeMode) handleChangeTheme(snap.prefs.themeMode);
+        if (typeof snap.prefs.soundEnabled === 'boolean') handleChangeSound(snap.prefs.soundEnabled);
+        if (snap.prefs.boardPerspective) handleChangePerspective(snap.prefs.boardPerspective);
+        if (typeof snap.prefs.showMoveNumbers === 'boolean') {
+          handleChangeShowMoveNumbers(snap.prefs.showMoveNumbers);
+        }
+      }
+    },
+  });
+  const accountCreditsBadge =
+    auth.user && (credits.wallet?.isUnlimited || auth.user.isUnlimitedAi)
+      ? '无限'
+      : auth.user && credits.wallet
+        ? `${credits.wallet.availableBalance}点`
+        : null;
 
   const scoring = useScoringAndJudgment({
     initialScoringState,
@@ -1250,7 +1300,7 @@ export default function App() {
           </IconButton>
           <button
             type="button"
-            onClick={() => setOpenDialog('account')}
+            onClick={() => openAccountModal('profile')}
             aria-label={auth.user ? `账号：${auth.displayName}` : '登录账号'}
             className="go-font-display inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--go-line-strong)] bg-[var(--go-surface-2)]/85 py-1 pr-2.5 pl-1 text-xs font-semibold text-[var(--go-text-1)] transition hover:border-[var(--go-accent-border)] hover:text-[var(--go-accent-text)]"
           >
@@ -1263,6 +1313,11 @@ export default function App() {
             <span className="max-w-[72px] truncate">
               {auth.user ? auth.displayName : '登录'}
             </span>
+            {auth.user && accountCreditsBadge && (
+              <span className="rounded-full bg-[var(--go-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--go-accent-text)] tabular-nums">
+                {accountCreditsBadge}
+              </span>
+            )}
           </button>
         </nav>
       </div>
@@ -1316,7 +1371,8 @@ export default function App() {
             accountLabel={auth.displayName}
             accountAvatarUrl={auth.avatarUrl}
             accountLoggedIn={Boolean(auth.user)}
-            onOpenAccount={() => setOpenDialog('account')}
+            accountCreditsBadge={accountCreditsBadge}
+            onOpenAccount={() => openAccountModal('profile')}
             onStartQuickGame={gameActions.handleStartNewGame}
             onOpenPlay={(id) => nav.openBoardRoute({ view: 'play', targetGameId: id })}
             onOpenReview={(id) => nav.openBoardRoute({ view: 'review', targetGameId: id })}
@@ -1351,7 +1407,10 @@ export default function App() {
                   showToast(fullUrl);
                 }
               }}
-              onDeleteGame={gameActions.handleDeleteSavedGame}
+              onDeleteGame={(targetGameId) => {
+                cloudSync.recordDeletedGame(targetGameId);
+                gameActions.handleDeleteSavedGame(targetGameId);
+              }}
             />
           </>
         )}
@@ -1378,6 +1437,7 @@ export default function App() {
                 })
               }
               onDeleteMistake={(id) => {
+                cloudSync.recordDeletedMistake(id);
                 setMistakes(deleteMistakeItem(id));
                 showToast('已从错题本移除');
               }}
@@ -1551,7 +1611,8 @@ export default function App() {
             }}
             onOpenNewGame={() => setOpenDialog('new_game')}
             onOpenSettings={() => setOpenDialog('settings')}
-            onOpenAccount={() => setOpenDialog('account')}
+            onOpenAccount={() => openAccountModal('profile')}
+            onOpenCredits={() => openAccountModal('credits')}
             playerDisplayName={auth.displayName}
             playerAvatarUrl={auth.avatarUrl}
             onPlayPoint={gameActions.handlePlayPoint}
@@ -1583,6 +1644,7 @@ export default function App() {
             connected={session.connected}
             llmConfigured={session.llmConfigured}
             authRequired={session.authRequired}
+            insufficientCredits={session.insufficientCredits}
             messages={session.messages}
             activeFact={activeFact}
             keyMoments={keyMoments}
@@ -1781,6 +1843,7 @@ export default function App() {
 
       <AccountModal
         open={accountOpen}
+        initialTab={accountTab}
         user={auth.user}
         authEnabled={auth.authEnabled}
         turnstileSiteKey={auth.turnstileSiteKey}
@@ -1792,10 +1855,35 @@ export default function App() {
         }}
         onSendOtp={auth.sendEmailOtp}
         onVerifyOtp={auth.verifyEmailOtp}
-        onLogout={auth.logout}
+        onLogout={async () => {
+          await auth.logout();
+          clearLocalAccountScopedData();
+          setRecentGames([]);
+          setMistakes([]);
+          setProfile(createInitialProfile(15));
+        }}
         onUpdateDisplayName={auth.updateDisplayName}
         onUploadAvatar={auth.uploadAvatar}
         onResetAvatar={auth.resetAvatar}
+        syncStatus={cloudSync.status}
+        lastSyncedAt={cloudSync.lastSyncedAt}
+        onTriggerSync={cloudSync.pushNow}
+        wallet={credits.wallet}
+        onRefreshWallet={credits.refreshWallet}
+        onRedeemCode={credits.redeemCode}
+        adminCodes={credits.adminCodes}
+        onLoadAdminCodes={credits.loadAdminCodes}
+        onCreateAdminCodes={credits.createAdminCodes}
+        onToggleAdminCodeStatus={credits.toggleAdminCodeStatus}
+      />
+
+      <GuestImportModal
+        open={Boolean(cloudSync.pendingGuestImport)}
+        summary={cloudSync.pendingGuestImport}
+        accountEmail={auth.user?.email ?? null}
+        busy={cloudSync.importing}
+        onConfirmImport={() => void cloudSync.confirmGuestImport()}
+        onSkip={cloudSync.skipGuestImport}
       />
     </div>
   );

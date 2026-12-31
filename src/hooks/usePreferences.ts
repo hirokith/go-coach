@@ -57,6 +57,11 @@ export function usePreferences() {
     });
   }, []);
 
+  const handleChangeSound = useCallback((next: boolean) => {
+    setSoundEnabled(next);
+    setSoundEnabledState(next);
+  }, []);
+
   const handleTogglePerspective = useCallback(() => {
     setBoardPerspective((prev) => {
       const next: BoardPerspective = prev === 'pedestal' ? 'tilt' : 'pedestal';
@@ -77,6 +82,11 @@ export function usePreferences() {
     });
   }, []);
 
+  const handleChangeShowMoveNumbers = useCallback((next: boolean) => {
+    saveShowMoveNumbers(next);
+    setShowMoveNumbers(next);
+  }, []);
+
   const handleChangePasscode = useCallback((val: string) => {
     setPasscode(val);
     writeStorageString(STORAGE_KEYS.passcode, val);
@@ -88,11 +98,13 @@ export function usePreferences() {
     handleChangeTheme,
     soundEnabled,
     handleToggleSound,
+    handleChangeSound,
     boardPerspective,
     handleTogglePerspective,
     handleChangePerspective,
     showMoveNumbers,
     handleToggleMoveNumbers,
+    handleChangeShowMoveNumbers,
     confirmTap,
     setConfirmTap,
     showLiberties,

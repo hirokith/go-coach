@@ -25,7 +25,7 @@
     "OPENAI_MODEL_FAST": "gpt-6-luna",
     "OPENAI_MODEL_DEEP": "gpt-6-luna",
     "OPENAI_BASE_URL": "https://api.openai.com/v1",
-    "EMAIL_FROM": "noreply@mail.tensio.cc"
+    "EMAIL_FROM": "login@mail.tensio.cc"
   },
   "d1_databases": [
     {
@@ -40,6 +40,10 @@
       {
         "name": "GAME_COACH_DO",
         "class_name": "GameCoachDO"
+      },
+      {
+        "name": "PLAYER_DO",
+        "class_name": "PlayerDO"
       }
     ]
   },
@@ -47,6 +51,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["GameCoachDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["PlayerDO"]
     }
   ],
   "r2_buckets": [
@@ -82,6 +90,10 @@
         {
           "name": "GAME_COACH_DO",
           "class_name": "GameCoachDO"
+        },
+        {
+          "name": "PLAYER_DO",
+          "class_name": "PlayerDO"
         }
       ]
     },

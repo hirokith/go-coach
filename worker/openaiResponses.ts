@@ -5,6 +5,7 @@
  * 原生支持多档 `reasoning.effort`、`previous_response_id` 推理链续接、`prompt_cache_key`
  * 以及分阶段流式空闲看门狗（收到任意 SSE 数据块即自动续期，绝不因固定总时长误杀推理流）。
  */
+import type { LlmTokenUsage } from '../shared/credits';
 import { createStreamWatchdog } from './llmProvider';
 import { COACH_CLIENT_TOOLS_SCHEMA, STATIC_COACH_INSTRUCTIONS } from './prompt';
 
@@ -48,6 +49,7 @@ export interface StreamResponsesResult {
   responseId: string | null;
   fullText: string;
   functionCalls: ParsedFunctionCall[];
+  usage?: LlmTokenUsage;
 }
 
 export async function streamOpenAiResponses(
@@ -114,6 +116,7 @@ export async function streamOpenAiResponses(
     const functionCalls: ParsedFunctionCall[] = [];
     const seenCallIds = new Set<string>();
     let streamError: string | null = null;
+    let usage: LlmTokenUsage | undefined;
 
     const processEventLine = (dataStr: string) => {
       if (!dataStr || dataStr === '[DONE]') return;
@@ -159,6 +162,17 @@ export async function streamOpenAiResponses(
         return;
       }
 
+      if (evt.type === 'response.completed' && evt.response?.usage) {
+        const u = evt.response.usage;
+        usage = {
+          provider: 'openai',
+          model: opts.model,
+          inputTokens: Number(u.input_tokens ?? 0),
+          cachedInputTokens: Number(u.input_tokens_details?.cached_tokens ?? 0),
+          outputTokens: Number(u.output_tokens ?? 0),
+        };
+      }
+
       if (evt.type === 'response.completed' && Array.isArray(evt.response?.output)) {
         for (const item of evt.response.output) {
           if (item?.type === 'function_call') {
@@ -202,7 +216,7 @@ export async function streamOpenAiResponses(
       }
     }
 
-    return { responseId, fullText, functionCalls };
+    return { responseId, fullText, functionCalls, ...(usage ? { usage } : {}) };
   } catch (err) {
     throw new Error(watchdog.formatAbortReason(err));
   } finally {

@@ -8,6 +8,7 @@
  * 4. 完整保留工具调用轮次的原始 `parts`（含 `thought: true` 与 `thoughtSignature`），同时严禁内部思考文本混入对外讲评流；
  * 5. 采用分阶段流式活跃看门狗（收到任意思考块或正文增量即自动续期），避免固定总时长截断长回复。
  */
+import type { LlmTokenUsage } from '../shared/credits';
 import { createStreamWatchdog } from './llmProvider';
 import type {
   ParsedFunctionCall,
@@ -64,6 +65,7 @@ export interface StreamGeminiResult {
   requestContents: GeminiContent[];
   /** 本轮模型返回的完整原始 parts（保留 thoughtSignature，供 functionResponse 续接） */
   rawModelParts: GeminiPart[];
+  usage?: LlmTokenUsage;
 }
 
 /**
@@ -210,6 +212,7 @@ export async function streamGeminiResponses(
     const functionCalls: ParsedGeminiFunctionCall[] = [];
     const rawModelParts: GeminiPart[] = [];
     let streamError: string | null = null;
+    let usage: LlmTokenUsage | undefined;
 
     const appendRawPart = (part: GeminiPart) => {
       const prev = rawModelParts[rawModelParts.length - 1];
@@ -248,6 +251,20 @@ export async function streamGeminiResponses(
       if (evt.promptFeedback?.blockReason) {
         streamError = `Gemini 请求被安全策略拦截 (${String(evt.promptFeedback.blockReason)})`;
         return;
+      }
+
+      if (evt.usageMetadata && typeof evt.usageMetadata === 'object') {
+        const um = evt.usageMetadata;
+        usage = {
+          provider: 'gemini',
+          model: cleanModel,
+          inputTokens: Number(um.promptTokenCount ?? 0),
+          cachedInputTokens: Number(um.cachedContentTokenCount ?? 0),
+          outputTokens: Number(um.candidatesTokenCount ?? 0),
+          ...(um.thoughtsTokenCount !== undefined
+            ? { thoughtTokens: Number(um.thoughtsTokenCount) }
+            : {}),
+        };
       }
 
       const candidate = evt.candidates?.[0];
@@ -314,6 +331,7 @@ export async function streamGeminiResponses(
       functionCalls,
       requestContents,
       rawModelParts,
+      ...(usage ? { usage } : {}),
     };
   } catch (err) {
     throw new Error(watchdog.formatAbortReason(err));

@@ -65,6 +65,7 @@ export interface HomeViewProps {
   accountLabel?: string;
   accountAvatarUrl?: string | null;
   accountLoggedIn?: boolean;
+  accountCreditsBadge?: string | null;
   onOpenAccount?: () => void;
   onStartQuickGame: (opts: {
     opponentMode?: OpponentMode;
@@ -285,6 +286,11 @@ export function HomeView(props: HomeViewProps) {
               <span className="max-w-[72px] truncate">
                 {props.accountLoggedIn ? (props.accountLabel ?? '小光') : '登录'}
               </span>
+              {props.accountLoggedIn && props.accountCreditsBadge && (
+                <span className="rounded-full bg-[var(--go-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--go-accent-text)] tabular-nums">
+                  {props.accountCreditsBadge}
+                </span>
+              )}
             </button>
           )}
         </nav>

@@ -113,6 +113,12 @@ export type ServerToClientMessage =
       type: 'message_error';
       messageId?: string;
       error: string;
+      insufficientCredits?: boolean;
+    }
+  | {
+      type: 'credits_updated';
+      available: number;
+      isUnlimited: boolean;
     }
   | {
       type: 'client_tool_call';
