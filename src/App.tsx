@@ -1,18 +1,6 @@
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  ArrowLeft,
-  Moon,
-  RefreshCw,
-  ScrollText,
-  Settings,
-  Sun,
-  Target,
-  TrendingUp,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import {
   type BoardDemoInstruction,
   isPlayGuidanceMode,
@@ -27,9 +15,15 @@ import { formatStandardRankForLocale } from '../shared/i18n';
 import { applyCloudLocalePreference, getActiveLocale, i18n } from './i18n';
 import { AccountModal, type AccountModalTab } from './components/AccountModal';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
-import { CharacterAvatar } from './components/CharacterAvatar';
 import type { ReviewTaskProgress } from './components/CoachPanel';
 import { GuestImportModal } from './components/GuestImportModal';
+import { VenueHeader } from './components/VenueHeader';
+import { copyCurrentGameLink, copySavedGameLink } from './components/game-table/tableClipboard';
+import {
+  jumpCoachToMoveNumber,
+  jumpCoachToTreeNode,
+  spotlightCoachCoord,
+} from './components/game-table/tableCoachNav';
 import { deriveBoardMode } from './core/boardMode';
 import {
   buildDrillStateFromMistake,
@@ -44,10 +38,8 @@ import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
 import { PhotoImportModal } from './components/PhotoImportModal';
 import { SettingsDialog } from './components/SettingsDialog';
-import { BrandLogoIcon } from './components/BrandLogoIcon';
 import { SgfImportModal } from './components/SgfImportModal';
 import { StatsAnalysisView } from './components/StatsAnalysisView';
-import { CornerFiligree } from './components/ui/GameModalShell';
 import { Button, IconButton } from './components/ui/TouchControls';
 import { BLACK, PASS, type StoneNumColor, WHITE } from './core/board19';
 import {
@@ -1393,10 +1385,6 @@ export default function App() {
 
   const handleExitDemoPreview = boardOverlay.clearAll;
 
-  const handleDrillRevealOverlay = useCallback(() => {
-    drill.handleDrillReveal();
-  }, [drill]);
-
   const handleDrillPlaySolutionOverlay = useCallback(() => {
     const ds = drill.drillState;
     if (!ds) return;
@@ -1434,110 +1422,20 @@ export default function App() {
     }
   }, [boardOverlay.clearAll, boardOverlay.tacticalOverlay, drill]);
 
-  const renderVenueHeader = (title: string) => (
-    <header className="mx-auto w-full max-w-6xl px-4 pt-[calc(0.875rem+var(--app-safe-top))] sm:px-7">
-      <div className="go-lacquer-frame relative flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-2.5">
-        <CornerFiligree />
-        <div className="flex items-center gap-2.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => nav.openStandalonePage('home')}
-            className="go-font-display gap-1 px-2 text-[var(--go-text-2)] hover:text-[var(--go-accent-text)]"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>{t('nav.home')}</span>
-          </Button>
-          <span className="h-4 w-px bg-[var(--go-line)]" aria-hidden="true" />
-          <BrandLogoIcon className="h-7 w-7 shrink-0" />
-          <h1 className="go-font-brush text-2xl leading-none tracking-wider text-[var(--go-text-1)]">
-            {title}
-          </h1>
-        </div>
-
-        <nav className="flex items-center gap-1" aria-label={t('game.venueNavAria')}>
-          <Button
-            variant={activeView === 'games' ? 'warm' : 'ghost'}
-            size="sm"
-            onClick={() => nav.openStandalonePage('games')}
-            className="gap-1"
-          >
-            <ScrollText className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{t('nav.games')}</span>
-          </Button>
-          <Button
-            variant={activeView === 'drills' ? 'warm' : 'ghost'}
-            size="sm"
-            onClick={() => nav.openStandalonePage('drills')}
-            className="gap-1"
-          >
-            <Target className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{t('nav.drills')}</span>
-          </Button>
-          <Button
-            variant={activeView === 'stats' ? 'warm' : 'ghost'}
-            size="sm"
-            onClick={() => nav.openStandalonePage('stats')}
-            className="gap-1"
-          >
-            <TrendingUp className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{t('nav.stats')}</span>
-          </Button>
-          <span className="mx-0.5 hidden h-4 w-px bg-[var(--go-line)] sm:block" aria-hidden="true" />
-          <IconButton
-            size="md"
-            onClick={handleToggleTheme}
-            aria-label={t('nav.themeToggle')}
-          >
-            {themeMode === 'night' ? (
-              <Sun className="h-4 w-4 text-[var(--go-accent)]" />
-            ) : (
-              <Moon className="h-4 w-4 text-[var(--go-accent)]" />
-            )}
-          </IconButton>
-          <IconButton
-            size="md"
-            onClick={handleToggleSound}
-            aria-label={t('nav.soundToggle')}
-          >
-            {soundEnabled ? (
-              <Volume2 className="h-4 w-4 text-[var(--go-accent)]" />
-            ) : (
-              <VolumeX className="h-4 w-4" />
-            )}
-          </IconButton>
-          <IconButton
-            size="md"
-            onClick={() => setOpenDialog('settings')}
-            aria-label={t('nav.settings')}
-          >
-            <Settings className="h-4 w-4" />
-          </IconButton>
-          <button
-            type="button"
-            onClick={() => openAccountModal('profile')}
-            aria-label={auth.user ? `${t('nav.account')}: ${auth.displayName}` : t('nav.login')}
-            className="go-font-display inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--go-line-strong)] bg-[var(--go-surface-2)]/85 py-1 pr-2.5 pl-1 text-xs font-semibold text-[var(--go-text-1)] transition hover:border-[var(--go-accent-border)] hover:text-[var(--go-accent-text)]"
-          >
-            <CharacterAvatar
-              character="hikaru"
-              size="xs"
-              customAvatarUrl={auth.avatarUrl}
-              decorative
-            />
-            <span className="max-w-[72px] truncate">
-              {auth.user ? auth.displayName : t('nav.login')}
-            </span>
-            {auth.user && accountCreditsBadge && (
-              <span className="rounded-full bg-[var(--go-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--go-accent-text)] tabular-nums">
-                {accountCreditsBadge}
-              </span>
-            )}
-          </button>
-        </nav>
-      </div>
-    </header>
-  );
+  const venueHeaderSharedProps = {
+    activeView,
+    themeMode,
+    soundEnabled,
+    authUserLoggedIn: Boolean(auth.user),
+    playerDisplayName: auth.displayName,
+    playerAvatarUrl: auth.avatarUrl,
+    accountCreditsBadge,
+    onOpenStandalonePage: nav.openStandalonePage,
+    onToggleTheme: handleToggleTheme,
+    onToggleSound: handleToggleSound,
+    onOpenSettings: () => setOpenDialog('settings'),
+    onOpenAccount: () => openAccountModal('profile'),
+  };
 
   if (!dualEngineReady) {
     return (
@@ -1606,7 +1504,7 @@ export default function App() {
 
         {activeView === 'games' && (
           <>
-            {renderVenueHeader(t('games.title'))}
+            <VenueHeader title={t('games.title')} {...venueHeaderSharedProps} />
             <GamesLibraryView
               currentGameId={gameId}
               games={recentGames}
@@ -1617,15 +1515,7 @@ export default function App() {
               onImportSgfClick={() => setOpenDialog('sgf_import')}
               onOpenPhotoImport={() => setOpenDialog('photo_import')}
               onExportGameSgf={gameActions.handleExportSavedGameSgf}
-              onCopyGameLink={async (path, label) => {
-                const fullUrl = `${window.location.origin}${path}`;
-                try {
-                  await navigator.clipboard.writeText(fullUrl);
-                  showToast(t('game.toastLinkCopiedNamed', { label }));
-                } catch {
-                  showToast(fullUrl);
-                }
-              }}
+              onCopyGameLink={(path, label) => void copySavedGameLink(path, label, showToast)}
               onDeleteGame={(targetGameId) => {
                 cloudSync.recordDeletedGame(targetGameId);
                 gameActions.handleDeleteSavedGame(targetGameId);
@@ -1636,7 +1526,7 @@ export default function App() {
 
         {activeView === 'drills' && (
           <>
-            {renderVenueHeader(t('drills.venueTitle'))}
+            <VenueHeader title={t('drills.venueTitle')} {...venueHeaderSharedProps} />
             <DrillsBookView
               mistakes={mistakes}
               profile={session.profile}
@@ -1667,7 +1557,7 @@ export default function App() {
 
         {activeView === 'stats' && (
           <>
-            {renderVenueHeader(t('stats.title'))}
+            <VenueHeader title={t('stats.title')} {...venueHeaderSharedProps} />
             <StatsAnalysisView
               profile={session.profile}
               games={recentGames}
@@ -1682,247 +1572,267 @@ export default function App() {
 
         {isWorkbenchView && (
           <GameTableView
-            activeView={activeView}
-            gameId={gameId}
-            gameTitle={getCurrentGameTitle(studyMode, session.profile.currentKyu)}
-            ruleset={treeRef.current.ruleset}
-            currentKyu={session.profile.currentKyu}
-            onChangeKyu={gameActions.handleChangeCurrentKyu}
-            studyMode={studyMode}
-            opponentMode={opponentMode}
-            playGuidanceMode={playGuidanceMode}
-            setupDraft={setupDraft}
-            setupPreviewBoard={setupPreviewBoard}
-            setupStoneCounts={setupStoneCounts}
-            onEnterSetupMode={gameActions.handleEnterSetupMode}
-            onChangeSetupTool={gameActions.handleChangeSetupTool}
-            onChangeSetupToPlay={gameActions.handleChangeSetupToPlay}
-            onClearSetupStones={gameActions.handleClearSetupStones}
-            onCancelSetupMode={gameActions.handleCancelSetupMode}
-            onCommitSetupMode={gameActions.handleCommitSetupMode}
-            playerColor={playerColor}
-            playerNumColor={playerNumColor}
-            currentBoard={currentBoard}
-            currentDepth={currentNode.depth}
-            currentMove={currentNode.move}
-            currentMoveIsPass={currentNode.isPass}
-            currentMoveColor={currentNode.color}
-            hasChildren={currentNode.children.length > 0}
-            hasParent={Boolean(currentNode.parent)}
-            hasSetup={treeRef.current.setup.length > 0}
-            totalMainLineMoves={totalMainLineMoves}
-            isPlayFinished={isPlayFinished}
-            isCountingConfirm={isCountingConfirm}
-            aiThinking={aiThinking}
-            engineReady={Boolean(engineReady)}
-            canHumanPlayNow={canHumanPlayNow}
-            confirmTap={confirmTap}
-            showLiberties={showLiberties}
-            hintCoord={null}
-            hintLoading={hintLoading}
-            spotlightCoord={boardOverlay.spotlightCoord}
-            boardDemo={boardOverlay.boardDemo}
-            demoBaseBoard={
-              boardOverlay.boardDemo?.fromNodeId
+            game={{
+              gameId,
+              gameTitle: getCurrentGameTitle(studyMode, session.profile.currentKyu),
+              ruleset: treeRef.current.ruleset,
+              currentKyu: session.profile.currentKyu,
+              studyMode,
+              opponentMode,
+              playGuidanceMode,
+              playerColor,
+              playerNumColor,
+            }}
+            player={{
+              displayName: auth.displayName,
+              avatarUrl: auth.avatarUrl,
+            }}
+            board={{
+              currentBoard,
+              currentDepth: currentNode.depth,
+              currentMove: currentNode.move,
+              currentMoveIsPass: currentNode.isPass,
+              currentMoveColor: currentNode.color,
+              hasChildren: currentNode.children.length > 0,
+              hasParent: Boolean(currentNode.parent),
+              hasSetup: treeRef.current.setup.length > 0,
+              totalMainLineMoves,
+              isPlayFinished,
+              isCountingConfirm,
+              aiThinking,
+              engineReady: Boolean(engineReady),
+              canHumanPlayNow,
+              moveNumbers,
+            }}
+            boardActions={{
+              onPlayPoint: handlePlayPointStable,
+              onJumpMoveNumber: gameActions.handleJumpMoveNumber,
+              onStepBy: gameActions.handleStepBy,
+              onUndo: gameActions.handleUndo,
+              onHint: () => void handleSmartHint(),
+              onPass: () => void gameActions.handlePass(),
+              onChangeKyu: gameActions.handleChangeCurrentKyu,
+            }}
+            interaction={{
+              hintLoading,
+              spotlightCoord: boardOverlay.spotlightCoord,
+              boardDemo: boardOverlay.boardDemo,
+              demoBaseBoard: boardOverlay.boardDemo?.fromNodeId
                 ? (treeRef.current.findNodeById(boardOverlay.boardDemo.fromNodeId)?.board ?? null)
-                : null
-            }
-            annotateMode={boardOverlay.annotateMode}
-            selectedPoints={boardOverlay.selectedPoints}
-            liveSelectionContext={liveSelectionContext}
-            tacticalOverlay={boardOverlay.tacticalOverlay}
-            onSelectTacticalOption={handleSelectTacticalOption}
-            onHighlightTacticalStep={handleHighlightTacticalStep}
-            onCommitTacticalMove={handleCommitTacticalMove}
-            onUndoAndPlayBest={handleUndoAndPlayBest}
-            onCloseTacticalOverlay={handleCloseTacticalOverlay}
-            onOpenCurrentReviewOverlay={() => void handleOpenCurrentReviewOverlay()}
-            presentationState={boardOverlay.presentationState}
-            activePresentationBranch={presentation.activePresentationBranch}
-            activeSlideMoveNum={presentation.activeSlideMoveNum}
-            onSelectSlide={presentation.selectSlide}
-            onSelectStep={presentation.selectStep}
-            onToggleBranch={presentation.toggleBranch}
-            scoringState={effectiveScoringState}
-            judgmentOpen={boardOverlay.judgmentOpen}
-            judgmentData={scoring.judgmentData}
-            judgmentLoading={scoring.judgmentLoading}
-            onToggleJudgment={scoring.handleToggleTerritoryJudgment}
-            onDismissJudgment={handleDismissJudgment}
-            onEnterCountingFromJudgment={() => {
-              boardOverlay.closeJudgment();
-              void scoring.handleOpenManualCounting();
+                : null,
+              annotateMode: boardOverlay.annotateMode,
+              selectedPoints: boardOverlay.selectedPoints,
+              liveSelectionContext,
             }}
-            onToggleDeadStoneChain={scoring.handleToggleDeadStoneChain}
-            onConfirmManualScore={scoring.handleConfirmManualScore}
-            onCancelConfirmScore={() => {
-              scoring.setScoringState(null);
-              boardOverlay.closeScoring();
-            }}
-            onCloseScoringOverlay={boardOverlay.closeScoring}
-            onToggleScoringOverlay={() => {
-              if (boardOverlay.scoringOpen) boardOverlay.closeScoring();
-              else if (scoring.scoringState) boardOverlay.openScoring();
-            }}
-            onRequestManualCounting={() => void scoring.handleOpenManualCounting()}
-            onRequestResign={scoring.handleManualResign}
-            drillState={drill.drillState}
-            drillDisplayBoard={drill.displayBoard}
-            drillDisplayLastMove={drill.displayLastMove}
-            liveSolvedBrief={visibleLiveSolvedBrief}
-            onDismissLiveSolvedBrief={boardOverlay.dismissSolvedBrief}
-            unsolvedMistakeCount={drill.unsolvedMistakeCount}
-            prevDrillMistake={drill.prevDrillMistake}
-            nextDrillMistake={drill.nextDrillMistake}
-            onOpenDrillMistake={nav.openDrillMistake}
-            onBackToDrillsBook={() => nav.openStandalonePage('drills')}
-            onDrillHint={drill.handleDrillHint}
-            onDrillReveal={handleDrillRevealOverlay}
-            onDrillRetry={handleDrillRetryWrapped}
-            onDrillPlaySolution={handleDrillPlaySolutionOverlay}
-            onReturnFromDrill={handleReturnFromDrillWrapped}
-            onKeepOriginalLiveMove={drill.handleKeepOriginalLiveMove}
-            onStartDrill={drill.handleStartDrill}
-            onPracticeActiveTacticalMove={handlePracticeActiveTacticalMove}
-            onBackHome={() => nav.openStandalonePage('home')}
-            onSwitchPlay={() => nav.openBoardRoute({ view: 'play', targetGameId: gameId })}
-            onContinuePlay={() =>
-              nav.openBoardRoute({ view: 'play', targetGameId: gameId, keepCurrentNode: true })
-            }
-            onSwitchReview={() =>
-              nav.openBoardRoute({
-                view: 'review',
-                targetGameId: gameId,
-                moveNum: currentNode.depth > 0 ? currentNode.depth : null,
-              })
-            }
-            onExportSgf={gameActions.handleExportCurrentSgf}
-            onImportSgfClick={() => setOpenDialog('sgf_import')}
-            onOpenPhotoImport={() => setOpenDialog('photo_import')}
-            onShareLink={async () => {
-              try {
-                await navigator.clipboard.writeText(window.location.href);
-                const suffix =
-                  activeView === 'review' && currentNode.depth > 0
-                    ? ` (${t('common.moveNumber', { n: currentNode.depth })})`
-                    : '';
-                showToast(t('game.toastLinkCopied', { suffix }));
-              } catch {
-                showToast(
-                  t('hookErrors.currentLink', {
-                    url: `${window.location.pathname}${window.location.search}`,
-                  }),
-                );
-              }
-            }}
-            onOpenNewGame={() => setOpenDialog('new_game')}
-            onOpenSettings={() => setOpenDialog('settings')}
-            onOpenAccount={() => openAccountModal('profile')}
-            onOpenCredits={() => openAccountModal('credits')}
-            playerDisplayName={auth.displayName}
-            playerAvatarUrl={auth.avatarUrl}
-            onPlayPoint={handlePlayPointStable}
-            onChangeSelectedPoints={handleChangeSelectedPoints}
-            onExitAnnotateMode={handleExitAnnotateMode}
-            onExitDemoPreview={handleExitDemoPreview}
-            onJumpMoveNumber={gameActions.handleJumpMoveNumber}
-            onStepBy={gameActions.handleStepBy}
-            onUndo={gameActions.handleUndo}
-            onHint={() => void handleSmartHint()}
-            onPass={() => void gameActions.handlePass()}
-            coachDrawerOpen={coachDrawerOpen}
-            onSetCoachDrawerOpen={(open) => {
-              if (open && isPlayMatchActive) return;
-              setCoachDrawerOpen(open);
-            }}
-            connected={session.connected}
-            llmConfigured={session.llmConfigured}
-            authRequired={session.authRequired}
-            insufficientCredits={session.insufficientCredits}
-            messages={session.messages}
-            activeFact={activeFact}
-            keyMoments={keyMoments}
-            winrateCurve={winrateCurve}
-            analyzingMove={analyzingMove}
-            reviewTask={reviewTask}
-            runningToolLabel={session.runningToolLabel}
-            speechSupported={speech.supported}
-            autoSpeak={speech.autoSpeak}
-            speakingId={speech.speakingId}
-            ttsStatusLabel={speech.ttsStatusLabel}
-            onDismissReviewError={() => setReviewTask(null)}
-            onToggleAnnotateMode={() => {
-              if (isPlayMatchActive) return;
-              if (setupDraft) {
-                showToast(t('game.toastSetupFirst'));
-                return;
-              }
-              boardOverlay.toggleAnnotate();
-            }}
-            onClearSelection={boardOverlay.clearSelection}
-            onToggleAutoSpeak={() => speech.toggleAutoSpeak()}
-            onSpeakMessage={(m) => speech.speakText(m.content, m.id)}
-            onStopSpeaking={speech.stopSpeaking}
-            onOpenLatestFactPresentation={presentation.handleOpenLatestFactPresentation}
-            onOpenMomentSlide={presentation.handleOpenMomentSlide}
-            onOpenMovePresentation={(moveNum, msg) =>
-              void presentation.handleOpenMovePresentation(moveNum, msg)
-            }
-            onOpenMessagePresentation={(msg) =>
-              void presentation.handleOpenMessagePresentation(msg)
-            }
-            onAskMoveWhy={() => void coachActions.handleAskMoveWhy()}
-            onRequestGameSummary={() => void coachActions.handleRequestGameSummary()}
-            onJumpToNode={(nodeId, demo) => {
-              const nd = treeRef.current.findNodeById(nodeId);
-              if (!nd) return;
-              treeRef.current.goTo(nd);
-              if (!studyMode) {
-                setActiveView('review');
-                pushAppRoute({ view: 'review', gameId, moveNum: nd.depth > 0 ? nd.depth : null });
-              }
-              bumpTree();
-              setActiveFact(factsMapRef.current.get(nodeId)?.fact ?? null);
-              if (demo) presentation.openDemoAsPresentation(demo, nd.depth);
-              else boardOverlay.clearAll();
-            }}
-            onCoachJumpToMoveNumber={(targetMove) => {
-              boardOverlay.clearAll();
-              if (!studyMode) {
-                goToMainLineMove(treeRef.current, targetMove);
-                setActiveView('review');
-                pushAppRoute({ view: 'review', gameId, moveNum: targetMove > 0 ? targetMove : null });
-                setActiveFact(factsMapRef.current.get(treeRef.current.current.id)?.fact ?? null);
-                bumpTree();
-                return;
-              }
-              gameActions.handleJumpMoveNumber(targetMove);
-            }}
-            onSpotlightCoord={(coord, contextMsg) => {
-              let fallbackDemo: BoardDemoInstruction | null = null;
-              if (coord && contextMsg?.nodeId && boardOverlay.kind === 'none') {
-                const nd = treeRef.current.findNodeById(contextMsg.nodeId);
-                if (nd && studyMode && treeRef.current.current.id !== nd.id) {
-                  treeRef.current.goTo(nd);
-                  bumpTree();
-                } else if (nd && !studyMode) {
-                  fallbackDemo = { fromNodeId: nd.id, moves: [], highlights: [] };
+            interactionActions={{
+              onChangeSelectedPoints: handleChangeSelectedPoints,
+              onToggleAnnotateMode: () => {
+                if (isPlayMatchActive) return;
+                if (setupDraft) {
+                  showToast(t('game.toastSetupFirst'));
+                  return;
                 }
-              }
-              boardOverlay.applySpotlight(coord, fallbackDemo);
+                boardOverlay.toggleAnnotate();
+              },
+              onClearSelection: boardOverlay.clearSelection,
+              onExitAnnotateMode: handleExitAnnotateMode,
+              onExitDemoPreview: handleExitDemoPreview,
             }}
-            onSendQuestion={(q, label, qOpts) =>
-              void coachActions.handleSendQuestion(q, label, qOpts)
-            }
-            themeMode={themeMode}
-            soundEnabled={soundEnabled}
-            boardPerspective={boardPerspective}
-            onToggleTheme={handleToggleTheme}
-            onToggleSound={handleToggleSound}
-            onToggleBoardPerspective={handleTogglePerspective}
-            showMoveNumbers={showMoveNumbers}
-            moveNumbers={moveNumbers}
-            onToggleMoveNumbers={handleToggleMoveNumbers}
+            setup={{
+              draft: setupDraft,
+              previewBoard: setupPreviewBoard,
+              stoneCounts: setupStoneCounts,
+            }}
+            setupActions={{
+              onEnter: gameActions.handleEnterSetupMode,
+              onChangeTool: gameActions.handleChangeSetupTool,
+              onChangeToPlay: gameActions.handleChangeSetupToPlay,
+              onClearStones: gameActions.handleClearSetupStones,
+              onCancel: gameActions.handleCancelSetupMode,
+              onCommit: gameActions.handleCommitSetupMode,
+            }}
+            tacticalOverlay={boardOverlay.tacticalOverlay}
+            tacticalActions={{
+              onSelectOption: handleSelectTacticalOption,
+              onHighlightStep: handleHighlightTacticalStep,
+              onCommitMove: handleCommitTacticalMove,
+              onUndoAndPlayBest: handleUndoAndPlayBest,
+              onClose: handleCloseTacticalOverlay,
+              onOpenCurrentReview: () => void handleOpenCurrentReviewOverlay(),
+            }}
+            presentation={{
+              state: boardOverlay.presentationState,
+              activeBranch: presentation.activePresentationBranch,
+              activeSlideMoveNum: presentation.activeSlideMoveNum,
+            }}
+            presentationActions={{
+              onSelectSlide: presentation.selectSlide,
+              onSelectStep: presentation.selectStep,
+              onToggleBranch: presentation.toggleBranch,
+            }}
+            scoring={{
+              scoringState: effectiveScoringState,
+              judgmentOpen: boardOverlay.judgmentOpen,
+              judgmentData: scoring.judgmentData,
+              judgmentLoading: scoring.judgmentLoading,
+            }}
+            scoringActions={{
+              onToggleJudgment: scoring.handleToggleTerritoryJudgment,
+              onDismissJudgment: handleDismissJudgment,
+              onEnterCountingFromJudgment: () => {
+                boardOverlay.closeJudgment();
+                void scoring.handleOpenManualCounting();
+              },
+              onToggleDeadStoneChain: scoring.handleToggleDeadStoneChain,
+              onConfirmManualScore: scoring.handleConfirmManualScore,
+              onCancelConfirmScore: () => {
+                scoring.setScoringState(null);
+                boardOverlay.closeScoring();
+              },
+              onCloseScoringOverlay: boardOverlay.closeScoring,
+              onToggleScoringOverlay: () => {
+                if (boardOverlay.scoringOpen) boardOverlay.closeScoring();
+                else if (scoring.scoringState) boardOverlay.openScoring();
+              },
+              onRequestManualCounting: () => void scoring.handleOpenManualCounting(),
+              onRequestResign: scoring.handleManualResign,
+            }}
+            drill={{
+              state: drill.drillState,
+              displayBoard: drill.displayBoard,
+              displayLastMove: drill.displayLastMove,
+              liveSolvedBrief: visibleLiveSolvedBrief,
+              unsolvedMistakeCount: drill.unsolvedMistakeCount,
+              prevMistake: drill.prevDrillMistake,
+              nextMistake: drill.nextDrillMistake,
+            }}
+            drillActions={{
+              onOpenMistake: nav.openDrillMistake,
+              onBackToBook: () => nav.openStandalonePage('drills'),
+              onRetry: handleDrillRetryWrapped,
+              onPlaySolution: handleDrillPlaySolutionOverlay,
+              onReturnFromDrill: handleReturnFromDrillWrapped,
+              onKeepOriginalLiveMove: drill.handleKeepOriginalLiveMove,
+              onStartDrill: drill.handleStartDrill,
+              onPracticeActiveTacticalMove: handlePracticeActiveTacticalMove,
+              onDismissLiveSolvedBrief: boardOverlay.dismissSolvedBrief,
+            }}
+            coach={{
+              drawerOpen: coachDrawerOpen,
+              connected: session.connected,
+              llmConfigured: session.llmConfigured,
+              authRequired: session.authRequired,
+              insufficientCredits: session.insufficientCredits,
+              messages: session.messages,
+              activeFact,
+              keyMoments,
+              winrateCurve,
+              analyzingMove,
+              reviewTask,
+              runningToolLabel: session.runningToolLabel,
+            }}
+            coachActions={{
+              onSetDrawerOpen: (open) => {
+                if (open && isPlayMatchActive) return;
+                setCoachDrawerOpen(open);
+              },
+              onDismissReviewError: () => setReviewTask(null),
+              onOpenLatestFactPresentation: presentation.handleOpenLatestFactPresentation,
+              onOpenMomentSlide: presentation.handleOpenMomentSlide,
+              onOpenMovePresentation: (moveNum, msg) =>
+                void presentation.handleOpenMovePresentation(moveNum, msg),
+              onOpenMessagePresentation: (msg) =>
+                void presentation.handleOpenMessagePresentation(msg),
+              onAskMoveWhy: () => void coachActions.handleAskMoveWhy(),
+              onRequestGameSummary: () => void coachActions.handleRequestGameSummary(),
+              onJumpToNode: (nodeId, demo) =>
+                jumpCoachToTreeNode({
+                  nodeId,
+                  demo,
+                  tree: treeRef.current,
+                  studyMode,
+                  gameId,
+                  factsMap: factsMapRef.current,
+                  setActiveView,
+                  bumpTree,
+                  setActiveFact,
+                  openDemoAsPresentation: presentation.openDemoAsPresentation,
+                  clearOverlay: boardOverlay.clearAll,
+                }),
+              onJumpToMoveNumber: (targetMove) =>
+                jumpCoachToMoveNumber({
+                  targetMove,
+                  tree: treeRef.current,
+                  studyMode,
+                  gameId,
+                  factsMap: factsMapRef.current,
+                  setActiveView,
+                  bumpTree,
+                  setActiveFact,
+                  clearOverlay: boardOverlay.clearAll,
+                  handleJumpMoveNumber: gameActions.handleJumpMoveNumber,
+                }),
+              onSpotlightCoord: (coord, contextMsg) =>
+                spotlightCoachCoord({
+                  coord,
+                  contextMsg,
+                  overlayKind: boardOverlay.kind,
+                  tree: treeRef.current,
+                  studyMode,
+                  bumpTree,
+                  applySpotlight: boardOverlay.applySpotlight,
+                }),
+              onSendQuestion: (q, label, qOpts) =>
+                void coachActions.handleSendQuestion(q, label, qOpts),
+            }}
+            speech={{
+              supported: speech.supported,
+              autoSpeak: speech.autoSpeak,
+              speakingId: speech.speakingId,
+              statusLabel: speech.ttsStatusLabel,
+              onToggleAutoSpeak: () => speech.toggleAutoSpeak(),
+              onSpeakMessage: (m) => speech.speakText(m.content, m.id),
+              onStopSpeaking: speech.stopSpeaking,
+            }}
+            preferences={{
+              themeMode,
+              soundEnabled,
+              boardPerspective,
+              confirmTap,
+              showLiberties,
+              showMoveNumbers,
+            }}
+            preferenceActions={{
+              onToggleTheme: handleToggleTheme,
+              onToggleSound: handleToggleSound,
+              onToggleBoardPerspective: handleTogglePerspective,
+              onToggleMoveNumbers: handleToggleMoveNumbers,
+            }}
+            navigation={{
+              onBackHome: () => nav.openStandalonePage('home'),
+              onSwitchPlay: () => nav.openBoardRoute({ view: 'play', targetGameId: gameId }),
+              onContinuePlay: () =>
+                nav.openBoardRoute({ view: 'play', targetGameId: gameId, keepCurrentNode: true }),
+              onSwitchReview: () =>
+                nav.openBoardRoute({
+                  view: 'review',
+                  targetGameId: gameId,
+                  moveNum: currentNode.depth > 0 ? currentNode.depth : null,
+                }),
+              onExportSgf: gameActions.handleExportCurrentSgf,
+              onImportSgfClick: () => setOpenDialog('sgf_import'),
+              onOpenPhotoImport: () => setOpenDialog('photo_import'),
+              onShareLink: () =>
+                void copyCurrentGameLink({
+                  activeView,
+                  moveDepth: currentNode.depth,
+                  showToast,
+                }),
+              onOpenNewGame: () => setOpenDialog('new_game'),
+              onOpenSettings: () => setOpenDialog('settings'),
+              onOpenAccount: () => openAccountModal('profile'),
+              onOpenCredits: () => openAccountModal('credits'),
+            }}
             aiPassNotice={aiPassNotice}
             onDismissAiPassNotice={gameActions.dismissAiPassNotice}
           />
