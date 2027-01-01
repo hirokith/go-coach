@@ -1153,4 +1153,61 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
       setUserLocale('zh-CN', { persist: false });
     });
   });
+
+  it('shows localized default player name in AccountModal profile tab while preserving custom nicknames', () => {
+    act(() => {
+      setUserLocale('ja', { persist: false });
+    });
+    const baseProps = {
+      open: true,
+      initialTab: 'profile' as const,
+      authEnabled: true,
+      turnstileSiteKey: null,
+      onClose: () => {},
+      onSendOtp: async () => ({
+        ok: true as const,
+        email: NORMAL_USER.email ?? '',
+        expiresInSec: 600,
+        cooldownSec: 60,
+        provider: 'resend' as const,
+      }),
+      onVerifyOtp: async () => ({ ok: true as const, isNewUser: false, user: NORMAL_USER }),
+      onLogout: async () => {},
+      onUpdateDisplayName: async () => NORMAL_USER,
+      onUploadAvatar: async () => NORMAL_USER,
+      onResetAvatar: async () => NORMAL_USER,
+      wallet: SAMPLE_WALLET,
+      onRefreshWallet: async () => {},
+      onRedeemCode: async () => ({
+        ok: true as const,
+        creditAmount: 50,
+        expiresAt: null,
+        wallet: SAMPLE_WALLET,
+        code: 'GO-TEST-1234',
+      }),
+    };
+
+    const { rerender } = render(
+      <AccountModal
+        {...baseProps}
+        user={{ ...NORMAL_USER, displayName: '', effectiveDisplayName: '小光' }}
+      />,
+    );
+    expect(screen.getByText('ヒカル')).toBeTruthy();
+    expect(screen.getByAltText('ヒカル')).toBeTruthy();
+    expect(screen.queryByText('小光')).toBeNull();
+
+    rerender(
+      <AccountModal
+        {...baseProps}
+        user={{ ...NORMAL_USER, displayName: 'Alice', effectiveDisplayName: 'Alice' }}
+      />,
+    );
+    expect(screen.getByText('Alice')).toBeTruthy();
+    expect(screen.getByAltText('Alice')).toBeTruthy();
+
+    act(() => {
+      setUserLocale('zh-CN', { persist: false });
+    });
+  });
 });

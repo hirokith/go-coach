@@ -249,13 +249,6 @@ export default function App() {
   const aiEpochRef = useRef(0);
   const gameEpochRef = useRef(0);
   const factsMapRef = useRef<Map<string, FactCacheEntry>>(new Map());
-  const prevLocaleRef = useRef(locale);
-  useEffect(() => {
-    if (prevLocaleRef.current === locale) return;
-    prevLocaleRef.current = locale;
-    factsMapRef.current.clear();
-    setActiveFact(null);
-  }, [locale]);
   const settledGamesRef = useRef<Set<string>>(
     new Set(
       initialHydration.tree.info.RE || initialHydration.tree.isOver()
@@ -318,6 +311,15 @@ export default function App() {
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
   >(async () => ({ error: i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReady') }));
   const clearPresentationRef = useRef<() => void>(() => {});
+  const prevLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+    factsMapRef.current.clear();
+    setActiveFact(null);
+    clearPresentationRef.current();
+    setTacticalOverlay(null);
+  }, [locale]);
   const dismissedMistakeNodeIdsRef = useRef<Set<string>>(new Set());
   const lastAutoReviewKeyRef = useRef<string | null>(null);
   const drillStateRef = useRef<DrillSessionState | null>(initialDrillState);
@@ -1068,8 +1070,11 @@ export default function App() {
   const canHumanPlayNow = boardModeState.canHumanPlay;
 
   const liveSelectionContext = useMemo(
-    () => (selectedPoints.length > 0 ? buildBoardSelectionContext19(currentBoard, selectedPoints) : null),
-    [boardVersion, currentBoard, selectedPoints],
+    () =>
+      selectedPoints.length > 0
+        ? buildBoardSelectionContext19(currentBoard, selectedPoints, { locale })
+        : null,
+    [boardVersion, currentBoard, selectedPoints, locale],
   );
 
   const { evaluateMoveNode } = coachActions;

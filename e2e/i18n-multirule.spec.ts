@@ -341,6 +341,17 @@ test.describe('i18n auto-detection & multi-ruleset', () => {
     expect(bodyText).not.toContain('稳健抢占角边根据地');
     expect(bodyText).not.toContain('抢占');
     expect(bodyText).not.toContain('着法');
+
+    // Select D16 (x=3, y=3) via 囲む -> 完了 and verify localized region name 左上隅 (NOT 左上角)
+    await page.getByRole('button', { name: '囲む' }).click();
+    await page.mouse.click(
+      box.x + ((44 + 3 * 52) / 1024) * box.width,
+      box.y + ((44 + 3 * 52) / 1024) * box.height,
+    );
+    await page.getByRole('button', { name: '完了' }).click();
+    await expect(page.getByText(/左上隅/).first()).toBeVisible({ timeout: 5000 });
+    const afterSelectText = await page.locator('body').innerText();
+    expect(afterSelectText).not.toContain('左上角');
     await context.close();
   });
 });

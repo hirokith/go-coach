@@ -12,6 +12,7 @@ import { normalizeGoSpeechText, splitGoSpeechClauses } from '../src/tts/normaliz
 import { AREA, BLACK, Board19, coordToPt, WHITE } from '../src/core/board19';
 import { buildMoveFactSheet19, type PositionAnalysis19 } from '../src/core/explain19';
 import { buildDirectionHint19 } from '../src/core/progressiveHint19';
+import { buildBoardSelectionContext19 } from '../src/core/selection19';
 import { buildTacticalOverlayFromFact19 } from '../src/core/tacticalOverlay19';
 import { formatEngineBootStatus } from '../src/core/workbenchHelpers';
 import { i18n, setUserLocale } from '../src/i18n';
@@ -236,6 +237,21 @@ describe('core Go explanations, overlays, hints & status across locales', () => 
       expect(overlayEn?.titleZh).toContain('Move 1');
       expect(overlayEn?.titleZh).not.toMatch(/[\u4e00-\u9fff]/);
       expect(i18n.getFixedT('en')('common.characters.hikaruShort')).toBe('Hikaru');
+
+      // Selection context region names across all 4 locales (D16 = top_left)
+      const d16 = coordToPt('D16')!;
+      const emptyBoard = new Board19();
+      for (const [loc, expectedRegion, forbidden] of [
+        ['ja', '左上隅', '左上角'],
+        ['ko', '좌상귀', '左上角'],
+        ['en', 'Top-left', '左上角'],
+        ['zh-CN', '左上角', 'Top-left'],
+      ] as const) {
+        const sel = buildBoardSelectionContext19(emptyBoard, [d16], { locale: loc });
+        expect(sel?.regionZh).toBe(expectedRegion);
+        expect(sel?.summaryZh).toContain(expectedRegion);
+        expect(sel?.summaryZh).not.toContain(forbidden);
+      }
     } finally {
       setUserLocale('zh-CN', { persist: false });
     }

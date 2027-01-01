@@ -8,6 +8,7 @@
  */
 import type { AppLocale } from '../../shared/i18n';
 import type {
+  BoardRegion19,
   BoardSelectionChainFact,
   BoardSelectionContext,
   MoveFactSheet,
@@ -30,7 +31,7 @@ import {
   toFlatIndex,
   WHITE,
 } from './board19';
-import { type PositionAnalysis19, REGION_ZH, regionOf19 } from './explain19';
+import { type PositionAnalysis19, regionOf19 } from './explain19';
 
 export interface GridFloatPoint {
   gx: number;
@@ -164,6 +165,7 @@ export function buildBoardSelectionContext19(
   opts?: {
     analysis?: PositionAnalysis19 | null;
     candidateFact?: MoveFactSheet | null;
+    locale?: AppLocale;
   },
 ): BoardSelectionContext | null {
   const uniquePts: number[] = [];
@@ -212,11 +214,13 @@ export function buildBoardSelectionContext19(
     }
   }
 
+  const activeLocale = opts?.locale ?? getActiveLocale();
+  const tSel = i18n.getFixedT(activeLocale);
   const centerPt = pt(
     Math.round(sumX / uniquePts.length),
     Math.round(sumY / uniquePts.length),
   );
-  const regionZh = REGION_ZH[regionOf19(centerPt)];
+  const regionZh = getLocalizedRegionName(regionOf19(centerPt), activeLocale);
 
   const topLeftCoord = `${COLS_19[minX]}${N - minY}`;
   const bottomRightCoord = `${COLS_19[maxX]}${N - maxY}`;
@@ -241,7 +245,6 @@ export function buildBoardSelectionContext19(
           return acc + (analysis.blackOwnership[idx] ?? 0) * colorSign;
         }, 0) / stones.length;
       survivalScore = +avgOwn.toFixed(2);
-      const tSel = i18n.getFixedT(getActiveLocale());
       survivalZh =
         avgOwn >= 0.45
           ? tSel('selection.alive')
@@ -282,8 +285,7 @@ export function buildBoardSelectionContext19(
         }))
       : undefined;
 
-  const tSel = i18n.getFixedT(getActiveLocale());
-  const listSep = getActiveLocale() === 'en' ? ', ' : '、';
+  const listSep = activeLocale === 'en' ? ', ' : '、';
   let summaryZh: string;
   if (kind === 'single_empty') {
     summaryZh = tSel('selection.summaryPoint', { region: regionZh, coord: ptToCoord(uniquePts[0]!) });
@@ -470,7 +472,7 @@ export function getQuickQuestionsForSelection(
 }
 
 // Keep unused i18n reference explicit via helper if needed
-export function getLocalizedRegionName(region: keyof typeof REGION_ZH, locale?: AppLocale): string {
+export function getLocalizedRegionName(region: BoardRegion19, locale?: AppLocale): string {
   return i18n.getFixedT(locale ?? getActiveLocale())(`regions.${region}`);
 }
 

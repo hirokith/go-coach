@@ -44,6 +44,7 @@ import {
   type RedeemCodeResponse,
 } from '../../shared/credits';
 import { HIKARU_CHARACTER } from '../core/characters';
+import { resolveLocalizedDisplayName } from '../hooks/useAuth';
 import type { CloudSyncStatus } from '../hooks/useCloudSync';
 import { useAppLocale } from '../i18n';
 import { AvatarCropEditor } from './AvatarCropEditor';
@@ -125,6 +126,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const { t } = useTranslation();
   const locale = useAppLocale();
   const defaultPlayerName = t('common.characters.hikaruShort');
+  const localizedDisplayName = resolveLocalizedDisplayName(user, defaultPlayerName);
   const [activeTab, setActiveTab] = useState<AccountModalTab>(initialTab);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -301,7 +303,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     try {
       const updated = await onUpdateDisplayName(nicknameDraft);
       setNicknameDraft(updated.displayName);
-      setProfileNotice(t('account.noticeNicknameSaved', { name: updated.effectiveDisplayName }));
+      setProfileNotice(
+        t('account.noticeNicknameSaved', {
+          name: resolveLocalizedDisplayName(updated, defaultPlayerName),
+        }),
+      );
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : t('account.errNicknameSave'));
     } finally {
@@ -553,12 +559,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <div className="flex min-w-0 items-center gap-3">
                 <img
                   src={user.avatarUrl || HIKARU_CHARACTER.avatarUrl}
-                  alt={user.effectiveDisplayName}
+                  alt={localizedDisplayName}
                   className="h-11 w-11 shrink-0 rounded-full object-cover object-top ring-2 ring-[var(--go-accent-border)]/70"
                 />
                 <div className="min-w-0">
                   <div className="go-font-display truncate text-base font-bold text-[var(--go-text-1)]">
-                    {user.effectiveDisplayName}
+                    {localizedDisplayName}
                   </div>
                   <div className="truncate text-xs text-[var(--go-text-3)]">
                     {user.email ?? t('account.emailUnbound')}

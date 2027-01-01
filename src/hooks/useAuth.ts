@@ -60,6 +60,21 @@ async function readErrorMessage(res: Response, fallback: string): Promise<string
   return fallback;
 }
 
+export function resolveLocalizedDisplayName(
+  user: Pick<AuthUserProfile, 'displayName' | 'effectiveDisplayName'> | null | undefined,
+  defaultName: string,
+): string {
+  const customName = (user?.displayName ?? '').trim();
+  if (customName) return customName;
+  if (
+    user?.effectiveDisplayName &&
+    user.effectiveDisplayName !== DEFAULT_PLAYER_DISPLAY_NAME
+  ) {
+    return user.effectiveDisplayName;
+  }
+  return defaultName;
+}
+
 export function useAuth(): UseAuthResult {
   const { i18n: reactI18n } = useTranslation();
   const activeLocaleForHook = getActiveLocale() || reactI18n.resolvedLanguage;
@@ -237,13 +252,7 @@ export function useAuth(): UseAuthResult {
   }, [normalizeUserAvatar]);
 
   const defaultPlayerName = i18n.getFixedT(activeLocaleForHook)('common.characters.hikaruShort');
-  const customName = (user?.displayName ?? '').trim();
-  const displayName =
-    customName ||
-    (user?.effectiveDisplayName &&
-    user.effectiveDisplayName !== DEFAULT_PLAYER_DISPLAY_NAME
-      ? user.effectiveDisplayName
-      : defaultPlayerName);
+  const displayName = resolveLocalizedDisplayName(user, defaultPlayerName);
 
   return {
     user,
