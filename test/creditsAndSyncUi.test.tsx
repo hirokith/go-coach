@@ -2014,4 +2014,299 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
       setItemSpy.mockRestore();
     }
   });
+
+  it('preserves local pref and continued game edits made after a bound same-owner GET persistence failure', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.localDataOwner, 'u_bound_preserve');
+    const initialCloud: CloudSyncSnapshot = {
+      hasCloudData: true,
+      serverTime: 1000,
+      profile: {
+        profile: { currentKyu: 12, wins: 3, losses: 1, streak: 2, bestKyu: 12, mistakeTagCounts: {} },
+        updatedAt: 1000,
+      },
+      prefs: {
+        themeMode: 'night',
+        soundEnabled: true,
+        boardPerspective: 'tilt',
+        showMoveNumbers: false,
+        updatedAt: 1000,
+      },
+      games: [],
+      deletedGameIds: [],
+      mistakes: [],
+      deletedMistakeIds: [],
+    };
+    const newerCloud: CloudSyncSnapshot = {
+      ...initialCloud,
+      serverTime: 2000,
+      games: [
+        {
+          gameId: 'cloud_new_g',
+          entry: {
+            gameId: 'cloud_new_g',
+            title: '云端新局',
+            kyu: 12,
+            playerColor: 'black',
+            studyMode: false,
+            moveCount: 4,
+            updatedAt: 1800,
+          },
+          snapshot: {
+            sgf: '(;GM[1]FF[4]SZ[19];B[dd])',
+            playerColor: 'black',
+            studyMode: false,
+            updatedAt: 1800,
+          },
+          updatedAt: 1800,
+        },
+      ],
+    };
+
+    let getCount = 0;
+    let failQuota = false;
+    const pushBodies: Array<Record<string, unknown>> = [];
+    const origSetItem = window.localStorage.setItem.bind(window.localStorage);
+    const setItemSpy = vi
+      .spyOn(window.localStorage, 'setItem')
+      .mockImplementation((key: string, value: string) => {
+        if (
+          failQuota &&
+          (key.startsWith(STORAGE_KEYS.gameSgfPrefix) || key === STORAGE_KEYS.recentGames)
+        ) {
+          const err = new Error('quota exceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        origSetItem(key, value);
+      });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) {
+          getCount += 1;
+          return Response.json(getCount === 1 ? initialCloud : newerCloud);
+        }
+        if (url.endsWith('/api/me/sync/push')) {
+          pushBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          return Response.json({ ...newerCloud, serverTime: 3000 });
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const baseProfile = initialCloud.profile!.profile;
+    try {
+      const { result, rerender } = renderHook(
+        ({
+          soundEnabled,
+          recentGames,
+        }: {
+          soundEnabled: boolean;
+          recentGames: Array<(typeof newerCloud.games)[number]['entry']>;
+        }) =>
+          useCloudSync({
+            userId: 'u_bound_preserve',
+            authEnabled: true,
+            profile: baseProfile,
+            recentGames,
+            mistakes: [],
+            prefs: {
+              themeMode: 'night',
+              soundEnabled,
+              boardPerspective: 'tilt',
+              showMoveNumbers: false,
+            },
+            onApplyCloudSnapshot: () => {},
+          }),
+        {
+          initialProps: {
+            soundEnabled: true,
+            recentGames: [] as Array<(typeof newerCloud.games)[number]['entry']>,
+          },
+        },
+      );
+
+      // 已绑定完成同步
+      await waitFor(() => expect(result.current.status).toBe('synced'));
+      expect(result.current.syncedUserId).toBe('u_bound_preserve');
+
+      // 配额满时手动无脏数据 GET 落盘失败
+      failQuota = true;
+      await act(async () => {
+        await result.current.pushNow();
+      });
+      expect(result.current.status).toBe('error');
+      expect(result.current.syncedUserId).toBeNull();
+
+      // 释放存储后用户在本地修改偏好并续下对局
+      failQuota = false;
+      const continuedEntry: (typeof newerCloud.games)[number]['entry'] = {
+        gameId: 'local_continued_g1',
+        title: '本地续下局',
+        kyu: 12,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        studyMode: false,
+        moveCount: 16,
+        updatedAt: 2500,
+      };
+      saveLocalGameSnapshot('local_continued_g1', {
+        sgf: '(;GM[1]FF[4]SZ[19];B[pd];W[dd])',
+        playerColor: 'black',
+        opponentMode: 'ai',
+        studyMode: false,
+        updatedAt: 2500,
+      });
+      writeStorageJson(STORAGE_KEYS.recentGames, [continuedEntry]);
+      rerender({ soundEnabled: false, recentGames: [continuedEntry] });
+
+      // 重试 pushNow() 必须走 POST 保住本地偏好与续下对局，不被 GET 覆盖，且不误推未改字段
+      await act(async () => {
+        await result.current.pushNow();
+      });
+      expect(result.current.status).toBe('synced');
+      expect(result.current.syncedUserId).toBe('u_bound_preserve');
+      expect(pushBodies).toHaveLength(1);
+      expect((pushBodies[0]?.prefs as { soundEnabled?: boolean } | undefined)?.soundEnabled).toBe(
+        false,
+      );
+      expect(
+        (pushBodies[0]?.games as Array<{ gameId: string }> | undefined)?.map((g) => g.gameId),
+      ).toEqual(['local_continued_g1']);
+      expect(pushBodies[0]?.profile).toBeUndefined();
+      expect(pushBodies[0]?.mistakes).toBeUndefined();
+      expect(
+        window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}local_continued_g1`),
+      ).toContain('B[pd]');
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it('pushes only post-failure edits on retry after initial same-owner GET persistence failure', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.localDataOwner, 'u_init_preserve');
+    const cloudSnap: CloudSyncSnapshot = {
+      hasCloudData: true,
+      serverTime: 2000,
+      profile: {
+        profile: { currentKyu: 10, wins: 5, losses: 2, streak: 1, bestKyu: 10, mistakeTagCounts: {} },
+        updatedAt: 1500,
+      },
+      prefs: {
+        themeMode: 'day',
+        soundEnabled: true,
+        boardPerspective: 'tilt',
+        showMoveNumbers: false,
+        updatedAt: 1500,
+      },
+      games: [
+        {
+          gameId: 'cloud_init_g1',
+          entry: {
+            gameId: 'cloud_init_g1',
+            title: '云端初始局',
+            kyu: 10,
+            playerColor: 'black',
+            studyMode: false,
+            moveCount: 6,
+            updatedAt: 1500,
+          },
+          snapshot: {
+            sgf: '(;GM[1]FF[4]SZ[19];B[dp])',
+            playerColor: 'black',
+            studyMode: false,
+            updatedAt: 1500,
+          },
+          updatedAt: 1500,
+        },
+      ],
+      deletedGameIds: [],
+      mistakes: [],
+      deletedMistakeIds: [],
+    };
+
+    let failQuota = true;
+    const pushBodies: Array<Record<string, unknown>> = [];
+    const origSetItem = window.localStorage.setItem.bind(window.localStorage);
+    const setItemSpy = vi
+      .spyOn(window.localStorage, 'setItem')
+      .mockImplementation((key: string, value: string) => {
+        if (
+          failQuota &&
+          (key.startsWith(STORAGE_KEYS.gameSgfPrefix) || key === STORAGE_KEYS.recentGames)
+        ) {
+          const err = new Error('quota exceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        origSetItem(key, value);
+      });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) return Response.json(cloudSnap);
+        if (url.endsWith('/api/me/sync/push')) {
+          pushBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          return Response.json({ ...cloudSnap, serverTime: 3000 });
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const localProfile = {
+      currentKyu: 15,
+      wins: 0,
+      losses: 0,
+      streak: 0,
+      bestKyu: null,
+      mistakeTagCounts: {},
+    };
+    try {
+      const { result, rerender } = renderHook(
+        ({ soundEnabled }: { soundEnabled: boolean }) =>
+          useCloudSync({
+            userId: 'u_init_preserve',
+            authEnabled: true,
+            profile: localProfile,
+            recentGames: [],
+            mistakes: [],
+            prefs: {
+              themeMode: 'night',
+              soundEnabled,
+              boardPerspective: 'tilt',
+              showMoveNumbers: false,
+            },
+            onApplyCloudSnapshot: () => {},
+          }),
+        { initialProps: { soundEnabled: true } },
+      );
+
+      // 同 owner 初始拉取落盘失败
+      await waitFor(() => expect(result.current.status).toBe('error'));
+      expect(result.current.syncedUserId).toBeNull();
+
+      // 仅修改 soundEnabled，未改 profile / games / mistakes / themeMode
+      failQuota = false;
+      rerender({ soundEnabled: false });
+      await act(async () => {
+        await result.current.pushNow();
+      });
+
+      expect(result.current.status).toBe('synced');
+      expect(result.current.syncedUserId).toBe('u_init_preserve');
+      expect(pushBodies).toHaveLength(1);
+      expect((pushBodies[0]?.prefs as { soundEnabled?: boolean } | undefined)?.soundEnabled).toBe(
+        false,
+      );
+      expect(pushBodies[0]?.profile).toBeUndefined();
+      expect(pushBodies[0]?.games).toBeUndefined();
+      expect(pushBodies[0]?.mistakes).toBeUndefined();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
 });

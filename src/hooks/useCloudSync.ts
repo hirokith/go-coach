@@ -257,17 +257,58 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     dirtyMistakesRef.current = curMistakesSig !== baselineMistakesSigRef.current;
   }, []);
 
+  const ensureSameOwnerBaseline = useCallback(
+    (userId: string) => {
+      if (
+        isolatedForUserIdRef.current !== userId &&
+        baselineProfileSigRef.current === null &&
+        readStorageString(STORAGE_KEYS.localDataOwner, '') === userId
+      ) {
+        const cur = optsRef.current;
+        resetBaselines({
+          profile: cur.profile,
+          prefs: cur.prefs,
+          recentGames: cur.recentGames,
+          mistakes: cur.mistakes,
+        });
+      }
+    },
+    [resetBaselines],
+  );
+
   const applySnapshotLocally = useCallback(
     (
       snap: CloudSyncSnapshot,
-      options?: { resetMissingProfile?: boolean; resetBoardContext?: boolean },
+      options?: {
+        resetMissingProfile?: boolean;
+        resetBoardContext?: boolean;
+        preserveSameOwnerBaseline?: boolean;
+      },
     ): boolean => {
+      const handleFailureBaseline = () => {
+        if (!options?.resetBoardContext && options?.preserveSameOwnerBaseline) {
+          // 同 owner 普通失败保留已有基线；若初始失败尚无基线则记录失败当时未变更的本地状态
+          if (baselineProfileSigRef.current === null) {
+            const curState = optsRef.current;
+            resetBaselines({
+              profile: curState.profile,
+              prefs: curState.prefs,
+              recentGames: curState.recentGames,
+              mistakes: curState.mistakes,
+            });
+          }
+          return;
+        }
+        // 跨账号隔离 / 游客 / 非同 owner 落盘失败时一律清空基线，防止反向脏写
+        clearBaselines();
+      };
+
       const gamesApplied = applySyncedGamesSnapshot({
         games: snap.games,
         deletedGameIds: snap.deletedGameIds,
       });
       if (!gamesApplied.recentWriteResult.ok && !options?.resetBoardContext) {
-        clearBaselines();
+        handleFailureBaseline();
         return false;
       }
       const trimmedRecent = gamesApplied.recentGames;
@@ -310,8 +351,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         : cur.prefs;
 
       if (!allPersisted) {
-        // 落盘未完全成功时清空基线，绝不把未应用的偏好计入 baseline 引发反向脏写
-        clearBaselines();
+        handleFailureBaseline();
         // 切换账号隔离或跳过游客导入时仍重置为非前账号的安全内存态，但返回 false 禁止误报 synced
         if (options?.resetBoardContext) {
           cur.onApplyCloudSnapshot({
@@ -447,6 +487,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
           credentials: 'include',
         });
         if (!res.ok) {
+          ensureSameOwnerBaseline(curUserId);
           setStatus('error');
           return null;
         }
@@ -491,9 +532,14 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         }
 
         if (snap.hasCloudData) {
+          const isSameOwner =
+            !wasPendingIsolation &&
+            (owner === curUserId || activeSyncedUserRef.current === curUserId);
           const applied = applySnapshotLocally(
             snap,
-            wasPendingIsolation ? { resetMissingProfile: true, resetBoardContext: true } : undefined,
+            wasPendingIsolation
+              ? { resetMissingProfile: true, resetBoardContext: true }
+              : { preserveSameOwnerBaseline: isSameOwner },
           );
           if (!applied) {
             activeSyncedUserRef.current = null;
@@ -537,6 +583,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         setStatus('synced');
         return snap;
       } catch {
+        ensureSameOwnerBaseline(curUserId);
         setStatus('error');
         return null;
       }
@@ -648,6 +695,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     }
   }, [
     applySnapshotLocally,
+    ensureSameOwnerBaseline,
     isolateForeignCacheAndResetState,
     markDirtyGroupsFromCurrentState,
     pendingGuestImport,
@@ -689,6 +737,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         });
         if (cancelled) return;
         if (!res.ok) {
+          ensureSameOwnerBaseline(opts.userId!);
           setStatus('error');
           return;
         }
@@ -728,7 +777,8 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         }
 
         if (snap.hasCloudData) {
-          if (!applySnapshotLocally(snap)) {
+          const isSameOwner = owner === opts.userId;
+          if (!applySnapshotLocally(snap, { preserveSameOwnerBaseline: isSameOwner })) {
             activeSyncedUserRef.current = null;
             setSyncedUserId(null);
             setStatus('error');
@@ -754,7 +804,10 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         setLastSyncedAt(snap.serverTime);
         setStatus('synced');
       } catch {
-        if (!cancelled) setStatus('error');
+        if (!cancelled) {
+          ensureSameOwnerBaseline(opts.userId!);
+          setStatus('error');
+        }
       }
     })();
 
@@ -766,6 +819,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     opts.authEnabled,
     applySnapshotLocally,
     clearBaselines,
+    ensureSameOwnerBaseline,
     isolateForeignCacheAndResetState,
     resetBaselines,
   ]);
