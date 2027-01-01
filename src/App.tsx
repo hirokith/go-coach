@@ -103,7 +103,7 @@ import {
 import { type EvaluateMoveNodeFn, useCoachActions } from './hooks/useCoachActions';
 import { useCoachSession } from './hooks/useCoachSession';
 import { useCredits } from './hooks/useCredits';
-import { useDrillSession } from './hooks/useDrillSession';
+import { getDrillSessionKey, useDrillSession } from './hooks/useDrillSession';
 import { checkpoint } from './platform/diagnostics';
 import { useEngineBoot } from './hooks/useEngineBoot';
 import { useGamePlayActions } from './hooks/useGamePlayActions';
@@ -117,6 +117,14 @@ import { readStorageString, STORAGE_KEYS, writeStorageString } from './platform/
 import { useWorkbenchNavigation } from './hooks/useWorkbenchNavigation';
 
 const INITIAL_ROUTE = resolveInitialGameRoute();
+
+function useStableCallback<Args extends unknown[], Ret>(
+  fn: (...args: Args) => Ret,
+): (...args: Args) => Ret {
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  return useCallback((...args: Args) => fnRef.current(...args), []);
+}
 
 export default function App() {
   const { t } = useTranslation();
@@ -358,7 +366,13 @@ export default function App() {
   const showTacticalOverlay = useCallback(
     (
       model: TacticalOverlayModel,
-      meta?: { sourceNodeId?: string; sourceFact?: MoveFactSheet; keepPresentation?: boolean },
+      meta?: {
+        sourceNodeId?: string;
+        sourceFact?: MoveFactSheet;
+        keepPresentation?: boolean;
+        drillSessionKey?: string;
+        drillSyncedState?: DrillSessionState;
+      },
     ) => {
       if (!meta?.keepPresentation) {
         clearPresentationRef.current();
@@ -378,6 +392,8 @@ export default function App() {
           highlightedStep: null,
           ...(meta?.sourceNodeId ? { sourceNodeId: meta.sourceNodeId } : {}),
           ...(meta?.sourceFact ? { sourceFact: meta.sourceFact } : {}),
+          ...(meta?.drillSessionKey ? { drillSessionKey: meta.drillSessionKey } : {}),
+          ...(meta?.drillSyncedState ? { drillSyncedState: meta.drillSyncedState } : {}),
         };
       });
       if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -763,6 +779,8 @@ export default function App() {
     onBeforeLaunch: handleBeforeLaunchSlides,
   });
   clearPresentationRef.current = () => presentation.setPresentationState(null);
+  const presentationStateRef = useRef(presentation.presentationState);
+  presentationStateRef.current = presentation.presentationState;
   onBoardDemoRef.current = (demo, fallbackMoveNum) => {
     if (drillStateRef.current) return;
     if (playGuidanceDisabledRef.current) return;
@@ -893,6 +911,17 @@ export default function App() {
     [bumpTree, presentation],
   );
 
+  const onRevealOverlayStable = useStableCallback((ds: DrillSessionState) =>
+    revealOverlayRef.current(ds),
+  );
+  const onAdoptLiveMistakeMoveStable = useStableCallback(
+    (parentNodeId: string, chosenPt: number) =>
+      handleAdoptLiveMistakeMove(parentNodeId, chosenPt),
+  );
+  const onKeepOriginalLiveMistakeStable = useStableCallback((mistakeNodeId: string) =>
+    handleKeepOriginalLiveMistake(mistakeNodeId),
+  );
+
   const drill = useDrillSession({
     initialDrillState,
     mistakes,
@@ -920,12 +949,10 @@ export default function App() {
     setSelectedPoints,
     setAnnotateMode,
     launchPresentationSlides: presentation.launchPresentationSlides,
-    onRevealOverlay: (ds) => revealOverlayRef.current(ds),
-    onAdoptLiveMistakeMove: (parentNodeId, chosenPt) =>
-      handleAdoptLiveMistakeMove(parentNodeId, chosenPt),
-    onLiveMistakeSolved: (brief) => setLiveSolvedBrief(brief),
-    onKeepOriginalLiveMistake: (mistakeNodeId) =>
-      handleKeepOriginalLiveMistake(mistakeNodeId),
+    onRevealOverlay: onRevealOverlayStable,
+    onAdoptLiveMistakeMove: onAdoptLiveMistakeMoveStable,
+    onLiveMistakeSolved: setLiveSolvedBrief,
+    onKeepOriginalLiveMistake: onKeepOriginalLiveMistakeStable,
   });
   setDrillStateRef.current = drill.setDrillState;
   drillStateRef.current = drill.drillState;
@@ -1125,8 +1152,7 @@ export default function App() {
     }
   }, [presentation.presentationState, showTacticalOverlay]);
 
-  // 满 7 遍揭晓正解答案与完整原因说明（统一支持对弈实时错手试改与错题闯关）
-  revealOverlayRef.current = (ds: DrillSessionState) => {
+  const buildDrillRevealOverlayModel = useCallback((ds: DrillSessionState): TacticalOverlayModel | null => {
     const tree = treeRef.current;
     const parentNd =
       tree.findNodeById(ds.parentNodeId) ??
@@ -1144,26 +1170,60 @@ export default function App() {
         noteZh: ds.noteZh,
         tacticalTags: ds.tacticalTags,
       });
-    const model =
-      ds.factSheet && ds.mode === 'live_mistake'
-        ? buildTacticalOverlayFromFact19({
-            id: `reveal_live_${ds.mistakeGameId}_${ds.mistakeMoveNum}`,
-            source: 'mistake_alert',
-            baseBoard: parentNd.board,
-            fact: ds.factSheet,
-            explanation,
-          })
-        : buildTacticalOverlayFromDrill19({
-            baseBoard: parentNd.board,
-            drill: { ...ds, explanation },
-          });
+    if (ds.factSheet && ds.mode === 'live_mistake') {
+      const fromFact = buildTacticalOverlayFromFact19({
+        id: `reveal_live_${ds.mistakeGameId}_${ds.mistakeMoveNum}`,
+        source: 'mistake_alert',
+        baseBoard: parentNd.board,
+        fact: ds.factSheet,
+        explanation,
+      });
+      if (fromFact) return fromFact;
+    }
+    return buildTacticalOverlayFromDrill19({
+      baseBoard: parentNd.board,
+      drill: { ...ds, explanation },
+    });
+  }, []);
+
+  // 满 7 遍揭晓正解答案与完整原因说明（统一支持对弈实时错手试改与错题闯关）
+  revealOverlayRef.current = (ds: DrillSessionState) => {
+    const model = buildDrillRevealOverlayModel(ds);
+    const sessionKey = getDrillSessionKey(ds);
     if (model) {
       showTacticalOverlay(model, {
         ...(ds.mistakeNodeId ? { sourceNodeId: ds.mistakeNodeId } : {}),
         ...(ds.factSheet ? { sourceFact: ds.factSheet } : {}),
+        ...(sessionKey ? { drillSessionKey: sessionKey, drillSyncedState: ds } : {}),
       });
     }
   };
+
+  // 迟到深算完成后原地刷新当前同一题仍打开的揭晓/正解浮层，不重开已关闭浮层、不打断其他推演、不串题
+  useEffect(() => {
+    const ds = drill.drillState;
+    if (!ds || ds.status !== 'revealed') return;
+    if (presentationStateRef.current) return;
+    const sessionKey = getDrillSessionKey(ds);
+    if (!sessionKey) return;
+    setTacticalOverlay((prev) => {
+      if (!prev || prev.drillSessionKey !== sessionKey) return prev;
+      if (prev.drillSyncedState === ds) return prev;
+      const model = buildDrillRevealOverlayModel(ds);
+      if (!model) return prev;
+      const keepActiveOption = model.options.some((o) => o.id === prev.activeOptionId);
+      return {
+        ...prev,
+        model,
+        activeOptionId: keepActiveOption ? prev.activeOptionId : model.defaultOptionId,
+        highlightedStep: null,
+        ...(ds.mistakeNodeId ? { sourceNodeId: ds.mistakeNodeId } : {}),
+        ...(ds.factSheet ? { sourceFact: ds.factSheet } : {}),
+        drillSessionKey: sessionKey,
+        drillSyncedState: ds,
+      };
+    });
+  }, [buildDrillRevealOverlayModel, drill.drillState]);
 
   // 复盘模式下切换手数，自动在棋盘闪烁该手最佳推荐点并展示 1..5 静态数字变化对比
   useEffect(() => {
@@ -1302,32 +1362,77 @@ export default function App() {
     scoring.resetJudgmentForGameSwitch,
   ]);
 
-  const handleCommitTacticalMove = useCallback(
-    (pt: number) => {
+  const handleSelectTacticalOption = useCallback((optionId: string) => {
+    setTacticalOverlay((prev) =>
+      prev ? { ...prev, activeOptionId: optionId, highlightedStep: null } : null,
+    );
+  }, []);
+
+  const handleHighlightTacticalStep = useCallback((step: number | null) => {
+    setTacticalOverlay((prev) => (prev ? { ...prev, highlightedStep: step } : null));
+  }, []);
+
+  const handleCommitTacticalMove = useStableCallback((pt: number) => {
+    setTacticalOverlay(null);
+    gameActions.handlePlayPoint(pt);
+  });
+
+  const handleUndoAndPlayBest = useStableCallback((bestPt: number) => {
+    if (drill.drillState?.mode === 'live_mistake') {
+      if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
+        drill.setDrillState(null);
+        setLiveSolvedBrief(null);
+      }
+      return;
+    }
+    setTacticalOverlay(null);
+    setLiveSolvedBrief(null);
+    gameActions.handleUndo();
+    window.setTimeout(() => {
+      gameActions.handlePlayPoint(bestPt);
+    }, 60);
+  });
+
+  const handleCloseTacticalOverlay = useStableCallback(() => {
+    if (drill.drillState?.mode === 'live_mistake' && drill.drillState.status === 'revealed') {
+      drill.handleKeepOriginalLiveMove();
+      return;
+    }
+    setTacticalOverlay(null);
+    presentation.setPresentationState(null);
+  });
+
+  const handleDismissJudgment = useCallback(() => {
+    scoring.setJudgmentOpen(false);
+  }, [scoring.setJudgmentOpen]);
+
+  const handlePlayPointStable = useStableCallback((p: number) => {
+    gameActions.handlePlayPoint(p);
+  });
+
+  const handleChangeSelectedPoints = useCallback(
+    (pts: number[]) => {
+      presentation.setPresentationState(null);
       setTacticalOverlay(null);
-      gameActions.handlePlayPoint(pt);
+      setBoardDemo(null);
+      setSelectedPoints(pts);
     },
-    [gameActions],
+    [presentation.setPresentationState],
   );
 
-  const handleUndoAndPlayBest = useCallback(
-    (bestPt: number) => {
-      if (drill.drillState?.mode === 'live_mistake') {
-        if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
-          drill.setDrillState(null);
-          setLiveSolvedBrief(null);
-        }
-        return;
-      }
-      setTacticalOverlay(null);
-      setLiveSolvedBrief(null);
-      gameActions.handleUndo();
-      window.setTimeout(() => {
-        gameActions.handlePlayPoint(bestPt);
-      }, 60);
-    },
-    [drill, gameActions, handleAdoptLiveMistakeMove],
-  );
+  const handleExitAnnotateMode = useStableCallback(() => {
+    setAnnotateMode(false);
+    if (selectedPoints.length > 0) {
+      setCoachDrawerOpen(true);
+    }
+  });
+
+  const handleExitDemoPreview = useCallback(() => {
+    presentation.setPresentationState(null);
+    setTacticalOverlay(null);
+    setBoardDemo(null);
+    setSpotlightCoord(null);
+  }, [presentation.setPresentationState]);
 
   const handleDrillRevealOverlay = useCallback(() => {
     drill.handleDrillReveal();
@@ -1336,33 +1441,18 @@ export default function App() {
   const handleDrillPlaySolutionOverlay = useCallback(() => {
     const ds = drill.drillState;
     if (!ds) return;
-    const tree = treeRef.current;
-    const parentNd =
-      tree.findNodeById(ds.parentNodeId) ??
-      tree.mainLine(tree.root)[Math.max(0, ds.mistakeMoveNum - 1)] ??
-      tree.current;
-    const explanation =
-      ds.explanation ??
-      buildFullExplanation19({
-        moveNum: ds.mistakeMoveNum,
-        playedCoord: ds.playedCoord,
-        expectedCoord: ds.expectedCoord,
-        ptLoss: ds.ptLoss,
-        gradeLabelZh: ds.gradeLabelZh,
-        fact: ds.factSheet,
-        noteZh: ds.noteZh,
-        tacticalTags: ds.tacticalTags,
-      });
-    const model = buildTacticalOverlayFromDrill19({
-      baseBoard: parentNd.board,
-      drill: { ...ds, explanation },
-    });
+    const model = buildDrillRevealOverlayModel(ds);
+    const sessionKey = getDrillSessionKey(ds);
     if (model) {
-      showTacticalOverlay(model);
+      showTacticalOverlay(model, {
+        ...(ds.mistakeNodeId ? { sourceNodeId: ds.mistakeNodeId } : {}),
+        ...(ds.factSheet ? { sourceFact: ds.factSheet } : {}),
+        ...(sessionKey ? { drillSessionKey: sessionKey, drillSyncedState: ds } : {}),
+      });
     } else {
       drill.handleDrillPlaySolution();
     }
-  }, [drill, showTacticalOverlay]);
+  }, [buildDrillRevealOverlayModel, drill, showTacticalOverlay]);
 
   const handleDrillRetryWrapped = useCallback(() => {
     setTacticalOverlay(null);
@@ -1685,24 +1775,11 @@ export default function App() {
             selectedPoints={selectedPoints}
             liveSelectionContext={liveSelectionContext}
             tacticalOverlay={tacticalOverlay}
-            onSelectTacticalOption={(optionId) =>
-              setTacticalOverlay((prev) =>
-                prev ? { ...prev, activeOptionId: optionId, highlightedStep: null } : null,
-              )
-            }
-            onHighlightTacticalStep={(step) =>
-              setTacticalOverlay((prev) => (prev ? { ...prev, highlightedStep: step } : null))
-            }
+            onSelectTacticalOption={handleSelectTacticalOption}
+            onHighlightTacticalStep={handleHighlightTacticalStep}
             onCommitTacticalMove={handleCommitTacticalMove}
             onUndoAndPlayBest={handleUndoAndPlayBest}
-            onCloseTacticalOverlay={() => {
-              if (drill.drillState?.mode === 'live_mistake' && drill.drillState.status === 'revealed') {
-                drill.handleKeepOriginalLiveMove();
-                return;
-              }
-              setTacticalOverlay(null);
-              presentation.setPresentationState(null);
-            }}
+            onCloseTacticalOverlay={handleCloseTacticalOverlay}
             onOpenCurrentReviewOverlay={() => void handleOpenCurrentReviewOverlay()}
             presentationState={presentation.presentationState}
             activePresentationBranch={presentation.activePresentationBranch}
@@ -1715,7 +1792,7 @@ export default function App() {
             judgmentData={scoring.judgmentData}
             judgmentLoading={scoring.judgmentLoading}
             onToggleJudgment={scoring.handleToggleTerritoryJudgment}
-            onDismissJudgment={() => scoring.setJudgmentOpen(false)}
+            onDismissJudgment={handleDismissJudgment}
             onEnterCountingFromJudgment={() => {
               scoring.setJudgmentOpen(false);
               void scoring.handleOpenManualCounting();
@@ -1794,25 +1871,10 @@ export default function App() {
             onOpenCredits={() => openAccountModal('credits')}
             playerDisplayName={auth.displayName}
             playerAvatarUrl={auth.avatarUrl}
-            onPlayPoint={gameActions.handlePlayPoint}
-            onChangeSelectedPoints={(pts) => {
-              presentation.setPresentationState(null);
-              setTacticalOverlay(null);
-              setBoardDemo(null);
-              setSelectedPoints(pts);
-            }}
-            onExitAnnotateMode={() => {
-              setAnnotateMode(false);
-              if (selectedPoints.length > 0) {
-                setCoachDrawerOpen(true);
-              }
-            }}
-            onExitDemoPreview={() => {
-              presentation.setPresentationState(null);
-              setTacticalOverlay(null);
-              setBoardDemo(null);
-              setSpotlightCoord(null);
-            }}
+            onPlayPoint={handlePlayPointStable}
+            onChangeSelectedPoints={handleChangeSelectedPoints}
+            onExitAnnotateMode={handleExitAnnotateMode}
+            onExitDemoPreview={handleExitDemoPreview}
             onJumpMoveNumber={gameActions.handleJumpMoveNumber}
             onStepBy={gameActions.handleStepBy}
             onUndo={gameActions.handleUndo}

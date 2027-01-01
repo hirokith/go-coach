@@ -179,6 +179,8 @@ export interface TacticalOverlayState {
   highlightedStep: number | null;
   sourceNodeId?: string;
   sourceFact?: MoveFactSheet;
+  drillSessionKey?: string;
+  drillSyncedState?: DrillSessionState;
 }
 
 export interface GameTableViewProps {
