@@ -101,7 +101,15 @@ function createFakeAudioContextClass() {
     currentTime = 1.25;
     sampleRate = 48000;
     destination = {};
-    resume = vi.fn(async () => {});
+    resume = vi.fn(async () => {
+      this.state = 'running';
+    });
+    suspend = vi.fn(async () => {
+      this.state = 'suspended';
+    });
+    close = vi.fn(async () => {
+      this.state = 'closed';
+    });
     createOscillator = () => new FakeOscillator();
     createGain = () => new FakeGain();
     createBiquadFilter = () => new FakeFilter();
@@ -112,6 +120,28 @@ function createFakeAudioContextClass() {
   }
 
   return { FakeAudioContext, createdNodes };
+}
+
+function createEventHost() {
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    addEventListener(type: string, fn: () => void) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type: string) {
+      for (const fn of listeners.get(type) ?? []) {
+        fn();
+      }
+    },
+  };
 }
 
 describe('双主题与棋盘视角持久化 (theme.ts)', () => {
@@ -171,6 +201,7 @@ describe('Web Audio 物理声效合成器 (gameSound.ts)', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     resetSoundRuntimeForTest();
     vi.unstubAllGlobals();
   });
@@ -279,5 +310,164 @@ describe('Web Audio 物理声效合成器 (gameSound.ts)', () => {
     const whiteFreqs = [...createdNodes.filterFreqs];
     const whiteMax = Math.max(...whiteFreqs);
     expect(whiteMax).toBeGreaterThan(blackMax);
+  });
+
+  it('关闭音效时释放已创建 AudioContext（无 close 时降级 suspend），重开后按需新建', () => {
+    const { FakeAudioContext, createdNodes } = createFakeAudioContextClass();
+    const instances: Array<InstanceType<typeof FakeAudioContext>> = [];
+    class TrackedAudioContext extends FakeAudioContext {
+      constructor() {
+        super();
+        instances.push(this);
+      }
+    }
+    vi.stubGlobal('window', { AudioContext: TrackedAudioContext });
+
+    setSoundEnabled(true);
+    playUiTick('tap');
+    expect(instances).toHaveLength(1);
+    expect(instances[0]!.close).not.toHaveBeenCalled();
+
+    setSoundEnabled(false);
+    expect(instances[0]!.close).toHaveBeenCalledTimes(1);
+    expect(instances[0]!.state).toBe('closed');
+
+    const oscAfterMute = createdNodes.oscillators;
+    playStoneClack(BLACK, 1);
+    expect(instances).toHaveLength(1);
+    expect(createdNodes.oscillators).toBe(oscAfterMute);
+
+    // 重新开启不提前创建上下文，下次播放才重建
+    setSoundEnabled(true);
+    expect(instances).toHaveLength(1);
+    playUiTick('switch');
+    expect(instances).toHaveLength(2);
+    expect(createdNodes.oscillators).toBe(oscAfterMute + 1);
+
+    // 模拟不支持 close 的环境：静音时回退调用 suspend
+    resetSoundRuntimeForTest();
+    const suspendOnly = vi.fn(async () => {});
+    class NoCloseAudioContext extends FakeAudioContext {
+      constructor() {
+        super();
+        // @ts-expect-error test fallback when close is unavailable
+        this.close = undefined;
+        this.suspend = suspendOnly;
+      }
+    }
+    vi.stubGlobal('window', { AudioContext: NoCloseAudioContext });
+    setSoundEnabled(true);
+    playUiTick('tap');
+    expect(suspendOnly).not.toHaveBeenCalled();
+    setSoundEnabled(false);
+    expect(suspendOnly).toHaveBeenCalledTimes(1);
+  });
+
+  it('音频播完后退后台仅 suspend 一次且不提前 resume，回前台后仅用户激活手势可唤醒', () => {
+    vi.useFakeTimers();
+    const { FakeAudioContext, createdNodes } = createFakeAudioContextClass();
+    const instances: Array<InstanceType<typeof FakeAudioContext>> = [];
+    class TrackedAudioContext extends FakeAudioContext {
+      constructor() {
+        super();
+        instances.push(this);
+      }
+    }
+    const winHost = createEventHost();
+    const docHost = {
+      ...createEventHost(),
+      hidden: false,
+      visibilityState: 'visible' as DocumentVisibilityState,
+    };
+    vi.stubGlobal('window', { AudioContext: TrackedAudioContext, ...winHost });
+    vi.stubGlobal('document', docHost);
+    vi.stubGlobal('navigator', { userActivation: { isActive: true, hasBeenActive: true } });
+
+    setSoundEnabled(true);
+    playUiTick('tap');
+    expect(instances).toHaveLength(1);
+    const ctx = instances[0]!;
+
+    // 推进到已调度音频结束之后
+    vi.advanceTimersByTime(200);
+    ctx.currentTime += 0.2;
+
+    docHost.hidden = true;
+    docHost.visibilityState = 'hidden';
+    docHost.dispatch('visibilitychange');
+    winHost.dispatch('pagehide');
+    expect(ctx.suspend).toHaveBeenCalledTimes(1);
+    expect(ctx.close).not.toHaveBeenCalled();
+
+    // 后台期间所有音效均跳过，不创建新节点也不唤醒
+    const nodesBeforeHiddenPlay = createdNodes.oscillators;
+    playStoneClack(BLACK, 2);
+    expect(createdNodes.oscillators).toBe(nodesBeforeHiddenPlay);
+    expect(ctx.resume).not.toHaveBeenCalled();
+
+    // 回到前台不主动 resume
+    docHost.hidden = false;
+    docHost.visibilityState = 'visible';
+    docHost.dispatch('visibilitychange');
+    winHost.dispatch('pageshow');
+    expect(ctx.resume).not.toHaveBeenCalled();
+
+    // 无用户激活手势时仍跳过，避免后台 AI 自动落子提前唤醒堆积节点
+    vi.stubGlobal('navigator', { userActivation: { isActive: false, hasBeenActive: true } });
+    playStoneClack(WHITE, 0);
+    expect(ctx.resume).not.toHaveBeenCalled();
+    expect(createdNodes.oscillators).toBe(nodesBeforeHiddenPlay);
+
+    // 用户手势触发时唤醒并正常播放首声
+    vi.stubGlobal('navigator', { userActivation: { isActive: true, hasBeenActive: true } });
+    playUiTick('open');
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    expect(createdNodes.oscillators).toBe(nodesBeforeHiddenPlay + 1);
+  });
+
+  it('有在途音效时退后台立即 close 丢弃剩余调度，避免回前台补播', () => {
+    vi.useFakeTimers();
+    const { FakeAudioContext, createdNodes } = createFakeAudioContextClass();
+    const instances: Array<InstanceType<typeof FakeAudioContext>> = [];
+    class TrackedAudioContext extends FakeAudioContext {
+      constructor() {
+        super();
+        instances.push(this);
+      }
+    }
+    const winHost = createEventHost();
+    const docHost = {
+      ...createEventHost(),
+      hidden: false,
+      visibilityState: 'visible' as DocumentVisibilityState,
+    };
+    vi.stubGlobal('window', { AudioContext: TrackedAudioContext, ...winHost });
+    vi.stubGlobal('document', docHost);
+
+    setSoundEnabled(true);
+    playSettlementChime('win');
+    expect(instances).toHaveLength(1);
+    const firstCtx = instances[0]!;
+
+    // 琶音仍在播放窗口内时退后台，必须 close 释放而不是仅 suspend
+    vi.advanceTimersByTime(100);
+    docHost.hidden = true;
+    docHost.visibilityState = 'hidden';
+    docHost.dispatch('visibilitychange');
+    expect(firstCtx.close).toHaveBeenCalledTimes(1);
+    expect(firstCtx.state).toBe('closed');
+
+    // 回前台后不主动重建也不补播
+    docHost.hidden = false;
+    docHost.visibilityState = 'visible';
+    docHost.dispatch('visibilitychange');
+    winHost.dispatch('pageshow');
+    expect(instances).toHaveLength(1);
+
+    // 后续新交互正常创建新上下文播放
+    const oscBefore = createdNodes.oscillators;
+    playUiTick('tap');
+    expect(instances).toHaveLength(2);
+    expect(createdNodes.oscillators).toBe(oscBefore + 1);
   });
 });
