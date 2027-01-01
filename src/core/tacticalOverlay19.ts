@@ -1,19 +1,14 @@
 /**
  * 棋盘内生战术透视数据模型与纯函数构建器 (19×19)
  *
- * 将 KataGo 多候选推荐（PositionAnalysis19）、单手四路棋理事实（MoveFactSheet）、
- * 错题闯关正解（DrillSessionState）以及评语/工具推演剧本（PresentationSlide）
- * 统一编译为可直接铺开在棋盘上的：
- * - 闪烁推荐信标（A / B / C 或 正 / 实）
- * - 静态数字编号变化模拟（1..5 黑白编号棋子，免动画一眼看清局部定型与提子结果）
- * - 棋盘侧翼锚定战术说明浮卡数据（自动避开战斗重心侧）
+ * 复盘事实表（MoveFactSheet）、错题闯关正解（DrillOverlayInput）与推演剧本（PresentationSlide）
+ * 统一经由 `presentation19` 构建变化帧后，再由 `mapSlideToTacticalOverlay19` 映射为静态数字透视模型。
  */
 import type { MoveFactSheet, PlayerColor } from '../../shared/types';
 import { getActiveLocale, i18n } from '../i18n';
 import {
   BLACK,
   type Board19,
-  coordToPt,
   EMPTY,
   PASS,
   ptToCoord,
@@ -27,11 +22,17 @@ import {
   regionOf19,
 } from './explain19';
 import {
+  buildDrillSolutionSlide19,
+  buildSlideFromFactSheet19,
+  type PresentationBranch,
   type PresentationSlide,
   type PresentationStepFrame,
+  resolveFactActualFirstCaption19,
+  resolveFactBestFirstCaption19,
   simulateVariationFrames19,
 } from './presentation19';
 import type { FullMistakeExplanation } from './progressiveHint19';
+import { VARIATION_THRESHOLDS } from './tactics/thresholds';
 
 export type TacticalOverlaySource =
   | 'hint'
@@ -113,8 +114,7 @@ function summarizeCapturedAndAtari(
       }
     }
   }
-  const finalAtari =
-    frames.length > 0 ? frames[frames.length - 1]!.atariTargetPoints : [];
+  const finalAtari = frames.length > 0 ? frames[frames.length - 1]!.atariTargetPoints : [];
   return {
     allCapturedPoints: [...capturedSet],
     allAtariPoints: [...new Set(finalAtari)],
@@ -135,10 +135,90 @@ function framesToStepItems(frames: readonly PresentationStepFrame[]): TacticalSt
     coord: f.coord,
     color: f.color,
     ...(f.badgeZh ? { badgeZh: f.badgeZh } : {}),
-    summaryZh: stripStepPrefix(f.captionZh),
+    summaryZh: f.summaryZh ?? stripStepPrefix(f.captionZh),
     capturedPoints: [...f.capturedPoints],
     atariTargetPoints: [...f.atariTargetPoints],
   }));
+}
+
+export interface SlideToOverlayOptions {
+  source: TacticalOverlaySource;
+  id?: string;
+  titleZh?: string;
+  explanation?: FullMistakeExplanation;
+  mapTabLabel?: (branch: PresentationBranch) => string;
+  mapMetaBadge?: (branch: PresentationBranch) => string | undefined;
+  mapHeadline?: (branch: PresentationBranch, steps: readonly TacticalStepItem[]) => string;
+}
+
+/**
+ * 统一将 PresentationSlide 映射为静态数字战术透视模型（TacticalOverlayModel）
+ */
+export function mapSlideToTacticalOverlay19(
+  slide: PresentationSlide,
+  opts: SlideToOverlayOptions,
+): TacticalOverlayModel | null {
+  const t = i18n.getFixedT(getActiveLocale());
+  const options: TacticalOptionBranch[] = [];
+
+  for (const br of slide.branches) {
+    if (br.frames.length === 0) continue;
+    const steps = framesToStepItems(br.frames);
+    const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(
+      br.baseBoard,
+      br.frames,
+    );
+    const isActual = br.key === 'actual';
+    const tag: TacticalOptionTag = isActual ? '实' : '正';
+    const tone: TacticalOptionTone =
+      br.tone === 'bad' ? 'bad' : br.tone === 'good' ? 'good' : 'alt';
+    const tabLabelZh = opts.mapTabLabel
+      ? opts.mapTabLabel(br)
+      : br.key === 'best'
+        ? t('tacticalOverlay.tabSolution')
+        : br.key === 'actual'
+          ? t('tacticalOverlay.tabActualLoss')
+          : `✦ ${br.labelZh}`;
+    const metaBadgeZh = opts.mapMetaBadge
+      ? opts.mapMetaBadge(br)
+      : isActual && slide.lossLabelZh
+        ? slide.lossLabelZh
+        : undefined;
+    const headlineZh = opts.mapHeadline
+      ? opts.mapHeadline(br, steps)
+      : (steps[0]?.summaryZh ?? br.labelZh);
+
+    options.push({
+      id: br.key,
+      tag,
+      tabLabelZh,
+      ...(metaBadgeZh ? { metaBadgeZh } : {}),
+      tone,
+      anchorPt: br.frames[0]!.pt,
+      anchorCoord: br.frames[0]!.coord,
+      headlineZh,
+      baseBoard: br.baseBoard,
+      steps,
+      allCapturedPoints,
+      allAtariPoints,
+      canCommitMove: false,
+    });
+  }
+
+  if (options.length === 0) return null;
+
+  const defaultOpt = options.find((o) => o.id === slide.defaultBranchKey) ?? options[0]!;
+
+  return {
+    id: opts.id ?? slide.id,
+    source: opts.source,
+    moveNum: slide.moveNum,
+    titleZh: opts.titleZh ?? slide.titleZh,
+    options,
+    defaultOptionId: defaultOpt.id,
+    preferredSide: computePreferredSide(defaultOpt.steps),
+    ...(opts.explanation ? { explanation: opts.explanation } : {}),
+  };
 }
 
 /**
@@ -152,7 +232,14 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
   canCommitMove: boolean;
   maxCandidates?: number;
 }): TacticalOverlayModel | null {
-  const { id, moveNum, baseBoard, analysis, canCommitMove, maxCandidates = 3 } = opts;
+  const {
+    id,
+    moveNum,
+    baseBoard,
+    analysis,
+    canCommitMove,
+    maxCandidates = VARIATION_THRESHOLDS.HINT_MAX_CANDIDATES,
+  } = opts;
   const topVisits = analysis.moves[0]?.visits ?? 0;
   const moverSign = baseBoard.toPlay === BLACK ? 1 : -1;
 
@@ -162,13 +249,19 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
       return false;
     }
     if (idx === 0) return true;
-    return cand.visits >= Math.max(1, topVisits * 0.05) || cand.prior >= 0.04;
+    return (
+      cand.visits >= Math.max(1, topVisits * VARIATION_THRESHOLDS.HINT_MIN_VISIT_RATIO) ||
+      cand.prior >= VARIATION_THRESHOLDS.HINT_MIN_PRIOR
+    );
   });
 
   if (picked.length === 0) return null;
 
   const topLead = picked[0]!.blackScoreLead * moverSign;
-  const limited = picked.slice(0, Math.max(1, Math.min(3, maxCandidates)));
+  const limited = picked.slice(
+    0,
+    Math.max(1, Math.min(VARIATION_THRESHOLDS.HINT_MAX_CANDIDATES, maxCandidates)),
+  );
   const options: TacticalOptionBranch[] = [];
 
   const t = i18n.getFixedT(getActiveLocale());
@@ -176,7 +269,10 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
     const cand = limited[i]!;
     const tag = CANDIDATE_TAGS[i] ?? 'C';
     const anchorCoord = ptToCoord(cand.move);
-    const pvCoords = [anchorCoord, ...cand.pv.slice(0, 4).map(ptToCoord)];
+    const pvCoords = [
+      anchorCoord,
+      ...cand.pv.slice(0, VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS - 1).map(ptToCoord),
+    ];
     const wrPct = Math.round(
       (baseBoard.toPlay === BLACK ? cand.blackWinrate : 1 - cand.blackWinrate) * 100,
     );
@@ -184,7 +280,7 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
     const metaBadgeZh =
       i === 0
         ? t('tacticalOverlay.wrPct', { wr: wrPct })
-        : scoreGap >= 0.2
+        : scoreGap >= VARIATION_THRESHOLDS.HINT_SCORE_GAP_DISPLAY_MIN
           ? t('tacticalOverlay.scoreGap', { gap: scoreGap })
           : t('tacticalOverlay.wrPct', { wr: wrPct });
 
@@ -200,7 +296,7 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
               : t('tacticalOverlay.badgeCand', { tag }),
         },
       },
-      maxSteps: 5,
+      maxSteps: VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS,
     });
 
     if (frames.length === 0) continue;
@@ -218,7 +314,7 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
             summary: firstSummary,
             wr: wrPct,
           })
-        : scoreGap >= 0.2
+        : scoreGap >= VARIATION_THRESHOLDS.HINT_SCORE_GAP_DISPLAY_MIN
           ? t('tacticalOverlay.summaryAltGap', {
               coord: anchorCoord,
               region: regionZh,
@@ -264,40 +360,6 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
   };
 }
 
-function buildOptionFromFrames(args: {
-  id: string;
-  tag: TacticalOptionTag;
-  tabLabelZh: string;
-  metaBadgeZh?: string;
-  tone: TacticalOptionTone;
-  headlineZh: string;
-  baseBoard: Board19;
-  frames: PresentationStepFrame[];
-  canCommitMove?: boolean;
-}): TacticalOptionBranch | null {
-  if (args.frames.length === 0) return null;
-  const steps = framesToStepItems(args.frames);
-  const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(
-    args.baseBoard,
-    args.frames,
-  );
-  return {
-    id: args.id,
-    tag: args.tag,
-    tabLabelZh: args.tabLabelZh,
-    ...(args.metaBadgeZh ? { metaBadgeZh: args.metaBadgeZh } : {}),
-    tone: args.tone,
-    anchorPt: args.frames[0]!.pt,
-    anchorCoord: args.frames[0]!.coord,
-    headlineZh: args.headlineZh,
-    baseBoard: args.baseBoard,
-    steps,
-    allCapturedPoints,
-    allAtariPoints,
-    canCommitMove: args.canCommitMove ?? false,
-  };
-}
-
 /**
  * 由四路对比事实表（MoveFactSheet）构建「推荐正解 ⇄ 实战变化」静态数字对比模型
  */
@@ -310,135 +372,28 @@ export function buildTacticalOverlayFromFact19(opts: {
   explanation?: FullMistakeExplanation;
 }): TacticalOverlayModel | null {
   const { id, source, baseBoard, fact, isTurningPoint = false, explanation } = opts;
-  const options: TacticalOptionBranch[] = [];
+  const locale = getActiveLocale();
+  const t = i18n.getFixedT(locale);
+  const firstBestWhy = resolveFactBestFirstCaption19(fact, locale);
+  const firstActualWhy = resolveFactActualFirstCaption19(fact, locale);
 
-  const playedPt = coordToPt(fact.playedCoord);
-  const bestPt = coordToPt(fact.bestCoord);
+  const slide = buildSlideFromFactSheet19({
+    id,
+    baseBoard,
+    fact,
+    isTurningPoint,
+    maxSteps: VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS,
+    bestFirstCaptionZh: firstBestWhy,
+    actualFirstCaptionZh: firstActualWhy,
+  });
+  if (!slide) return null;
+
   const hasDivergence =
     fact.playedCoord !== 'PASS' &&
     fact.bestCoord !== 'PASS' &&
     fact.playedCoord !== fact.bestCoord;
-
-  const bestCoords =
-    fact.bestPv.length > 0
-      ? fact.bestPv.slice(0, 5)
-      : fact.bestCoord && fact.bestCoord !== 'PASS'
-        ? [fact.bestCoord]
-        : [];
-
-  const t = i18n.getFixedT(getActiveLocale());
-  if (bestCoords.length > 0 && bestPt !== null && bestPt !== PASS) {
-    const firstBestWhy = fact.areaPurpose
-      ? fact.ptLoss >= 1
-        ? t('presentation.solutionCaptionAreaGain', {
-            region: fact.areaPurpose.regionZh,
-            kind: fact.areaPurpose.kindZh,
-            loss: fact.ptLoss,
-          })
-        : t('presentation.solutionCaptionArea', {
-            region: fact.areaPurpose.regionZh,
-            kind: fact.areaPurpose.kindZh,
-          })
-      : fact.ptLoss >= 1
-        ? t('presentation.solutionCaptionBest', { loss: fact.ptLoss })
-        : t('presentation.solutionCaptionGood');
-
-    const bestFrames = simulateVariationFrames19({
-      baseBoard,
-      coords: bestCoords,
-      tone: 'good',
-      stepOverrides: {
-        1: {
-          badgeZh: t('presentation.badgeSolution'),
-          captionZh: firstBestWhy,
-        },
-      },
-      maxSteps: 5,
-    });
-
-    const bestOpt = buildOptionFromFrames({
-      id: 'best',
-      tag: '正',
-      tabLabelZh: t('tacticalOverlay.tabSolution'),
-      ...(fact.ptLoss >= 0.8
-        ? { metaBadgeZh: t('tacticalOverlay.metaRecover', { loss: fact.ptLoss }) }
-        : {}),
-      tone: 'good',
-      headlineZh: firstBestWhy,
-      baseBoard,
-      frames: bestFrames,
-    });
-    if (bestOpt) options.push(bestOpt);
-  }
-
-  if (
-    fact.playedCoord !== 'PASS' &&
-    playedPt !== null &&
-    playedPt !== PASS &&
-    (hasDivergence || fact.ptLoss >= 0.8 || fact.playedPv.length > 0)
-  ) {
-    const actualCoords = [fact.playedCoord, ...fact.playedPv.slice(0, 4)];
-    const firstActualWhy =
-      fact.tacticalNotesZh[0] ??
-      (fact.ptLoss >= 1
-        ? t('presentation.actualCaptionMissed', {
-            grade: fact.gradeLabelZh,
-            loss: fact.ptLoss,
-            best: fact.bestCoord,
-          })
-        : `${fact.gradeLabelZh}`);
-    const stepOverrides: Record<number, { badgeZh?: string; captionZh?: string }> = {
-      1: {
-        badgeZh: t('presentation.badgeActual'),
-        captionZh:
-          fact.ptLoss >= 1 && !/目|pts/i.test(firstActualWhy)
-            ? t('presentation.actualCaptionLossSuffix', {
-                why: firstActualWhy,
-                loss: fact.ptLoss,
-              })
-            : firstActualWhy,
-      },
-    };
-    if (fact.refutation && actualCoords[1] === fact.refutation.replyCoord) {
-      stepOverrides[2] = {
-        badgeZh: t('presentation.badgeCounter'),
-        captionZh: t('presentation.counterCaption', {
-          consequence: fact.refutation.consequenceZh,
-        }),
-      };
-    }
-
-    const actualFrames = simulateVariationFrames19({
-      baseBoard,
-      coords: actualCoords,
-      tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'info',
-      stepOverrides,
-      maxSteps: 5,
-    });
-
-    const sep = getActiveLocale() === 'en' || getActiveLocale() === 'ko' ? '; ' : '；';
-    const actualOpt = buildOptionFromFrames({
-      id: 'actual',
-      tag: '实',
-      tabLabelZh:
-        hasDivergence || fact.ptLoss >= 1.2
-          ? t('tacticalOverlay.tabActualLoss')
-          : t('tacticalOverlay.tabActualFlow'),
-      ...(fact.ptLoss >= 0.8
-        ? { metaBadgeZh: t('tacticalOverlay.metaLoss', { loss: fact.ptLoss }) }
-        : {}),
-      tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'alt',
-      headlineZh: fact.refutation
-        ? `${firstActualWhy}${sep}${formatLocalizedRefutationClause(fact.refutation, 'rival')}`
-        : firstActualWhy,
-      baseBoard,
-      frames: actualFrames,
-    });
-    if (actualOpt) options.push(actualOpt);
-  }
-
-  if (options.length === 0) return null;
-
+  const isBadActual = hasDivergence || fact.ptLoss >= VARIATION_THRESHOLDS.FACT_ACTUAL_BAD_MIN;
+  const sep = locale === 'en' || locale === 'ko' ? '; ' : '；';
   const titleZh =
     source === 'mistake_alert'
       ? t('tacticalOverlay.titleMistake', { n: fact.moveNum, grade: fact.gradeLabelZh })
@@ -446,16 +401,30 @@ export function buildTacticalOverlayFromFact19(opts: {
         ? t('tacticalOverlay.titleTurning', { n: fact.moveNum })
         : t('tacticalOverlay.titleReview', { n: fact.moveNum });
 
-  return {
-    id,
+  return mapSlideToTacticalOverlay19(slide, {
     source,
-    moveNum: fact.moveNum,
+    id,
     titleZh,
-    options,
-    defaultOptionId: options[0]!.id,
-    preferredSide: computePreferredSide(options[0]!.steps),
     ...(explanation ? { explanation } : {}),
-  };
+    mapTabLabel: (br) =>
+      br.key === 'best'
+        ? t('tacticalOverlay.tabSolution')
+        : isBadActual
+          ? t('tacticalOverlay.tabActualLoss')
+          : t('tacticalOverlay.tabActualFlow'),
+    mapMetaBadge: (br) => {
+      if (fact.ptLoss < VARIATION_THRESHOLDS.FACT_META_LOSS_MIN) return undefined;
+      return br.key === 'best'
+        ? t('tacticalOverlay.metaRecover', { loss: fact.ptLoss })
+        : t('tacticalOverlay.metaLoss', { loss: fact.ptLoss });
+    },
+    mapHeadline: (br) =>
+      br.key === 'best'
+        ? firstBestWhy
+        : fact.refutation
+          ? `${firstActualWhy}${sep}${formatLocalizedRefutationClause(fact.refutation, 'rival', locale)}`
+          : firstActualWhy,
+  });
 }
 
 /**
@@ -466,99 +435,65 @@ export function buildTacticalOverlayFromDrill19(opts: {
   drill: DrillOverlayInput;
 }): TacticalOverlayModel | null {
   const { baseBoard, drill } = opts;
-  const options: TacticalOptionBranch[] = [];
-
-  const bestCoords =
-    drill.bestPv.length > 0
-      ? drill.bestPv.slice(0, 5)
-      : drill.expectedCoord && drill.expectedCoord !== 'PASS'
-        ? [drill.expectedCoord]
-        : [];
-
   const t = i18n.getFixedT(getActiveLocale());
-  if (bestCoords.length > 0) {
-    const bestFrames = simulateVariationFrames19({
-      baseBoard,
-      coords: bestCoords,
-      tone: 'good',
-      stepOverrides: {
-        1: {
-          badgeZh: t('presentation.badgeSolution'),
-          captionZh:
-            drill.ptLoss && drill.ptLoss >= 1
-              ? t('tacticalOverlay.drillCaptionRecover', { loss: drill.ptLoss })
-              : t('tacticalOverlay.drillCaptionDefault'),
-        },
-      },
-      maxSteps: 5,
-    });
-    const bestOpt = buildOptionFromFrames({
-      id: 'best',
-      tag: '正',
-      tabLabelZh: t('tacticalOverlay.drillTabSolution'),
-      ...(drill.ptLoss && drill.ptLoss >= 1
-        ? { metaBadgeZh: t('tacticalOverlay.metaPlus', { loss: drill.ptLoss }) }
-        : {}),
-      tone: 'good',
-      headlineZh:
-        bestFrames.length > 0
-          ? (framesToStepItems(bestFrames)[0]?.summaryZh ??
-            t('tacticalOverlay.drillBestSummaryFallback', { coord: bestFrames[0]!.coord }))
-          : '',
-      baseBoard,
-      frames: bestFrames,
-    });
-    if (bestOpt) options.push(bestOpt);
-  }
+  const bestFirstCaptionZh =
+    drill.ptLoss && drill.ptLoss >= VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN
+      ? t('tacticalOverlay.drillCaptionRecover', { loss: drill.ptLoss })
+      : t('tacticalOverlay.drillCaptionDefault');
 
-  if (
+  const playedCoord =
     drill.playedCoord &&
     drill.playedCoord !== 'PASS' &&
     drill.playedCoord !== drill.expectedCoord
-  ) {
-    const actualCoords = [drill.playedCoord, ...drill.playedPv.slice(0, 4)];
-    const actualFrames = simulateVariationFrames19({
-      baseBoard,
-      coords: actualCoords,
-      tone: 'bad',
-      stepOverrides: {
-        1: {
-          badgeZh: t('presentation.badgeActual'),
-          ...(drill.noteZh ? { captionZh: drill.noteZh } : {}),
-        },
-      },
-      maxSteps: 5,
-    });
-    const actualOpt = buildOptionFromFrames({
-      id: 'actual',
-      tag: '实',
-      tabLabelZh: t('tacticalOverlay.drillTabActual'),
-      ...(drill.ptLoss && drill.ptLoss >= 1
-        ? { metaBadgeZh: t('tacticalOverlay.metaMinus', { loss: drill.ptLoss }) }
-        : {}),
-      tone: 'bad',
-      headlineZh:
-        drill.noteZh ??
-        (actualFrames.length > 0 ? framesToStepItems(actualFrames)[0]?.summaryZh : undefined) ??
-        t('tacticalOverlay.drillActualFallback', { coord: drill.playedCoord }),
-      baseBoard,
-      frames: actualFrames,
-    });
-    if (actualOpt) options.push(actualOpt);
-  }
+      ? drill.playedCoord
+      : undefined;
 
-  if (options.length === 0) return null;
+  const slide = buildDrillSolutionSlide19({
+    mistakeGameId: drill.mistakeGameId,
+    mistakeMoveNum: drill.mistakeMoveNum,
+    baseBoard,
+    expectedCoord: drill.expectedCoord,
+    ...(playedCoord ? { playedCoord } : {}),
+    bestPv: drill.bestPv,
+    playedPv: drill.playedPv,
+    ...(drill.ptLoss !== undefined ? { ptLoss: drill.ptLoss } : {}),
+    ...(drill.noteZh ? { noteZh: drill.noteZh } : {}),
+    maxSteps: VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS,
+    bestFirstCaptionZh,
+  });
+  if (!slide) return null;
 
-  return {
-    id: `drill_${drill.mistakeGameId}_${drill.mistakeMoveNum}`,
+  return mapSlideToTacticalOverlay19(slide, {
     source: 'drill_solution',
-    moveNum: drill.mistakeMoveNum,
+    id: `drill_${drill.mistakeGameId}_${drill.mistakeMoveNum}`,
     titleZh: t('tacticalOverlay.drillTitle', { n: drill.mistakeMoveNum }),
-    options,
-    defaultOptionId: options[0]!.id,
-    preferredSide: computePreferredSide(options[0]!.steps),
     ...(drill.explanation ? { explanation: drill.explanation } : {}),
-  };
+    mapTabLabel: (br) =>
+      br.key === 'best'
+        ? t('tacticalOverlay.drillTabSolution')
+        : t('tacticalOverlay.drillTabActual'),
+    mapMetaBadge: (br) => {
+      if (!drill.ptLoss || drill.ptLoss < VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN) {
+        return undefined;
+      }
+      return br.key === 'best'
+        ? t('tacticalOverlay.metaPlus', { loss: drill.ptLoss })
+        : t('tacticalOverlay.metaMinus', { loss: drill.ptLoss });
+    },
+    mapHeadline: (br, steps) => {
+      if (br.key === 'best') {
+        return (
+          steps[0]?.summaryZh ??
+          t('tacticalOverlay.drillBestSummaryFallback', { coord: br.frames[0]!.coord })
+        );
+      }
+      return (
+        drill.noteZh ??
+        steps[0]?.summaryZh ??
+        t('tacticalOverlay.drillActualFallback', { coord: playedCoord ?? br.frames[0]!.coord })
+      );
+    },
+  });
 }
 
 /**
@@ -567,55 +502,5 @@ export function buildTacticalOverlayFromDrill19(opts: {
 export function buildTacticalOverlayFromSlide19(
   slide: PresentationSlide,
 ): TacticalOverlayModel | null {
-  const options: TacticalOptionBranch[] = [];
-
-  for (const br of slide.branches) {
-    if (br.frames.length === 0) continue;
-    const steps = framesToStepItems(br.frames);
-    const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(
-      br.baseBoard,
-      br.frames,
-    );
-    const isActual = br.key === 'actual';
-    const tag: TacticalOptionTag = isActual ? '实' : '正';
-    const tone: TacticalOptionTone =
-      br.tone === 'bad' ? 'bad' : br.tone === 'good' ? 'good' : 'alt';
-
-    const t = i18n.getFixedT(getActiveLocale());
-    options.push({
-      id: br.key,
-      tag,
-      tabLabelZh:
-        br.key === 'best'
-          ? t('tacticalOverlay.tabSolution')
-          : br.key === 'actual'
-            ? t('tacticalOverlay.tabActualLoss')
-            : `✦ ${br.labelZh}`,
-      ...(isActual && slide.lossLabelZh ? { metaBadgeZh: slide.lossLabelZh } : {}),
-      tone,
-      anchorPt: br.frames[0]!.pt,
-      anchorCoord: br.frames[0]!.coord,
-      headlineZh: steps[0]?.summaryZh ?? br.labelZh,
-      baseBoard: br.baseBoard,
-      steps,
-      allCapturedPoints,
-      allAtariPoints,
-      canCommitMove: false,
-    });
-  }
-
-  if (options.length === 0) return null;
-
-  const defaultOpt =
-    options.find((o) => o.id === slide.defaultBranchKey) ?? options[0]!;
-
-  return {
-    id: slide.id,
-    source: 'demo',
-    moveNum: slide.moveNum,
-    titleZh: slide.titleZh,
-    options,
-    defaultOptionId: defaultOpt.id,
-    preferredSide: computePreferredSide(defaultOpt.steps),
-  };
+  return mapSlideToTacticalOverlay19(slide, { source: 'demo' });
 }

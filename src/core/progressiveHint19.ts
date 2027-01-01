@@ -13,21 +13,27 @@ import { kyuToCoachTier } from '../../shared/types';
 import { getActiveLocale, i18n } from '../i18n';
 import { type Board19, coordToPt, PASS } from './board19';
 import {
-  describeImmediateTacticZh,
+  analyzeImmediateTactic19,
   formatLocalizedRefutationClause,
   REGION_ZH,
   regionOf19,
 } from './explain19';
+import {
+  getRegionZoneBounds19,
+  type RegionZoneBounds,
+} from './tactics/geometry';
+import { hasFatalTacticalTag } from './tactics/tags';
+import {
+  GO_COORD_REGEX,
+  MOVE_NUM_MENTION_PATTERN,
+  RETRY_THRESHOLDS,
+} from './tactics/thresholds';
 
-export const DIRECTION_HINT_THRESHOLD = 3;
-export const REVEAL_ANSWER_THRESHOLD = 7;
+export type { RegionZoneBounds };
+export { getRegionZoneBounds19, GO_COORD_REGEX };
 
-export interface RegionZoneBounds {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
+export const DIRECTION_HINT_THRESHOLD = RETRY_THRESHOLDS.DIRECTION_HINT_THRESHOLD;
+export const REVEAL_ANSWER_THRESHOLD = RETRY_THRESHOLDS.REVEAL_ANSWER_THRESHOLD;
 
 export interface DirectionHintInfo {
   region: BoardRegion19;
@@ -54,9 +60,7 @@ export interface RetryAttemptEvaluation {
   feedbackZh: string;
 }
 
-export const GO_COORD_REGEX = /\b[A-HJ-T](?:1[0-9]|[1-9])\b/gi;
-const MOVE_NUM_MENTION_REGEX =
-  /第\s*\d{1,3}\s*手|\d{1,3}\s*手目|\d{1,3}\s*수|\b[Mm]ove\s+\d{1,3}\b/g;
+const MOVE_NUM_MENTION_REGEX = new RegExp(MOVE_NUM_MENTION_PATTERN, 'g');
 
 /**
  * 清除文本中可能泄露答案的具体 GTP 坐标与手数引用（可保留白名单坐标如用户刚试下的位置）
@@ -91,32 +95,6 @@ export function sanitizeNoCoords(
 }
 
 /**
- * 将九大语义区域严格映射为 19 路棋盘的宽范围坐标框（与 regionIndex19 对齐，36~49 格）
- */
-export function getRegionZoneBounds19(region: BoardRegion19): RegionZoneBounds {
-  switch (region) {
-    case 'top_left':
-      return { x0: 0, y0: 0, x1: 5, y1: 5 };
-    case 'top_side':
-      return { x0: 6, y0: 0, x1: 12, y1: 5 };
-    case 'top_right':
-      return { x0: 13, y0: 0, x1: 18, y1: 5 };
-    case 'left_side':
-      return { x0: 0, y0: 6, x1: 5, y1: 12 };
-    case 'center':
-      return { x0: 6, y0: 6, x1: 12, y1: 12 };
-    case 'right_side':
-      return { x0: 13, y0: 6, x1: 18, y1: 12 };
-    case 'bottom_left':
-      return { x0: 0, y0: 13, x1: 5, y1: 18 };
-    case 'bottom_side':
-      return { x0: 6, y0: 13, x1: 12, y1: 18 };
-    case 'bottom_right':
-      return { x0: 13, y0: 13, x1: 18, y1: 18 };
-  }
-}
-
-/**
  * 评估用户试改着法是否达标（不一定需要下到一选），并保证未通过时反馈严格无剧透
  */
 export function evaluateRetryAttempt19(args: {
@@ -147,33 +125,34 @@ export function evaluateRetryAttempt19(args: {
 
   if (tryFact) {
     const tier = kyuToCoachTier(kyu);
-    const fatalTags = new Set(tryFact.tacticalTags);
-    const hasFatalTag =
-      fatalTags.has('self_atari') ||
-      fatalTags.has('ladder_escape_fails') ||
-      fatalTags.has('fills_own_eye');
+    const hasFatalTag = hasFatalTacticalTag(tryFact.tacticalTags);
     const isStandardGood =
       tryFact.grade === 'best' || (tryFact.grade === 'good' && !hasFatalTag);
     const isCloseAlternative =
       !hasFatalTag &&
-      tryFact.ptLoss <= (tier === 'strong' ? 1.2 : 1.5) &&
-      (originalPtLoss === undefined || tryFact.ptLoss <= originalPtLoss * 0.6);
+      tryFact.ptLoss <=
+        (tier === 'strong'
+          ? RETRY_THRESHOLDS.CLOSE_ALT_STRONG_MAX_PT_LOSS
+          : RETRY_THRESHOLDS.CLOSE_ALT_DEFAULT_MAX_PT_LOSS) &&
+      (originalPtLoss === undefined ||
+        tryFact.ptLoss <= originalPtLoss * RETRY_THRESHOLDS.CLOSE_ALT_ORIGINAL_RATIO);
     const improvedEnough =
-      originalPtLoss === undefined || tryFact.ptLoss <= originalPtLoss * 0.45;
+      originalPtLoss === undefined ||
+      tryFact.ptLoss <= originalPtLoss * RETRY_THRESHOLDS.RELAXED_IMPROVED_RATIO;
     const isTierRelaxedGood =
       !hasFatalTag &&
       ((tier === 'beginner' &&
-        tryFact.ptLoss <= 2.5 &&
-        tryFact.wrLossPct <= 14 &&
+        tryFact.ptLoss <= RETRY_THRESHOLDS.BEGINNER_MAX_PT_LOSS &&
+        tryFact.wrLossPct <= RETRY_THRESHOLDS.BEGINNER_MAX_WR_LOSS_PCT &&
         improvedEnough) ||
         (tier === 'improving' &&
-          tryFact.ptLoss <= 2.0 &&
-          tryFact.wrLossPct <= 10 &&
+          tryFact.ptLoss <= RETRY_THRESHOLDS.IMPROVING_MAX_PT_LOSS &&
+          tryFact.wrLossPct <= RETRY_THRESHOLDS.IMPROVING_MAX_WR_LOSS_PCT &&
           improvedEnough));
 
     if (isStandardGood || isCloseAlternative || isTierRelaxedGood) {
       const gapText =
-        tryFact.ptLoss >= 0.3
+        tryFact.ptLoss >= RETRY_THRESHOLDS.GOOD_GAP_DISPLAY_MIN
           ? t('hints.attemptGoodGap', { loss: tryFact.ptLoss.toFixed(1) })
           : t('hints.attemptGoodEven');
       return {
@@ -210,7 +189,10 @@ export function evaluateRetryAttempt19(args: {
       rawFeedback = t('hints.attemptLowLiberties', { coord: normalizedTried, loss: ptText });
     } else if (tags.has('loses_stones') || tags.has('stone_lost')) {
       rawFeedback = t('hints.attemptLosesStones', { coord: normalizedTried, loss: ptText });
-    } else if (originalPtLoss !== undefined && tryFact.ptLoss < originalPtLoss - 1.5) {
+    } else if (
+      originalPtLoss !== undefined &&
+      tryFact.ptLoss < originalPtLoss - RETRY_THRESHOLDS.SLOW_IMPROVEMENT_MARGIN
+    ) {
       rawFeedback = t('hints.attemptSlow', { coord: normalizedTried, loss: ptText });
     } else {
       rawFeedback = t('hints.attemptGeneric', { coord: normalizedTried, loss: ptText });
@@ -303,7 +285,7 @@ export function buildDirectionHint19(args: {
   if (!detailZh && bestPt !== null && bestPt !== PASS && beforeBoard.isLegal(bestPt)) {
     const afterBoard = beforeBoard.clone();
     afterBoard.play(bestPt);
-    const bestTactic = describeImmediateTacticZh(beforeBoard, afterBoard, bestPt);
+    const bestTactic = analyzeImmediateTactic19(beforeBoard, afterBoard, bestPt);
     const bestTags = new Set(bestTactic.positiveTags);
 
     if (bestTags.has('double_atari')) {
