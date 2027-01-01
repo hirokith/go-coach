@@ -55,6 +55,7 @@ import {
 
 export interface WorkerEnv extends LlmEnvVars, AuthEnv {
   ASSETS: Fetcher;
+  DIAGNOSTIC_LIMIT?: RateLimit;
   GAME_COACH_DO: DurableObjectNamespace<GameCoachDO>;
   PLAYER_DO?: DurableObjectNamespace<PlayerDO>;
   MODEL_BUCKET?: R2Bucket;

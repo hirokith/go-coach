@@ -196,6 +196,8 @@ const ko: AppMessages = {
     appStatusLabel: '앱 및 연결 상태',
     standaloneMode: '독립 앱 (PWA)',
     browserMode: '브라우저',
+    diagnostics: '진단 정보 전송',
+    diagnosticsDesc: '비정상 종료 및 업데이트 재시작을 조사하기 위해 기기 유형, 버전, 수순 번호와 실행 상태를 보냅니다. 기보와 계정 정보는 포함하지 않습니다.',
     updateNow: '지금 업데이트',
   },
   game: {

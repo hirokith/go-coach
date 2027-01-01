@@ -102,6 +102,7 @@ import { type EvaluateMoveNodeFn, useCoachActions } from './hooks/useCoachAction
 import { useCoachSession } from './hooks/useCoachSession';
 import { useCredits } from './hooks/useCredits';
 import { useDrillSession } from './hooks/useDrillSession';
+import { checkpoint } from './platform/diagnostics';
 import { useEngineBoot } from './hooks/useEngineBoot';
 import { useGamePlayActions } from './hooks/useGamePlayActions';
 import { usePreferences } from './hooks/usePreferences';
@@ -1023,6 +1024,9 @@ export default function App() {
 
   const currentBoard = treeRef.current.board;
   const currentNode = treeRef.current.current;
+  useEffect(() => {
+    checkpoint({ view: activeView, move: currentNode.depth });
+  }, [activeView, currentNode.depth]);
   const totalMainLineMoves = Math.max(0, treeRef.current.mainLine(treeRef.current.root).length - 1);
 
   // 实战破题简析卡派生显示：玩家落下一手、悔棋、切局或进入复盘/试改时自动收起，交棒日常坐镇条

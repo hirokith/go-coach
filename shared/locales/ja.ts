@@ -196,6 +196,8 @@ const ja: AppMessages = {
     appStatusLabel: 'アプリ・接続状態',
     standaloneMode: '独立アプリ (PWA)',
     browserMode: 'ブラウザ',
+    diagnostics: '診断情報を送信',
+    diagnosticsDesc: '異常終了や更新時の再読み込みの調査のため、端末の種類、バージョン、手数と動作状況を送信します。棋譜やアカウント情報は含みません。',
     updateNow: '今すぐ更新',
   },
   game: {

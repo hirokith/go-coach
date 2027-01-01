@@ -1,6 +1,7 @@
 /**
  * 主线程 KataGo Worker 异步客户端封装
  */
+import { checkpoint, reportDiagnostic } from '../platform/diagnostics';
 import type { StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import type { PositionRecipe19 } from '../core/sgf';
@@ -33,6 +34,7 @@ type EngineWorkerReqType = Exclude<EngineWorkerRequest['type'], 'cancel'>;
 export class KataGoClient19 {
   private worker: Worker | null = null;
   private reqCounter = 0;
+  private lastPhase?: ModelLoadProgress['phase'];
   private pending = new Map<
     string,
     {
@@ -62,15 +64,39 @@ export class KataGoClient19 {
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
     const w = new Worker(new URL('./katagoWorker.ts', import.meta.url), { type: 'module' });
-    w.onerror = () => {
+    w.onerror = (e) => {
+      reportDiagnostic('worker', e?.message, e?.lineno, e?.colno);
+      checkpoint({ phase: 'idle' });
       this.failAllPendingAndReset(new Error('对弈推理 Worker 异常退出，请重试'));
     };
     w.onmessageerror = () => {
+      reportDiagnostic('message');
+      checkpoint({ phase: 'idle' });
       this.failAllPendingAndReset(new Error('对弈推理 Worker 通信异常，请重试'));
     };
     w.onmessage = (ev: MessageEvent<EngineWorkerResponse>) => {
       const msg = ev.data;
+      if (msg.type === 'backend') {
+        checkpoint({ backend: msg.backend });
+        return;
+      }
+      if (msg.type === 'task') {
+        checkpoint({ phase: msg.phase });
+        return;
+      }
+      if (msg.type === 'memory') {
+        checkpoint({ tensors: msg.tensors, tensorMiB: msg.tensorMiB, gpuMiB: msg.gpuMiB });
+        return;
+      }
+      if (msg.type === 'gpu_lost') {
+        reportDiagnostic('gpu_lost');
+        return;
+      }
       if (msg.type === 'progress') {
+        if (msg.progress.phase !== this.lastPhase) {
+          this.lastPhase = msg.progress.phase;
+          checkpoint({ phase: msg.progress.phase });
+        }
         for (const cb of this.progressListeners) cb(msg.progress);
         return;
       }
@@ -78,6 +104,8 @@ export class KataGoClient19 {
         this.pending.get(msg.id)?.onScanProgress?.(msg.completed, msg.total);
         return;
       }
+      if (msg.type === 'error') reportDiagnostic('engine', msg.message);
+      checkpoint({ phase: 'idle' });
       if (msg.type === 'cancelled') {
         const item = this.pending.get(msg.id);
         if (item) {
