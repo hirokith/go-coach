@@ -472,15 +472,25 @@ export class MctsSearch19 {
 
   async runPlayouts(
     targetVisits: number,
-    opts: { maxTimeMs?: number; shouldAbort?: () => boolean } = {},
+    opts: {
+      maxTimeMs?: number;
+      shouldAbort?: () => boolean;
+      beforeBatch?: () => Promise<number | void>;
+    } = {},
   ): Promise<void> {
     const goal = Math.max(1, targetVisits);
     const startMs = performance.now();
+    let pausedMs = 0;
     const maxTimeMs = opts.maxTimeMs ?? 15000;
 
     while (this.root.n < goal) {
       if (opts.shouldAbort?.()) break;
-      if (this.root.n > 0 && performance.now() - startMs >= maxTimeMs) break;
+      if (opts.beforeBatch) {
+        const paused = await opts.beforeBatch();
+        if (typeof paused === 'number' && paused > 0) pausedMs += paused;
+        if (opts.shouldAbort?.()) break;
+      }
+      if (this.root.n > 0 && performance.now() - startMs - pausedMs >= maxTimeMs) break;
 
       const batchLimit = this.root.kids ? Math.min(this.batchSize, goal - this.root.n) : 1;
       const pendingLeaves: Array<{ path: MctsNode[]; leaf: MctsNode; legal: Uint8Array; pos: KataInputPosition19; key: string }> = [];
@@ -1050,8 +1060,9 @@ export async function scanGameCrux19(args: {
   targetColor: StoneNumColor | 'both';
   onProgress?: (completed: number, total: number) => void;
   shouldAbort?: () => boolean;
+  beforeBatch?: () => Promise<number | void>;
 }): Promise<ScanGameCruxResult19> {
-  const { recipe, evaluator, targetColor, onProgress, shouldAbort } = args;
+  const { recipe, evaluator, targetColor, onProgress, shouldAbort, beforeBatch } = args;
   const built = buildPositionFromRecipe19(recipe);
   const totalMoves = recipe.moves.length;
   if (totalMoves === 0) return { candidates: [], curve: [] };
@@ -1112,9 +1123,13 @@ export async function scanGameCrux19(args: {
   }
 
   const evalOutputs: NetEvalOutput19[] = new Array(reqs.length);
-  const chunkSize = Math.max(4, evaluator.maxBatch * 2);
+  const chunkSize = Math.max(4, evaluator.maxBatch);
   for (let start = 0; start < reqs.length; start += chunkSize) {
     if (shouldAbort?.()) break;
+    if (beforeBatch) {
+      await beforeBatch();
+      if (shouldAbort?.()) break;
+    }
     const slice = reqs.slice(start, start + chunkSize);
     const chunkRes = await evaluator.evaluatePositions(
       slice.map((r) => ({ pos: r.pos, key: r.key })),

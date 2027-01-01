@@ -158,6 +158,30 @@ export function reportDiagnostic(kind: EventKind, error?: unknown, line = 0, col
   });
 }
 
+export const SLOW_DRILL_THRESHOLD_MS = 1200;
+
+export function reportSlowDrill(durationMs: number, computeMs: number) {
+  const duration = Math.max(0, Math.min(600000, Math.round(durationMs)));
+  const compute = Math.max(0, Math.min(duration, Math.round(computeMs)));
+  if (duration < SLOW_DRILL_THRESHOLD_MS || !current || !diagnosticsEnabled()) return;
+  const key = 'slow_drill:analyze_four_way';
+  if (seen.has(key) || seen.size >= 8) return;
+  seen.add(key);
+  checkpoint({});
+  enqueue({
+    ...current,
+    kind: 'slow_drill',
+    phase: 'analyze_four_way',
+    id: crypto.randomUUID(),
+    at: Date.now(),
+    fault: 'none',
+    line: 0,
+    column: 0,
+    durationMs: duration,
+    computeMs: compute,
+  });
+}
+
 export function notePwaUpdate() {
   if (!current) return;
   reportDiagnostic('update');

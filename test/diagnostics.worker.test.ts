@@ -70,6 +70,21 @@ it('stores only small same-origin reports, deduplicates and prunes old reports',
   expect(sqlite.prepare('SELECT event FROM client_diagnostics').all()).toEqual([
     { event: JSON.stringify(event) },
   ]);
+
+  // Accept new slow_drill event with optional durationMs / computeMs fields
+  const slowEvent: DiagnosticEvent = {
+    ...event,
+    id: crypto.randomUUID(),
+    kind: 'slow_drill',
+    phase: 'analyze_four_way',
+    durationMs: 2400,
+    computeMs: 88,
+  };
+  expect(await send(slowEvent)).toBe(204);
+  expect(await send({ ...slowEvent, id: crypto.randomUUID(), durationMs: -1 })).toBe(400);
+  expect(await send({ ...slowEvent, id: crypto.randomUUID(), computeMs: 1.5 })).toBe(400);
+  expect(await send({ ...slowEvent, id: crypto.randomUUID(), sgf: '(;GM[1])' })).toBe(400);
+
   limit.mockResolvedValue({ success: false });
   expect(await send(event)).toBe(429);
   sqlite.close();

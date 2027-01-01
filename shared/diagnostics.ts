@@ -11,6 +11,7 @@ const categories = {
     'js',
     'promise',
     'react',
+    'slow_drill',
   ],
   phase: [
     'boot',
@@ -60,15 +61,28 @@ const limits = {
   uaMajor: 999,
   uaMinor: 999,
 };
+const optionalLimits = {
+  durationMs: 600000,
+  computeMs: 600000,
+} as const;
+const allowedKeys = new Set<string>([
+  'id',
+  'build',
+  ...Object.keys(categories),
+  ...Object.keys(limits),
+  ...Object.keys(optionalLimits),
+]);
 export type DiagnosticEvent = {
   [K in keyof typeof categories]: (typeof categories)[K][number];
-} & Record<keyof typeof limits, number> & { id: string; build: string };
+} & Record<keyof typeof limits, number> &
+  Partial<Record<keyof typeof optionalLimits, number>> & { id: string; build: string };
 
 export function isDiagnostic(value: unknown): value is DiagnosticEvent {
   if (!value || typeof value !== 'object') return false;
   const data = value as Record<string, unknown>;
+  const keys = Object.keys(data);
   if (
-    Object.keys(data).length !== Object.keys(categories).length + Object.keys(limits).length + 2 ||
+    !keys.every((k) => allowedKeys.has(k)) ||
     typeof data.id !== 'string' ||
     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(data.id) ||
     typeof data.build !== 'string' ||
@@ -80,6 +94,11 @@ export function isDiagnostic(value: unknown): value is DiagnosticEvent {
       (list as readonly unknown[]).includes(data[k]),
     ) &&
     Object.entries(limits).every(([k, max]) => {
+      const n = data[k];
+      return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
+    }) &&
+    Object.entries(optionalLimits).every(([k, max]) => {
+      if (!(k in data)) return true;
       const n = data[k];
       return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
     })

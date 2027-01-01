@@ -42,6 +42,7 @@ import {
   saveCustomModelToCache,
   shouldEnableDualNetByDefault,
 } from './modelCache';
+import { WorkerPriorityScheduler, type WorkerTaskPriority } from './workerScheduler';
 
 export type EngineWorkerRequest =
   | {
@@ -79,6 +80,7 @@ export type EngineWorkerRequest =
       kyu: number;
       fast?: boolean;
       withBestBranch?: boolean;
+      interactive?: boolean;
     }
   | {
       type: 'scan_game_crux';
@@ -128,6 +130,7 @@ export type EngineWorkerResponse =
       type: 'four_way_done';
       id: string;
       reads: FourWayReads19;
+      computeMs?: number;
     }
   | {
       type: 'scan_game_crux_done';
@@ -151,11 +154,29 @@ let humanNet: KataGoTfNet19 | null = null;
 let mainEval: BatchedNetEvaluator19 | null = null;
 let humanEval: BatchedNetEvaluator19 | null = null;
 let initInFlight: Promise<void> | null = null;
-let taskQueue: Promise<void> = Promise.resolve();
-const cancelledIds = new Set<string>();
+
+type ActiveEngineRequest = Exclude<EngineWorkerRequest, { type: 'cancel' }>;
 
 function post(msg: EngineWorkerResponse): void {
   self.postMessage(msg);
+}
+
+const scheduler = new WorkerPriorityScheduler<ActiveEngineRequest>({
+  runTask: (msg, priority) => handleMessage(msg, priority),
+  onCancelled: (id) => post({ type: 'cancelled', id }),
+  onError: (id, err) =>
+    post({
+      type: 'error',
+      id,
+      message: err instanceof Error ? err.message : String(err),
+    }),
+  onAfterTask: () => sampleMemory(),
+});
+
+function getRequestPriority(msg: ActiveEngineRequest): WorkerTaskPriority {
+  if (msg.type === 'init' || msg.type === 'upload_model') return 'control';
+  if (msg.type === 'analyze_four_way' && msg.interactive) return 'interactive';
+  return 'normal';
 }
 
 async function selectBestTfBackend(): Promise<{ backend: string; gpu: boolean }> {
@@ -234,6 +255,7 @@ async function runSingleAnalysis(
   visits: number,
   reqId: string,
   withHumanKyu?: number,
+  beforeBatch?: () => Promise<number | void>,
 ): Promise<PositionAnalysis19> {
   if (!mainEval) throw new Error('KataGo b18 引擎尚未初始化完成');
   const built = buildPositionFromRecipe19(recipe);
@@ -244,8 +266,18 @@ async function runSingleAnalysis(
   });
   await search.runPlayouts(visits, {
     maxTimeMs: 12000,
-    shouldAbort: () => cancelledIds.has(reqId),
+    shouldAbort: () => scheduler.isCancelled(reqId),
+    beforeBatch,
   });
+  if (scheduler.isCancelled(reqId)) {
+    return search.toAnalysis(12);
+  }
+  if (withHumanKyu !== undefined && beforeBatch) {
+    await beforeBatch();
+    if (scheduler.isCancelled(reqId)) {
+      return search.toAnalysis(12);
+    }
+  }
   const humanPol = withHumanKyu !== undefined ? await queryHumanPolicy(recipe, withHumanKyu) : undefined;
   return search.toAnalysis(12, humanPol);
 }
@@ -338,36 +370,27 @@ function sampleMemory() {
 
 self.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
   const msg = ev.data;
-  // cancel 指令走带外即时标记，其余 GPU 推理任务严格按 FIFO 串行调度，杜绝并发争抢 GPU 导致简评滞后于 AI 落子
+  // cancel 走带外通道即时移除队列任务或标记在途取消；其余推理任务经三级优先级调度器严格串行执行，避免重开模型
   if (msg.type === 'cancel') {
-    if (msg.targetId) cancelledIds.add(msg.targetId);
+    if (msg.targetId) scheduler.cancel(msg.targetId);
     return;
   }
-  taskQueue = taskQueue
-    .then(async () => {
-      await handleMessage(msg);
-      sampleMemory();
-    })
-    .catch((err) => {
-      post({
-        type: 'error',
-        id: 'id' in msg ? msg.id : undefined,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    });
+  scheduler.enqueue(msg, getRequestPriority(msg));
 };
 
 function consumeCancellation(id: string): boolean {
-  if (!cancelledIds.has(id)) return false;
-  cancelledIds.delete(id);
-  post({ type: 'cancelled', id });
-  return true;
+  return scheduler.consumeCancellation(id);
 }
 
-async function handleMessage(msg: Exclude<EngineWorkerRequest, { type: 'cancel' }>): Promise<void> {
-  if ('id' in msg && consumeCancellation(msg.id)) {
+async function handleMessage(msg: ActiveEngineRequest, priority: WorkerTaskPriority): Promise<void> {
+  if (consumeCancellation(msg.id)) {
     return;
   }
+
+  const beforeBatch =
+    priority === 'normal'
+      ? () => scheduler.yieldToInteractive(msg.id, () => post({ type: 'task', phase: msg.type }))
+      : undefined;
 
   post({ type: 'task', phase: msg.type });
   if (msg.type === 'init') {
@@ -428,6 +451,7 @@ async function handleMessage(msg: Exclude<EngineWorkerRequest, { type: 'cancel' 
       params.visits,
       msg.id,
       params.kyu >= -1 ? msg.kyu : undefined,
+      beforeBatch,
     );
     if (consumeCancellation(msg.id)) return;
     const chosen = selectBotMoveForKyu19({
@@ -437,15 +461,15 @@ async function handleMessage(msg: Exclude<EngineWorkerRequest, { type: 'cancel' 
       analysis,
     });
     if (consumeCancellation(msg.id)) return;
-    cancelledIds.delete(msg.id);
+    scheduler.clearCancellation(msg.id);
     post({ type: 'bot_move_done', id: msg.id, move: chosen, analysis });
     return;
   }
 
   if (msg.type === 'analyze') {
-    const analysis = await runSingleAnalysis(msg.recipe, msg.visits, msg.id, msg.kyu);
+    const analysis = await runSingleAnalysis(msg.recipe, msg.visits, msg.id, msg.kyu, beforeBatch);
     if (consumeCancellation(msg.id)) return;
-    cancelledIds.delete(msg.id);
+    scheduler.clearCancellation(msg.id);
     post({ type: 'analyze_done', id: msg.id, analysis });
     return;
   }
@@ -457,10 +481,11 @@ async function handleMessage(msg: Exclude<EngineWorkerRequest, { type: 'cancel' 
       evaluator: mainEval,
       targetColor: msg.targetColor,
       onProgress: (completed, total) => post({ type: 'scan_progress', id: msg.id, completed, total }),
-      shouldAbort: () => cancelledIds.has(msg.id),
+      shouldAbort: () => scheduler.isCancelled(msg.id),
+      beforeBatch,
     });
     if (consumeCancellation(msg.id)) return;
-    cancelledIds.delete(msg.id);
+    scheduler.clearCancellation(msg.id);
     post({ type: 'scan_game_crux_done', id: msg.id, candidates, curve });
     return;
   }
@@ -470,20 +495,33 @@ async function handleMessage(msg: Exclude<EngineWorkerRequest, { type: 'cancel' 
 
     // 实时落子极速四路并批模式：将 before / after / threat / baseline 打包进单次 GPU Batch (~40-65ms)，同时预热 after 缓存加速后续 bot_move
     if (msg.fast || msg.visits <= 2) {
+      const computeStart = performance.now();
       const reads = await fastAnalyzeFourWay19({
         beforeRecipe: msg.beforeRecipe,
         move: msg.move,
         evaluator: mainEval,
       });
+      const computeMs = Math.max(0, Math.round(performance.now() - computeStart));
       if (consumeCancellation(msg.id)) return;
-      cancelledIds.delete(msg.id);
+      scheduler.clearCancellation(msg.id);
       post({
         type: 'four_way_done',
         id: msg.id,
         reads,
+        computeMs,
       });
       return;
     }
+
+    let pausedMs = 0;
+    const computeStart = performance.now();
+    const trackedBeforeBatch = beforeBatch
+      ? async () => {
+          const paused = await beforeBatch();
+          pausedMs += paused;
+          return paused;
+        }
+      : undefined;
 
     const beforeBuilt = buildPositionFromRecipe19(msg.beforeRecipe);
     const mover = beforeBuilt.board.toPlay;
@@ -508,9 +546,13 @@ async function handleMessage(msg: Exclude<EngineWorkerRequest, { type: 'cancel' 
     };
 
     const subVisits = Math.max(8, Math.round(msg.visits * 0.35));
-    const before = await runSingleAnalysis(msg.beforeRecipe, msg.visits, msg.id);
+    const before = await runSingleAnalysis(msg.beforeRecipe, msg.visits, msg.id, undefined, trackedBeforeBatch);
     if (consumeCancellation(msg.id)) return;
-    const after = await runSingleAnalysis(afterRecipe, msg.visits, msg.id);
+    if (trackedBeforeBatch) {
+      await trackedBeforeBatch();
+      if (consumeCancellation(msg.id)) return;
+    }
+    const after = await runSingleAnalysis(afterRecipe, msg.visits, msg.id, undefined, trackedBeforeBatch);
     if (consumeCancellation(msg.id)) return;
 
     // 仅在关键手深算 / 弈灵细讲时启用等 visits 正解分支搜索，用于双分支归属权反事实对账
@@ -523,25 +565,45 @@ async function handleMessage(msg: Exclude<EngineWorkerRequest, { type: 'cancel' 
       bestMove !== msg.move &&
       beforeBuilt.board.isLegal(bestMove, mover)
     ) {
+      if (trackedBeforeBatch) {
+        await trackedBeforeBatch();
+        if (consumeCancellation(msg.id)) return;
+      }
       const bestAfterRecipe: PositionRecipe19 = {
         ...msg.beforeRecipe,
         moves: [...msg.beforeRecipe.moves, [bestMove, mover]],
         resetPasses: bestMove === PASS && beforeBuilt.board.passes >= 1,
       };
-      bestAfter = await runSingleAnalysis(bestAfterRecipe, msg.visits, msg.id);
+      bestAfter = await runSingleAnalysis(bestAfterRecipe, msg.visits, msg.id, undefined, trackedBeforeBatch);
       if (consumeCancellation(msg.id)) return;
     }
 
-    const threat = msg.move !== PASS ? await runSingleAnalysis(threatRecipe, subVisits, msg.id) : null;
+    if (msg.move !== PASS && trackedBeforeBatch) {
+      await trackedBeforeBatch();
+      if (consumeCancellation(msg.id)) return;
+    }
+    const threat =
+      msg.move !== PASS
+        ? await runSingleAnalysis(threatRecipe, subVisits, msg.id, undefined, trackedBeforeBatch)
+        : null;
     if (consumeCancellation(msg.id)) return;
-    const baseline = msg.move !== PASS ? await runSingleAnalysis(baselineRecipe, subVisits, msg.id) : null;
+    if (msg.move !== PASS && trackedBeforeBatch) {
+      await trackedBeforeBatch();
+      if (consumeCancellation(msg.id)) return;
+    }
+    const baseline =
+      msg.move !== PASS
+        ? await runSingleAnalysis(baselineRecipe, subVisits, msg.id, undefined, trackedBeforeBatch)
+        : null;
     if (consumeCancellation(msg.id)) return;
 
-    cancelledIds.delete(msg.id);
+    const computeMs = Math.max(0, Math.round(performance.now() - computeStart - pausedMs));
+    scheduler.clearCancellation(msg.id);
     post({
       type: 'four_way_done',
       id: msg.id,
       reads: { before, after, threat, baseline, bestAfter },
+      computeMs,
     });
   }
 }

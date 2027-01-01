@@ -45,6 +45,7 @@ export type EvaluateMoveNodeFn = (
     withBestBranch?: boolean;
     /** 为 false 时仅评估展示，不写入错题本（如复盘随手翻步预览） */
     recordMistake?: boolean;
+    signal?: AbortSignal;
   },
 ) => Promise<MoveFactSheet | null>;
 
@@ -213,7 +214,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   const evaluateMoveNode = useCallback<EvaluateMoveNodeFn>(
     async (nodeId, evalOpts = {}) => {
       const engine = engineRef.current;
-      if (!engine || !engineReady) return null;
+      if (!engine || !engineReady || evalOpts.signal?.aborted) return null;
       const cached = factsMapRef.current.get(nodeId);
       const hasSatisfiedLedger =
         !evalOpts.withBestBranch ||
@@ -243,11 +244,12 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
               setAnalyzingMove(false);
             };
           })();
+      let onAbort: (() => void) | null = null;
       try {
         const kyu = currentKyuRef.current;
         const beforeRecipe = tree.recipe(node.parent);
         const visits = useFast ? 1 : (evalOpts.visits ?? 32);
-        const { promise } = engine.analyzeFourWay(
+        const { id, promise } = engine.analyzeFourWay(
           beforeRecipe,
           node.move,
           visits,
@@ -255,8 +257,20 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           useFast,
           Boolean(!useFast && evalOpts.withBestBranch),
         );
+        if (evalOpts.signal) {
+          onAbort = () => engine.cancel(id);
+          if (evalOpts.signal.aborted) {
+            onAbort();
+            return null;
+          }
+          evalOpts.signal.addEventListener('abort', onAbort, { once: true });
+        }
         const reads = await promise;
-        if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+        if (
+          evalOpts.signal?.aborted ||
+          (gameEpochRef && gameEpochRef.current !== myGameEpoch) ||
+          treeRef.current !== tree
+        ) {
           return null;
         }
         const fact = buildMoveFactSheet19({
@@ -305,6 +319,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       } catch {
         return null;
       } finally {
+        if (onAbort && evalOpts.signal) {
+          evalOpts.signal.removeEventListener('abort', onAbort);
+        }
         stopAnalyzing();
       }
     },
