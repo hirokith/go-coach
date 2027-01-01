@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AREA, BLACK, Board19, coordToPt, PASS } from '../src/core/board19';
+import { AREA, BLACK, Board19, coordToPt } from '../src/core/board19';
 import { GameTree19 } from '../src/core/sgf';
 import { GameTableView, type GameTableViewProps } from '../src/components/GameTableView';
 import { HomeView } from '../src/components/HomeView';
 import { NewGameDialog } from '../src/components/NewGameDialog';
 import { SettingsDialog } from '../src/components/SettingsDialog';
 import type { KataGoClient19 } from '../src/engine/client';
+import { useCloudSync } from '../src/hooks/useCloudSync';
 import { useCoachActions } from '../src/hooks/useCoachActions';
 import { useGamePlayActions } from '../src/hooks/useGamePlayActions';
 import { usePreferences } from '../src/hooks/usePreferences';
@@ -203,6 +204,7 @@ describe('PlayGuidanceMode preference, suppression, cancellation & UI', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     setUserLocale('zh-CN', { persist: false });
   });
 
@@ -644,6 +646,260 @@ describe('PlayGuidanceMode preference, suppression, cancellation & UI', () => {
       />,
     );
     expect(screen.getByLabelText(/召唤藤原佐为/)).toBeTruthy();
-    expect(PASS).toBeDefined();
+    expect(container.querySelector('svg[aria-label="19路围棋棋盘"] text[font-weight="700"]')?.textContent).toBe('2');
+
+    // Finished match game unlocks post-game Territory Judgment and Sai coach controls
+    rerender(
+      <GameTableView
+        {...makeBaseTableProps({
+          currentBoard: board,
+          playGuidanceMode: 'match',
+          studyMode: false,
+          isPlayFinished: true,
+          showLiberties: true,
+          activeFact: fact,
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /形势/ })).toBeTruthy();
+    expect(screen.getByLabelText(/召唤藤原佐为/)).toBeTruthy();
+  });
+
+  it('cancels in-flight handleAskMoveWhy on match switch, clears busy/task, prevents resurrection on rapid toggle back, and allows fresh guided/review asks', async () => {
+    const tree = new GameTree19();
+    const d16 = coordToPt('D16')!;
+    const q16 = coordToPt('Q16')!;
+    tree.play(d16);
+    tree.play(q16);
+    const activeFact: MoveFactSheet = {
+      moveNum: 1,
+      beforeNodeId: 'root',
+      mover: 'black',
+      playerRankLabel: '15级',
+      coachTier: 'beginner',
+      phase: 'opening',
+      playedCoord: 'D16',
+      bestCoord: 'Q4',
+      grade: 'mistake',
+      gradeLabelZh: '缓手',
+      ptLoss: 4.5,
+      wrLossPct: 9,
+      blackWinrateAfter: 44,
+      blackScoreLeadAfter: -4.2,
+      tacticalTags: [],
+      tacticalNotesZh: ['方向偏窄'],
+      bestPv: ['Q4'],
+      playedPv: ['D16'],
+    };
+
+    const guidanceDisabledRef = { current: false };
+    const playGuidanceModeRef = { current: 'guided' as PlayGuidanceMode };
+    const studyModeRef = { current: false };
+    const cancelledIds: string[] = [];
+    const resolvers: Array<(val: ReturnType<typeof makeDummyReads>) => void> = [];
+    let nextId = 0;
+
+    const engineStub = {
+      analyzeFourWay: vi.fn(() => {
+        const id = `why_${++nextId}`;
+        return {
+          id,
+          promise: new Promise<ReturnType<typeof makeDummyReads>>((resolve) => {
+            resolvers.push(resolve);
+          }),
+        };
+      }),
+      cancel: vi.fn((id: string) => {
+        cancelledIds.push(id);
+      }),
+    } as unknown as KataGoClient19;
+
+    const stopAnalyzing = vi.fn();
+    const beginAnalyzing = vi.fn(() => stopAnalyzing);
+    const askCoach = vi.fn(() => true);
+    const launchPresentationSlides = vi.fn();
+    const setMessages = vi.fn();
+    const setActiveFact = vi.fn();
+    const setReviewTask = vi.fn();
+
+    const { result } = renderHook(() =>
+      useCoachActions({
+        treeRef: { current: tree },
+        engineRef: { current: engineStub },
+        engineReady: { backend: 'webgpu', mainModelName: 'b18', humanModelName: null },
+        engineError: null,
+        gameId: 'g_why_cancel',
+        studyMode: false,
+        opponentMode: 'ai',
+        opponentModeRef: { current: 'ai' },
+        playGuidanceModeRef,
+        guidanceDisabledRef,
+        playerNumColor: BLACK,
+        activeFact,
+        selectedPoints: [],
+        factsMapRef: { current: new Map() },
+        keyMomentsRef: { current: [] },
+        drillStateRef: { current: null },
+        currentKyuRef: { current: 15 },
+        studyModeRef,
+        playerColorRef: { current: 'black' },
+        getCurrentGameTitle: () => 'Test',
+        askCoach,
+        setMessages,
+        setActiveFact,
+        setKeyMoments: vi.fn(),
+        setWinrateCurve: vi.fn(),
+        setMistakes: vi.fn(),
+        setReviewTask,
+        gameEpochRef: { current: 0 },
+        beginAnalyzing,
+        setAnalyzingMove: vi.fn(),
+        setAnnotateMode: vi.fn(),
+        onClearDrill: vi.fn(),
+        setScoringState: vi.fn(),
+        showToast: vi.fn(),
+        bumpTree: vi.fn(),
+        launchPresentationSlides,
+        openDemoAsPresentation: vi.fn(),
+      }),
+    );
+
+    let pendingAsk!: Promise<void>;
+    act(() => {
+      pendingAsk = result.current.handleAskMoveWhy();
+    });
+    expect(engineStub.analyzeFourWay).toHaveBeenCalledTimes(1);
+    expect(beginAnalyzing).toHaveBeenCalledTimes(1);
+    expect(setReviewTask).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'move_review', stage: 'deep_checking' }),
+    );
+
+    // Switch to match mid-flight -> cancels engine request, releases busy, clears review task
+    act(() => {
+      playGuidanceModeRef.current = 'match';
+      guidanceDisabledRef.current = true;
+      result.current.cancelActiveCoachActions();
+    });
+    expect(cancelledIds).toEqual(['why_1']);
+    expect(stopAnalyzing).toHaveBeenCalledTimes(1);
+    expect(setReviewTask).toHaveBeenLastCalledWith(null);
+
+    // Rapidly toggle back to guided before resolving stale promise -> MUST NOT resurrect
+    act(() => {
+      playGuidanceModeRef.current = 'guided';
+      guidanceDisabledRef.current = false;
+    });
+    await act(async () => {
+      resolvers[0]!(makeDummyReads(q16));
+      await pendingAsk;
+    });
+    expect(launchPresentationSlides).not.toHaveBeenCalled();
+    expect(askCoach).not.toHaveBeenCalled();
+    expect(setMessages).not.toHaveBeenCalled();
+    expect(setActiveFact).not.toHaveBeenCalled();
+    expect(setReviewTask).not.toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'waiting_coach' }),
+    );
+
+    // Fresh ask in guided mode succeeds normally
+    let freshAsk!: Promise<void>;
+    act(() => {
+      freshAsk = result.current.handleAskMoveWhy();
+    });
+    expect(engineStub.analyzeFourWay).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      resolvers[1]!(makeDummyReads(q16));
+      await freshAsk;
+    });
+    expect(askCoach).toHaveBeenCalledTimes(1);
+    expect(launchPresentationSlides).toHaveBeenCalledTimes(1);
+  });
+
+  it('sanitizes cloud backfill playGuidanceMode before calling onApplyCloudSnapshot', async () => {
+    const onApply = vi.fn();
+
+    const makeSnapshot = (playGuidanceMode: unknown, updatedAt: number) => ({
+      hasCloudData: true,
+      serverTime: updatedAt + 1000,
+      profile: null,
+      games: [],
+      deletedGameIds: [],
+      mistakes: [],
+      deletedMistakeIds: [],
+      prefs: {
+        themeMode: 'night' as const,
+        soundEnabled: true,
+        boardPerspective: 'tilt' as const,
+        showMoveNumbers: false,
+        playGuidanceMode,
+        updatedAt,
+      },
+    });
+
+    // 1. Valid 'match' from cloud is applied cleanly
+    let activeSnap = makeSnapshot('match', 2000);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) return Response.json(activeSnap);
+        if (url.endsWith('/api/me/sync/push')) return Response.json(activeSnap);
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const first = renderHook(() =>
+      useCloudSync({
+        userId: 'u_valid',
+        authEnabled: true,
+        profile: { currentKyu: 15, wins: 0, losses: 0, streak: 0, bestKyu: null, mistakeTagCounts: {} },
+        recentGames: [],
+        mistakes: [],
+        prefs: {
+          themeMode: 'night',
+          soundEnabled: true,
+          boardPerspective: 'tilt',
+          showMoveNumbers: false,
+          playGuidanceMode: 'guided',
+        },
+        onApplyCloudSnapshot: onApply,
+      }),
+    );
+    await waitFor(() => expect(first.result.current.syncedUserId).toBe('u_valid'));
+    expect(onApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prefs: expect.objectContaining({ playGuidanceMode: 'match' }),
+      }),
+    );
+    first.unmount();
+
+    // 2. Invalid value from cloud falls back to validated local preference ('guided')
+    onApply.mockClear();
+    activeSnap = makeSnapshot('bogus_mode', 3000);
+
+    const second = renderHook(() =>
+      useCloudSync({
+        userId: 'u_invalid',
+        authEnabled: true,
+        profile: { currentKyu: 15, wins: 0, losses: 0, streak: 0, bestKyu: null, mistakeTagCounts: {} },
+        recentGames: [],
+        mistakes: [],
+        prefs: {
+          themeMode: 'night',
+          soundEnabled: true,
+          boardPerspective: 'tilt',
+          showMoveNumbers: false,
+          playGuidanceMode: 'guided',
+        },
+        onApplyCloudSnapshot: onApply,
+      }),
+    );
+    await waitFor(() => expect(second.result.current.syncedUserId).toBe('u_invalid'));
+    expect(onApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prefs: expect.objectContaining({ playGuidanceMode: 'guided' }),
+      }),
+    );
+    second.unmount();
   });
 });

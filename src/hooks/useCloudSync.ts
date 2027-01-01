@@ -331,11 +331,22 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         mistakes: nextMistakes,
       });
 
+      let appliedPrefs: SyncedPreferences | null = null;
+      if (snap.prefs) {
+        const sanitized: SyncedPreferences = { ...snap.prefs };
+        if (nextPrefs.playGuidanceMode) {
+          sanitized.playGuidanceMode = nextPrefs.playGuidanceMode;
+        } else {
+          delete sanitized.playGuidanceMode;
+        }
+        appliedPrefs = sanitized;
+      }
+
       cur.onApplyCloudSnapshot({
         ...(snap.profile?.profile || shouldResetProfile ? { profile: nextProfile } : {}),
         recentGames: trimmedRecent,
         mistakes: nextMistakes,
-        prefs: snap.prefs,
+        prefs: appliedPrefs,
         ...(options?.resetBoardContext ? { resetBoardContext: true } : {}),
       });
     },

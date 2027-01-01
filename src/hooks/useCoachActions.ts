@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { ChatMessageRecord } from '../../shared/protocol';
 import type {
@@ -218,6 +218,29 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     openDemoAsPresentation,
   } = opts;
 
+  const coachActionEpochRef = useRef(0);
+  const activeCoachControllersRef = useRef<Set<AbortController>>(new Set());
+  const activeCoachReqIdsRef = useRef<Set<string>>(new Set());
+  const activeCoachStopsRef = useRef<Set<() => void>>(new Set());
+
+  const cancelActiveCoachActions = useCallback(() => {
+    coachActionEpochRef.current += 1;
+    for (const ctrl of activeCoachControllersRef.current) {
+      ctrl.abort();
+    }
+    activeCoachControllersRef.current.clear();
+    const engine = engineRef.current;
+    for (const reqId of activeCoachReqIdsRef.current) {
+      engine?.cancel(reqId);
+    }
+    activeCoachReqIdsRef.current.clear();
+    for (const stop of activeCoachStopsRef.current) {
+      stop();
+    }
+    activeCoachStopsRef.current.clear();
+    setReviewTask(null);
+  }, [engineRef, setReviewTask]);
+
   const evaluateMoveNode = useCallback<EvaluateMoveNodeFn>(
     async (nodeId, evalOpts = {}) => {
       const engine = engineRef.current;
@@ -249,6 +272,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
       const useFast = Boolean(evalOpts.fast && !evalOpts.requireDeep);
       const myGameEpoch = gameEpochRef?.current ?? 0;
+      const myCoachEpoch = coachActionEpochRef.current;
+      const trackForCancel = !evalOpts.allowInMatchMode;
       const stopAnalyzing = beginAnalyzing
         ? beginAnalyzing(220)
         : (() => {
@@ -258,7 +283,11 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
               setAnalyzingMove(false);
             };
           })();
+      if (trackForCancel) {
+        activeCoachStopsRef.current.add(stopAnalyzing);
+      }
       let onAbort: (() => void) | null = null;
+      let reqId: string | null = null;
       try {
         const kyu = currentKyuRef.current;
         const beforeRecipe = tree.recipe(node.parent);
@@ -271,8 +300,17 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           useFast,
           Boolean(!useFast && evalOpts.withBestBranch),
         );
+        reqId = id;
+        if (trackForCancel) {
+          activeCoachReqIdsRef.current.add(id);
+        }
         if (evalOpts.signal) {
-          onAbort = () => engine.cancel(id);
+          onAbort = () => {
+            if (trackForCancel) {
+              activeCoachReqIdsRef.current.delete(id);
+            }
+            engine.cancel(id);
+          };
           if (evalOpts.signal.aborted) {
             onAbort();
             return null;
@@ -282,6 +320,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         const reads = await promise;
         if (
           evalOpts.signal?.aborted ||
+          (trackForCancel && coachActionEpochRef.current !== myCoachEpoch) ||
           isBlockedByMatchMode() ||
           (gameEpochRef && gameEpochRef.current !== myGameEpoch) ||
           treeRef.current !== tree
@@ -334,8 +373,14 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       } catch {
         return null;
       } finally {
+        if (reqId && trackForCancel) {
+          activeCoachReqIdsRef.current.delete(reqId);
+        }
         if (onAbort && evalOpts.signal) {
           evalOpts.signal.removeEventListener('abort', onAbort);
+        }
+        if (trackForCancel) {
+          activeCoachStopsRef.current.delete(stopAnalyzing);
         }
         stopAnalyzing();
       }
@@ -473,6 +518,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   );
 
   const handleAskMoveWhy = useCallback(async () => {
+    if (guidanceDisabledRef?.current) return;
     const tree = treeRef.current;
     const activeDrill = drillStateRef.current;
     const isLiveMistakeDrill = activeDrill?.mode === 'live_mistake';
@@ -498,6 +544,16 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
 
     const startedAt = Date.now();
     const myGameEpoch = gameEpochRef?.current ?? 0;
+    const myCoachEpoch = coachActionEpochRef.current;
+    const ctrl = new AbortController();
+    activeCoachControllersRef.current.add(ctrl);
+    const isStale = () =>
+      ctrl.signal.aborted ||
+      coachActionEpochRef.current !== myCoachEpoch ||
+      Boolean(guidanceDisabledRef?.current) ||
+      (gameEpochRef !== undefined && gameEpochRef.current !== myGameEpoch) ||
+      treeRef.current !== tree;
+
     // 实战失误反思/揭晓（live_mistake）期间保留试改会话，防止 AI 后台偷跑落子或用推演卡覆盖揭晓操作栏
     if (!isLiveMistakeDrill) {
       onClearDrill();
@@ -511,17 +567,16 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     });
 
     try {
-      const fact =
-        (await evaluateMoveNode(node.id, {
-          requireDeep: true,
-          visits: 32,
-          withBestBranch: true,
-        })) ??
-        activeFact ??
-        undefined;
-      if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+      const evaluatedFact = await evaluateMoveNode(node.id, {
+        requireDeep: true,
+        visits: 32,
+        withBestBranch: true,
+        signal: ctrl.signal,
+      });
+      if (isStale()) {
         return;
       }
+      const fact = evaluatedFact ?? activeFact ?? undefined;
       if (fact && node.parent && !drillStateRef.current) {
         const slide = buildSlideFromFactSheet19({
           id: node.id,
@@ -560,8 +615,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         });
       }
     } catch (err) {
-      if (isEngineCancelledError(err)) return;
-      if (gameEpochRef && gameEpochRef.current !== myGameEpoch) return;
+      if (isEngineCancelledError(err) || isStale()) return;
       setReviewTask({
         kind: 'move_review',
         stage: 'error',
@@ -570,6 +624,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         startedAt,
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      activeCoachControllersRef.current.delete(ctrl);
     }
   }, [
     activeFact,
@@ -578,6 +634,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     drillStateRef,
     evaluateMoveNode,
     gameEpochRef,
+    guidanceDisabledRef,
     launchPresentationSlides,
     onClearDrill,
     opponentMode,
@@ -799,6 +856,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       displayLabel?: string,
       questionOpts?: { targetMoveNum?: number },
     ) => {
+      if (guidanceDisabledRef?.current) return;
       const tree = treeRef.current;
       const cur = tree.current;
       const engine = engineRef.current;
@@ -807,109 +865,133 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       const selSnapshot = hasExplicitTargetMove ? [] : [...selectedPoints];
       const kyu = currentKyuRef.current;
       const myGameEpoch = gameEpochRef?.current ?? 0;
+      const myCoachEpoch = coachActionEpochRef.current;
+      const ctrl = new AbortController();
+      activeCoachControllersRef.current.add(ctrl);
+      const isStale = () =>
+        ctrl.signal.aborted ||
+        coachActionEpochRef.current !== myCoachEpoch ||
+        Boolean(guidanceDisabledRef?.current) ||
+        (gameEpochRef !== undefined && gameEpochRef.current !== myGameEpoch) ||
+        treeRef.current !== tree;
 
       setAnnotateMode(false);
 
-      let enrichedSelection =
-        selSnapshot.length > 0 ? buildBoardSelectionContext19(cur.board, selSnapshot) : null;
+      try {
+        let enrichedSelection =
+          selSnapshot.length > 0 ? buildBoardSelectionContext19(cur.board, selSnapshot) : null;
 
-      if (selSnapshot.length > 0 && engine && engineReady) {
-        const stopAnalyzing = beginAnalyzing
-          ? beginAnalyzing(0)
-          : (() => {
-              setAnalyzingMove(true);
-              return () => setAnalyzingMove(false);
-            })();
-        try {
-          const curRecipe = tree.recipe(cur);
-          if (
-            selSnapshot.length === 1 &&
-            cur.board.color[selSnapshot[0]!] === EMPTY &&
-            cur.board.isLegal(selSnapshot[0]!)
-          ) {
-            const candPt = selSnapshot[0]!;
-            const { promise } = engine.analyzeFourWay(curRecipe, candPt, 32, kyu);
-            const reads = await promise;
-            if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
-              return;
+        if (selSnapshot.length > 0 && engine && engineReady) {
+          const stopAnalyzing = beginAnalyzing
+            ? beginAnalyzing(0)
+            : (() => {
+                setAnalyzingMove(true);
+                return () => setAnalyzingMove(false);
+              })();
+          activeCoachStopsRef.current.add(stopAnalyzing);
+          let reqId: string | null = null;
+          try {
+            const curRecipe = tree.recipe(cur);
+            if (
+              selSnapshot.length === 1 &&
+              cur.board.color[selSnapshot[0]!] === EMPTY &&
+              cur.board.isLegal(selSnapshot[0]!)
+            ) {
+              const candPt = selSnapshot[0]!;
+              const { id, promise } = engine.analyzeFourWay(curRecipe, candPt, 32, kyu);
+              reqId = id;
+              activeCoachReqIdsRef.current.add(id);
+              const reads = await promise;
+              if (isStale()) {
+                return;
+              }
+              const afterBoard = cur.board.clone();
+              afterBoard.play(candPt);
+              const candidateFact = buildMoveFactSheet19({
+                moveNum: cur.depth + 1,
+                beforeBoard: cur.board,
+                afterBoard,
+                move: candPt,
+                kyu,
+                reads,
+              });
+              enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
+                analysis: reads.before,
+                candidateFact,
+              });
+            } else {
+              const { id, promise } = engine.analyzePosition(curRecipe, 32);
+              reqId = id;
+              activeCoachReqIdsRef.current.add(id);
+              const posAnalysis = await promise;
+              if (isStale()) {
+                return;
+              }
+              enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
+                analysis: posAnalysis,
+              });
             }
-            const afterBoard = cur.board.clone();
-            afterBoard.play(candPt);
-            const candidateFact = buildMoveFactSheet19({
-              moveNum: cur.depth + 1,
-              beforeBoard: cur.board,
-              afterBoard,
-              move: candPt,
-              kyu,
-              reads,
-            });
-            enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
-              analysis: reads.before,
-              candidateFact,
-            });
-          } else {
-            const { promise } = engine.analyzePosition(curRecipe, 32);
-            const posAnalysis = await promise;
-            if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
-              return;
+          } catch (err) {
+            if (isEngineCancelledError(err) || isStale()) return;
+            // 本地引擎繁忙时降级使用纯几何气数事实
+          } finally {
+            if (reqId) {
+              activeCoachReqIdsRef.current.delete(reqId);
             }
-            enrichedSelection = buildBoardSelectionContext19(cur.board, selSnapshot, {
-              analysis: posAnalysis,
-            });
+            activeCoachStopsRef.current.delete(stopAnalyzing);
+            stopAnalyzing();
           }
-        } catch (err) {
-          if (isEngineCancelledError(err)) return;
-          // 本地引擎繁忙时降级使用纯几何气数事实
-        } finally {
-          stopAnalyzing();
         }
-      }
 
-      if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
-        return;
-      }
+        if (isStale()) {
+          return;
+        }
 
-      const targetNode = resolveQuestionTargetNode({
-        tree,
-        targetMoveNum: questionOpts?.targetMoveNum,
-        hasSelection: selSnapshot.length > 0,
-        studyMode: studyModeRef.current,
-        opponentMode: opponentModeRef.current,
-        playerNumColor,
-      });
-      const isAiMoveInHumanVsAi =
-        !studyModeRef.current &&
-        opponentModeRef.current !== 'human' &&
-        targetNode.color !== playerNumColor;
+        const targetNode = resolveQuestionTargetNode({
+          tree,
+          targetMoveNum: questionOpts?.targetMoveNum,
+          hasSelection: selSnapshot.length > 0,
+          studyMode: studyModeRef.current,
+          opponentMode: opponentModeRef.current,
+          playerNumColor,
+        });
+        const isAiMoveInHumanVsAi =
+          !studyModeRef.current &&
+          opponentModeRef.current !== 'human' &&
+          targetNode.color !== playerNumColor;
 
-      const fact =
-        !enrichedSelection && targetNode.parent
-          ? ((await evaluateMoveNode(targetNode.id, {
-              silentActiveFact: isAiMoveInHumanVsAi,
-            })) ?? undefined)
-          : factsMapRef.current.get(targetNode.id)?.fact;
+        const fact =
+          !enrichedSelection && targetNode.parent
+            ? ((await evaluateMoveNode(targetNode.id, {
+                silentActiveFact: isAiMoveInHumanVsAi,
+                signal: ctrl.signal,
+              })) ?? undefined)
+            : factsMapRef.current.get(targetNode.id)?.fact;
 
-      if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
-        return;
-      }
+        if (isStale()) {
+          return;
+        }
 
-      const payload = {
-        mode: 'free_question' as const,
-        nodeId: targetNode.id,
-        moveNum: targetNode.depth,
-        ruleset: tree.ruleset,
-        komi: tree.komi,
-        handicap: tree.handicap,
-        handicapBonus: tree.handicapBonus,
-        ...(fact ? { factSheet: fact } : {}),
-        ...(enrichedSelection ? { boardSelection: enrichedSelection } : {}),
-        question,
-        ...(displayLabel ? { displayQuestion: displayLabel } : {}),
-      };
+        const payload = {
+          mode: 'free_question' as const,
+          nodeId: targetNode.id,
+          moveNum: targetNode.depth,
+          ruleset: tree.ruleset,
+          komi: tree.komi,
+          handicap: tree.handicap,
+          handicapBonus: tree.handicapBonus,
+          ...(fact ? { factSheet: fact } : {}),
+          ...(enrichedSelection ? { boardSelection: enrichedSelection } : {}),
+          question,
+          ...(displayLabel ? { displayQuestion: displayLabel } : {}),
+        };
 
-      const sent = askCoach(payload);
-      if (!sent) {
-        appendOfflineLocalReply(payload);
+        const sent = askCoach(payload);
+        if (!sent) {
+          appendOfflineLocalReply(payload);
+        }
+      } finally {
+        activeCoachControllersRef.current.delete(ctrl);
       }
     },
     [
@@ -922,6 +1004,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       evaluateMoveNode,
       factsMapRef,
       gameEpochRef,
+      guidanceDisabledRef,
       opponentModeRef,
       playerNumColor,
       selectedPoints,
@@ -933,6 +1016,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   );
 
   return {
+    cancelActiveCoachActions,
     evaluateMoveNode,
     handleAnalyzeVariationTool,
     handleAskMoveWhy,

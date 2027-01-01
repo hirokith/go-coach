@@ -57,8 +57,10 @@ export function useSmartHint(opts: UseSmartHintOptions) {
 
   const [hintLoading, setHintLoading] = useState(false);
   const activeHintReqIdRef = useRef<string | null>(null);
+  const hintEpochRef = useRef(0);
 
   const cancelSmartHint = useCallback(() => {
+    hintEpochRef.current += 1;
     const reqId = activeHintReqIdRef.current;
     activeHintReqIdRef.current = null;
     if (reqId) {
@@ -79,6 +81,7 @@ export function useSmartHint(opts: UseSmartHintOptions) {
       return;
     }
     const myEpoch = gameEpochRef.current;
+    const myHintEpoch = hintEpochRef.current;
     setHintLoading(true);
     let myReqId: string | null = null;
     try {
@@ -89,6 +92,7 @@ export function useSmartHint(opts: UseSmartHintOptions) {
       activeHintReqIdRef.current = id;
       const an = await promise;
       if (
+        hintEpochRef.current !== myHintEpoch ||
         guidanceDisabledRef?.current ||
         gameEpochRef.current !== myEpoch ||
         treeRef.current !== tree ||
@@ -112,6 +116,7 @@ export function useSmartHint(opts: UseSmartHintOptions) {
     } catch (err) {
       if (
         isEngineCancelledError(err) ||
+        hintEpochRef.current !== myHintEpoch ||
         guidanceDisabledRef?.current ||
         gameEpochRef.current !== myEpoch
       ) {
@@ -126,7 +131,9 @@ export function useSmartHint(opts: UseSmartHintOptions) {
       if (myReqId && activeHintReqIdRef.current === myReqId) {
         activeHintReqIdRef.current = null;
       }
-      setHintLoading(false);
+      if (hintEpochRef.current === myHintEpoch) {
+        setHintLoading(false);
+      }
     }
   }, [
     canHumanPlayNow,
@@ -143,9 +150,11 @@ export function useSmartHint(opts: UseSmartHintOptions) {
   ]);
 
   const handleOpenCurrentReviewOverlay = useCallback(async () => {
+    if (guidanceDisabledRef?.current) return;
     const tree = treeRef.current;
     const node = tree.current;
     const myEpoch = gameEpochRef.current;
+    const myHintEpoch = hintEpochRef.current;
     if (node.depth > 0 && node.parent) {
       const fromCache = factsMapRef.current.get(node.id)?.fact;
       const matchedActive =
@@ -161,6 +170,8 @@ export function useSmartHint(opts: UseSmartHintOptions) {
         try {
           const evaluated = await evaluateMoveNode(node.id, { fast: true });
           if (
+            hintEpochRef.current !== myHintEpoch ||
+            guidanceDisabledRef?.current ||
             gameEpochRef.current !== myEpoch ||
             treeRef.current !== tree ||
             treeRef.current.current !== node
@@ -169,7 +180,9 @@ export function useSmartHint(opts: UseSmartHintOptions) {
           }
           resolvedFact = evaluated ?? undefined;
         } finally {
-          setHintLoading(false);
+          if (hintEpochRef.current === myHintEpoch) {
+            setHintLoading(false);
+          }
         }
       }
 
@@ -194,6 +207,7 @@ export function useSmartHint(opts: UseSmartHintOptions) {
     evaluateMoveNode,
     factsMapRef,
     gameEpochRef,
+    guidanceDisabledRef,
     handleSmartHint,
     setActiveFact,
     showTacticalOverlay,

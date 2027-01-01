@@ -13,13 +13,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type {
-  BoardDemoInstruction,
-  KeyMomentItem,
-  MoveFactSheet,
-  OpponentMode,
-  PlayerColor,
-  PlayGuidanceMode,
+import {
+  type BoardDemoInstruction,
+  isPlayGuidanceMode,
+  type KeyMomentItem,
+  type MoveFactSheet,
+  type OpponentMode,
+  type PlayerColor,
+  type PlayGuidanceMode,
 } from '../shared/types';
 import { formatCompactCreditsBadge } from '../shared/credits';
 import { formatStandardRankForLocale } from '../shared/i18n';
@@ -616,7 +617,7 @@ export default function App() {
         if (snap.prefs.defaultRuleset) {
           handleChangeDefaultRuleset(snap.prefs.defaultRuleset);
         }
-        if (snap.prefs.playGuidanceMode) {
+        if (isPlayGuidanceMode(snap.prefs.playGuidanceMode)) {
           handleChangePlayGuidanceMode(snap.prefs.playGuidanceMode);
         }
       }
@@ -1273,6 +1274,7 @@ export default function App() {
     prevPlayGuidanceModeRef.current = playGuidanceMode;
     if (prev === playGuidanceMode || !isPlayMatchActive) return;
     gameActions.cancelPlayEvaluation();
+    coachActions.cancelActiveCoachActions();
     cancelSmartHint();
     scoring.resetJudgmentForGameSwitch();
     setActiveFact(null);
@@ -1291,6 +1293,7 @@ export default function App() {
     }
   }, [
     cancelSmartHint,
+    coachActions.cancelActiveCoachActions,
     drill,
     gameActions.cancelPlayEvaluation,
     handleKeepOriginalLiveMistake,
