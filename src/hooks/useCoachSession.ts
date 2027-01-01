@@ -144,20 +144,82 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     let attempt = 0;
     let authBlocked = false;
     let socketSeq = 0;
-    let activeToolSeq: number | null = null;
+    interface PendingAnalyzeTool {
+      callId: string;
+      runId: number;
+      messageId: string;
+      label: string;
+      completed: boolean;
+      output?: unknown;
+      awaitingReconnectConfirmation: boolean;
+    }
     let toolRunSeq = 0;
+    let pendingTool: PendingAnalyzeTool | null = null;
     const boundGameId = opts.gameId;
     // 账号会话切换时重建 WebSocket 连接以刷新服务端鉴权上下文
     const boundAuthSessionKey = opts.authSessionKey;
     void boundAuthSessionKey;
 
-    const clearRunningToolForStaleSocket = (currentSeq: number) => {
-      if (activeToolSeq !== null && activeToolSeq !== currentSeq) {
-        activeToolSeq = null;
-        toolRunSeq += 1;
+    const pausePendingToolOnSocketChange = () => {
+      if (!pendingTool) return;
+      pendingTool.awaitingReconnectConfirmation = true;
+      if (!disposed && activeGameIdRef.current === boundGameId) {
+        setRunningToolLabel(null);
+      }
+    };
+
+    const completePendingTool = (callId: string, runId: number, output: unknown) => {
+      if (
+        disposed ||
+        activeGameIdRef.current !== boundGameId ||
+        !pendingTool ||
+        pendingTool.callId !== callId ||
+        pendingTool.runId !== runId
+      ) {
+        return;
+      }
+      pendingTool.completed = true;
+      pendingTool.output = output;
+      if (
+        !pendingTool.awaitingReconnectConfirmation &&
+        sendRaw({ type: 'tool_result', callId, output })
+      ) {
+        pendingTool = null;
+        setRunningToolLabel(null);
+        return;
+      }
+      // 连接已断开或正在等待重连后的 session_state 确认：缓存结果，待重连确认后交付或丢弃
+      pendingTool.awaitingReconnectConfirmation = true;
+      setRunningToolLabel(null);
+    };
+
+    const reconcilePendingToolWithSessionState = (serverMessages: ChatMessageRecord[]) => {
+      if (!pendingTool) return;
+      const stillWaiting =
+        pendingTool.messageId !== '' &&
+        serverMessages.some(
+          (m) => m.id === pendingTool!.messageId && m.status === 'waiting_client_tool',
+        );
+      if (!stillWaiting) {
+        pendingTool = null;
         if (!disposed && activeGameIdRef.current === boundGameId) {
           setRunningToolLabel(null);
         }
+        return;
+      }
+      pendingTool.awaitingReconnectConfirmation = false;
+      if (pendingTool.completed) {
+        const { callId, output } = pendingTool;
+        if (sendRaw({ type: 'tool_result', callId, output })) {
+          pendingTool = null;
+          if (!disposed && activeGameIdRef.current === boundGameId) {
+            setRunningToolLabel(null);
+          }
+        } else {
+          pendingTool.awaitingReconnectConfirmation = true;
+        }
+      } else if (!disposed && activeGameIdRef.current === boundGameId) {
+        setRunningToolLabel(pendingTool.label);
       }
     };
 
@@ -219,7 +281,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       clearReconnectTimer();
       let opened = false;
       const mySeq = ++socketSeq;
-      clearRunningToolForStaleSocket(mySeq);
+      pausePendingToolOnSocketChange();
       let ws: WebSocket;
       try {
         ws = new WebSocket(resolveWsEndpoint(boundGameId, opts.passcode));
@@ -248,7 +310,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'session_state') {
-          clearRunningToolForStaleSocket(mySeq);
+          reconcilePendingToolWithSessionState(data.messages);
           setLlmConfigured(Boolean(data.llmConfigured));
           setAiAccessDenied(Boolean(data.aiAccessDenied));
           // 每局一个 GameCoachDO 实例，不具备全局档案事实源资格；云同步 PlayerDO 落地前以本机 profile 为准
@@ -299,11 +361,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'message_done') {
-          if (activeToolSeq === mySeq) {
-            activeToolSeq = null;
-            toolRunSeq += 1;
+          if (!pendingTool || pendingTool.messageId === data.messageId) {
+            pendingTool = null;
+            setRunningToolLabel(null);
           }
-          setRunningToolLabel(null);
           const resolvedMoveNum =
             messageMoveNumRef.current.get(data.messageId) ?? lastAskMoveNumRef.current;
           messageMoveNumRef.current.delete(data.messageId);
@@ -346,11 +407,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'message_error') {
-          if (activeToolSeq === mySeq) {
-            activeToolSeq = null;
-            toolRunSeq += 1;
+          if (!data.messageId || !pendingTool || pendingTool.messageId === data.messageId) {
+            pendingTool = null;
+            setRunningToolLabel(null);
           }
-          setRunningToolLabel(null);
           if (data.insufficientCredits) {
             setInsufficientCredits(true);
           }
@@ -366,7 +426,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'client_tool_call') {
-          void handleClientTool(mySeq, data.callId, data.tool);
+          void handleClientTool(mySeq, data.callId, data.messageId ?? '', data.tool);
         }
       };
 
@@ -386,11 +446,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         ) {
           return;
         }
-        if (activeToolSeq === mySeq) {
-          activeToolSeq = null;
-          toolRunSeq += 1;
-          setRunningToolLabel(null);
-        }
+        pausePendingToolOnSocketChange();
         if (isHiddenNow()) {
           clearReconnectTimer();
           return;
@@ -407,6 +463,8 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
               }
               if (res.status === 401) {
                 authBlocked = true;
+                pendingTool = null;
+                setRunningToolLabel(null);
                 setAuthRequired(true);
                 clearReconnectTimer();
                 return;
@@ -426,6 +484,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     const handleClientTool = async (
       expectedSeq: number,
       callId: string,
+      messageId: string,
       tool: ClientToolCallPayload,
     ) => {
       if (disposed || activeGameIdRef.current !== boundGameId || expectedSeq !== socketSeq) return;
@@ -439,40 +498,28 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         return;
       }
       if (tool.name === 'analyze_variation') {
-        activeToolSeq = expectedSeq;
-        const myToolRun = ++toolRunSeq;
-        setRunningToolLabel(
-          i18n.getFixedT(getActiveLocale())('hookErrors.runningVariation', {
-            moves: tool.args.moves.join(' → '),
-          }),
-        );
+        const label = i18n.getFixedT(getActiveLocale())('hookErrors.runningVariation', {
+          moves: tool.args.moves.join(' → '),
+        });
+        const runId = ++toolRunSeq;
+        pendingTool = {
+          callId,
+          runId,
+          messageId,
+          label,
+          completed: false,
+          awaitingReconnectConfirmation: false,
+        };
+        setRunningToolLabel(label);
         try {
           const output = (await callbacksRef.current.onAnalyzeVariationTool?.(tool.args)) ?? {
             error: i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReadyShort'),
           };
-          if (disposed || activeGameIdRef.current !== boundGameId || expectedSeq !== socketSeq) {
-            return;
-          }
-          sendRaw({ type: 'tool_result', callId, output });
+          completePendingTool(callId, runId, output);
         } catch (err) {
-          if (disposed || activeGameIdRef.current !== boundGameId || expectedSeq !== socketSeq) {
-            return;
-          }
-          sendRaw({
-            type: 'tool_result',
-            callId,
-            output: { error: err instanceof Error ? err.message : String(err) },
+          completePendingTool(callId, runId, {
+            error: err instanceof Error ? err.message : String(err),
           });
-        } finally {
-          if (
-            !disposed &&
-            activeGameIdRef.current === boundGameId &&
-            expectedSeq === socketSeq &&
-            myToolRun === toolRunSeq
-          ) {
-            activeToolSeq = null;
-            setRunningToolLabel(null);
-          }
         }
       }
     };
@@ -520,6 +567,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     return () => {
       disposed = true;
       socketSeq += 1;
+      pendingTool = null;
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);

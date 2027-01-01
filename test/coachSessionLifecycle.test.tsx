@@ -677,4 +677,277 @@ describe('useCoachSession lifecycle & reconnect control', () => {
 
     unmount();
   });
+
+  it('同局同账号重连仍为 waiting_client_tool 时：重连后完成与断线期间完成（含报错）均可正确交付', async () => {
+    vi.useFakeTimers();
+    const resolvers: Array<(value: unknown) => void> = [];
+    const rejecters: Array<(err: unknown) => void> = [];
+
+    const makeWaitingState = (gameId: string, messageId: string): ServerToClientMessage => ({
+      type: 'session_state',
+      gameId,
+      sgf: '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese])',
+      playerColor: 'black',
+      profile: {
+        currentKyu: 15,
+        wins: 0,
+        losses: 0,
+        streak: 0,
+        bestKyu: null,
+        mistakeTagCounts: {},
+      },
+      messages: [
+        {
+          id: messageId,
+          gameId,
+          nodeId: 'n1',
+          moveNum: 1,
+          role: 'assistant',
+          content: '思考变化中',
+          status: 'waiting_client_tool',
+          createdAt: 1,
+        },
+      ],
+      llmConfigured: true,
+    });
+
+    const { result, unmount } = renderHook(() =>
+      useCoachSession({
+        gameId: 'g-tool-resume',
+        passcode: '',
+        authSessionKey: 'user:1',
+        onAnalyzeVariationTool: () =>
+          new Promise((resolve, reject) => {
+            resolvers.push(resolve);
+            rejecters.push(reject);
+          }),
+      }),
+    );
+
+    // 场景 1：断线 -> 重连收到 waiting_client_tool -> 恢复 label -> 工具完成后交付
+    const ws1 = FakeWebSocket.instances[0]!;
+    act(() => {
+      ws1.emitOpen();
+      ws1.emitMessage({
+        type: 'client_tool_call',
+        callId: 'c-after',
+        messageId: 'm-after',
+        tool: { name: 'analyze_variation', args: { fromNodeId: 'n1', moves: ['Q16'] } },
+      });
+    });
+    expect(result.current.runningToolLabel).toContain('Q16');
+
+    act(() => {
+      setDocHidden(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      ws1.emitClose();
+    });
+    expect(result.current.runningToolLabel).toBeNull();
+
+    act(() => {
+      setDocHidden(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const ws2 = FakeWebSocket.instances[1]!;
+    act(() => {
+      ws2.emitOpen();
+      ws2.emitMessage(makeWaitingState('g-tool-resume', 'm-after'));
+    });
+    expect(result.current.runningToolLabel).toContain('Q16');
+    expect(ws2.send).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolvers[0]!({ ok: true, scoreLead: 2.5 });
+      await flushMicrotasks();
+    });
+    expect(ws2.send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(ws2.sent[0]!)).toEqual({
+      type: 'tool_result',
+      callId: 'c-after',
+      output: { ok: true, scoreLead: 2.5 },
+    });
+    expect(result.current.runningToolLabel).toBeNull();
+
+    // 场景 2：断线期间工具完成 -> 先缓存不发 -> 新连接 open 尚未收到 session_state 不发 -> session_state 确认 waiting_client_tool 后立即冲刷
+    act(() => {
+      ws2.emitMessage({
+        type: 'client_tool_call',
+        callId: 'c-buf',
+        messageId: 'm-buf',
+        tool: { name: 'analyze_variation', args: { fromNodeId: 'n2', moves: ['D4'] } },
+      });
+      setDocHidden(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      ws2.emitClose();
+    });
+    expect(result.current.runningToolLabel).toBeNull();
+
+    await act(async () => {
+      resolvers[1]!({ ok: true, buffered: true });
+      await flushMicrotasks();
+    });
+    expect(result.current.runningToolLabel).toBeNull();
+
+    act(() => {
+      setDocHidden(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const ws3 = FakeWebSocket.instances[2]!;
+    act(() => {
+      ws3.emitOpen();
+    });
+    expect(ws3.send).not.toHaveBeenCalled();
+
+    act(() => {
+      ws3.emitMessage(makeWaitingState('g-tool-resume', 'm-buf'));
+    });
+    expect(ws3.send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(ws3.sent[0]!)).toEqual({
+      type: 'tool_result',
+      callId: 'c-buf',
+      output: { ok: true, buffered: true },
+    });
+    expect(result.current.runningToolLabel).toBeNull();
+
+    // 场景 3：断线期间工具抛错 -> 缓存 { error }，待 session_state 确认后交付
+    act(() => {
+      ws3.emitMessage({
+        type: 'client_tool_call',
+        callId: 'c-err',
+        messageId: 'm-err',
+        tool: { name: 'analyze_variation', args: { fromNodeId: 'n3', moves: ['R4'] } },
+      });
+      setDocHidden(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      ws3.emitClose();
+    });
+    await act(async () => {
+      rejecters[2]!(new Error('engine hiccup'));
+      await flushMicrotasks();
+    });
+    act(() => {
+      setDocHidden(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const ws4 = FakeWebSocket.instances[3]!;
+    act(() => {
+      ws4.emitOpen();
+      ws4.emitMessage(makeWaitingState('g-tool-resume', 'm-err'));
+    });
+    expect(ws4.send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(ws4.sent[0]!)).toEqual({
+      type: 'tool_result',
+      callId: 'c-err',
+      output: { error: 'engine hiccup' },
+    });
+    expect(result.current.runningToolLabel).toBeNull();
+
+    unmount();
+  });
+
+  it('重连确认消息已 done/error 或发生鉴权切换时，缓存或晚到的旧 tool_result 均不得发送', async () => {
+    vi.useFakeTimers();
+    const resolvers: Array<(value: unknown) => void> = [];
+
+    const makeStateWithStatus = (
+      gameId: string,
+      messageId: string,
+      status: 'done' | 'error' | 'waiting_client_tool',
+    ): ServerToClientMessage => ({
+      type: 'session_state',
+      gameId,
+      sgf: '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese])',
+      playerColor: 'black',
+      profile: {
+        currentKyu: 15,
+        wins: 0,
+        losses: 0,
+        streak: 0,
+        bestKyu: null,
+        mistakeTagCounts: {},
+      },
+      messages: [
+        {
+          id: messageId,
+          gameId,
+          nodeId: 'n1',
+          moveNum: 1,
+          role: 'assistant',
+          content: 'status check',
+          status,
+          createdAt: 1,
+        },
+      ],
+      llmConfigured: true,
+    });
+
+    const { result, rerender, unmount } = renderHook(
+      ({ gameId, authSessionKey }) =>
+        useCoachSession({
+          gameId,
+          passcode: '',
+          authSessionKey,
+          onAnalyzeVariationTool: () =>
+            new Promise((resolve) => {
+              resolvers.push(resolve);
+            }),
+        }),
+      { initialProps: { gameId: 'g-guard', authSessionKey: 'user:1' } },
+    );
+
+    // 1. 断线期间已缓存完成结果，但重连后服务端状态为 error -> 丢弃不发
+    const ws1 = FakeWebSocket.instances[0]!;
+    act(() => {
+      ws1.emitOpen();
+      ws1.emitMessage({
+        type: 'client_tool_call',
+        callId: 'c-stale-err',
+        messageId: 'm-stale-err',
+        tool: { name: 'analyze_variation', args: { fromNodeId: 'n1', moves: ['Q16'] } },
+      });
+      setDocHidden(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      ws1.emitClose();
+    });
+    await act(async () => {
+      resolvers[0]!({ ok: true, stale: true });
+      await flushMicrotasks();
+    });
+    act(() => {
+      setDocHidden(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const ws2 = FakeWebSocket.instances[1]!;
+    act(() => {
+      ws2.emitOpen();
+      ws2.emitMessage(makeStateWithStatus('g-guard', 'm-stale-err', 'error'));
+    });
+    expect(ws2.send).not.toHaveBeenCalled();
+    expect(result.current.runningToolLabel).toBeNull();
+
+    // 2. 断线期间缓存完成结果后发生登录态切换（authSessionKey）-> 新会话不发旧回执
+    act(() => {
+      ws2.emitMessage({
+        type: 'client_tool_call',
+        callId: 'c-auth-old',
+        messageId: 'm-auth-old',
+        tool: { name: 'analyze_variation', args: { fromNodeId: 'n2', moves: ['D16'] } },
+      });
+      ws2.emitClose();
+    });
+    await act(async () => {
+      resolvers[1]!({ ok: true, oldAuth: true });
+      await flushMicrotasks();
+    });
+    rerender({ gameId: 'g-guard', authSessionKey: 'user:2' });
+    const ws3 = FakeWebSocket.instances[2]!;
+    act(() => {
+      ws3.emitOpen();
+      ws3.emitMessage(makeStateWithStatus('g-guard', 'm-auth-old', 'waiting_client_tool'));
+    });
+    expect(ws3.send).not.toHaveBeenCalled();
+    expect(result.current.runningToolLabel).toBeNull();
+
+    unmount();
+  });
 });
