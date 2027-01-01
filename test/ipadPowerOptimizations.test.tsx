@@ -1,14 +1,19 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ServerToClientMessage } from '../shared/protocol';
 import type { MoveFactSheet } from '../shared/types';
-import { BLACK, coordToPt, pt } from '../src/core/board19';
+import { BLACK, type Board19, coordToPt, pt, WHITE } from '../src/core/board19';
 import type { DrillSessionState } from '../src/core/drillSession';
+import { saveLocalGameSnapshot, upsertRecentGame } from '../src/core/gameRouter';
+import { recordMistakeFromFact } from '../src/core/mistakeBook';
 import { DIRECTION_HINT_THRESHOLD } from '../src/core/progressiveHint19';
 import { GameTree19 } from '../src/core/sgf';
+import type { TacticalOverlayModel } from '../src/core/tacticalOverlay19';
 import type { FactCacheEntry } from '../src/core/workbenchHelpers';
 import { KataGoClient19 } from '../src/engine/client';
+import type { FourWayReads19, PositionAnalysis19 } from '../src/core/explain19';
 import {
   DRILL_SPECULATIVE_DEEP_DELAY_MS,
   useDrillSession,
@@ -102,6 +107,12 @@ function makeDrillState(args: {
     feedback: null,
     returnTo: { view: 'play', nodeId: args.mistakeNodeId, moveNum: args.moveNum ?? 1 },
   };
+}
+
+function invokeBoardPlayPoint(p: number) {
+  const fn = boardSpy.lastProps?.onPlayPoint as ((point: number) => void) | undefined;
+  expect(typeof fn).toBe('function');
+  fn!(p);
 }
 
 function setDocHidden(hidden: boolean) {
@@ -593,40 +604,46 @@ describe('iPad power optimizations', () => {
     // Open Sai coach drawer so streaming text is rendered live in the DOM
     fireEvent.click(screen.getByRole('button', { name: /召唤藤原佐为/ }));
 
-    // Open WebSocket and emit message_start
+    // Open WebSocket and emit session_state using the real protocol payload
     expect(wsInstance).not.toBeNull();
+    const activeGameId =
+      window.location.pathname.match(/^\/g\/([^/]+)/)?.[1] ??
+      new URLSearchParams(window.location.search).get('game') ??
+      'local';
+    const sessionStateMsg: ServerToClientMessage = {
+      type: 'session_state',
+      gameId: activeGameId,
+      sgf: '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese])',
+      playerColor: 'black',
+      opponentMode: 'ai',
+      messages: [],
+      profile: {
+        currentKyu: 15,
+        wins: 0,
+        losses: 0,
+        streak: 0,
+        bestKyu: null,
+        mistakeTagCounts: {},
+      },
+      llmConfigured: true,
+    };
+    const msgStart: ServerToClientMessage = {
+      type: 'message_start',
+      message: {
+        id: 'msg_stream_1',
+        gameId: activeGameId,
+        nodeId: 'root',
+        moveNum: 0,
+        role: 'assistant',
+        content: '',
+        status: 'streaming',
+        createdAt: Date.now(),
+      },
+    };
     act(() => {
       wsInstance!.onopen?.();
-      wsInstance!.onmessage?.({
-        data: JSON.stringify({
-          type: 'state',
-          messages: [],
-          profile: {
-            currentKyu: 15,
-            wins: 0,
-            losses: 0,
-            streak: 0,
-            bestKyu: null,
-            mistakeTagCounts: {},
-          },
-          llmConfigured: true,
-        }),
-      });
-      wsInstance!.onmessage?.({
-        data: JSON.stringify({
-          type: 'message_start',
-          message: {
-            id: 'msg_stream_1',
-            gameId: 'local',
-            nodeId: 'root',
-            moveNum: 0,
-            role: 'assistant',
-            content: '',
-            status: 'streaming',
-            createdAt: Date.now(),
-          },
-        }),
-      });
+      wsInstance!.onmessage?.({ data: JSON.stringify(sessionStateMsg) });
+      wsInstance!.onmessage?.({ data: JSON.stringify(msgStart) });
     });
 
     const rendersBeforeStream = boardSpy.renderCount;
@@ -662,5 +679,433 @@ describe('iPad power optimizations', () => {
     });
     expect(boardSpy.renderCount).toBeGreaterThan(rendersBeforeStream);
     expect(screen.getAllByText(/第\s*[12]\s*手/).length).toBeGreaterThan(0);
+  });
+
+  it('refreshes open live_mistake reveal overlay when late 32v deep eval changes best move and loss, and adopts the updated point', async () => {
+    vi.stubGlobal('WebSocket', class {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+    });
+    vi.stubGlobal('Worker', class { postMessage() {} terminate() {} });
+    vi.stubGlobal('confirm', () => true);
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+
+    const makePos = (args: {
+      toPlay: typeof BLACK | typeof WHITE;
+      visits: number;
+      blackScoreLead: number;
+      bestCoord: string;
+      pvCoords: string[];
+      ownershipVal?: number;
+    }): PositionAnalysis19 => {
+      const ownership = new Float32Array(361);
+      if (args.ownershipVal) ownership.fill(args.ownershipVal);
+      const bestPt = coordToPt(args.bestCoord)!;
+      const wr = Math.max(0.05, Math.min(0.95, 0.5 + args.blackScoreLead * 0.02));
+      return {
+        toPlay: args.toPlay,
+        visits: args.visits,
+        blackWinrate: wr,
+        blackScoreLead: args.blackScoreLead,
+        blackOwnership: ownership,
+        policy: new Float32Array(362),
+        moves: [
+          {
+            move: bestPt,
+            visits: args.visits,
+            winrate: args.toPlay === BLACK ? wr : 1 - wr,
+            blackWinrate: wr,
+            blackScoreLead: args.blackScoreLead,
+            prior: 0.45,
+            pv: args.pvCoords.map((c) => coordToPt(c)!),
+          },
+        ],
+      };
+    };
+
+    const a19Pt = coordToPt('A19')!;
+    const q16Pt = coordToPt('Q16')!;
+    const d4Pt = coordToPt('D4')!;
+    let resolveDeep: ((reads: FourWayReads19) => void) | null = null;
+    let deepCallCount = 0;
+
+    vi.spyOn(KataGoClient19.prototype, 'onProgress').mockReturnValue(() => {});
+    vi.spyOn(KataGoClient19.prototype, 'init').mockResolvedValue({
+      backend: 'mock',
+      mainModelName: 'b18',
+      humanModelName: 'h0',
+    });
+    vi.spyOn(KataGoClient19.prototype, 'selectBotMove').mockResolvedValue({
+      move: coordToPt('R4')!,
+      analysis: makePos({
+        toPlay: WHITE,
+        visits: 1,
+        blackScoreLead: -1.0,
+        bestCoord: 'R4',
+        pvCoords: ['R4'],
+      }),
+    });
+    vi.spyOn(KataGoClient19.prototype, 'analyzeFourWay').mockImplementation(
+      (_recipe, move, visits) => {
+        if ((visits ?? 0) >= 32) {
+          deepCallCount += 1;
+          return {
+            id: `deep_${deepCallCount}`,
+            promise: new Promise<FourWayReads19>((resolve) => {
+              resolveDeep = resolve;
+            }),
+          };
+        }
+        if (move === a19Pt) {
+          return {
+            id: 'fast_a19',
+            promise: Promise.resolve({
+              before: makePos({
+                toPlay: BLACK,
+                visits: 1,
+                blackScoreLead: -1.1,
+                bestCoord: 'Q16',
+                pvCoords: ['Q16', 'D4'],
+              }),
+              after: makePos({
+                toPlay: WHITE,
+                visits: 1,
+                blackScoreLead: -12.6,
+                bestCoord: 'D16',
+                pvCoords: ['D16'],
+              }),
+              threat: null,
+              baseline: null,
+            }),
+          };
+        }
+        return {
+          id: `fast_try_${move}`,
+          promise: Promise.resolve({
+            before: makePos({
+              toPlay: BLACK,
+              visits: 1,
+              blackScoreLead: -1.1,
+              bestCoord: 'Q16',
+              pvCoords: ['Q16', 'D4'],
+            }),
+            after: makePos({
+              toPlay: WHITE,
+              visits: 1,
+              blackScoreLead: -8.0,
+              bestCoord: 'D16',
+              pvCoords: ['D16'],
+            }),
+            threat: null,
+            baseline: null,
+          }),
+        };
+      },
+    );
+
+    window.history.replaceState(null, '', '/');
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '开始对弈' }));
+    await screen.findByLabelText('19路围棋棋盘');
+
+    // Play A19 (blunder -> triggers live_mistake drill with Q16 / 11.5)
+    await act(async () => {
+      invokeBoardPlayPoint(a19Pt);
+      await Promise.resolve();
+    });
+    await screen.findAllByRole('button', { name: '保留原手继续' });
+
+    // Try 7 wrong moves B19..H19 to auto-reveal immediately while 32v deep eval is still pending
+    for (const c of ['B19', 'C19', 'D19', 'E19', 'F19', 'G19', 'H19']) {
+      await act(async () => {
+        invokeBoardPlayPoint(coordToPt(c)!);
+        await Promise.resolve();
+      });
+    }
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: '改下正解 Q16 继续' }).length).toBeGreaterThan(0);
+    });
+    expect(screen.getAllByText(/11\.5/).length).toBeGreaterThan(0);
+    const initialOverlay = boardSpy.lastProps?.tacticalOverlay as
+      | { model: TacticalOverlayModel }
+      | null;
+    expect(initialOverlay?.model.options.find((o) => o.id === 'best')?.anchorCoord).toBe('Q16');
+    expect(resolveDeep).not.toBeNull();
+
+    // Resolve late 32v deep eval with a DIFFERENT best move (D4) and updated loss (12.7)
+    const ownershipBefore = new Float32Array(361);
+    const ownershipAfter = new Float32Array(361);
+    ownershipAfter.fill(-0.04);
+    await act(async () => {
+      resolveDeep!({
+        before: makePos({
+          toPlay: BLACK,
+          visits: 32,
+          blackScoreLead: -1.0,
+          bestCoord: 'D4',
+          pvCoords: ['D4', 'Q4'],
+        }),
+        after: {
+          ...makePos({
+            toPlay: WHITE,
+            visits: 32,
+            blackScoreLead: -13.7,
+            bestCoord: 'D16',
+            pvCoords: ['D16'],
+          }),
+          blackOwnership: ownershipAfter,
+        },
+        bestAfter: {
+          ...makePos({
+            toPlay: WHITE,
+            visits: 32,
+            blackScoreLead: -1.0,
+            bestCoord: 'Q4',
+            pvCoords: ['Q4'],
+          }),
+          blackOwnership: ownershipBefore,
+        },
+        threat: null,
+        baseline: null,
+      });
+      await Promise.resolve();
+    });
+
+    // Open overlay must refresh in place: new best move D4, new loss 12.7, no stale 11.5
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: '改下正解 D4 继续' }).length).toBeGreaterThan(0);
+    });
+    expect(screen.getAllByText(/12\.7/).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole('button', { name: '改下正解 Q16 继续' })).toHaveLength(0);
+    expect(document.body.textContent ?? '').not.toContain('11.5');
+    const updatedOverlay = boardSpy.lastProps?.tacticalOverlay as
+      | { model: TacticalOverlayModel }
+      | null;
+    expect(updatedOverlay?.model.options.find((o) => o.id === 'best')?.anchorCoord).toBe('D4');
+
+    // Clicking adopt button must commit the NEW best move (D4), not old Q16 or A19
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: '改下正解 D4 继续' })[0]!);
+      await Promise.resolve();
+    });
+    const adoptedBoard = boardSpy.lastProps?.board as Board19;
+    expect(adoptedBoard.color[d4Pt]).toBe(BLACK);
+    expect(adoptedBoard.color[q16Pt]).toBe(0);
+    expect(adoptedBoard.color[a19Pt]).toBe(0);
+  });
+
+  it('does not reopen closed reveal overlay, cross-contaminate next drill, or interrupt demo overlay on late 32v deep eval', async () => {
+    vi.stubGlobal('WebSocket', class {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+    });
+    vi.stubGlobal('Worker', class { postMessage() {} terminate() {} });
+    vi.stubGlobal('confirm', () => true);
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+
+    const makePos = (args: {
+      toPlay: typeof BLACK | typeof WHITE;
+      visits: number;
+      blackScoreLead: number;
+      bestCoord: string;
+      pvCoords: string[];
+    }): PositionAnalysis19 => {
+      const bestPt = coordToPt(args.bestCoord)!;
+      const wr = Math.max(0.05, Math.min(0.95, 0.5 + args.blackScoreLead * 0.02));
+      return {
+        toPlay: args.toPlay,
+        visits: args.visits,
+        blackWinrate: wr,
+        blackScoreLead: args.blackScoreLead,
+        blackOwnership: new Float32Array(361),
+        policy: new Float32Array(362),
+        moves: [
+          {
+            move: bestPt,
+            visits: args.visits,
+            winrate: args.toPlay === BLACK ? wr : 1 - wr,
+            blackWinrate: wr,
+            blackScoreLead: args.blackScoreLead,
+            prior: 0.45,
+            pv: args.pvCoords.map((c) => coordToPt(c)!),
+          },
+        ],
+      };
+    };
+
+    const gId = 'g_reveal_guard';
+    const sgf = '(;GM[1]FF[4]SZ[19]KM[7.5]RU[Chinese];B[aa];W[jj];B[jk];W[kj];B[kk];W[lj];B[sa])';
+    saveLocalGameSnapshot(gId, {
+      sgf,
+      playerColor: 'black',
+      opponentMode: 'ai',
+      studyMode: true,
+      cursorDepth: 0,
+      updatedAt: Date.now(),
+    });
+    upsertRecentGame({
+      gameId: gId,
+      title: 'Reveal Guard Game',
+      moveCount: 7,
+      kyu: 15,
+      playerColor: 'black',
+      opponentMode: 'ai',
+      studyMode: true,
+      updatedAt: Date.now(),
+    });
+    recordMistakeFromFact({
+      gameId: gId,
+      gameTitle: 'Reveal Guard Game',
+      fact: {
+        ...makeDeepFact('A19', 'Q16'),
+        moveNum: 1,
+        ptLoss: 11.5,
+        ownershipLedger: undefined,
+      },
+      nowMs: Date.now(),
+    });
+    recordMistakeFromFact({
+      gameId: gId,
+      gameTitle: 'Reveal Guard Game',
+      fact: {
+        ...makeDeepFact('T19', 'R16'),
+        moveNum: 7,
+        ptLoss: 9.0,
+        ownershipLedger: undefined,
+      },
+      nowMs: Date.now() + 1000,
+    });
+
+    const deepResolvers: Array<(reads: FourWayReads19) => void> = [];
+    vi.spyOn(KataGoClient19.prototype, 'onProgress').mockReturnValue(() => {});
+    vi.spyOn(KataGoClient19.prototype, 'init').mockResolvedValue({
+      backend: 'mock',
+      mainModelName: 'b18',
+      humanModelName: 'h0',
+    });
+    vi.spyOn(KataGoClient19.prototype, 'analyzeFourWay').mockImplementation(
+      (_recipe, _move, visits) => {
+        if ((visits ?? 0) >= 32) {
+          return {
+            id: `deep_guard_${deepResolvers.length + 1}`,
+            promise: new Promise<FourWayReads19>((resolve) => {
+              deepResolvers.push(resolve);
+            }),
+          };
+        }
+        return {
+          id: 'fast_guard_try',
+          promise: Promise.resolve({
+            before: makePos({
+              toPlay: BLACK,
+              visits: 1,
+              blackScoreLead: -1.1,
+              bestCoord: 'Q16',
+              pvCoords: ['Q16', 'D4'],
+            }),
+            after: makePos({
+              toPlay: WHITE,
+              visits: 1,
+              blackScoreLead: -8.0,
+              bestCoord: 'D16',
+              pvCoords: ['D16'],
+            }),
+            threat: null,
+            baseline: null,
+          }),
+        };
+      },
+    );
+
+    const lateDeepReads: FourWayReads19 = {
+      before: makePos({
+        toPlay: BLACK,
+        visits: 32,
+        blackScoreLead: -1.0,
+        bestCoord: 'D4',
+        pvCoords: ['D4', 'Q4'],
+      }),
+      after: makePos({
+        toPlay: WHITE,
+        visits: 32,
+        blackScoreLead: -13.7,
+        bestCoord: 'D16',
+        pvCoords: ['D16'],
+      }),
+      bestAfter: makePos({
+        toPlay: WHITE,
+        visits: 32,
+        blackScoreLead: -1.0,
+        bestCoord: 'Q4',
+        pvCoords: ['Q4'],
+      }),
+      threat: null,
+      baseline: null,
+    };
+
+    window.history.replaceState(null, '', '/');
+    render(<App />);
+
+    // Navigate to drills book and open move 1 drill (highest ptLoss = 11.5)
+    fireEvent.click(await screen.findByRole('button', { name: /错题/ }));
+    const nextDrillBtn = await screen.findByRole('button', { name: /立即闯关下一题/ });
+    fireEvent.click(nextDrillBtn);
+    await screen.findByLabelText('19路围棋棋盘');
+
+    // Reveal move 1 via 7 wrong tries
+    for (const c of ['B19', 'C19', 'D19', 'E19', 'F19', 'G19', 'H19']) {
+      await act(async () => {
+        invokeBoardPlayPoint(coordToPt(c)!);
+        await Promise.resolve();
+      });
+    }
+    await waitFor(() => {
+      expect(boardSpy.lastProps?.tacticalOverlay).toBeTruthy();
+      expect(deepResolvers.length).toBeGreaterThanOrEqual(1);
+    });
+    expect(screen.getAllByText(/11\.5/).length).toBeGreaterThan(0);
+
+    // 1. Close overlay BEFORE late 32v deep eval resolves -> MUST NOT reopen
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭战术透视' })[0]!);
+    await waitFor(() => {
+      expect(boardSpy.lastProps?.tacticalOverlay).toBeNull();
+    });
+
+    await act(async () => {
+      deepResolvers[0]!(lateDeepReads);
+      await Promise.resolve();
+    });
+
+    expect(boardSpy.lastProps?.tacticalOverlay).toBeNull();
+    // MistakeRetryCard stays updated with the new best coord D4
+    expect(screen.getAllByText(/D4/).length).toBeGreaterThan(0);
+
+    // Reopening manually shows fresh D4 & 12.7
+    fireEvent.click(screen.getAllByRole('button', { name: '正解 1–5' })[0]!);
+    await waitFor(() => {
+      const ov = boardSpy.lastProps?.tacticalOverlay as { model: TacticalOverlayModel } | null;
+      expect(ov?.model.options.find((o) => o.id === 'best')?.anchorCoord).toBe('D4');
+    });
+    expect(screen.getAllByText(/12\.7/).length).toBeGreaterThan(0);
+
+    // 2. Switching to next drill (move 7, T19 / R16) must NOT be polluted by move 1 state
+    fireEvent.click(screen.getAllByRole('button', { name: '下一关' })[0]!);
+    await waitFor(() => {
+      expect(screen.getAllByText(/第\s*7\s*手/).length).toBeGreaterThan(0);
+    });
+    expect(boardSpy.lastProps?.tacticalOverlay).toBeNull();
+    expect(screen.queryAllByRole('button', { name: '改下正解 D4 继续' })).toHaveLength(0);
   });
 });

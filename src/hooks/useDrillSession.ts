@@ -264,6 +264,15 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
                 tacticalTags: deepFact.tacticalTags,
               })
             : prev.explanation;
+        const nextFeedback =
+          prev.status === 'revealed' &&
+          prev.wrongAttemptCount >= REVEAL_ANSWER_THRESHOLD &&
+          prev.feedback !== null
+            ? i18n.getFixedT(getActiveLocale())('drill.revealedAfterTries', {
+                count: REVEAL_ANSWER_THRESHOLD,
+                coord: nextExpected,
+              })
+            : prev.feedback;
         return {
           ...prev,
           factSheet: deepFact,
@@ -275,6 +284,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           ptLoss: deepFact.ptLoss,
           gradeLabelZh: deepFact.gradeLabelZh,
           tacticalTags: deepFact.tacticalTags,
+          feedback: nextFeedback,
           ...(noteZh ? { noteZh } : {}),
           ...(nextDirectionHint ? { directionHint: nextDirectionHint } : {}),
           ...(nextExplanation ? { explanation: nextExplanation } : {}),
