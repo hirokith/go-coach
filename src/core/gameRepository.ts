@@ -312,13 +312,13 @@ export function upsertRecentGameResult(entry: RecentGameEntry): RecentGamesWrite
   const existingMeta = loadRecentGamesWithMeta();
   const existing = existingMeta.value;
   const prev = existing.find((x) => x.gameId === entry.gameId);
-  const nextResultCode = Object.prototype.hasOwnProperty.call(entry, 'resultCode')
+  const nextResultCode = Object.hasOwn(entry, 'resultCode')
     ? entry.resultCode
     : prev?.resultCode;
-  const nextResultReason = Object.prototype.hasOwnProperty.call(entry, 'resultReason')
+  const nextResultReason = Object.hasOwn(entry, 'resultReason')
     ? entry.resultReason
     : prev?.resultReason;
-  const nextResultZh = Object.prototype.hasOwnProperty.call(entry, 'resultZh')
+  const nextResultZh = Object.hasOwn(entry, 'resultZh')
     ? entry.resultZh
     : prev?.resultZh;
   const merged: RecentGameEntry = {
@@ -357,16 +357,14 @@ export function upsertRecentGameResult(entry: RecentGameEntry): RecentGamesWrite
   const allSorted = [cleanMerged, ...rest].sort((a, b) => b.updatedAt - a.updatedAt);
   const next = allSorted.slice(0, MAX_RECENT_GAMES);
   const evicted = allSorted.slice(MAX_RECENT_GAMES);
-  const keepSet = new Set([entry.gameId]);
 
   const writeRes = writeStorageJsonResult(STORAGE_KEYS.recentGames, next);
   if (writeRes.ok) {
-    // 仅在新列表成功持久化后才执行淘汰清理；原索引不可信时不推断清理孤儿
+    // 仅在新列表成功持久化后，删除确认超出 50 局上限的淘汰项；不再自动无差别清理孤儿
     if (existingMeta.rawValid) {
       for (const item of evicted) {
         removeStorageKey(getGameSnapshotStorageKey(item.gameId));
       }
-      pruneOrphanGameSnapshots(keepSet);
     }
     writeGameRepoMetaBestEffort(next.length);
   }
@@ -467,7 +465,8 @@ export function applySyncedGamesSnapshot(args: {
   deletedGameIds?: ReadonlyArray<{ gameId: string; deletedAt: number }>;
 }): ApplySyncedGamesResult {
   const deletedSet = new Set((args.deletedGameIds ?? []).map((d) => d.gameId));
-  let nonDeletedCount = 0;
+  let hasMalformedEntry = false;
+  const invalidEntryIds: string[] = [];
   const failedSnapshotIdSet = new Set<string>();
 
   const candidates: Array<{
@@ -477,10 +476,27 @@ export function applySyncedGamesSnapshot(args: {
     updatedAt: number;
   }> = [];
   for (const record of args.games) {
-    if (!record || deletedSet.has(record.gameId)) continue;
-    nonDeletedCount += 1;
+    if (!record || typeof record !== 'object') {
+      hasMalformedEntry = true;
+      continue;
+    }
+    if (deletedSet.has(record.gameId)) continue;
+    if (
+      isPlainRecord(record.entry) &&
+      typeof record.entry.gameId === 'string' &&
+      deletedSet.has(record.entry.gameId)
+    ) {
+      continue;
+    }
     const cleanEntry = sanitizeRecentGameEntry(record.entry);
-    if (!cleanEntry || deletedSet.has(cleanEntry.gameId)) continue;
+    if (!cleanEntry) {
+      // 混合畸形云端条目一律拒绝整批覆盖，防止误删或丢失既有本地数据
+      hasMalformedEntry = true;
+      if (typeof record.gameId === 'string' && record.gameId) {
+        invalidEntryIds.push(record.gameId);
+      }
+      continue;
+    }
     const hasProvidedSnapshot = record.snapshot !== null && record.snapshot !== undefined;
     const cleanSnapshot = hasProvidedSnapshot ? sanitizeLocalGameSnapshot(record.snapshot) : null;
     if (hasProvidedSnapshot && !cleanSnapshot) {
@@ -507,13 +523,13 @@ export function applySyncedGamesSnapshot(args: {
     });
   }
 
-  // 云端非墓碑列表全量畸形时拒绝以空数组覆盖本地良好数据
-  if (nonDeletedCount > 0 && candidates.length === 0) {
+  // 云端非墓碑列表包含任意畸形条目时拒绝覆盖本地数据，显式返回失败
+  if (hasMalformedEntry) {
     const existing = loadRecentGames();
     return {
       ok: false,
       recentGames: existing,
-      failedSnapshotIds: [],
+      failedSnapshotIds: invalidEntryIds,
       recentWriteResult: { ok: false, errorKind: 'serialization', entries: existing },
     };
   }
@@ -525,9 +541,9 @@ export function applySyncedGamesSnapshot(args: {
       byId.set(item.gameId, item);
     }
   }
-  const trimmed = [...byId.values()]
-    .sort((a, b) => b.entry.updatedAt - a.entry.updatedAt)
-    .slice(0, MAX_RECENT_GAMES);
+  const sortedAll = [...byId.values()].sort((a, b) => b.entry.updatedAt - a.entry.updatedAt);
+  const trimmed = sortedAll.slice(0, MAX_RECENT_GAMES);
+  const evicted = sortedAll.slice(MAX_RECENT_GAMES);
 
   // 先写本批快照（无配额清理，绝不误删同批已写入的快照）
   for (const item of trimmed) {
@@ -543,11 +559,13 @@ export function applySyncedGamesSnapshot(args: {
   );
   const recentWriteResult = replaceRecentGames(trimmed.map((item) => item.entry));
   if (recentWriteResult.ok) {
-    // 仅在新索引成功持久化后才执行墓碑删除与孤儿清理
+    // 仅在新索引成功持久化后，删除云端显式墓碑与确认超出 50 局上限的淘汰项
     for (const id of deletedSet) {
       if (id) removeStorageKey(getGameSnapshotStorageKey(id));
     }
-    pruneOrphanGameSnapshots();
+    for (const item of evicted) {
+      removeStorageKey(getGameSnapshotStorageKey(item.gameId));
+    }
   }
 
   return {

@@ -623,6 +623,54 @@ describe('core/gameRepository 棋谱仓库与版本化存储 (P6)', () => {
     expect(loadLocalGameSnapshot('g_good')?.sgf).toContain('B[pd]');
   });
 
+  it('防止自动无差别孤儿清理误删快照并拒绝混合畸形云端条目（覆盖 quota2.cjs）', () => {
+    const snap = {
+      sgf: '(;SZ[19];B[dd];W[pp])',
+      playerColor: 'black' as const,
+      studyMode: false,
+      updatedAt: 100,
+    };
+    const seed50 = () => {
+      backing.clear();
+      setItemGuard = null;
+      backing.set(
+        STORAGE_KEYS.recentGames,
+        JSON.stringify(Array.from({ length: 50 }, (_, i) => makeEntry(`gid_${i}`, { updatedAt: i + 1 }))),
+      );
+      for (let i = 0; i < 50; i++) {
+        backing.set(getGameSnapshotStorageKey(`gid_${i}`), JSON.stringify(snap));
+      }
+    };
+
+    // quota2 回归 ①：损坏索引后连续两次 upsert 同局，原 50 份 SGF 快照必须全部保留
+    seed50();
+    backing.set(STORAGE_KEYS.recentGames, '{broken');
+    upsertRecentGame(makeEntry('gid_51', { updatedAt: 52 }));
+    upsertRecentGame(makeEntry('gid_51', { updatedAt: 52 }));
+    const remainingOriginal = [...backing.keys()].filter((k) =>
+      k.startsWith(STORAGE_KEYS.gameSgfPrefix),
+    );
+    expect(remainingOriginal).toHaveLength(50);
+
+    // quota2 回归 ②：云端 4 条仅第 2 条 updatedAt 畸形，整批拒绝覆盖并保留本地 gid_1
+    seed50();
+    const mixedRes = applySyncedGamesSnapshot({
+      games: [0, 1, 2, 3].map((i) => ({
+        gameId: `gid_${i}`,
+        entry: (i === 1
+          ? { ...makeEntry(`gid_${i}`), updatedAt: 'not-valid' }
+          : makeEntry(`gid_${i}`, { updatedAt: i + 1 })) as RecentGameEntry,
+        snapshot: snap,
+        updatedAt: 100,
+      })),
+    });
+    expect(mixedRes.ok).toBe(false);
+    expect(mixedRes.recentWriteResult.ok).toBe(false);
+    expect(mixedRes.failedSnapshotIds).toEqual(['gid_1']);
+    expect(loadLocalGameSnapshot('gid_1')?.sgf).toBe(snap.sgf);
+    expect(loadRecentGames()).toHaveLength(50);
+  });
+
   it('collectLocalGameRecords / applySyncedGamesSnapshot / clearLocalGameStorage 保持协议纯净与墓碑清理', () => {
     upsertRecentGame(makeEntry('g_local', { updatedAt: 1000 }));
     saveLocalGameSnapshot('g_local', {
@@ -679,17 +727,18 @@ describe('core/gameRepository 棋谱仓库与版本化存储 (P6)', () => {
     expect(applied.recentGames.map((g) => g.gameId)).toEqual(['g_cloud']);
     expect(backing.has(getGameSnapshotStorageKey('g_cloud'))).toBe(true);
     expect(backing.has(getGameSnapshotStorageKey('g_deleted'))).toBe(false);
-    expect(backing.has(getGameSnapshotStorageKey('g_local'))).toBe(false);
-    expect(backing.has(getGameSnapshotStorageKey('g_stale_orphan'))).toBe(false);
+    // 自动同步不无差别删除本地未上传/未在云端列表的快照
+    expect(backing.has(getGameSnapshotStorageKey('g_local'))).toBe(true);
+    expect(backing.has(getGameSnapshotStorageKey('g_stale_orphan'))).toBe(true);
 
-    // 孤儿清理返回计数
+    // 显式调用独立 pruneOrphanGameSnapshots API 才清理孤儿（g_local + g_stale_orphan + g_orphan_extra）
     saveLocalGameSnapshot('g_orphan_extra', {
       sgf: '(;GM[1]FF[4]SZ[19])',
       playerColor: 'black',
       studyMode: false,
       updatedAt: 100,
     });
-    expect(pruneOrphanGameSnapshots()).toBe(1);
+    expect(pruneOrphanGameSnapshots()).toBe(3);
 
     // clearLocalGameStorage 清空所有棋谱键及元数据
     saveLocalGameSnapshot('g_orphan_clear', {

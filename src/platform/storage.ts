@@ -224,7 +224,7 @@ export function readVersionedStorageWithMeta<T>(
     ) {
       const obj = parsed as Record<string, unknown>;
       const fromVersion = obj.v as number;
-      const payload = Object.prototype.hasOwnProperty.call(obj, 'data') ? obj.data : obj;
+      const payload = Object.hasOwn(obj, 'data') ? obj.data : obj;
       const migrated = migrate(payload, fromVersion);
       if (migrated !== null) {
         return {

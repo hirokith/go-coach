@@ -1368,7 +1368,10 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     expect(Array.isArray(rawRecent)).toBe(true);
     expect(rawRecent.map((g: { gameId: string }) => g.gameId)).toEqual(['offline_g1']);
     expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}deleted_cloud_g`)).toBeNull();
-    expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}stale_orphan`)).toBeNull();
+    // 未在云端墓碑中的本地快照不被自动无差别删除（保障多设备/断网未上传局安全）
+    expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}stale_orphan`)).toContain(
+      'B[qq]',
+    );
   });
 
   it('survives quota exceeded when applying cloud snapshot without wiping existing local games', async () => {
@@ -1562,5 +1565,89 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}existing_g2`)).toContain(
       'B[dd]',
     );
+  });
+
+  it('rejects mixed malformed cloud entries without deleting local games or reporting synced', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.localDataOwner, 'u_mixed_bad');
+    saveLocalGameSnapshot('gid_1', {
+      sgf: '(;GM[1]FF[4]SZ[19];B[qd])',
+      playerColor: 'black',
+      opponentMode: 'ai',
+      studyMode: false,
+      updatedAt: 1000,
+    });
+    writeStorageJson(STORAGE_KEYS.recentGames, [
+      {
+        gameId: 'gid_1',
+        title: '本地有效局',
+        kyu: 15,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        studyMode: false,
+        moveCount: 1,
+        updatedAt: 1000,
+      },
+    ]);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) {
+          return Response.json({
+            hasCloudData: true,
+            serverTime: 2000,
+            profile: null,
+            prefs: null,
+            games: [0, 1, 2, 3].map((i) => ({
+              gameId: `gid_${i}`,
+              entry: {
+                gameId: `gid_${i}`,
+                title: `G${i}`,
+                kyu: 15,
+                playerColor: 'black',
+                studyMode: false,
+                moveCount: 2,
+                updatedAt: i === 1 ? 'not-valid' : i + 1,
+              },
+              snapshot: {
+                sgf: '(;GM[1]FF[4]SZ[19];B[dd])',
+                playerColor: 'black',
+                studyMode: false,
+                updatedAt: 2000,
+              },
+              updatedAt: 2000,
+            })),
+            deletedGameIds: [],
+            mistakes: [],
+            deletedMistakeIds: [],
+          });
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const onApply = vi.fn();
+    const { result } = renderHook(() =>
+      useCloudSync({
+        userId: 'u_mixed_bad',
+        authEnabled: true,
+        profile: { currentKyu: 15, wins: 0, losses: 0, streak: 0, bestKyu: null, mistakeTagCounts: {} },
+        recentGames: [],
+        mistakes: [],
+        prefs: {
+          themeMode: 'night',
+          soundEnabled: true,
+          boardPerspective: 'tilt',
+          showMoveNumbers: false,
+        },
+        onApplyCloudSnapshot: onApply,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(onApply).not.toHaveBeenCalled();
+    expect(result.current.syncedUserId).toBeNull();
+    expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}gid_1`)).toContain('B[qd]');
   });
 });
