@@ -22,7 +22,7 @@ import type {
 } from '../shared/types';
 import { formatCompactCreditsBadge } from '../shared/credits';
 import { formatStandardRankForLocale } from '../shared/i18n';
-import { applyCloudLocalePreference } from './i18n';
+import { applyCloudLocalePreference, getActiveLocale, i18n } from './i18n';
 import { AccountModal, type AccountModalTab } from './components/AccountModal';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import { CharacterAvatar } from './components/CharacterAvatar';
@@ -309,8 +309,17 @@ export default function App() {
   );
   const onAnalyzeVariationToolRef = useRef<
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
-  >(async () => ({ error: '棋力引擎准备中，请稍候' }));
+  >(async () => ({ error: i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReady') }));
   const clearPresentationRef = useRef<() => void>(() => {});
+  const prevLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+    factsMapRef.current.clear();
+    setActiveFact(null);
+    clearPresentationRef.current();
+    setTacticalOverlay(null);
+  }, [locale]);
   const dismissedMistakeNodeIdsRef = useRef<Set<string>>(new Set());
   const lastAutoReviewKeyRef = useRef<string | null>(null);
   const drillStateRef = useRef<DrillSessionState | null>(initialDrillState);
@@ -1061,8 +1070,11 @@ export default function App() {
   const canHumanPlayNow = boardModeState.canHumanPlay;
 
   const liveSelectionContext = useMemo(
-    () => (selectedPoints.length > 0 ? buildBoardSelectionContext19(currentBoard, selectedPoints) : null),
-    [boardVersion, currentBoard, selectedPoints],
+    () =>
+      selectedPoints.length > 0
+        ? buildBoardSelectionContext19(currentBoard, selectedPoints, { locale })
+        : null,
+    [boardVersion, currentBoard, selectedPoints, locale],
   );
 
   const { evaluateMoveNode } = coachActions;
@@ -1697,7 +1709,11 @@ export default function App() {
                     : '';
                 showToast(t('game.toastLinkCopied', { suffix }));
               } catch {
-                showToast(`当前链接：${window.location.pathname}${window.location.search}`);
+                showToast(
+                  t('hookErrors.currentLink', {
+                    url: `${window.location.pathname}${window.location.search}`,
+                  }),
+                );
               }
             }}
             onOpenNewGame={() => setOpenDialog('new_game')}

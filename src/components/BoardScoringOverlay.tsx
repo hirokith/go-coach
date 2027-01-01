@@ -280,7 +280,11 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
         ? t('scoring.dialogConfirm')
         : t('scoring.dialogResult');
 
-  const lossStampChar = marginVal !== null && marginVal <= 3.5 ? '惜' : '悟';
+  const lossStampChar =
+    marginVal !== null && marginVal <= 3.5
+      ? t('scoringStamps.lossClose')
+      : t('scoringStamps.lossLearn');
+  const stampTextSize = locale === 'en' ? 'text-sm tracking-wide font-sans font-extrabold' : 'text-4xl';
 
   const blackIsPlayer = playerNumColor === BLACK;
   const whiteIsPlayer = playerNumColor === WHITE;
@@ -419,15 +423,15 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           <div className="mt-3 flex items-center gap-3">
             {mode === 'finished' && isHumanVsAi ? (
               isDraw ? (
-                <span className="go-seal-gold go-font-brush grid h-14 w-14 shrink-0 place-items-center rounded-md text-4xl leading-none">
-                  和
+                <span className={`go-seal-gold go-font-brush grid h-14 w-14 shrink-0 place-items-center rounded-md leading-none ${stampTextSize}`}>
+                  {t('scoringStamps.draw')}
                 </span>
               ) : isPlayerWin ? (
-                <span className="go-seal go-font-brush grid h-14 w-14 shrink-0 rotate-[-4deg] place-items-center rounded-md text-4xl leading-none ring-2 ring-amber-300/60 shadow-[0_0_24px_-4px_rgba(239,68,68,0.62)]">
-                  胜
+                <span className={`go-seal go-font-brush grid h-14 w-14 shrink-0 rotate-[-4deg] place-items-center rounded-md leading-none ring-2 ring-amber-300/60 shadow-[0_0_24px_-4px_rgba(239,68,68,0.62)] ${stampTextSize}`}>
+                  {t('scoringStamps.win')}
                 </span>
               ) : (
-                <span className="go-font-brush grid h-14 w-14 shrink-0 rotate-[-2deg] place-items-center rounded-md border-2 border-sky-300/45 bg-[linear-gradient(180deg,rgba(68,94,148,0.46),rgba(30,42,68,0.68))] text-4xl leading-none text-sky-100 shadow-[inset_0_0_0_1px_rgba(224,242,254,0.18),0_6px_16px_-6px_rgba(0,0,0,0.65)]">
+                <span className={`go-font-brush grid h-14 w-14 shrink-0 rotate-[-2deg] place-items-center rounded-md border-2 border-sky-300/45 bg-[linear-gradient(180deg,rgba(68,94,148,0.46),rgba(30,42,68,0.68))] leading-none text-sky-100 shadow-[inset_0_0_0_1px_rgba(224,242,254,0.18),0_6px_16px_-6px_rgba(0,0,0,0.65)] ${stampTextSize}`}>
                   {lossStampChar}
                 </span>
               )

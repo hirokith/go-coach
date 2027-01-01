@@ -303,4 +303,55 @@ test.describe('i18n auto-detection & multi-ruleset', () => {
 
     await context.close();
   });
+
+  test('Japanese 3rd-line move shows localized Hikaru greeting and Japanese commentary', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      locale: 'ja-JP',
+      viewport: { width: 1280, height: 840 },
+    });
+    const page = await context.newPage();
+    await installMockKataGoWorker(page);
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+
+    await page.getByRole('button', { name: '対局開始' }).click();
+    const board = page.locator('svg[aria-label="19路囲碁盤"]');
+    await expect(board).toBeVisible();
+
+    // Play R14 (x=16, y=5) — 3rd line move from right side
+    const box = await board.boundingBox();
+    if (!box) throw new Error('Board SVG boundingBox unavailable');
+    await page.mouse.click(
+      box.x + ((44 + 16 * 52) / 1024) * box.width,
+      box.y + ((44 + 5 * 52) / 1024) * box.height,
+    );
+
+    // Wait for Japanese 3rd-line commentary pill for move 1 (R14) to appear
+    await expect(
+      page.getByText('三線の実利重視の手で、隅や辺の根拠を堅実に確保します').first(),
+    ).toBeVisible({ timeout: 8000 });
+
+    // Ensure Sai coach panel shows localized name ヒカル (NOT 小光) and Japanese move commentary
+    const bodyText = await page.locator('body').innerText();
+    expect(bodyText).toContain('ヒカル');
+    expect(bodyText).not.toContain('小光');
+    expect(bodyText).not.toContain('三线实地着法');
+    expect(bodyText).not.toContain('稳健抢占角边根据地');
+    expect(bodyText).not.toContain('抢占');
+    expect(bodyText).not.toContain('着法');
+
+    // Select D16 (x=3, y=3) via 囲む -> 完了 and verify localized region name 左上隅 (NOT 左上角)
+    await page.getByRole('button', { name: '囲む' }).click();
+    await page.mouse.click(
+      box.x + ((44 + 3 * 52) / 1024) * box.width,
+      box.y + ((44 + 3 * 52) / 1024) * box.height,
+    );
+    await page.getByRole('button', { name: '完了' }).click();
+    await expect(page.getByText(/左上隅/).first()).toBeVisible({ timeout: 5000 });
+    const afterSelectText = await page.locator('body').innerText();
+    expect(afterSelectText).not.toContain('左上角');
+    await context.close();
+  });
 });

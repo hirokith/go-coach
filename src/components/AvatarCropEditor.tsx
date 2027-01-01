@@ -6,7 +6,9 @@
  * - Canvas 导出 256×256 WebP（不支持时回退 PNG），天然去除 EXIF 元数据并控制在 512KB 以内；
  * - 支持一键恢复默认近藤光头像，上传失败保留原头像。
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { RotateCcw, Upload, ZoomIn } from 'lucide-react';
 import { HIKARU_CHARACTER } from '../core/characters';
 import { Button } from './ui/TouchControls';
@@ -29,6 +31,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
   onReset,
   disabled = false,
 }) => {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
@@ -89,11 +92,11 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('请选择 JPEG、PNG 或 WebP 格式的图片');
+      setError(t('avatar.errFormat'));
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setError('原图过大，请选择 10MB 以内的图片');
+      setError(t('avatar.errTooLarge'));
       return;
     }
     revokeSourceUrl();
@@ -109,7 +112,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
     };
     img.onerror = () => {
       revokeSourceUrl();
-      setError('无法读取该图片，请换一张重试');
+      setError(t('avatar.errReadFail'));
     };
     img.src = url;
   };
@@ -159,7 +162,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
       canvas.width = EXPORT_SIZE;
       canvas.height = EXPORT_SIZE;
       const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('浏览器不支持头像裁剪，请换用现代浏览器');
+      if (!ctx) throw new Error(t('avatar.errNoCanvas'));
 
       const baseScale = Math.max(EXPORT_SIZE / naturalSize.w, EXPORT_SIZE / naturalSize.h);
       const drawW = naturalSize.w * baseScale * zoom;
@@ -181,7 +184,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
             canvas.toBlob(
               (fallback) => {
                 if (fallback) resolve(fallback);
-                else reject(new Error('导出头像图片失败'));
+                else reject(new Error(t('avatar.errExportFail')));
               },
               'image/png',
             );
@@ -194,7 +197,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
       await onUpload(blob);
       clearDraft();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '头像保存失败，已保留原头像');
+      setError(err instanceof Error ? err.message : t('avatar.errSaveFail'));
     } finally {
       setBusy(false);
     }
@@ -207,7 +210,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
       await onReset();
       clearDraft();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '恢复默认头像失败');
+      setError(err instanceof Error ? err.message : t('avatar.errResetFail'));
     } finally {
       setBusy(false);
     }
@@ -234,12 +237,12 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
             sourceUrl ? 'cursor-grab touch-none active:cursor-grabbing' : '',
           ].join(' ')}
           role="group"
-          aria-label="头像预览与裁剪区"
+          aria-label={t('avatar.cropAria')}
         >
           {sourceUrl && naturalSize ? (
             <img
               src={sourceUrl}
-              alt="待裁剪头像预览"
+              alt={t('avatar.previewAlt')}
               draggable={false}
               className="pointer-events-none absolute top-1/2 left-1/2 max-w-none select-none"
               style={{
@@ -251,7 +254,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
           ) : (
             <img
               src={displayedFallback}
-              alt="当前头像"
+              alt={t('avatar.currentAlt')}
               draggable={false}
               className="h-full w-full object-cover object-top select-none"
             />
@@ -260,15 +263,13 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
 
         <div className="flex w-full flex-1 flex-col gap-2.5">
           <div className="text-xs text-[var(--go-text-2)]">
-            {sourceUrl
-              ? '拖动圆框内图片调整位置，滑杆缩放后点击“保存头像”。'
-              : '支持 JPEG / PNG / WebP，保存时自动裁剪为 256×256 正圆头像。'}
+            {sourceUrl ? t('avatar.dragHint') : t('avatar.uploadHint')}
           </div>
 
           {sourceUrl && (
             <label className="flex items-center gap-2 text-xs text-[var(--go-text-2)]">
               <ZoomIn className="h-3.5 w-3.5 text-[var(--go-accent)]" />
-              <span>缩放</span>
+              <span>{t('avatar.zoomLabel')}</span>
               <input
                 type="range"
                 min={1}
@@ -276,7 +277,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
                 step={0.05}
                 value={zoom}
                 onChange={(e) => handleZoomChange(Number(e.target.value))}
-                aria-label="缩放头像"
+                aria-label={t('avatar.zoomAria')}
                 className="flex-1 accent-[var(--go-accent)]"
               />
               <span className="w-10 text-right tabular-nums">{zoom.toFixed(1)}x</span>
@@ -291,7 +292,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>{sourceUrl ? '换一张' : '上传头像'}</span>
+              <span>{sourceUrl ? t('avatar.changeBtn') : t('avatar.uploadBtn')}</span>
             </Button>
 
             {sourceUrl && (
@@ -302,10 +303,10 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
                   disabled={disabled || busy}
                   onClick={() => void handleSaveCrop()}
                 >
-                  <span>{busy ? '保存中…' : '保存头像'}</span>
+                  <span>{busy ? t('avatar.savingBtn') : t('avatar.saveBtn')}</span>
                 </Button>
                 <Button variant="ghost" size="sm" disabled={busy} onClick={clearDraft}>
-                  <span>取消</span>
+                  <span>{t('avatar.cancelBtn')}</span>
                 </Button>
               </>
             )}
@@ -318,7 +319,7 @@ export const AvatarCropEditor: React.FC<AvatarCropEditorProps> = ({
                 onClick={() => void handleReset()}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>恢复默认头像</span>
+                <span>{t('avatar.resetBtn')}</span>
               </Button>
             )}
           </div>

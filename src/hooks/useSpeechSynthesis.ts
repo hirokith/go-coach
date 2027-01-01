@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppLocale } from '../../shared/i18n';
 import { KOKORO_VOICE_IDS, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
+import { i18n } from '../i18n';
 import type {
   TtsRuntimeDevice,
   TtsWorkerRequest,
@@ -436,7 +437,13 @@ export function useSpeechSynthesis(initialEnabled = false, locale: AppLocale = '
       nextPlayTimeRef.current = 0;
       pendingFallbackTextRef.current = { requestId: myReqId, messageId, text: cleaned };
       setSpeakingId(messageId);
-      setTtsStatusLabel(ttsDevice === 'webgpu' || ttsDevice === 'wasm' ? '合成中…' : '准备语音引擎…');
+      setTtsStatusLabel(
+        i18n.getFixedT(locale)(
+          ttsDevice === 'webgpu' || ttsDevice === 'wasm'
+            ? 'hookErrors.ttsSynthesizing'
+            : 'hookErrors.ttsPreparing',
+        ),
+      );
 
       const payload: TtsWorkerRequest = {
         type: 'synthesize',

@@ -2,6 +2,7 @@
  * 日本語辞書
  */
 import type { AppMessages } from './zh-CN';
+import coreJa from './core/ja';
 
 const ja: AppMessages = {
   common: {
@@ -971,6 +972,7 @@ const ja: AppMessages = {
     otpExpiry: '有効期限は {{minutes}} 分です。心当たりがない場合は破棄してください。',
     otpFooter: '弈境 · sai.tensio.cc',
   },
+  ...coreJa,
 };
 
 export default ja;

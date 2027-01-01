@@ -12,6 +12,7 @@ import {
 } from '../core/tacticalOverlay19';
 import type { FactCacheEntry } from '../core/workbenchHelpers';
 import { type EngineReadyStatus, isEngineCancelledError, type KataGoClient19 } from '../engine/client';
+import { getActiveLocale, i18n } from '../i18n';
 import type { EvaluateMoveNodeFn } from './useCoachActions';
 
 export interface UseSmartHintOptions {
@@ -61,7 +62,7 @@ export function useSmartHint(opts: UseSmartHintOptions) {
     }
     const engine = engineRef.current;
     if (!engine || !engineReady) {
-      showToast('棋力引擎准备中，请稍候');
+      showToast(i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReady'));
       return;
     }
     const myEpoch = gameEpochRef.current;
@@ -89,11 +90,15 @@ export function useSmartHint(opts: UseSmartHintOptions) {
       if (model) {
         showTacticalOverlay(model);
       } else {
-        showToast('当前局面暂无推荐落点（可能已接近终局）');
+        showToast(i18n.getFixedT(getActiveLocale())('hookErrors.hintNoMoves'));
       }
     } catch (err) {
       if (isEngineCancelledError(err) || gameEpochRef.current !== myEpoch) return;
-      showToast(err instanceof Error ? err.message : '推算推荐落点失败');
+      showToast(
+        err instanceof Error
+          ? err.message
+          : i18n.getFixedT(getActiveLocale())('hookErrors.hintFailed'),
+      );
     } finally {
       setHintLoading(false);
     }

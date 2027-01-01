@@ -7,6 +7,7 @@
  * - 退出登录或切号时立即清空内存资料缓存并更新 `accountSessionKey`。
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   type AuthSessionResponse,
   type AuthUserProfile,
@@ -14,7 +15,7 @@ import {
   type SendEmailOtpResponse,
   type VerifyEmailOtpResponse,
 } from '../../shared/account';
-import { getActiveLocale } from '../i18n';
+import { getActiveLocale, i18n } from '../i18n';
 
 function resolveApiBase(): string {
   const explicitBase = (import.meta as { env?: { VITE_WORKER_ORIGIN?: string } }).env
@@ -59,7 +60,24 @@ async function readErrorMessage(res: Response, fallback: string): Promise<string
   return fallback;
 }
 
+export function resolveLocalizedDisplayName(
+  user: Pick<AuthUserProfile, 'displayName' | 'effectiveDisplayName'> | null | undefined,
+  defaultName: string,
+): string {
+  const customName = (user?.displayName ?? '').trim();
+  if (customName) return customName;
+  if (
+    user?.effectiveDisplayName &&
+    user.effectiveDisplayName !== DEFAULT_PLAYER_DISPLAY_NAME
+  ) {
+    return user.effectiveDisplayName;
+  }
+  return defaultName;
+}
+
 export function useAuth(): UseAuthResult {
+  const { i18n: reactI18n } = useTranslation();
+  const activeLocaleForHook = getActiveLocale() || reactI18n.resolvedLanguage;
   const [user, setUser] = useState<AuthUserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [authEnabled, setAuthEnabled] = useState(false);
@@ -116,7 +134,9 @@ export function useAuth(): UseAuthResult {
         body: JSON.stringify({ ...args, locale }),
       });
       if (!res.ok) {
-        throw new Error(await readErrorMessage(res, '验证码发送失败，请稍后重试'));
+        throw new Error(
+          await readErrorMessage(res, i18n.getFixedT(getActiveLocale())('hookErrors.otpSendFail')),
+        );
       }
       return (await res.json()) as SendEmailOtpResponse;
     },
@@ -135,7 +155,9 @@ export function useAuth(): UseAuthResult {
         body: JSON.stringify(args),
       });
       if (!res.ok) {
-        throw new Error(await readErrorMessage(res, '验证码校验失败，请重试'));
+        throw new Error(
+          await readErrorMessage(res, i18n.getFixedT(getActiveLocale())('hookErrors.otpVerifyFail')),
+        );
       }
       const data = (await res.json()) as VerifyEmailOtpResponse;
       const normalized = normalizeUserAvatar(data.user);
@@ -172,7 +194,12 @@ export function useAuth(): UseAuthResult {
         body: JSON.stringify({ displayName }),
       });
       if (!res.ok) {
-        throw new Error(await readErrorMessage(res, '保存昵称失败，请重试'));
+        throw new Error(
+          await readErrorMessage(
+            res,
+            i18n.getFixedT(getActiveLocale())('hookErrors.nicknameSaveFail'),
+          ),
+        );
       }
       const data = (await res.json()) as { ok: true; user: AuthUserProfile };
       const normalized = normalizeUserAvatar(data.user) ?? data.user;
@@ -193,7 +220,12 @@ export function useAuth(): UseAuthResult {
         body: form,
       });
       if (!res.ok) {
-        throw new Error(await readErrorMessage(res, '上传头像失败，已保留原头像'));
+        throw new Error(
+          await readErrorMessage(
+            res,
+            i18n.getFixedT(getActiveLocale())('hookErrors.avatarUploadFail'),
+          ),
+        );
       }
       const data = (await res.json()) as { ok: true; user: AuthUserProfile };
       const normalized = normalizeUserAvatar(data.user) ?? data.user;
@@ -209,7 +241,9 @@ export function useAuth(): UseAuthResult {
       credentials: 'include',
     });
     if (!res.ok) {
-      throw new Error(await readErrorMessage(res, '恢复默认头像失败，请重试'));
+      throw new Error(
+        await readErrorMessage(res, i18n.getFixedT(getActiveLocale())('hookErrors.avatarResetFail')),
+      );
     }
     const data = (await res.json()) as { ok: true; user: AuthUserProfile };
     const normalized = normalizeUserAvatar(data.user) ?? data.user;
@@ -217,12 +251,15 @@ export function useAuth(): UseAuthResult {
     return normalized;
   }, [normalizeUserAvatar]);
 
+  const defaultPlayerName = i18n.getFixedT(activeLocaleForHook)('common.characters.hikaruShort');
+  const displayName = resolveLocalizedDisplayName(user, defaultPlayerName);
+
   return {
     user,
     loading,
     authEnabled,
     turnstileSiteKey,
-    displayName: user?.effectiveDisplayName || DEFAULT_PLAYER_DISPLAY_NAME,
+    displayName,
     avatarUrl: user?.avatarUrl ?? null,
     accountSessionKey: user?.id ?? 'guest',
     refreshSession,

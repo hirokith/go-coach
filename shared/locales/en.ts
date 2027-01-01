@@ -2,6 +2,7 @@
  * English locale dictionary
  */
 import type { AppMessages } from './zh-CN';
+import coreEn from './core/en';
 
 const en: AppMessages = {
   common: {
@@ -971,6 +972,7 @@ const en: AppMessages = {
     otpExpiry: 'This code expires in {{minutes}} minutes. If you did not request it, ignore this email.',
     otpFooter: 'Yijing Go · sai.tensio.cc',
   },
+  ...coreEn,
 };
 
 export default en;

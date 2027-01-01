@@ -2,6 +2,7 @@
  * 한국어 사전
  */
 import type { AppMessages } from './zh-CN';
+import coreKo from './core/ko';
 
 const ko: AppMessages = {
   common: {
@@ -971,6 +972,7 @@ const ko: AppMessages = {
     otpExpiry: '인증코드는 {{minutes}}분 동안 유효합니다. 본인이 요청하지 않았다면 무시하세요.',
     otpFooter: '이경 · sai.tensio.cc',
   },
+  ...coreKo,
 };
 
 export default ko;

@@ -4,6 +4,7 @@
  * - 模式 B：印刷手数棋谱 -> 结合 `@paddleocr/paddleocr-js` 手数/附注识别 + 19 路规则闭合校验 -> 逐手对局 SGF
  */
 import type { PlayerColor } from '../../shared/types';
+import { getActiveLocale, i18n } from '../i18n';
 import { BLACK, N, pt, ptToCoord, WHITE } from '../core/board19';
 import { GameTree19 } from '../core/sgf';
 import type { GridIntersectionPatch } from './homography';
@@ -121,11 +122,15 @@ export function validateAndBuildNumberedKifuSgf19(opts: {
     const expectedColor: 1 | 2 =
       (num % 2 === 1) ? startColor : (startColor === BLACK ? WHITE : BLACK);
 
+    const t = i18n.getFixedT(getActiveLocale());
     if (!entries || entries.length === 0) {
       issues.push({
         moveNum: num,
         kind: 'missing',
-        messageZh: `未识别到第 ${num} 手（应为${expectedColor === BLACK ? '黑' : '白'}棋），可在右侧棋盘点选补标`,
+        messageZh: t('ocr.missing', {
+          num,
+          color: expectedColor === BLACK ? t('ocr.black') : t('ocr.white'),
+        }),
       });
       // 插入虚着保持后续奇偶手黑白颜色不乱
       tree.pass();
@@ -136,7 +141,7 @@ export function validateAndBuildNumberedKifuSgf19(opts: {
       issues.push({
         moveNum: num,
         kind: 'duplicate',
-        messageZh: `第 ${num} 手在多个位置重复出现，已取第一处`,
+        messageZh: t('ocr.duplicate', { num }),
       });
     }
 
@@ -147,7 +152,11 @@ export function validateAndBuildNumberedKifuSgf19(opts: {
         issues.push({
           moveNum: num,
           kind: 'color_mismatch',
-          messageZh: `第 ${num} 手按顺序应为${expectedColor === BLACK ? '黑' : '白'}子，但图像颜色偏${picked.stone === 'black' ? '黑' : '白'}`,
+          messageZh: t('ocr.colorMismatch', {
+            num,
+            expected: expectedColor === BLACK ? t('ocr.black') : t('ocr.white'),
+            detected: picked.stone === 'black' ? t('ocr.black') : t('ocr.white'),
+          }),
         });
       }
     }
@@ -159,7 +168,7 @@ export function validateAndBuildNumberedKifuSgf19(opts: {
       issues.push({
         moveNum: num,
         kind: 'illegal_move',
-        messageZh: `第 ${num} 手落在 ${ptToCoord(p)} 当前不合法（可能漏记了前置提子手）`,
+        messageZh: t('ocr.illegalMove', { num, coord: ptToCoord(p) }),
       });
     } else {
       validMoveCount++;

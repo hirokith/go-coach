@@ -1,7 +1,9 @@
 /**
  * 错题闯关与对弈实时错手试改会话数据结构与初始化工厂
  */
-import { formatRefutationClauseZh, type MoveFactSheet, type PlayerColor } from '../../shared/types';
+import type { MoveFactSheet, PlayerColor } from '../../shared/types';
+import { getActiveLocale, i18n } from '../i18n';
+import { formatLocalizedRefutationClause } from './explain19';
 import type { MistakeDrillItem } from './mistakeBook';
 import type { DirectionHintInfo, FullMistakeExplanation } from './progressiveHint19';
 
@@ -79,10 +81,14 @@ export function extractChosenGoodMoveNoteZh(
   explanation: FullMistakeExplanation,
 ): string | undefined {
   if (solvedCoord === expectedCoord || !tryFact) return undefined;
+  const t = i18n.getFixedT(getActiveLocale());
   const candidate =
     tryFact.tacticalNotesZh[0]?.trim() ||
     (tryFact.areaPurpose
-      ? `可在${tryFact.areaPurpose.regionZh}${tryFact.areaPurpose.kindZh}`
+      ? t('drill.areaPurposeGood', {
+          region: tryFact.areaPurpose.regionZh,
+          kind: tryFact.areaPurpose.kindZh,
+        })
       : '');
   if (!candidate) return undefined;
   if (explanation.whyBestGoodZh.some((line) => line === candidate || line.includes(candidate))) {
@@ -101,11 +107,13 @@ export function buildLiveMistakeSolvedBrief(args: {
   playerDisplayName?: string;
 }): LiveMistakeSolvedBrief {
   const { drill, solvedCoord, quality, tryFact, explanation } = args;
-  const playerName = (args.playerDisplayName ?? '').trim() || '小光';
+  const t = i18n.getFixedT(getActiveLocale());
+  const playerName =
+    (args.playerDisplayName ?? '').trim() || t('common.characters.hikaruShort');
   const headlineZh =
     quality === 'best'
-      ? `漂亮，${playerName}！${solvedCoord} 正是最佳一选`
-      : `好手！${solvedCoord} 已化解失误`;
+      ? t('drill.solvedBest', { name: playerName, coord: solvedCoord })
+      : t('drill.solvedGood', { coord: solvedCoord });
   const chosenMoveNoteZh = extractChosenGoodMoveNoteZh(
     solvedCoord,
     drill.expectedCoord,
@@ -188,8 +196,12 @@ export function buildLiveMistakeSession(args: {
   fact: MoveFactSheet;
 }): DrillSessionState {
   const { gameId, gameTitle, mistakeNodeId, parentNodeId, fact } = args;
+  const t = i18n.getFixedT(getActiveLocale());
   const noteZh = fact.refutation?.consequenceZh
-    ? `实战走 ${fact.playedCoord} 后，${formatRefutationClauseZh(fact.refutation, '对方可')}`
+    ? t('explain.refutation.afterPlayed', {
+        coord: fact.playedCoord,
+        clause: formatLocalizedRefutationClause(fact.refutation, 'opponent'),
+      })
     : fact.tacticalNotesZh[0];
 
   return {

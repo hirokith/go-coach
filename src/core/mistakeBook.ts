@@ -4,12 +4,9 @@
  * 自动精选对弈与复盘中本地引擎识别出的高价值失误/恶手（默认亏损 ≥ 4.0 目，或细棋胜率暴跌 ≥ 15% 且亏 ≥ 2.5 目），
  * 自动过滤缓手、大局已定的垃圾时间以及深官子低价值波动，并按局部合并、单局上限与教学重要度排序。
  */
-import {
-  formatRefutationClauseZh,
-  type MoveFactSheet,
-  type MoveGrade,
-  type PlayerColor,
-} from '../../shared/types';
+import type { MoveFactSheet, MoveGrade, PlayerColor } from '../../shared/types';
+import { getActiveLocale, i18n } from '../i18n';
+import { formatLocalizedRefutationClause, getGradeLabel } from './explain19';
 
 const MISTAKE_BOOK_STORAGE_KEY = 'go-coach:mistake-book-v1';
 const MISTAKE_BOOK_PURGED_V2_KEY = 'go-coach:mistake-book-purged-v2';
@@ -269,12 +266,15 @@ function readRawMistakeBook(): MistakeDrillItem[] {
       out.push({
         id: x.id,
         gameId: x.gameId,
-        gameTitle: typeof x.gameTitle === 'string' ? x.gameTitle : '对弈错题',
+        gameTitle:
+        typeof x.gameTitle === 'string'
+          ? x.gameTitle
+          : i18n.getFixedT(getActiveLocale())('drill.defaultGameTitle'),
         moveNum: x.moveNum,
         mover: x.mover,
         playerRankLabel: typeof x.playerRankLabel === 'string' ? x.playerRankLabel : '',
         grade,
-        gradeLabelZh: typeof x.gradeLabelZh === 'string' ? x.gradeLabelZh : '失误',
+        gradeLabelZh: typeof x.gradeLabelZh === 'string' ? x.gradeLabelZh : getGradeLabel('mistake'),
         ptLoss: x.ptLoss,
         ...(wrLossPct !== undefined ? { wrLossPct } : {}),
         ...(phase !== undefined ? { phase } : {}),
@@ -348,8 +348,14 @@ export function recordMistakeFromFact(args: {
 
   const noteZh =
     fact.refutation?.consequenceZh
-      ? `实战走 ${fact.playedCoord} 后，${formatRefutationClauseZh(fact.refutation, '对方可')}`
-      : fact.tacticalNotesZh[0] ?? `此手亏损约 ${fact.ptLoss.toFixed(1)} 目`;
+      ? i18n.getFixedT(getActiveLocale())('explain.refutation.afterPlayed', {
+          coord: fact.playedCoord,
+          clause: formatLocalizedRefutationClause(fact.refutation, 'opponent'),
+        })
+      : fact.tacticalNotesZh[0] ??
+        i18n.getFixedT(getActiveLocale())('drill.fallbackNoteLoss', {
+          loss: fact.ptLoss.toFixed(1),
+        });
 
   const item: MistakeDrillItem = {
     id,

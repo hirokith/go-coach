@@ -5,6 +5,7 @@
  * - 弈客：校验分享链接白名单后，经同源 Worker `/api/yike-sgf`（Cloudflare Browser Run + R2 缓存）提取 SGF。
  */
 import { parseYikeShareUrl } from '../../shared/yike';
+import { getActiveLocale, i18n } from '../i18n';
 
 const FOX_FETCH_CHESS_URL = 'https://h5.foxwq.com/yehuDiamond/chessbook_local/YHWQFetchChess';
 const CHESS_ID_RE = /^\d{10,24}$/;
@@ -43,7 +44,8 @@ export async function fetchFoxSgf(
   chessId: string,
   opts: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<string> {
-  if (!CHESS_ID_RE.test(chessId)) throw new Error('野狐棋谱编号格式不正确');
+  const t = i18n.getFixedT(getActiveLocale());
+  if (!CHESS_ID_RE.test(chessId)) throw new Error(t('foxwq.invalidId'));
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 12_000);
@@ -52,20 +54,20 @@ export async function fetchFoxSgf(
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`野狐棋谱服务暂时不可用（HTTP ${res.status}），可改用本地 SGF 文件导入`);
+      throw new Error(t('foxwq.serviceUnavailable', { status: res.status }));
     }
     const data = (await res.json()) as FoxFetchChessResponse;
     const sgf = typeof data.chess === 'string' ? data.chess.trim() : '';
     if (data.result !== 0 || !sgf.startsWith('(;')) {
-      throw new Error('没有找到这盘棋谱，请确认分享链接完整，或改用本地 SGF 文件导入');
+      throw new Error(t('foxwq.notFound'));
     }
     return sgf;
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('连接野狐超时，请检查网络后重试');
+      throw new Error(t('foxwq.timeout'));
     }
     if (err instanceof TypeError) {
-      throw new Error('无法连接野狐服务器，请检查网络后重试');
+      throw new Error(t('foxwq.networkError'));
     }
     throw err;
   } finally {
@@ -83,6 +85,7 @@ export async function fetchYikeSgf(
   canonicalUrl: string,
   opts: { passcode?: string; timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<string> {
+  const t = i18n.getFixedT(getActiveLocale());
   const headers: Record<string, string> = {};
   const trimmedCode = opts.passcode?.trim() ?? '';
   if (trimmedCode) {
@@ -108,22 +111,20 @@ export async function fetchYikeSgf(
     }
 
     if (!res.ok) {
-      throw new Error(
-        data?.error || `弈客棋谱提取失败（HTTP ${res.status}），可打开原网页点「下载」后导入`,
-      );
+      throw new Error(data?.error || t('foxwq.yikeExtractFail', { status: res.status }));
     }
 
     const sgf = typeof data?.sgf === 'string' ? data.sgf.trim() : '';
     if (!sgf.startsWith('(;')) {
-      throw new Error('未能从该弈客页面提取到有效棋谱，可打开原网页点「下载」后导入');
+      throw new Error(t('foxwq.yikeEmpty'));
     }
     return sgf;
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('提取弈客棋谱超时，请稍候重试或打开原网页点「下载」后导入');
+      throw new Error(t('foxwq.yikeTimeout'));
     }
     if (err instanceof TypeError) {
-      throw new Error('无法连接星弈服务，请检查网络后重试');
+      throw new Error(t('foxwq.yikeNetworkError'));
     }
     throw err;
   } finally {
