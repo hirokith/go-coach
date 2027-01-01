@@ -83,7 +83,7 @@ export interface UseWorkbenchNavigationOptions {
   scoringState: ActiveScoringState | null;
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
   judgmentOpen: boolean;
-  setJudgmentOpen: Dispatch<SetStateAction<boolean>>;
+  setJudgmentOpen: (open: boolean) => void;
   resetJudgmentForGameSwitch: () => void;
   beginGameSwitch?: () => number;
   abortAiInFlight: () => void;
@@ -110,6 +110,8 @@ export interface UseWorkbenchNavigationOptions {
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>;
   setReviewTask: Dispatch<SetStateAction<ReviewTaskProgress | null>>;
   setRecentGames: Dispatch<SetStateAction<RecentGameEntry[]>>;
+  hasActiveOverlay?: boolean;
+  onDismissActiveOverlay?: () => void;
 }
 
 export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
@@ -163,6 +165,8 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     setMobileNavOpen,
     setReviewTask,
     setRecentGames,
+    hasActiveOverlay = false,
+    onDismissActiveOverlay,
   } = opts;
 
   const openBoardRoute = useCallback(
@@ -234,7 +238,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       } else {
         pendingRouteJumpRef.current = null;
         setScoringState((prev) =>
-          prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+          prev?.mode === 'finished' ? (prev.overlayVisible ? { ...prev, overlayVisible: false } : prev) : null,
         );
         if (drillItem) {
           goToMainLineMove(treeRef.current, Math.max(0, drillItem.moveNum - 1));
@@ -336,6 +340,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     (view: 'home' | 'games' | 'drills' | 'stats', pushUrl = true) => {
       abortAiInFlight();
       setMobileNavOpen(false);
+      clearBoardOverlays();
       setJudgmentOpen(false);
       setAnnotateMode(false);
       setReviewTask(null);
@@ -349,6 +354,7 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     },
     [
       abortAiInFlight,
+      clearBoardOverlays,
       setActiveView,
       setAnnotateMode,
       setDrillState,
@@ -562,7 +568,9 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
 
       if (scoringState?.overlayVisible && e.key === 'Escape') {
         e.preventDefault();
-        if (scoringState.mode === 'confirming') {
+        if (onDismissActiveOverlay) {
+          onDismissActiveOverlay();
+        } else if (scoringState.mode === 'confirming') {
           setScoringState(null);
         } else {
           setScoringState((prev) => (prev ? { ...prev, overlayVisible: false } : null));
@@ -573,6 +581,12 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
       if (judgmentOpen && e.key === 'Escape') {
         e.preventDefault();
         setJudgmentOpen(false);
+        return;
+      }
+
+      if (hasActiveOverlay && onDismissActiveOverlay && e.key === 'Escape') {
+        e.preventDefault();
+        onDismissActiveOverlay();
         return;
       }
 
@@ -604,9 +618,11 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
     clearBoardOverlays,
     drillState,
     factsMapRef,
+    hasActiveOverlay,
     isWorkbenchView,
     judgmentOpen,
     newGameOpen,
+    onDismissActiveOverlay,
     photoModalOpen,
     presentationState,
     scoringState?.mode,

@@ -153,6 +153,20 @@ export function shouldKeepLiveSolvedBrief(args: {
   return currentDepth >= brief.moveNum && currentDepth <= maxDepth;
 }
 
+export function deriveVisibleLiveSolvedBrief(args: {
+  brief: LiveMistakeSolvedBrief | null;
+  hasDrill: boolean;
+  isPlayMatchActive: boolean;
+  gameId: string;
+  activeView: string;
+  studyMode: boolean;
+  currentDepth: number;
+  isHumanVsHuman: boolean;
+}): LiveMistakeSolvedBrief | null {
+  if (!args.brief || args.hasDrill || args.isPlayMatchActive) return null;
+  return shouldKeepLiveSolvedBrief(args) ? args.brief : null;
+}
+
 export function buildInitialTopCoords(primary: string, pv?: readonly string[]): string[] {
   if (primary) return [primary];
   const fallback = pv?.[0];

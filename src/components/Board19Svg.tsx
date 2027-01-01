@@ -30,6 +30,7 @@ import {
   type StoneNumColor,
   WHITE,
 } from '../core/board19';
+import { deriveBoardRenderMode } from '../core/boardMode';
 import type { PresentationBranch } from '../core/presentation19';
 import type { TacticalOptionBranch, TacticalOverlayModel } from '../core/tacticalOverlay19';
 import {
@@ -283,8 +284,8 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
   onCommitTacticalMove,
   onUndoAndPlayBest,
   onDismissTacticalOverlay,
-  scoringView = null,
-  territoryView = null,
+  scoringView: scoringViewProp = null,
+  territoryView: territoryViewProp = null,
   onDismissTerritoryView,
   onToggleDeadStoneChain,
   drillPlayedCoord = null,
@@ -329,7 +330,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
     at: number;
   } | null>(null);
 
-  const activePresentation = useMemo(() => {
+  const rawActivePresentation = useMemo(() => {
     if (!presentation || presentation.branch.frames.length === 0) return null;
     const total = presentation.branch.frames.length;
     const clamped = Math.max(1, Math.min(total, presentation.step));
@@ -342,7 +343,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
     };
   }, [presentation]);
 
-  const activeTactical = useMemo<{
+  const rawActiveTactical = useMemo<{
     model: TacticalOverlayModel;
     activeOption: TacticalOptionBranch;
     inactiveOptions: TacticalOptionBranch[];
@@ -365,42 +366,55 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
     };
   }, [tacticalOverlay]);
 
-  // 优先渲染战术透视静态数字基准盘面，其次逐帧推演盘面、静态历史预演盘面，最后为当前实战盘面
-  const isLegacyHistoricalPreview = Boolean(
-    !activeTactical && !activePresentation && demoBaseBoard && demoBaseBoard !== board,
+  const isSetupMode = setupTool !== null;
+  const renderMode = useMemo(
+    () =>
+      deriveBoardRenderMode({
+        setupActive: isSetupMode,
+        annotateMode,
+        hasTactical: Boolean(rawActiveTactical),
+        tacticalSource: rawActiveTactical?.model.source ?? null,
+        hasPresentation: Boolean(rawActivePresentation),
+        hasScoringOverlay: Boolean(scoringViewProp),
+        hasScoringScore: Boolean(scoringViewProp),
+        hasTerritory: Boolean(territoryViewProp),
+        hasDemo: Boolean(demo),
+        hasLegacyDemoBoard: Boolean(demoBaseBoard && demoBaseBoard !== board),
+        showLiberties,
+      }),
+    [
+      annotateMode,
+      board,
+      demo,
+      demoBaseBoard,
+      isSetupMode,
+      rawActivePresentation,
+      rawActiveTactical,
+      scoringViewProp,
+      showLiberties,
+      territoryViewProp,
+    ],
   );
+  const activeTactical = renderMode.showTactical ? rawActiveTactical : null;
+  const activePresentation = renderMode.showPresentation ? rawActivePresentation : null;
+  const scoringView = renderMode.showScoringView ? scoringViewProp : null;
+  const territoryView = renderMode.showTerritoryView ? territoryViewProp : null;
+
+  // 优先渲染战术透视静态数字基准盘面，其次逐帧推演盘面、静态历史预演盘面，最后为当前实战盘面
+  const isLegacyHistoricalPreview = renderMode.isLegacyHistoricalPreview;
   const renderBoard = activeTactical
     ? activeTactical.activeOption.baseBoard
     : activePresentation
       ? activePresentation.activeFrame.boardAfter
       : (demoBaseBoard ?? board);
-  const effectiveLastMove =
-    activeTactical || activePresentation || scoringView || territoryView
-      ? PASS
-      : isLegacyHistoricalPreview
-        ? renderBoard.lastMove
-        : lastMove;
-  const isSetupMode = setupTool !== null;
+  const effectiveLastMove = renderMode.hideLastMove
+    ? PASS
+    : isLegacyHistoricalPreview
+      ? renderBoard.lastMove
+      : lastMove;
   // 手数只标在实战盘面上；气数、支招/推演编号、点目形势与历史预演出现时隐藏，避免两套数字打架
-  const visibleMoveNumbers =
-    showLiberties ||
-    activeTactical ||
-    activePresentation ||
-    scoringView ||
-    territoryView ||
-    demo ||
-    isLegacyHistoricalPreview
-      ? null
-      : moveNumbers;
-  const isTacticalHint = activeTactical?.model.source === 'hint';
-  const isPreviewLocked = Boolean(
-    !isSetupMode &&
-      ((activeTactical && !isTacticalHint) ||
-        activePresentation ||
-        scoringView ||
-        territoryView ||
-        isLegacyHistoricalPreview),
-  );
+  const visibleMoveNumbers = renderMode.hideMoveNumbers ? null : moveNumbers;
+  const isPreviewLocked = renderMode.isPreviewLocked;
 
   useEffect(() => {
     setHoverPt(null);
@@ -410,14 +424,7 @@ const Board19SvgInner: React.FC<Board19SvgProps> = ({
     lastScrubSnapshotRef.current = null;
   }, [board, interactive, annotateMode, isPreviewLocked, isSetupMode]);
 
-  const fxSuppressed = Boolean(
-    activeTactical ||
-      activePresentation ||
-      scoringView ||
-      territoryView ||
-      isSetupMode ||
-      isLegacyHistoricalPreview,
-  );
+  const fxSuppressed = renderMode.suppressFx;
 
   useEffect(() => {
     const timers = fxTimersRef.current;

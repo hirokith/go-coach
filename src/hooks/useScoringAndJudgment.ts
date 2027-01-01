@@ -66,6 +66,9 @@ export interface UseScoringAndJudgmentOptions {
   setAnalyzingMove: Dispatch<SetStateAction<boolean>>;
   onClearBoardOverlays: () => void;
   onSnapshotSaved: (gameId: string, sgf: string) => void;
+  judgmentOpen?: boolean;
+  onJudgmentOpenChange?: (open: boolean) => void;
+  onScoringOverlayOpenChange?: (open: boolean) => void;
 }
 
 export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
@@ -99,29 +102,53 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     setAnalyzingMove,
     onClearBoardOverlays,
     onSnapshotSaved,
+    judgmentOpen: controlledJudgmentOpen,
+    onJudgmentOpenChange,
+    onScoringOverlayOpenChange,
   } = opts;
 
   const [scoringState, setScoringState] = useState<ActiveScoringState | null>(initialScoringState);
   const scoringStateRef = useRef<ActiveScoringState | null>(scoringState);
   scoringStateRef.current = scoringState;
 
-  const [judgmentOpen, setJudgmentOpen] = useState(false);
+  const [internalJudgmentOpen, setInternalJudgmentOpen] = useState(false);
+  const judgmentOpen = onJudgmentOpenChange ? Boolean(controlledJudgmentOpen) : internalJudgmentOpen;
+  const setJudgmentOpen = useCallback(
+    (open: boolean) => {
+      if (onJudgmentOpenChange) {
+        onJudgmentOpenChange(open);
+      } else {
+        setInternalJudgmentOpen(open);
+      }
+    },
+    [onJudgmentOpenChange],
+  );
   const [judgmentData, setJudgmentData] = useState<TerritoryJudgment19 | null>(null);
   const [judgmentLoading, setJudgmentLoading] = useState(false);
   const judgmentCacheRef = useRef<Map<string, TerritoryJudgment19>>(new Map());
   const judgmentReqEpochRef = useRef(0);
   const activeJudgmentReqIdRef = useRef<string | null>(null);
 
-  const resetJudgmentForGameSwitch = useCallback(() => {
-    judgmentReqEpochRef.current += 1;
+  const cancelJudgmentRequest = useCallback(() => {
     if (activeJudgmentReqIdRef.current) {
+      judgmentReqEpochRef.current += 1;
       engineRef.current?.cancel(activeJudgmentReqIdRef.current);
       activeJudgmentReqIdRef.current = null;
     }
+    setJudgmentLoading((prev) => (prev ? false : prev));
+  }, [engineRef]);
+
+  const dismissConfirmingScoring = useCallback(() => {
+    setScoringState((prev) => (prev?.mode === 'confirming' ? null : prev));
+  }, []);
+
+  const resetJudgmentForGameSwitch = useCallback(() => {
+    judgmentReqEpochRef.current += 1;
+    cancelJudgmentRequest();
     setJudgmentOpen(false);
     setJudgmentData(null);
     setJudgmentLoading(false);
-  }, [engineRef]);
+  }, [cancelJudgmentRequest, setJudgmentOpen]);
 
   const refreshTerritoryJudgment = useCallback(
     async (node: GameNode19) => {
@@ -206,23 +233,31 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
 
   const handleToggleTerritoryJudgment = useCallback(() => {
     if (judgmentOpen) {
-      judgmentReqEpochRef.current += 1;
-      if (activeJudgmentReqIdRef.current) {
-        engineRef.current?.cancel(activeJudgmentReqIdRef.current);
-        activeJudgmentReqIdRef.current = null;
-      }
+      cancelJudgmentRequest();
       setJudgmentOpen(false);
-      setJudgmentLoading(false);
       return;
     }
     if (guidanceDisabledRef?.current) return;
-    onClearBoardOverlays();
-    setScoringState((prev) =>
-      prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
-    );
-    setJudgmentOpen(true);
+    if (onJudgmentOpenChange) {
+      onJudgmentOpenChange(true);
+    } else {
+      onClearBoardOverlays();
+      setScoringState((prev) =>
+        prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+      );
+      setInternalJudgmentOpen(true);
+    }
     void refreshTerritoryJudgment(treeRef.current.current);
-  }, [judgmentOpen, onClearBoardOverlays, refreshTerritoryJudgment, treeRef]);
+  }, [
+    cancelJudgmentRequest,
+    guidanceDisabledRef,
+    judgmentOpen,
+    onClearBoardOverlays,
+    onJudgmentOpenChange,
+    refreshTerritoryJudgment,
+    setJudgmentOpen,
+    treeRef,
+  ]);
 
   useEffect(() => {
     if (!judgmentOpen || !isWorkbenchView) return;
@@ -245,8 +280,12 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       const kyu = currentKyuRef.current;
       tree.info.RE = args.resultCode;
 
-      setJudgmentOpen(false);
-      onClearBoardOverlays();
+      if (onScoringOverlayOpenChange) {
+        onScoringOverlayOpenChange(true);
+      } else {
+        setInternalJudgmentOpen(false);
+        onClearBoardOverlays();
+      }
 
       const isResignCode = /^[BW]\+R(?:esign)?$/i.test(args.resultCode.trim());
       const deadStoneCoords =
@@ -373,6 +412,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       gameId,
       getCurrentGameTitle,
       onClearBoardOverlays,
+      onScoringOverlayOpenChange,
       onSnapshotSaved,
       opponentModeRef,
       playerColor,
@@ -389,7 +429,10 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
   );
 
   const handleOpenManualCounting = useCallback(async () => {
-    setJudgmentOpen(false);
+    cancelJudgmentRequest();
+    if (!onScoringOverlayOpenChange) {
+      setInternalJudgmentOpen(false);
+    }
     abortAiInFlight();
     const tree = treeRef.current;
     onClearBoardOverlays();
@@ -438,7 +481,20 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       deadStones: dead,
       score: { ...sc, deadCount: dead.size },
     });
-  }, [abortAiInFlight, beginAnalyzing, currentKyuRef, engineReady, engineRef, gameEpochRef, onClearBoardOverlays, setAnalyzingMove, treeRef]);
+    onScoringOverlayOpenChange?.(true);
+  }, [
+    abortAiInFlight,
+    beginAnalyzing,
+    cancelJudgmentRequest,
+    currentKyuRef,
+    engineReady,
+    engineRef,
+    gameEpochRef,
+    onClearBoardOverlays,
+    onScoringOverlayOpenChange,
+    setAnalyzingMove,
+    treeRef,
+  ]);
 
   const handleToggleDeadStoneChain = useCallback(
     (p: number) => {
@@ -542,6 +598,8 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     handleToggleDeadStoneChain,
     handleConfirmManualScore,
     handleManualResign,
+    cancelJudgmentRequest,
+    dismissConfirmingScoring,
     resetJudgmentForGameSwitch,
   };
 }

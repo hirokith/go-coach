@@ -63,6 +63,7 @@ import {
   type PlayGuidanceMode,
 } from '../../shared/types';
 import { BLACK, type Board19, PASS, type StoneNumColor, WHITE } from '../core/board19';
+import { deriveBoardRenderMode } from '../core/boardMode';
 import type { AppRouteView } from '../core/gameRouter';
 import type { MistakeDrillItem } from '../core/mistakeBook';
 import type { PresentationBranch, PresentationBranchKey } from '../core/presentation19';
@@ -556,62 +557,82 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   const endRef = useRef<HTMLDivElement>(null);
   const rankRef = useRef<HTMLDivElement>(null);
 
+  const isPlayMatchActive = !studyMode && playGuidanceMode === 'match' && !isPlayFinished;
+
+  const renderMode = useMemo(
+    () =>
+      deriveBoardRenderMode({
+        setupActive: Boolean(setupDraft),
+        annotateMode,
+        studyMode,
+        isPlayMatchActive,
+        isCountingConfirm,
+        hasTactical: Boolean(tacticalOverlay),
+        tacticalSource: tacticalOverlay?.model.source ?? null,
+        hasPresentation: Boolean(presentationState && activePresentationBranch),
+        hasScoringOverlay: Boolean(
+          scoringState && (scoringState.mode === 'confirming' || scoringState.overlayVisible),
+        ),
+        hasScoringScore: Boolean(scoringState?.score),
+        hasTerritory: Boolean(judgmentOpen && judgmentData),
+        hasDemo: Boolean(boardDemo),
+        hasLegacyDemoBoard: Boolean(!setupDraft && demoBaseBoard && demoBaseBoard !== currentBoard),
+        hasDrill: Boolean(drillState),
+        drillMode: drillState?.mode ?? null,
+        hasLiveSolvedBrief: Boolean(liveSolvedBrief),
+        showLiberties,
+      }),
+    [
+      activePresentationBranch,
+      annotateMode,
+      boardDemo,
+      currentBoard,
+      demoBaseBoard,
+      drillState,
+      isCountingConfirm,
+      isPlayMatchActive,
+      judgmentData,
+      judgmentOpen,
+      liveSolvedBrief,
+      presentationState,
+      scoringState,
+      setupDraft,
+      showLiberties,
+      studyMode,
+      tacticalOverlay,
+    ],
+  );
+
   const boardPresentationProp = useMemo(
     () =>
-      !setupDraft && !tacticalOverlay && presentationState && activePresentationBranch
+      renderMode.showPresentation && presentationState && activePresentationBranch
         ? {
             branch: activePresentationBranch,
             step: presentationState.step,
           }
         : null,
-    [activePresentationBranch, presentationState, setupDraft, tacticalOverlay],
+    [activePresentationBranch, presentationState, renderMode.showPresentation],
   );
   const boardScoringViewProp = useMemo(
     () =>
-      !setupDraft &&
-      !studyMode &&
-      !tacticalOverlay &&
-      !presentationState &&
-      !boardDemo &&
-      scoringState?.score &&
-      (scoringState.mode === 'confirming' || scoringState.overlayVisible)
+      renderMode.showScoringView && scoringState?.score
         ? {
             deadStones: scoringState.deadStones,
             owner: scoringState.score.owner,
             interactiveDeadToggle: scoringState.mode === 'confirming',
           }
         : null,
-    [boardDemo, presentationState, scoringState, setupDraft, studyMode, tacticalOverlay],
+    [renderMode.showScoringView, scoringState],
   );
-  const isPlayMatchActive = !studyMode && playGuidanceMode === 'match' && !isPlayFinished;
-
   const boardTerritoryViewProp = useMemo(
     () =>
-      !isPlayMatchActive &&
-      !setupDraft &&
-      !tacticalOverlay &&
-      !presentationState &&
-      !boardDemo &&
-      !isCountingConfirm &&
-      !scoringState?.overlayVisible &&
-      judgmentOpen &&
-      judgmentData
+      renderMode.showTerritoryView && judgmentData
         ? {
             blackOwnership: judgmentData.blackOwnership,
             deadStones: judgmentData.deadStones,
           }
         : null,
-    [
-      boardDemo,
-      isCountingConfirm,
-      isPlayMatchActive,
-      judgmentData,
-      judgmentOpen,
-      presentationState,
-      scoringState?.overlayVisible,
-      setupDraft,
-      tacticalOverlay,
-    ],
+    [judgmentData, renderMode.showTerritoryView],
   );
   const boardSelectedPointsProp = setupDraft ? EMPTY_SELECTED_POINTS : selectedPoints;
   const stageRef = useRef<HTMLDivElement>(null);
@@ -992,36 +1013,29 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     drillState?.mode === 'live_mistake' && drillState.status === 'revealed',
   );
 
-  // 桌面端右侧整栏全高佐为漫画大背景触发时机（进入失误反思/试改即以 calm 静候现身，满 3 遍切 hint，答对/破题切 praise，揭晓切 reveal；支招与战术浮卡同步联动）
+  // 桌面端右侧整栏全高佐为漫画大背景触发时机（按统一 sidePanel 仲裁结果驱动）
   const saiBackdropTone: SaiSpiritTone | null = useMemo(() => {
-    if (isPlayMatchActive || setupDraft || annotateMode || coachDrawerOpen) return null;
-    if (tacticalOverlay) {
+    if (coachDrawerOpen) return null;
+    if (renderMode.sidePanel === 'tactical' && tacticalOverlay) {
       return resolveTacticalSaiTone(tacticalOverlay.model.source, isLiveMistakeReveal);
     }
-    if (drillState) {
+    if (renderMode.sidePanel === 'drill' && drillState) {
       return resolveDrillSaiTone(drillState);
     }
-    if (!studyMode && liveSolvedBrief && !scoringState?.overlayVisible && !(judgmentOpen && judgmentData)) {
+    if (renderMode.sidePanel === 'solved_brief') {
       return 'praise';
     }
     return null;
   }, [
-    annotateMode,
     coachDrawerOpen,
     drillState,
     isLiveMistakeReveal,
-    isPlayMatchActive,
-    judgmentData,
-    judgmentOpen,
-    liveSolvedBrief,
-    scoringState?.overlayVisible,
-    setupDraft,
-    studyMode,
+    renderMode.sidePanel,
     tacticalOverlay,
   ]);
 
   const sidePanelContent =
-    !isPlayMatchActive && !annotateMode && tacticalOverlay ? (
+    renderMode.sidePanel === 'tactical' && tacticalOverlay ? (
       <BoardTacticalCard
         model={tacticalOverlay.model}
         activeOptionId={tacticalOverlay.activeOptionId}
@@ -1070,7 +1084,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         }
         onClose={onCloseTacticalOverlay}
       />
-    ) : !annotateMode && drillState && (!isPlayMatchActive || drillState.mode !== 'live_mistake') ? (
+    ) : renderMode.sidePanel === 'drill' && drillState ? (
       <MistakeRetryCard
         drillState={drillState}
         unsolvedMistakeCount={unsolvedMistakeCount}
@@ -1083,7 +1097,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           nextDrillMistake ? () => onOpenDrillMistake(nextDrillMistake) : undefined
         }
       />
-    ) : !annotateMode && !studyMode && scoringState?.overlayVisible ? (
+    ) : renderMode.sidePanel === 'scoring' && scoringState ? (
       <div className="w-full max-w-[440px] lg:max-h-full lg:w-full lg:max-w-none lg:overflow-y-auto">
         <BoardScoringOverlay
           mode={scoringState.mode}
@@ -1111,7 +1125,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           onClose={onCloseScoringOverlay}
         />
       </div>
-    ) : !isPlayMatchActive && !annotateMode && judgmentOpen && judgmentData ? (
+    ) : renderMode.sidePanel === 'judgment' && judgmentData ? (
       <div className="w-full max-w-[440px] lg:max-h-full lg:w-full lg:max-w-none lg:overflow-y-auto">
         <BoardScoringOverlay
           mode="judgment"
@@ -1127,7 +1141,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           onClose={onDismissJudgment}
         />
       </div>
-    ) : !isPlayMatchActive && !annotateMode && !studyMode && liveSolvedBrief ? (
+    ) : renderMode.sidePanel === 'solved_brief' && liveSolvedBrief ? (
       <MistakeSolvedBriefCard
         brief={liveSolvedBrief}
         onAskCoachDetail={() => {
@@ -1652,8 +1666,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             moveNumbers={setupPreviewBoard || drillDisplayBoard || drillState ? null : moveNumbers}
             hintCoord={setupDraft ? null : hintCoord}
             spotlightCoord={effectiveSpotlightCoord}
-            demo={setupDraft ? null : boardDemo}
-            tacticalOverlay={setupDraft || annotateMode ? null : tacticalOverlay}
+            demo={renderMode.surface === 'setup' ? null : boardDemo}
+            tacticalOverlay={renderMode.showTactical ? tacticalOverlay : null}
             onSelectTacticalOption={onSelectTacticalOption}
             onCommitTacticalMove={onCommitTacticalMove}
             onUndoAndPlayBest={onUndoAndPlayBest}
@@ -1684,7 +1698,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 : null
             }
             setupTool={setupDraft?.tool ?? null}
-            annotateMode={setupDraft ? false : annotateMode}
+            annotateMode={renderMode.surface === 'annotate'}
             selectedPoints={boardSelectedPointsProp}
             onChangeSelectedPoints={onChangeSelectedPoints}
             onExitAnnotateMode={onExitAnnotateMode}

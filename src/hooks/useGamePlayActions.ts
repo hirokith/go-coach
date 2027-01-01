@@ -134,6 +134,7 @@ export interface UseGamePlayActionsOptions {
   handleDrillPlayPoint: (p: number) => void;
   evaluateMoveNode: EvaluateMoveNodeFn;
   clearBoardOverlays: () => void;
+  annotateMode?: boolean;
   bumpTree: () => void;
   syncGame: (payload: {
     sgf: string;
@@ -204,6 +205,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     handleDrillPlayPoint,
     evaluateMoveNode,
     clearBoardOverlays,
+    annotateMode = false,
     bumpTree,
     syncGame,
     showToast,
@@ -454,6 +456,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         opponentMode: opponentModeRef.current,
         scoringMode: scoringStateRef.current?.mode ?? null,
         drillStatus: drillState?.status ?? null,
+        annotateMode,
         toPlay: tree.toPlay,
         playerNumColor,
         aiBusy: aiThinking || aiInFlightNodeIdRef.current !== null,
@@ -533,6 +536,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     [
       aiInFlightNodeIdRef,
       aiThinking,
+      annotateMode,
       bumpTree,
       clearBoardOverlays,
       currentKyuRef,
@@ -563,6 +567,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       opponentMode: opponentModeRef.current,
       scoringMode: scoringStateRef.current?.mode ?? null,
       drillStatus: drillState?.status ?? null,
+      annotateMode,
       toPlay: treeRef.current.toPlay,
       playerNumColor,
       aiBusy: aiThinking || aiInFlightNodeIdRef.current !== null,
@@ -632,6 +637,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   }, [
     aiInFlightNodeIdRef,
     aiThinking,
+    annotateMode,
     beginAnalyzing,
     bumpTree,
     clearBoardOverlays,
@@ -827,7 +833,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     clearBoardOverlays();
     setDrillState(null);
     setScoringState((prev) =>
-      prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+      prev?.mode === 'finished' ? (prev.overlayVisible ? { ...prev, overlayVisible: false } : prev) : null,
     );
     setSetupDraft(createSetupDraftFromTree(treeRef.current));
   }, [abortAiInFlight, clearBoardOverlays, setDrillState, setScoringState, setSetupDraft, treeRef]);
