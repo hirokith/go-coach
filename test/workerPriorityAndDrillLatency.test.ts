@@ -363,6 +363,7 @@ describe('useDrillSession interactive priority, cancellation & slow_drill report
         engineRef: { current: engineStub },
         engineReady: { backend: 'webgpu', mainModelName: 'b18', humanModelName: null },
         evaluateMoveNodeRef,
+        speculativeDeepDelayMs: 0,
         gameId: 'g_test',
         activeView: 'review',
         studyMode: false,

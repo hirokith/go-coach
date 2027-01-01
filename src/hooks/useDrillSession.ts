@@ -42,6 +42,8 @@ import { reportSlowDrill } from '../platform/diagnostics';
 import type { EvaluateMoveNodeFn } from './useCoachActions';
 import type { PresentationPlaybackState } from './usePresentationSlides';
 
+export const DRILL_SPECULATIVE_DEEP_DELAY_MS = 1800;
+
 export interface UseDrillSessionOptions {
   initialDrillState: DrillSessionState | null;
   mistakes: MistakeDrillItem[];
@@ -50,6 +52,7 @@ export interface UseDrillSessionOptions {
   engineRef?: MutableRefObject<KataGoClient19 | null>;
   engineReady?: EngineReadyStatus | null;
   evaluateMoveNodeRef?: MutableRefObject<EvaluateMoveNodeFn | null>;
+  speculativeDeepDelayMs?: number;
   gameId: string;
   activeView: AppRouteView;
   studyMode: boolean;
@@ -94,6 +97,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     engineRef,
     engineReady = null,
     evaluateMoveNodeRef,
+    speculativeDeepDelayMs = DRILL_SPECULATIVE_DEEP_DELAY_MS,
     gameId,
     activeView,
     studyMode,
@@ -126,7 +130,15 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
   const attemptEpochRef = useRef(0);
   const evaluatingRef = useRef(false);
   const activeAttemptReqIdRef = useRef<string | null>(null);
-  const deepFetchedKeysRef = useRef<Set<string>>(new Set());
+  const deepCompletedKeysRef = useRef<Set<string>>(new Set());
+  const deepEvalEpochRef = useRef(0);
+  const deepDelayTimerRef = useRef<number | null>(null);
+  const deepAbortRef = useRef<AbortController | null>(null);
+  const deepInFlightKeyRef = useRef<string | null>(null);
+  const engineReadyRef = useRef(engineReady);
+  engineReadyRef.current = engineReady;
+  const speculativeDeepDelayMsRef = useRef(speculativeDeepDelayMs);
+  speculativeDeepDelayMsRef.current = speculativeDeepDelayMs;
 
   const cancelActiveAttempt = useCallback(() => {
     const reqId = activeAttemptReqIdRef.current;
@@ -178,9 +190,19 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
   );
   const masteredMistakeCount = mistakes.length - unsolvedMistakeCount;
 
-  // 进入试改或错题闯关时后台静默深算（含双分支归属权对账与反击手段），为 3 遍方向提示与 7 遍完整原因提供确定性事实
+  // 进入试改或错题闯关时延迟后台静默深算（含双分支归属权对账与反击手段），
+  // 快速保留原手/首试解出/切题时零深算；达 3 遍提示或揭晓时立即加速；页面隐藏时暂停并取消在途推测性深算。
   const activeSessionKey = getDrillSessionKey(drillState);
   const activeSessionStatus = drillState?.status ?? null;
+  const isDeepEligible = activeSessionStatus === 'trying' || activeSessionStatus === 'revealed';
+  const activeWrongCount = drillState?.wrongAttemptCount ?? 0;
+  const activeHintLevel = drillState?.hintLevel ?? 0;
+  const needsDeepUrgently =
+    activeSessionStatus === 'revealed' ||
+    activeHintLevel >= 1 ||
+    activeWrongCount >= DIRECTION_HINT_THRESHOLD;
+  const needsDeepUrgentlyRef = useRef(needsDeepUrgently);
+  needsDeepUrgentlyRef.current = needsDeepUrgently;
   const prevSessionKeyRef = useRef<string | null>(activeSessionKey);
 
   // 外部（如 useWorkbenchNavigation.openBoardRoute）直接替换 drillState 时也立即失效旧异步试手评估
@@ -193,22 +215,23 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     }
   }, [activeSessionKey, cancelActiveAttempt]);
 
-  useEffect(() => {
-    const ds = drillStateRef.current;
-    if (!ds || !activeSessionKey || activeSessionStatus !== 'trying') return;
-    if (!evaluateMoveNodeRef?.current && !factsMapRef.current.size) return;
+  const cancelPendingDeepEval = useCallback(() => {
+    deepEvalEpochRef.current += 1;
+    if (deepDelayTimerRef.current !== null) {
+      window.clearTimeout(deepDelayTimerRef.current);
+      deepDelayTimerRef.current = null;
+    }
+    if (deepAbortRef.current) {
+      deepAbortRef.current.abort();
+      deepAbortRef.current = null;
+    }
+    deepInFlightKeyRef.current = null;
+  }, []);
 
-    const tree = treeRef.current;
-    const targetNode =
-      (ds.mistakeNodeId ? tree.findNodeById(ds.mistakeNodeId) : null) ??
-      tree.mainLine(tree.root)[ds.mistakeMoveNum] ??
-      null;
-    if (!targetNode || !targetNode.parent) return;
-
-    const parentNd = targetNode.parent;
-    const applyDeepFact = (deepFact: MoveFactSheet) => {
+  const applyDeepFactForSession = useCallback(
+    (deepFact: MoveFactSheet, sessionKey: string, parentBoard: Board19) => {
       setDrillState((prev) => {
-        if (!prev || getDrillSessionKey(prev) !== activeSessionKey) return prev;
+        if (!prev || getDrillSessionKey(prev) !== sessionKey) return prev;
         const nextExpected =
           deepFact.bestCoord !== 'PASS' ? deepFact.bestCoord : prev.expectedCoord;
         const nextTriedCoords = prev.triedCoords.filter((c) => c !== nextExpected);
@@ -221,7 +244,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         const nextDirectionHint =
           prev.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
             ? buildDirectionHint19({
-                beforeBoard: parentNd.board,
+                beforeBoard: parentBoard,
                 expectedCoord: nextExpected,
                 playedCoord: prev.playedCoord,
                 fact: deepFact,
@@ -257,64 +280,187 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           ...(nextExplanation ? { explanation: nextExplanation } : {}),
         };
       });
-    };
+    },
+    [],
+  );
 
-    // 优先检查本地已缓存的深算结果，重开同一道错题时即使已在 deepFetchedKeysRef 中也能立即回填 ownershipLedger
-    const cached = factsMapRef.current.get(targetNode.id);
-    if (
-      cached &&
-      cached.isDeep &&
-      (cached.fact.ownershipLedger !== undefined ||
-        cached.fact.grade === 'best' ||
-        cached.fact.bestCoord === 'PASS')
-    ) {
-      deepFetchedKeysRef.current.add(activeSessionKey);
-      if (ds.factSheet !== cached.fact) {
-        applyDeepFact(cached.fact);
+  const launchDeepEvalNow = useCallback(
+    (sessionKey: string) => {
+      if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) {
+        return;
       }
-      return;
-    }
+      const ds = drillStateRef.current;
+      if (!ds || getDrillSessionKey(ds) !== sessionKey) return;
+      if (ds.status !== 'trying' && ds.status !== 'revealed') return;
+      if (deepCompletedKeysRef.current.has(sessionKey)) return;
+      if (
+        deepInFlightKeyRef.current === sessionKey &&
+        deepAbortRef.current &&
+        !deepAbortRef.current.signal.aborted
+      ) {
+        return;
+      }
+      if (!engineReadyRef.current || !evaluateMoveNodeRef?.current) return;
 
-    if (!engineReady || !evaluateMoveNodeRef?.current) return;
-    if (deepFetchedKeysRef.current.has(activeSessionKey)) return;
+      const tree = treeRef.current;
+      const targetNode =
+        (ds.mistakeNodeId ? tree.findNodeById(ds.mistakeNodeId) : null) ??
+        tree.mainLine(tree.root)[ds.mistakeMoveNum] ??
+        null;
+      if (!targetNode || !targetNode.parent) return;
+      const parentBoard = targetNode.parent.board;
 
-    deepFetchedKeysRef.current.add(activeSessionKey);
-    const abortController = new AbortController();
-    let cancelled = false;
-    let settled = false;
-    void evaluateMoveNodeRef
-      .current(targetNode.id, {
-        silentActiveFact: true,
-        requireDeep: true,
-        visits: 32,
-        withBestBranch: true,
-        signal: abortController.signal,
-      })
-      .then((deepFact) => {
-        settled = true;
-        if (cancelled || !deepFact) return;
-        applyDeepFact(deepFact);
-      })
-      .catch(() => {
-        settled = true;
-        deepFetchedKeysRef.current.delete(activeSessionKey);
-      });
+      if (deepDelayTimerRef.current !== null) {
+        window.clearTimeout(deepDelayTimerRef.current);
+        deepDelayTimerRef.current = null;
+      }
 
+      const cached = factsMapRef.current.get(targetNode.id);
+      if (
+        cached &&
+        cached.isDeep &&
+        (cached.fact.ownershipLedger !== undefined ||
+          cached.fact.grade === 'best' ||
+          cached.fact.bestCoord === 'PASS')
+      ) {
+        deepCompletedKeysRef.current.add(sessionKey);
+        if (ds.factSheet !== cached.fact) {
+          applyDeepFactForSession(cached.fact, sessionKey, parentBoard);
+        }
+        return;
+      }
+
+      const myEpoch = ++deepEvalEpochRef.current;
+      const abortController = new AbortController();
+      deepAbortRef.current = abortController;
+      deepInFlightKeyRef.current = sessionKey;
+
+      void evaluateMoveNodeRef
+        .current(targetNode.id, {
+          silentActiveFact: true,
+          requireDeep: true,
+          visits: 32,
+          withBestBranch: true,
+          signal: abortController.signal,
+        })
+        .then((deepFact) => {
+          if (deepAbortRef.current === abortController) {
+            deepAbortRef.current = null;
+            deepInFlightKeyRef.current = null;
+          }
+          if (abortController.signal.aborted || deepEvalEpochRef.current !== myEpoch) return;
+          const cur = drillStateRef.current;
+          if (!cur || getDrillSessionKey(cur) !== sessionKey) return;
+          if (cur.status !== 'trying' && cur.status !== 'revealed') return;
+          if (!deepFact) return;
+          deepCompletedKeysRef.current.add(sessionKey);
+          applyDeepFactForSession(deepFact, sessionKey, parentBoard);
+        })
+        .catch(() => {
+          if (deepAbortRef.current === abortController) {
+            deepAbortRef.current = null;
+            deepInFlightKeyRef.current = null;
+          }
+        });
+    },
+    [applyDeepFactForSession, evaluateMoveNodeRef, factsMapRef, treeRef],
+  );
+
+  const scheduleSpeculativeDeepEval = useCallback(
+    (urgent: boolean) => {
+      const ds = drillStateRef.current;
+      const sessionKey = getDrillSessionKey(ds);
+      if (!ds || !sessionKey || (ds.status !== 'trying' && ds.status !== 'revealed')) return;
+
+      const tree = treeRef.current;
+      const targetNode =
+        (ds.mistakeNodeId ? tree.findNodeById(ds.mistakeNodeId) : null) ??
+        tree.mainLine(tree.root)[ds.mistakeMoveNum] ??
+        null;
+      if (!targetNode || !targetNode.parent) return;
+
+      // 优先检查本地已缓存的深算结果，重开同一道错题时无需延迟即可立即回填 ownershipLedger
+      const cached = factsMapRef.current.get(targetNode.id);
+      if (
+        cached &&
+        cached.isDeep &&
+        (cached.fact.ownershipLedger !== undefined ||
+          cached.fact.grade === 'best' ||
+          cached.fact.bestCoord === 'PASS')
+      ) {
+        deepCompletedKeysRef.current.add(sessionKey);
+        if (ds.factSheet !== cached.fact) {
+          applyDeepFactForSession(cached.fact, sessionKey, targetNode.parent.board);
+        }
+        return;
+      }
+
+      if (deepCompletedKeysRef.current.has(sessionKey)) return;
+      if (
+        deepInFlightKeyRef.current === sessionKey &&
+        deepAbortRef.current &&
+        !deepAbortRef.current.signal.aborted
+      ) {
+        return;
+      }
+      if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) {
+        return;
+      }
+      if (!engineReadyRef.current || !evaluateMoveNodeRef?.current) return;
+
+      if (urgent || speculativeDeepDelayMsRef.current <= 0) {
+        launchDeepEvalNow(sessionKey);
+        return;
+      }
+
+      if (deepDelayTimerRef.current !== null) return;
+      const myEpoch = deepEvalEpochRef.current;
+      deepDelayTimerRef.current = window.setTimeout(() => {
+        deepDelayTimerRef.current = null;
+        if (deepEvalEpochRef.current !== myEpoch) return;
+        launchDeepEvalNow(sessionKey);
+      }, speculativeDeepDelayMsRef.current);
+    },
+    [applyDeepFactForSession, evaluateMoveNodeRef, factsMapRef, launchDeepEvalNow, treeRef],
+  );
+
+  // Effect A：仅在切换/退出题目、已解出或卸载时取消 pending / 在途推测性深算
+  useEffect(() => {
+    if (!activeSessionKey || !isDeepEligible) return;
+    scheduleSpeculativeDeepEval(needsDeepUrgentlyRef.current);
+    return () => cancelPendingDeepEval();
+  }, [activeSessionKey, isDeepEligible, cancelPendingDeepEval, scheduleSpeculativeDeepEval]);
+
+  // Effect B：引擎就绪或玩家需要提示/揭晓时按需加速（无破坏性 cleanup，不打断同题在途深算）
+  useEffect(() => {
+    if (!activeSessionKey || !isDeepEligible || !engineReady) return;
+    scheduleSpeculativeDeepEval(needsDeepUrgently);
+  }, [activeSessionKey, isDeepEligible, engineReady, needsDeepUrgently, scheduleSpeculativeDeepEval]);
+
+  // Effect C：页面隐藏/pagehide 时暂停定时器并取消推测性深算；回到可见时仅对仍有效且未完成的同一题恢复一次
+  useEffect(() => {
+    if (!activeSessionKey || !isDeepEligible) return;
+    const isHidden = () =>
+      typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden');
+    const onVisibilityChange = () => {
+      if (isHidden()) cancelPendingDeepEval();
+      else scheduleSpeculativeDeepEval(needsDeepUrgentlyRef.current);
+    };
+    const onPageHide = () => {
+      cancelPendingDeepEval();
+    };
+    const onPageShow = () => {
+      if (!isHidden()) scheduleSpeculativeDeepEval(needsDeepUrgentlyRef.current);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
     return () => {
-      cancelled = true;
-      abortController.abort();
-      if (!settled) {
-        deepFetchedKeysRef.current.delete(activeSessionKey);
-      }
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
     };
-  }, [
-    activeSessionKey,
-    activeSessionStatus,
-    engineReady,
-    evaluateMoveNodeRef,
-    factsMapRef,
-    treeRef,
-  ]);
+  }, [activeSessionKey, isDeepEligible, cancelPendingDeepEval, scheduleSpeculativeDeepEval]);
 
   // 仅克隆父节点盘面叠加显示正解/好手预览，或在对弈实时错手试改中退回父节点盘面供试改（绝不篡改 GameTree19 主线）
   const previewSnapshot = useMemo<{ board: Board19; lastMove: number } | null>(() => {

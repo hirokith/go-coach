@@ -118,6 +118,14 @@ import { useWorkbenchNavigation } from './hooks/useWorkbenchNavigation';
 
 const INITIAL_ROUTE = resolveInitialGameRoute();
 
+function useStableCallback<Args extends unknown[], Ret>(
+  fn: (...args: Args) => Ret,
+): (...args: Args) => Ret {
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  return useCallback((...args: Args) => fnRef.current(...args), []);
+}
+
 export default function App() {
   const { t } = useTranslation();
   const initialMistakes = useMemo(() => loadMistakeBook(), []);
@@ -893,6 +901,17 @@ export default function App() {
     [bumpTree, presentation],
   );
 
+  const onRevealOverlayStable = useStableCallback((ds: DrillSessionState) =>
+    revealOverlayRef.current(ds),
+  );
+  const onAdoptLiveMistakeMoveStable = useStableCallback(
+    (parentNodeId: string, chosenPt: number) =>
+      handleAdoptLiveMistakeMove(parentNodeId, chosenPt),
+  );
+  const onKeepOriginalLiveMistakeStable = useStableCallback((mistakeNodeId: string) =>
+    handleKeepOriginalLiveMistake(mistakeNodeId),
+  );
+
   const drill = useDrillSession({
     initialDrillState,
     mistakes,
@@ -920,12 +939,10 @@ export default function App() {
     setSelectedPoints,
     setAnnotateMode,
     launchPresentationSlides: presentation.launchPresentationSlides,
-    onRevealOverlay: (ds) => revealOverlayRef.current(ds),
-    onAdoptLiveMistakeMove: (parentNodeId, chosenPt) =>
-      handleAdoptLiveMistakeMove(parentNodeId, chosenPt),
-    onLiveMistakeSolved: (brief) => setLiveSolvedBrief(brief),
-    onKeepOriginalLiveMistake: (mistakeNodeId) =>
-      handleKeepOriginalLiveMistake(mistakeNodeId),
+    onRevealOverlay: onRevealOverlayStable,
+    onAdoptLiveMistakeMove: onAdoptLiveMistakeMoveStable,
+    onLiveMistakeSolved: setLiveSolvedBrief,
+    onKeepOriginalLiveMistake: onKeepOriginalLiveMistakeStable,
   });
   setDrillStateRef.current = drill.setDrillState;
   drillStateRef.current = drill.drillState;
@@ -1302,32 +1319,77 @@ export default function App() {
     scoring.resetJudgmentForGameSwitch,
   ]);
 
-  const handleCommitTacticalMove = useCallback(
-    (pt: number) => {
+  const handleSelectTacticalOption = useCallback((optionId: string) => {
+    setTacticalOverlay((prev) =>
+      prev ? { ...prev, activeOptionId: optionId, highlightedStep: null } : null,
+    );
+  }, []);
+
+  const handleHighlightTacticalStep = useCallback((step: number | null) => {
+    setTacticalOverlay((prev) => (prev ? { ...prev, highlightedStep: step } : null));
+  }, []);
+
+  const handleCommitTacticalMove = useStableCallback((pt: number) => {
+    setTacticalOverlay(null);
+    gameActions.handlePlayPoint(pt);
+  });
+
+  const handleUndoAndPlayBest = useStableCallback((bestPt: number) => {
+    if (drill.drillState?.mode === 'live_mistake') {
+      if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
+        drill.setDrillState(null);
+        setLiveSolvedBrief(null);
+      }
+      return;
+    }
+    setTacticalOverlay(null);
+    setLiveSolvedBrief(null);
+    gameActions.handleUndo();
+    window.setTimeout(() => {
+      gameActions.handlePlayPoint(bestPt);
+    }, 60);
+  });
+
+  const handleCloseTacticalOverlay = useStableCallback(() => {
+    if (drill.drillState?.mode === 'live_mistake' && drill.drillState.status === 'revealed') {
+      drill.handleKeepOriginalLiveMove();
+      return;
+    }
+    setTacticalOverlay(null);
+    presentation.setPresentationState(null);
+  });
+
+  const handleDismissJudgment = useCallback(() => {
+    scoring.setJudgmentOpen(false);
+  }, [scoring.setJudgmentOpen]);
+
+  const handlePlayPointStable = useStableCallback((p: number) => {
+    gameActions.handlePlayPoint(p);
+  });
+
+  const handleChangeSelectedPoints = useCallback(
+    (pts: number[]) => {
+      presentation.setPresentationState(null);
       setTacticalOverlay(null);
-      gameActions.handlePlayPoint(pt);
+      setBoardDemo(null);
+      setSelectedPoints(pts);
     },
-    [gameActions],
+    [presentation.setPresentationState],
   );
 
-  const handleUndoAndPlayBest = useCallback(
-    (bestPt: number) => {
-      if (drill.drillState?.mode === 'live_mistake') {
-        if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
-          drill.setDrillState(null);
-          setLiveSolvedBrief(null);
-        }
-        return;
-      }
-      setTacticalOverlay(null);
-      setLiveSolvedBrief(null);
-      gameActions.handleUndo();
-      window.setTimeout(() => {
-        gameActions.handlePlayPoint(bestPt);
-      }, 60);
-    },
-    [drill, gameActions, handleAdoptLiveMistakeMove],
-  );
+  const handleExitAnnotateMode = useStableCallback(() => {
+    setAnnotateMode(false);
+    if (selectedPoints.length > 0) {
+      setCoachDrawerOpen(true);
+    }
+  });
+
+  const handleExitDemoPreview = useCallback(() => {
+    presentation.setPresentationState(null);
+    setTacticalOverlay(null);
+    setBoardDemo(null);
+    setSpotlightCoord(null);
+  }, [presentation.setPresentationState]);
 
   const handleDrillRevealOverlay = useCallback(() => {
     drill.handleDrillReveal();
@@ -1685,24 +1747,11 @@ export default function App() {
             selectedPoints={selectedPoints}
             liveSelectionContext={liveSelectionContext}
             tacticalOverlay={tacticalOverlay}
-            onSelectTacticalOption={(optionId) =>
-              setTacticalOverlay((prev) =>
-                prev ? { ...prev, activeOptionId: optionId, highlightedStep: null } : null,
-              )
-            }
-            onHighlightTacticalStep={(step) =>
-              setTacticalOverlay((prev) => (prev ? { ...prev, highlightedStep: step } : null))
-            }
+            onSelectTacticalOption={handleSelectTacticalOption}
+            onHighlightTacticalStep={handleHighlightTacticalStep}
             onCommitTacticalMove={handleCommitTacticalMove}
             onUndoAndPlayBest={handleUndoAndPlayBest}
-            onCloseTacticalOverlay={() => {
-              if (drill.drillState?.mode === 'live_mistake' && drill.drillState.status === 'revealed') {
-                drill.handleKeepOriginalLiveMove();
-                return;
-              }
-              setTacticalOverlay(null);
-              presentation.setPresentationState(null);
-            }}
+            onCloseTacticalOverlay={handleCloseTacticalOverlay}
             onOpenCurrentReviewOverlay={() => void handleOpenCurrentReviewOverlay()}
             presentationState={presentation.presentationState}
             activePresentationBranch={presentation.activePresentationBranch}
@@ -1715,7 +1764,7 @@ export default function App() {
             judgmentData={scoring.judgmentData}
             judgmentLoading={scoring.judgmentLoading}
             onToggleJudgment={scoring.handleToggleTerritoryJudgment}
-            onDismissJudgment={() => scoring.setJudgmentOpen(false)}
+            onDismissJudgment={handleDismissJudgment}
             onEnterCountingFromJudgment={() => {
               scoring.setJudgmentOpen(false);
               void scoring.handleOpenManualCounting();
@@ -1794,25 +1843,10 @@ export default function App() {
             onOpenCredits={() => openAccountModal('credits')}
             playerDisplayName={auth.displayName}
             playerAvatarUrl={auth.avatarUrl}
-            onPlayPoint={gameActions.handlePlayPoint}
-            onChangeSelectedPoints={(pts) => {
-              presentation.setPresentationState(null);
-              setTacticalOverlay(null);
-              setBoardDemo(null);
-              setSelectedPoints(pts);
-            }}
-            onExitAnnotateMode={() => {
-              setAnnotateMode(false);
-              if (selectedPoints.length > 0) {
-                setCoachDrawerOpen(true);
-              }
-            }}
-            onExitDemoPreview={() => {
-              presentation.setPresentationState(null);
-              setTacticalOverlay(null);
-              setBoardDemo(null);
-              setSpotlightCoord(null);
-            }}
+            onPlayPoint={handlePlayPointStable}
+            onChangeSelectedPoints={handleChangeSelectedPoints}
+            onExitAnnotateMode={handleExitAnnotateMode}
+            onExitDemoPreview={handleExitDemoPreview}
             onJumpMoveNumber={gameActions.handleJumpMoveNumber}
             onStepBy={gameActions.handleStepBy}
             onUndo={gameActions.handleUndo}
