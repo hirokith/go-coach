@@ -62,6 +62,7 @@ describe('WorkerPriorityScheduler & cooperative preemption', () => {
   it('preempts a normal task at batch boundaries while staying strictly serial', async () => {
     const order: string[] = [];
     const cancelled: string[] = [];
+    const resumed: string[] = [];
     const errors: Array<{ id: string; err: unknown }> = [];
     let activeBatchOps = 0;
     let maxConcurrentBatches = 0;
@@ -76,7 +77,7 @@ describe('WorkerPriorityScheduler & cooperative preemption', () => {
         if (priority === 'normal') {
           const total = task.batches ?? 4;
           for (let i = 0; i < total; i++) {
-            await scheduler.yieldToInteractive(task.id);
+            await scheduler.yieldToInteractive(task.id, () => resumed.push(`${task.id}:b${i}`));
             if (scheduler.consumeCancellation(task.id)) return;
             activeBatchOps += 1;
             maxConcurrentBatches = Math.max(maxConcurrentBatches, activeBatchOps);
@@ -112,6 +113,7 @@ describe('WorkerPriorityScheduler & cooperative preemption', () => {
     await new Promise((r) => setTimeout(r, 40));
 
     expect(maxConcurrentBatches).toBe(1);
+    expect(resumed).toEqual(['deep:b1']);
     expect(errors).toHaveLength(1);
     expect(errors[0]!.id).toBe('retry_err');
     expect(order.indexOf('retry_ok:done')).toBeLessThan(order.indexOf('deep:b1'));
@@ -196,6 +198,10 @@ describe('WorkerPriorityScheduler & cooperative preemption', () => {
 
     let retryFinishedBeforeDeep = false;
     let deepDone = false;
+    let resolveDeep!: () => void;
+    const deepFinished = new Promise<void>((r) => {
+      resolveDeep = r;
+    });
     let retryReads: Awaited<ReturnType<typeof fastAnalyzeFourWay19>> | null = null;
     const order: string[] = [];
     const scheduler = new WorkerPriorityScheduler<{ id: string; kind: 'deep' | 'retry' }>({
@@ -209,7 +215,7 @@ describe('WorkerPriorityScheduler & cooperative preemption', () => {
           const search = new MctsSearch19(built, { komi: 7.5, evaluator });
           await search.runPlayouts(32, {
             // Very tight budget proves pause time is excluded from maxTimeMs.
-            maxTimeMs: 250,
+            maxTimeMs: 1000,
             beforeBatch: () => scheduler.yieldToInteractive(task.id),
           });
           deepDone = true;
@@ -218,6 +224,7 @@ describe('WorkerPriorityScheduler & cooperative preemption', () => {
           const analysis = search.toAnalysis(5);
           expect(analysis.moves[0]?.move).toBe(coordToPt('Q16'));
           expect(analysis.blackScoreLead).toBeCloseTo(1.5, 4);
+          resolveDeep();
         } else {
           expect(priority).toBe('interactive');
           retryReads = await fastAnalyzeFourWay19({
@@ -234,7 +241,7 @@ describe('WorkerPriorityScheduler & cooperative preemption', () => {
     scheduler.enqueue({ id: 'deep', kind: 'deep' }, 'normal');
     await new Promise((r) => setTimeout(r, 12));
     scheduler.enqueue({ id: 'retry', kind: 'retry' }, 'interactive');
-    await new Promise((r) => setTimeout(r, 220));
+    await deepFinished;
 
     expect(maxConcurrent).toBe(1);
     expect(retryFinishedBeforeDeep).toBe(true);

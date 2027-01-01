@@ -156,10 +156,12 @@ export class WorkerPriorityScheduler<T extends { id: string }> {
     const pauseStartMs = this.now();
     await this.yieldTurn();
 
+    let preempted = false;
     if (!this.drainingInteractive && this.interactiveQueue.length > 0) {
       this.drainingInteractive = true;
       try {
         while (this.interactiveQueue.length > 0) {
+          preempted = true;
           const next = this.interactiveQueue.shift()!;
           await this.executeOne(next, 'interactive');
         }
@@ -168,7 +170,7 @@ export class WorkerPriorityScheduler<T extends { id: string }> {
       }
     }
 
-    if (!this.isCancelled(callerId)) {
+    if (preempted && !this.isCancelled(callerId)) {
       onResume?.();
     }
     return Math.max(0, this.now() - pauseStartMs);
