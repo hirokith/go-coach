@@ -8,9 +8,12 @@
  */
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Calculator, Check, X } from 'lucide-react';
+import { Award, Calculator, Check, CheckCircle2, Flame, Swords, X } from 'lucide-react';
+import { formatStandardRankForLocale } from '../../shared/i18n';
+import type { SettlementGrowthFeedback } from '../../shared/practiceGrowth';
 import { isTerritoryRuleset } from '../../shared/rules';
 import type { OpponentMode } from '../../shared/types';
+import { formatAchievementProgressLabel } from '../core/achievementDisplay';
 import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
 import { useAppLocale } from '../i18n';
@@ -37,10 +40,12 @@ export interface BoardScoringOverlayProps {
   judgment?: TerritoryJudgment19 | null;
   judgmentLoading?: boolean;
   canEnterCounting?: boolean;
+  growthFeedback?: SettlementGrowthFeedback | null;
   onEnterCounting?: () => void;
   onConfirmScore?: () => void;
   onCancelConfirm?: () => void;
   onRequestGameSummary?: () => void;
+  onStartNewGame?: () => void;
   onClose: () => void;
 }
 
@@ -139,10 +144,12 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   judgment,
   judgmentLoading = false,
   canEnterCounting = false,
+  growthFeedback = null,
   onEnterCounting,
   onConfirmScore,
   onCancelConfirm,
   onRequestGameSummary,
+  onStartNewGame,
   onClose,
 }) => {
   const { t } = useTranslation();
@@ -565,8 +572,122 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
             </div>
           )}
 
+          {mode === 'finished' && isHumanVsAi && growthFeedback && (
+            <div
+              data-testid="settlement-growth-feedback"
+              className="mt-3 space-y-2 rounded-md border border-[var(--go-accent-border)]/45 bg-[var(--go-surface-2)]/75 px-3 py-2.5 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="go-font-display inline-flex items-center gap-1.5 font-bold text-[var(--go-text-1)]">
+                  {growthFeedback.qualifiedPractice ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  ) : (
+                    <Flame className="h-3.5 w-3.5 shrink-0 text-[var(--go-accent)]" />
+                  )}
+                  <span>{t('growth.settlementTitle')}</span>
+                </span>
+                {growthFeedback.rankStep === 'up' && (
+                  <span className="go-seal-gold go-font-display rounded px-1.5 py-0.5 text-[11px] font-bold">
+                    {t('growth.settlementRankUp', {
+                      rank: formatStandardRankForLocale(growthFeedback.nextKyu, locale),
+                    })}
+                  </span>
+                )}
+                {growthFeedback.rankStep === 'down' && (
+                  <span className="go-font-display rounded border border-[var(--go-line-strong)] bg-[var(--go-surface-3)] px-1.5 py-0.5 text-[11px] text-[var(--go-text-2)]">
+                    {t('growth.settlementRankDown', {
+                      rank: formatStandardRankForLocale(growthFeedback.nextKyu, locale),
+                    })}
+                  </span>
+                )}
+              </div>
+
+              {growthFeedback.qualifiedPractice ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="go-font-display inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
+                    <Check className="h-3 w-3" />
+                    {growthFeedback.dailyGoalCompletedNow
+                      ? t('growth.settlementDailyDoneNow')
+                      : t('growth.settlementDailyProgress', {
+                          count: growthFeedback.todayPracticeCount,
+                        })}
+                  </span>
+                  {growthFeedback.currentStreakDays > 0 && (
+                    <span className="go-font-display inline-flex items-center gap-1 rounded-full border border-[var(--go-accent-border)]/50 bg-[var(--go-accent-soft)] px-2 py-0.5 font-semibold text-[var(--go-accent-text)] tabular-nums">
+                      <Flame className="h-3 w-3" />
+                      {t('growth.streakActive', { days: growthFeedback.currentStreakDays })}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <p className="leading-relaxed text-[var(--go-text-3)]">
+                  {t('growth.settlementShortGameNote', {
+                    moves: growthFeedback.moveCount,
+                    minMoves: growthFeedback.minMovesRequired,
+                  })}
+                </p>
+              )}
+
+              {!isPlayerWin && !isDraw && (
+                <p className="leading-relaxed text-[var(--go-text-2)]">
+                  {t('growth.settlementLossKeepGoing')}
+                </p>
+              )}
+
+              {growthFeedback.newlyUnlockedIds.length > 0 && (
+                <div
+                  data-testid="settlement-new-achievements"
+                  className="rounded border border-[var(--go-accent-border)]/65 bg-[var(--go-accent-soft)]/80 px-2.5 py-2"
+                >
+                  <div className="go-font-display flex items-center gap-1 font-bold text-[var(--go-accent-text)]">
+                    <Award className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('growth.settlementUnlockedTitle')}</span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {growthFeedback.newlyUnlockedIds.map((sealId) => (
+                      <span
+                        key={sealId}
+                        className="go-font-display inline-flex items-center gap-1 rounded border border-[var(--go-accent-border)] bg-[var(--go-surface-1)]/80 px-2 py-0.5 font-semibold text-[var(--go-text-1)]"
+                      >
+                        <span className="go-seal px-1 py-0 text-[10px] font-bold">
+                          {t(`growth.seals.${sealId}.seal`)}
+                        </span>
+                        <span>{t(`growth.seals.${sealId}.title`)}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {growthFeedback.nextAchievement && (
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--go-text-3)] tabular-nums">
+                    <span className="truncate">
+                      {t('growth.settlementNextSeal', {
+                        title: t(`growth.seals.${growthFeedback.nextAchievement.id}.title`),
+                        progress: formatAchievementProgressLabel(growthFeedback.nextAchievement, t),
+                      })}
+                    </span>
+                    <span className="shrink-0 font-semibold text-[var(--go-text-2)]">
+                      {growthFeedback.nextAchievement.progressPct}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/30">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${growthFeedback.nextAchievement.progressPct}%`,
+                        background: 'linear-gradient(90deg, #ff7a18 0%, #ffd07a 100%)',
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {mode === 'confirming' ? (
-            <div className="mt-3.5 flex items-center justify-end gap-2">
+            <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
               <Button variant="secondary" size="sm" onClick={onCancelConfirm}>
                 {t('scoring.cancelBtn')}
               </Button>
@@ -576,10 +697,16 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
               </Button>
             </div>
           ) : (
-            <div className="mt-3.5 flex items-center justify-end gap-2">
+            <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
               <Button variant="secondary" size="sm" onClick={onClose}>
                 {t('scoring.hideOverlay')}
               </Button>
+              {onStartNewGame && (
+                <Button variant="emerald" size="sm" onClick={onStartNewGame}>
+                  <Swords className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('scoring.newGameBtn')}</span>
+                </Button>
+              )}
               {onRequestGameSummary && (
                 <Button variant="primary" size="sm" onClick={onRequestGameSummary}>
                   <YiLingSigilIcon className="h-3.5 w-3.5 shrink-0" />

@@ -1,5 +1,6 @@
 import type { MoveFactSheet, OpponentMode, PlayerColor } from '../../shared/types';
 import { formatGameResultForLocale, formatGameRuleSummaryForLocale } from '../../shared/i18n';
+import type { SettlementGrowthFeedback } from '../../shared/practiceGrowth';
 import type { GoRuleset } from '../../shared/rules';
 import { getActiveLocale, i18n } from '../i18n';
 import type { ScoringBreakdown } from './scoringTypes';
@@ -29,6 +30,7 @@ export interface ActiveScoringState {
   resultMarginAbs?: number | null;
   deadStones: Set<number>;
   score: (ScoringBreakdown & { owner: Int8Array }) | null;
+  growthFeedback?: SettlementGrowthFeedback | null;
 }
 
 export interface FactCacheEntry {

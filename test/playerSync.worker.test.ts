@@ -163,6 +163,44 @@ describe('PlayerDO cloud sync', () => {
     vi.unstubAllGlobals();
   });
 
+  it('keeps settlement days across time zones, stale pushes and older clients', async () => {
+    const player = new PlayerDO({ storage: createFakeSqlStorage() } as unknown as DurableObjectState, {});
+    const push = async (updatedAt: number, wins: number, practiceHistory?: unknown[]) => {
+      const response = await player.fetch(new Request('https://internal/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: {
+            profile: { currentKyu: 15, wins, losses: 0, streak: 0, bestKyu: null, mistakeTagCounts: {}, practiceHistory },
+            updatedAt,
+          },
+        }),
+      }));
+      expect(response.status).toBe(200);
+      return ((await response.json()) as CloudSyncSnapshot).profile?.profile;
+    };
+
+    // Two local dates in Shanghai, three in UTC. The Worker must preserve the player's calendar.
+    const [a, b, c] = ['2025-12-29T07:00', '2025-12-29T10:00', '2025-12-30T10:00'].map((time, i) => ({
+      gameId: 'g_tz_' + i,
+      settledAt: Date.parse(time + '+08:00'),
+      dayKey: time.slice(0, 10),
+      opponentKyu: 15,
+      moveCount: 60,
+      outcome: 'win',
+    }));
+    await push(200, 2, [a, b]);
+    const merged = await push(100, 1, [b, c]);
+    expect(merged?.wins).toBe(2);
+    expect(merged?.practiceHistory).toEqual([c, b, a]);
+    expect(merged?.bestPracticeStreakDays).toBe(2);
+
+    const legacy = await push(300, 3);
+    expect(legacy?.wins).toBe(3);
+    expect(legacy?.practiceHistory).toEqual([c, b, a]);
+    expect(legacy?.bestPracticeStreakDays).toBe(2);
+  });
+
   it('merges profile/prefs/games via LWW, protects tombstones, and merges mistake solvedCount', async () => {
     const playerDo = new PlayerDO({ storage: createFakeSqlStorage() } as unknown as DurableObjectState, {});
 
@@ -490,5 +528,115 @@ describe('PlayerDO cloud sync', () => {
     const snapB = (await stateB.json()) as CloudSyncSnapshot;
     expect(snapB.hasCloudData).toBe(false);
     expect(snapB.profile).toBeNull();
+  });
+
+  it('filters invalid practiceHistory records, merges across devices, trims to 100, and survives old clients', async () => {
+    const playerDo = new PlayerDO(
+      { storage: createFakeSqlStorage() } as unknown as DurableObjectState,
+      {},
+    );
+    const t1 = Date.UTC(2026, 11, 20, 12, 0, 0);
+    const t2 = Date.UTC(2026, 11, 21, 12, 0, 0);
+    const t3 = Date.UTC(2026, 11, 22, 12, 0, 0);
+
+    // Device A pushes valid + invalid (<10 moves / bad gameId) records
+    const res1 = await playerDo.fetch(
+      new Request('https://internal/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: {
+            profile: {
+              currentKyu: 13,
+              wins: 2,
+              losses: 1,
+              streak: 2,
+              bestKyu: 13,
+              mistakeTagCounts: {},
+              practiceHistory: [
+                { gameId: 'g_dev_a1', settledAt: t1, opponentKyu: 14, outcome: 'win', moveCount: 40 },
+                { gameId: 'g_dev_a2', settledAt: t2, opponentKyu: 13, outcome: 'win', moveCount: 55 },
+                { gameId: 'g_invalid_short', settledAt: t2, opponentKyu: 13, outcome: 'loss', moveCount: 3 },
+                { gameId: 'bad id!', settledAt: t2, opponentKyu: 13, outcome: 'win', moveCount: 40 },
+              ],
+              bestPracticeStreakDays: 6,
+              bestWinStreak: 3,
+            },
+            updatedAt: 5000,
+          },
+        }),
+      }),
+    );
+    const snap1 = (await res1.json()) as CloudSyncSnapshot;
+    expect(snap1.profile?.profile.practiceHistory?.map((r) => r.gameId)).toEqual(['g_dev_a2', 'g_dev_a1']);
+    expect(snap1.profile?.profile.bestPracticeStreakDays).toBe(6);
+
+    // Device B (stale updatedAt=4000) pushes a distinct gameId + duplicate g_dev_a1 with later settledAt
+    const res2 = await playerDo.fetch(
+      new Request('https://internal/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: {
+            profile: {
+              currentKyu: 18,
+              wins: 1,
+              losses: 0,
+              streak: 1,
+              bestKyu: 18,
+              mistakeTagCounts: {},
+              practiceHistory: [
+                { gameId: 'g_dev_b1', settledAt: t3, opponentKyu: 12, outcome: 'loss', moveCount: 60 },
+                { gameId: 'g_dev_a1', settledAt: t1 + 99999, opponentKyu: 9, outcome: 'loss', moveCount: 99 },
+              ],
+              bestPracticeStreakDays: 2,
+            },
+            updatedAt: 4000,
+          },
+        }),
+      }),
+    );
+    const snap2 = (await res2.json()) as CloudSyncSnapshot;
+    expect(snap2.profile?.profile.currentKyu).toBe(13);
+    expect(snap2.profile?.profile.practiceHistory?.map((r) => r.gameId)).toEqual([
+      'g_dev_b1',
+      'g_dev_a2',
+      'g_dev_a1',
+    ]);
+    expect(
+      snap2.profile?.profile.practiceHistory?.find((r) => r.gameId === 'g_dev_a1')?.settledAt,
+    ).toBe(t1);
+    expect(snap2.profile?.profile.bestPracticeStreakDays).toBe(6);
+
+    // Old client without optional growth fields pushes newer updatedAt=9000
+    const res3 = await playerDo.fetch(
+      new Request('https://internal/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: {
+            profile: {
+              currentKyu: 12,
+              wins: 3,
+              losses: 1,
+              streak: 3,
+              bestKyu: 12,
+              mistakeTagCounts: {},
+            },
+            updatedAt: 9000,
+          },
+        }),
+      }),
+    );
+    const snap3 = (await res3.json()) as CloudSyncSnapshot;
+    expect(snap3.profile?.profile.currentKyu).toBe(12);
+    expect(snap3.profile?.profile.wins).toBe(3);
+    expect(snap3.profile?.profile.practiceHistory?.map((r) => r.gameId)).toEqual([
+      'g_dev_b1',
+      'g_dev_a2',
+      'g_dev_a1',
+    ]);
+    expect(snap3.profile?.profile.bestPracticeStreakDays).toBe(6);
+    expect(snap3.profile?.profile.bestWinStreak).toBe(3);
   });
 });

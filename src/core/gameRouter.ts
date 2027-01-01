@@ -10,9 +10,9 @@
  * 5. `/stats`：独立棋力分析视图 (`view = 'stats'`)
  */
 import type { GameResultReason } from '../../shared/i18n';
+import { sanitizeProfileState } from '../../shared/practiceGrowth';
 import type { GoRuleset } from '../../shared/rules';
 import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
-import { clampKyu } from '../../shared/types';
 import { createInitialProfile } from './rankLadder';
 
 const LAST_GAME_STORAGE_KEY = 'go-coach:game-id';
@@ -453,16 +453,7 @@ export function loadLocalPlayerProfile(defaultKyu = 15): PlayerProfileState {
   try {
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
     if (!raw) return createInitialProfile(defaultKyu);
-    const p = JSON.parse(raw) as Partial<PlayerProfileState>;
-    return {
-      currentKyu: clampKyu(typeof p.currentKyu === 'number' ? p.currentKyu : defaultKyu),
-      wins: typeof p.wins === 'number' ? p.wins : 0,
-      losses: typeof p.losses === 'number' ? p.losses : 0,
-      streak: typeof p.streak === 'number' ? p.streak : 0,
-      bestKyu: typeof p.bestKyu === 'number' ? p.bestKyu : null,
-      mistakeTagCounts:
-        p.mistakeTagCounts && typeof p.mistakeTagCounts === 'object' ? p.mistakeTagCounts : {},
-    };
+    return sanitizeProfileState(JSON.parse(raw), defaultKyu);
   } catch {
     return createInitialProfile(defaultKyu);
   }

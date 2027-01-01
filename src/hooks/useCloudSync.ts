@@ -2,6 +2,7 @@
  * PlayerDO 云同步 Hook（含游客数据导入确认、按字段组增量 LWW 合并、删除墓碑与跨账号强隔离）
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { sanitizeProfileState } from '../../shared/practiceGrowth';
 import type {
   CloudSyncPushPayload,
   CloudSyncSnapshot,
@@ -71,7 +72,7 @@ export function buildGuestLocalSummary(): GuestLocalSummary {
   const games = loadRecentGames();
   const mistakes = loadMistakeBook();
   const profile = loadLocalPlayerProfile(15);
-  const playedCount = profile.wins + profile.losses;
+  const playedCount = Math.max(profile.wins + profile.losses, profile.practiceHistory?.length ?? 0);
   return {
     gameCount: games.length,
     mistakeCount: mistakes.length,
@@ -289,8 +290,11 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
 
       const cur = optsRef.current;
       const shouldResetProfile = Boolean(!snap.profile?.profile && options?.resetMissingProfile);
-      const nextProfile =
-        snap.profile?.profile ?? (shouldResetProfile ? createInitialProfile(15) : cur.profile);
+      const nextProfile = snap.profile?.profile
+        ? sanitizeProfileState(snap.profile.profile, 15)
+        : shouldResetProfile
+          ? createInitialProfile(15)
+          : cur.profile;
       if (snap.profile?.profile || shouldResetProfile) {
         saveLocalPlayerProfile(nextProfile);
       }
@@ -477,12 +481,32 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         return null;
       }
       const snap = (await res.json()) as CloudSyncSnapshot;
+      // A pending push may finish after logout or an account switch.
+      if (optsRef.current.userId !== curUserId || suspendedForUserIdRef.current === curUserId) {
+        return null;
+      }
       cloudSnapshotRef.current = snap;
 
       if (sentProfileSig !== null && serializeProfile(optsRef.current.profile) === sentProfileSig) {
-        baselineProfileSigRef.current = sentProfileSig;
-        dirtyProfileSigRef.current = null;
-        dirtyProfileAtRef.current = null;
+        const mergedServerProfile = snap.profile?.profile
+          ? sanitizeProfileState(snap.profile.profile, 15)
+          : null;
+        const mergedSig = mergedServerProfile ? serializeProfile(mergedServerProfile) : null;
+        if (mergedServerProfile && mergedSig && mergedSig !== sentProfileSig) {
+          saveLocalPlayerProfile(mergedServerProfile);
+          baselineProfileSigRef.current = mergedSig;
+          dirtyProfileSigRef.current = null;
+          dirtyProfileAtRef.current = null;
+          optsRef.current.onApplyCloudSnapshot({
+            profile: mergedServerProfile,
+            recentGames: optsRef.current.recentGames,
+            mistakes: optsRef.current.mistakes,
+          });
+        } else {
+          baselineProfileSigRef.current = sentProfileSig;
+          dirtyProfileSigRef.current = null;
+          dirtyProfileAtRef.current = null;
+        }
       }
       if (sentPrefsSig !== null && serializePrefs(optsRef.current.prefs) === sentPrefsSig) {
         baselinePrefsSigRef.current = sentPrefsSig;

@@ -9,7 +9,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   BookOpen,
+  CheckCircle2,
   Download,
   FileUp,
   Flame,
@@ -41,6 +43,13 @@ import {
   LOCALE_NATIVE_LABELS,
   LOCALE_SHORT_LABELS,
 } from '../../shared/i18n';
+import {
+  evaluateAchievements,
+  getPracticeStreakSummary,
+  localDayKeyToNoonMs,
+  MIN_PRACTICE_MOVES,
+  pickNextAchievement,
+} from '../../shared/practiceGrowth';
 import type { GoRuleset } from '../../shared/rules';
 import {
   clampKyu,
@@ -50,10 +59,12 @@ import {
   STRONGEST_KYU,
   WEAKEST_KYU,
 } from '../../shared/types';
+import { formatAchievementProgressLabel } from '../core/achievementDisplay';
 import { playUiTick } from '../core/gameSound';
 import type { RecentGameEntry } from '../core/gameRouter';
 import { type MistakeDrillItem, sortMistakesByPriority } from '../core/mistakeBook';
 import type { GoThemeMode } from '../core/theme';
+import { useLocalDayKey } from '../hooks/useLocalDayKey';
 import { useAppLocale } from '../i18n';
 import { BrandLogoIcon } from './BrandLogoIcon';
 import { CharacterAvatar } from './CharacterAvatar';
@@ -130,20 +141,22 @@ export function HomeView(props: HomeViewProps) {
   const nextDrill = unsolvedMistakes[0] ?? prioritizedMistakes[0] ?? null;
 
   const rankText = formatStandardRankForLocale(props.profile.currentKyu, locale);
-  const nextTargetKyu = clampKyu(Math.max(STRONGEST_KYU, props.profile.currentKyu - 1));
-  const nextRankText =
-    props.profile.currentKyu <= STRONGEST_KYU
-      ? t('home.maxRank')
-      : formatStandardRankForLocale(nextTargetKyu, locale);
-  const totalPlayed = props.profile.wins + props.profile.losses;
-  const rankProgressPct =
-    props.profile.currentKyu <= STRONGEST_KYU
-      ? 100
-      : props.profile.streak > 0
-        ? Math.min(92, 48 + props.profile.streak * 22)
-        : totalPlayed > 0
-          ? Math.max(24, Math.min(78, Math.round((props.profile.wins / totalPlayed) * 85)))
-          : 30;
+  const localDayKey = useLocalDayKey();
+  const growthSummary = useMemo(() => {
+    const anchorMs = localDayKeyToNoonMs(localDayKey);
+    const streak = getPracticeStreakSummary(props.profile, anchorMs);
+    const achievements = evaluateAchievements(props.profile, anchorMs);
+    const unlockedCount = achievements.filter((a) => a.unlocked).length;
+    const nextSeal = pickNextAchievement(achievements);
+    return {
+      streak,
+      achievements,
+      unlockedCount,
+      nextSeal,
+    };
+  }, [props.profile, localDayKey]);
+
+  const dailyProgressPct = growthSummary.streak.dailyGoalDone ? 100 : 0;
 
   const handleStartRanked = () => {
     const resolvedColor: PlayerColor =
@@ -171,28 +184,23 @@ export function HomeView(props: HomeViewProps) {
                 {t('common.brand')}
               </h1>
             </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-[var(--go-text-3)]">
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--go-text-3)]">
               <span className="go-font-display font-bold text-[var(--go-accent-text)] tabular-nums">
                 {rankText}
               </span>
-              <div className="flex items-center gap-2">
-                <div className="h-1.5 w-24 overflow-hidden rounded-full border border-[var(--go-accent-border)]/40 bg-black/35 sm:w-28">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${rankProgressPct}%`,
-                      background: 'linear-gradient(90deg, #ff7a18 0%, #ffd07a 100%)',
-                    }}
-                  />
-                </div>
-                <span className="go-font-display tabular-nums">
-                  {t('home.nextGoal', { rank: nextRankText })}
-                </span>
-              </div>
-              <span className="hidden sm:inline">·</span>
-              <span className="go-font-display hidden tabular-nums sm:inline">
+              <span>·</span>
+              <span className="go-font-display tabular-nums">
                 {t('home.recordSummary', { wins: props.profile.wins, losses: props.profile.losses })}
               </span>
+              {growthSummary.streak.currentStreakDays > 0 && (
+                <>
+                  <span className="hidden sm:inline">·</span>
+                  <span className="go-font-display hidden items-center gap-1 font-semibold text-[var(--go-accent-text)] tabular-nums sm:inline-flex">
+                    <Flame className="h-3 w-3 text-amber-400" />
+                    {t('growth.streakActive', { days: growthSummary.streak.currentStreakDays })}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -360,6 +368,128 @@ export function HomeView(props: HomeViewProps) {
           )}
         </nav>
       </header>
+
+      {/* 一点五、今日修行目标 & 下一枚印章真实进度（替代旧版虚拟进度条） */}
+      <section
+        aria-label={t('growth.dailyGoalLabel')}
+        data-testid="home-practice-strip"
+        className="go-lacquer-frame relative grid grid-cols-1 gap-3.5 rounded-lg px-4 py-3.5 sm:px-5 md:grid-cols-2 md:gap-5"
+      >
+        <CornerFiligree />
+
+        {/* 左：今日 1 局 AI 修行目标 */}
+        <div className="flex min-w-0 flex-col justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {growthSummary.streak.dailyGoalDone ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              ) : (
+                <Flame className="h-4 w-4 shrink-0 text-[var(--go-accent)]" />
+              )}
+              <span className="go-font-display text-sm font-bold text-[var(--go-text-1)]">
+                {growthSummary.streak.dailyGoalDone
+                  ? t('growth.dailyGoalDone', {
+                      count: growthSummary.streak.todayCount,
+                      target: growthSummary.streak.dailyGoalTarget,
+                    })
+                  : t('growth.dailyGoalPending', {
+                      count: growthSummary.streak.todayCount,
+                      target: growthSummary.streak.dailyGoalTarget,
+                    })}
+              </span>
+            </div>
+            <span
+              className={[
+                'go-font-display shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums',
+                growthSummary.streak.currentStreakDays > 0
+                  ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
+                  : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/75 text-[var(--go-text-3)]',
+              ].join(' ')}
+            >
+              {growthSummary.streak.currentStreakDays > 0
+                ? t('growth.streakActive', { days: growthSummary.streak.currentStreakDays })
+                : t('growth.streakZero')}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="h-2 w-full overflow-hidden rounded-full border border-[var(--go-line-strong)] bg-black/30">
+              <div
+                data-testid="daily-goal-bar"
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${dailyProgressPct}%`,
+                  background: growthSummary.streak.dailyGoalDone
+                    ? 'linear-gradient(90deg, #10b981 0%, #34d399 100%)'
+                    : 'linear-gradient(90deg, #ff7a18 0%, #ffd07a 100%)',
+                }}
+              />
+            </div>
+            <p className="text-xs text-[var(--go-text-3)]">
+              {t('growth.dailyGoalRuleHint', { minMoves: MIN_PRACTICE_MOVES })}
+            </p>
+          </div>
+        </div>
+
+        {/* 右：下一枚印章真实进度（点击直达战绩印章墙） */}
+        <button
+          type="button"
+          onClick={props.onOpenStats}
+          data-testid="home-next-seal-btn"
+          className="group flex min-w-0 flex-col justify-between gap-2 rounded-md border border-[var(--go-line)] bg-[var(--go-surface-2)]/55 px-3.5 py-2.5 text-left transition hover:border-[var(--go-accent-border)] hover:bg-[var(--go-surface-2)]/85"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {growthSummary.nextSeal ? (
+                <span className="go-seal-gold shrink-0 px-1.5 py-0.5 text-[11px] font-bold">
+                  {t(`growth.seals.${growthSummary.nextSeal.id}.seal`)}
+                </span>
+              ) : (
+                <Award className="h-4 w-4 shrink-0 text-[var(--go-accent)]" />
+              )}
+              <span className="go-font-display truncate text-sm font-bold text-[var(--go-text-1)]">
+                {growthSummary.nextSeal
+                  ? `${t('growth.nextSealLabel')} · ${t(`growth.seals.${growthSummary.nextSeal.id}.title`)}`
+                  : t('growth.nextSealAllDone', { total: growthSummary.achievements.length })}
+              </span>
+            </div>
+            <span className="go-font-display inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--go-accent-text)] tabular-nums">
+              <span>
+                {t('growth.sealsCount', {
+                  unlocked: growthSummary.unlockedCount,
+                  total: growthSummary.achievements.length,
+                })}
+              </span>
+              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </div>
+
+          <div className="space-y-1">
+            <div className="h-2 w-full overflow-hidden rounded-full border border-[var(--go-line-strong)] bg-black/30">
+              <div
+                data-testid="next-seal-bar"
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${growthSummary.nextSeal ? growthSummary.nextSeal.progressPct : 100}%`,
+                  background: 'linear-gradient(90deg, #ff7a18 0%, #ffd07a 100%)',
+                }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-xs text-[var(--go-text-3)] tabular-nums">
+              <span className="truncate">
+                {growthSummary.nextSeal
+                  ? t(`growth.seals.${growthSummary.nextSeal.id}.desc`)
+                  : t('growth.viewSealWall')}
+              </span>
+              {growthSummary.nextSeal && (
+                <span className="go-font-display shrink-0 font-semibold text-[var(--go-text-2)]">
+                  {formatAchievementProgressLabel(growthSummary.nextSeal, t)}
+                </span>
+              )}
+            </div>
+          </div>
+        </button>
+      </section>
 
       {/* 二、中央主战舞台：左（排位道场）+ 右（继续战局） */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
