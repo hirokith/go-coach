@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MoveFactSheet } from '../shared/types';
 import {
   Board19Svg,
@@ -43,6 +45,12 @@ function createEmptyAnalysis(coords: Array<{ c: string; pv: string[]; wr: number
 }
 
 describe('tacticalOverlay19 静态数字战术透视构建器', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   it('由 PositionAnalysis19 构建 A/B/C 多候选与 1..5 静态数字步骤并自动选择避让侧', () => {
     const board = new Board19();
     const analysis = createEmptyAnalysis([
@@ -375,97 +383,35 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
       }),
     ).toEqual({ type: 'passthrough' });
 
-    const renderBoardTree = (props: Parameters<typeof Board19Svg>[0]): React.ReactNode => {
-      const hookSlots: unknown[] = [];
-      let slotCursor = 0;
-      const origInternals = (
-        React as unknown as {
-          __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {
-            H: Record<string, unknown> | null;
-          };
-        }
-      ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-      const prevDispatcher = origInternals.H;
-      origInternals.H = {
-        useState: <T,>(init: T | (() => T)) => {
-          const idx = slotCursor++;
-          if (!(idx in hookSlots)) {
-            hookSlots[idx] = typeof init === 'function' ? (init as () => T)() : init;
-          }
-          const setState = (next: T | ((prev: T) => T)) => {
-            hookSlots[idx] =
-              typeof next === 'function'
-                ? (next as (prev: T) => T)(hookSlots[idx] as T)
-                : next;
-          };
-          return [hookSlots[idx] as T, setState];
-        },
-        useMemo: <T,>(factory: () => T) => {
-          slotCursor++;
-          return factory();
-        },
-        useRef: <T,>(init: T) => {
-          const idx = slotCursor++;
-          if (!(idx in hookSlots)) hookSlots[idx] = { current: init };
-          return hookSlots[idx] as { current: T };
-        },
-        useEffect: () => {
-          slotCursor++;
-        },
-      };
-      try {
-        const boardRenderFn =
-          (Board19Svg as unknown as { type?: (p: typeof props) => React.ReactNode }).type ??
-          (Board19Svg as unknown as (p: typeof props) => React.ReactNode);
-        return boardRenderFn(props) as React.ReactNode;
-      } finally {
-        origInternals.H = prevDispatcher;
-      }
-    };
-
-    type ClickableTarget = {
-      onPointerDown?: (ev: { stopPropagation: () => void }) => void;
-      onClick?: (ev: { stopPropagation: () => void }) => void;
-      'data-tactical-commit-target'?: string;
-    };
-    const collectCommitTargets = (node: React.ReactNode, out: ClickableTarget[] = []): ClickableTarget[] => {
-      if (Array.isArray(node)) {
-        for (const child of node) collectCommitTargets(child, out);
-        return out;
-      }
-      if (!React.isValidElement(node)) return out;
-      const props = node.props as ClickableTarget & { children?: React.ReactNode };
-      if (props['data-tactical-commit-target'] === 'true') {
-        out.push(props);
-      }
-      if (props.children !== undefined) {
-        collectCommitTargets(props.children, out);
-      }
-      return out;
-    };
-
     const adoptedPoints: number[] = [];
-    const tree = renderBoardTree({
-      board,
-      lastMove: PASS,
-      interactive: true,
-      confirmTap: false,
-      showLiberties: false,
-      tacticalOverlay: {
-        model,
-        activeOptionId: bestOpt.id,
-        highlightedStep: null,
-      },
-      onUndoAndPlayBest: (pt) => adoptedPoints.push(pt),
-      onPlayPoint: () => {},
-    });
-    const commitTargets = collectCommitTargets(tree);
+    const playedPoints: number[] = [];
+    const { container, unmount } = render(
+      React.createElement(Board19Svg, {
+        board,
+        lastMove: PASS,
+        interactive: true,
+        confirmTap: false,
+        showLiberties: false,
+        tacticalOverlay: {
+          model,
+          activeOptionId: bestOpt.id,
+          highlightedStep: null,
+        },
+        onUndoAndPlayBest: (pt) => adoptedPoints.push(pt),
+        onPlayPoint: (pt) => playedPoints.push(pt),
+      }),
+    );
+    const commitTargets = Array.from(
+      container.querySelectorAll('[data-tactical-commit-target="true"]'),
+    );
     expect(commitTargets.length).toBeGreaterThanOrEqual(2);
     for (const target of commitTargets) {
-      target.onPointerDown?.({ stopPropagation: () => {} });
-      target.onClick?.({ stopPropagation: () => {} });
+      fireEvent.pointerDown(target);
+      fireEvent.click(target);
     }
     expect(adoptedPoints).toEqual(commitTargets.map(() => q16));
+    expect(playedPoints).toEqual([]);
+    unmount();
 
     // 验证 1 气最新手外缘标记环（r=28.8）与打吃虚线环（r=25.9）半径分层不重叠
     const atariBoard = new Board19();
@@ -690,5 +636,75 @@ describe('tacticalOverlay19 静态数字战术透视构建器', () => {
         isPreviewLocked: false,
       }),
     ).toBe(false);
+  });
+
+  it('Board19Svg 真实执行落子 FX effect 并在卸载时清理定时器，点目模式下抑制波纹', () => {
+    const initialBoard = new Board19();
+    const q16 = coordToPt('Q16')!;
+    const { container, rerender, unmount } = render(
+      React.createElement(Board19Svg, {
+        board: initialBoard,
+        lastMove: PASS,
+        interactive: true,
+        confirmTap: false,
+        showLiberties: false,
+        onPlayPoint: () => {},
+      }),
+    );
+    expect(container.querySelector('.go-impact-ripple')).toBeNull();
+
+    const nextBoard = initialBoard.clone();
+    nextBoard.play(q16);
+    rerender(
+      React.createElement(Board19Svg, {
+        board: nextBoard,
+        lastMove: q16,
+        interactive: true,
+        confirmTap: false,
+        showLiberties: false,
+        onPlayPoint: () => {},
+      }),
+    );
+    expect(container.querySelector('.go-impact-ripple')).not.toBeNull();
+
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+    unmount();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+
+    const scoringBase = new Board19();
+    const scoringNext = scoringBase.clone();
+    scoringNext.play(q16);
+    const scoringRender = render(
+      React.createElement(Board19Svg, {
+        board: scoringBase,
+        lastMove: PASS,
+        interactive: false,
+        confirmTap: false,
+        showLiberties: false,
+        scoringView: {
+          deadStones: new Set<number>(),
+          owner: new Int8Array(361),
+          interactiveDeadToggle: false,
+        },
+        onPlayPoint: () => {},
+      }),
+    );
+    scoringRender.rerender(
+      React.createElement(Board19Svg, {
+        board: scoringNext,
+        lastMove: q16,
+        interactive: false,
+        confirmTap: false,
+        showLiberties: false,
+        scoringView: {
+          deadStones: new Set<number>(),
+          owner: new Int8Array(361),
+          interactiveDeadToggle: false,
+        },
+        onPlayPoint: () => {},
+      }),
+    );
+    expect(scoringRender.container.querySelector('.go-impact-ripple')).toBeNull();
+    scoringRender.unmount();
   });
 });
