@@ -44,7 +44,8 @@ export interface UseCoachSessionOptions {
 }
 
 function resolveWsEndpoint(gameId: string, passcode: string): string {
-  const explicitBase = (import.meta as any).env?.VITE_WORKER_ORIGIN as string | undefined;
+  const explicitBase = (import.meta as { env?: { VITE_WORKER_ORIGIN?: string } }).env
+    ?.VITE_WORKER_ORIGIN;
   let wsOrigin: string;
   if (explicitBase) {
     wsOrigin = explicitBase.replace(/^http/, 'ws').replace(/\/+$/, '');
@@ -133,7 +134,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
 
   const sendRaw = useCallback((msg: ClientToServerMessage): boolean => {
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    if (!ws || ws.readyState !== (WebSocket.OPEN ?? 1)) return false;
     ws.send(JSON.stringify(msg));
     return true;
   }, []);
@@ -142,7 +143,130 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     let disposed = false;
     let attempt = 0;
     let authBlocked = false;
+    let socketSeq = 0;
+    interface PendingAnalyzeTool {
+      callId: string;
+      runId: number;
+      messageId: string;
+      label: string;
+      completed: boolean;
+      output?: unknown;
+      awaitingReconnectConfirmation: boolean;
+    }
+    let toolRunSeq = 0;
+    let pendingTool: PendingAnalyzeTool | null = null;
     const boundGameId = opts.gameId;
+    // 账号会话切换时重建 WebSocket 连接以刷新服务端鉴权上下文
+    const boundAuthSessionKey = opts.authSessionKey;
+    void boundAuthSessionKey;
+
+    const pausePendingToolOnSocketChange = () => {
+      if (!pendingTool) return;
+      pendingTool.awaitingReconnectConfirmation = true;
+      if (!disposed && activeGameIdRef.current === boundGameId) {
+        setRunningToolLabel(null);
+      }
+    };
+
+    const completePendingTool = (callId: string, runId: number, output: unknown) => {
+      if (
+        disposed ||
+        activeGameIdRef.current !== boundGameId ||
+        !pendingTool ||
+        pendingTool.callId !== callId ||
+        pendingTool.runId !== runId
+      ) {
+        return;
+      }
+      pendingTool.completed = true;
+      pendingTool.output = output;
+      if (
+        !pendingTool.awaitingReconnectConfirmation &&
+        sendRaw({ type: 'tool_result', callId, output })
+      ) {
+        pendingTool = null;
+        setRunningToolLabel(null);
+        return;
+      }
+      // 连接已断开或正在等待重连后的 session_state 确认：缓存结果，待重连确认后交付或丢弃
+      pendingTool.awaitingReconnectConfirmation = true;
+      setRunningToolLabel(null);
+    };
+
+    const reconcilePendingToolWithSessionState = (serverMessages: ChatMessageRecord[]) => {
+      if (!pendingTool) return;
+      const stillWaiting =
+        pendingTool.messageId !== '' &&
+        serverMessages.some(
+          (m) => m.id === pendingTool!.messageId && m.status === 'waiting_client_tool',
+        );
+      if (!stillWaiting) {
+        pendingTool = null;
+        if (!disposed && activeGameIdRef.current === boundGameId) {
+          setRunningToolLabel(null);
+        }
+        return;
+      }
+      pendingTool.awaitingReconnectConfirmation = false;
+      if (pendingTool.completed) {
+        const { callId, output } = pendingTool;
+        if (sendRaw({ type: 'tool_result', callId, output })) {
+          pendingTool = null;
+          if (!disposed && activeGameIdRef.current === boundGameId) {
+            setRunningToolLabel(null);
+          }
+        } else {
+          pendingTool.awaitingReconnectConfirmation = true;
+        }
+      } else if (!disposed && activeGameIdRef.current === boundGameId) {
+        setRunningToolLabel(pendingTool.label);
+      }
+    };
+
+    const isDocumentHidden = (): boolean =>
+      typeof document !== 'undefined' &&
+      (document.hidden === true || document.visibilityState === 'hidden');
+    let pageHidden = isDocumentHidden();
+    const isHiddenNow = (): boolean => pageHidden || isDocumentHidden();
+    const isSocketActive = (socket: WebSocket | null): boolean => {
+      if (!socket) return false;
+      const openState = WebSocket.OPEN ?? 1;
+      const connectingState = WebSocket.CONNECTING ?? 0;
+      return socket.readyState === openState || socket.readyState === connectingState;
+    };
+    const clearReconnectTimer = () => {
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+    };
+    const scheduleReconnect = (expectedSeq: number) => {
+      if (
+        disposed ||
+        authBlocked ||
+        activeGameIdRef.current !== boundGameId ||
+        expectedSeq !== socketSeq
+      ) {
+        return;
+      }
+      clearReconnectTimer();
+      if (isHiddenNow()) return;
+      const delay = Math.min(8000, 800 * 2 ** Math.min(attempt++, 4));
+      reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
+        if (
+          disposed ||
+          authBlocked ||
+          activeGameIdRef.current !== boundGameId ||
+          expectedSeq !== socketSeq ||
+          isHiddenNow()
+        ) {
+          return;
+        }
+        connect();
+      }, delay);
+    };
+
     setConnected(false);
     setAuthRequired(false);
     setAiAccessDenied(false);
@@ -152,8 +276,12 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
     lastAskModeRef.current = null;
 
     const connect = () => {
-      if (disposed || authBlocked) return;
+      if (disposed || authBlocked || activeGameIdRef.current !== boundGameId) return;
+      if (isSocketActive(wsRef.current)) return;
+      clearReconnectTimer();
       let opened = false;
+      const mySeq = ++socketSeq;
+      pausePendingToolOnSocketChange();
       let ws: WebSocket;
       try {
         ws = new WebSocket(resolveWsEndpoint(boundGameId, opts.passcode));
@@ -163,7 +291,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (disposed || activeGameIdRef.current !== boundGameId) return;
+        if (disposed || activeGameIdRef.current !== boundGameId || mySeq !== socketSeq) return;
         opened = true;
         attempt = 0;
         authBlocked = false;
@@ -173,7 +301,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
       };
 
       ws.onmessage = (ev) => {
-        if (disposed || activeGameIdRef.current !== boundGameId) return;
+        if (disposed || activeGameIdRef.current !== boundGameId || mySeq !== socketSeq) return;
         let data: ServerToClientMessage;
         try {
           data = JSON.parse(String(ev.data)) as ServerToClientMessage;
@@ -182,6 +310,7 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'session_state') {
+          reconcilePendingToolWithSessionState(data.messages);
           setLlmConfigured(Boolean(data.llmConfigured));
           setAiAccessDenied(Boolean(data.aiAccessDenied));
           // 每局一个 GameCoachDO 实例，不具备全局档案事实源资格；云同步 PlayerDO 落地前以本机 profile 为准
@@ -232,7 +361,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'message_done') {
-          setRunningToolLabel(null);
+          if (!pendingTool || pendingTool.messageId === data.messageId) {
+            pendingTool = null;
+            setRunningToolLabel(null);
+          }
           const resolvedMoveNum =
             messageMoveNumRef.current.get(data.messageId) ?? lastAskMoveNumRef.current;
           messageMoveNumRef.current.delete(data.messageId);
@@ -275,7 +407,10 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'message_error') {
-          setRunningToolLabel(null);
+          if (!data.messageId || !pendingTool || pendingTool.messageId === data.messageId) {
+            pendingTool = null;
+            setRunningToolLabel(null);
+          }
           if (data.insufficientCredits) {
             setInsufficientCredits(true);
           }
@@ -291,15 +426,31 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         }
 
         if (data.type === 'client_tool_call') {
-          void handleClientTool(data.callId, data.tool);
+          void handleClientTool(mySeq, data.callId, data.messageId ?? '', data.tool);
         }
       };
 
       ws.onclose = () => {
+        const isCurrentSocket = mySeq === socketSeq;
         if (wsRef.current === ws) {
-          setConnected(false);
+          wsRef.current = null;
+          if (!disposed && activeGameIdRef.current === boundGameId) {
+            setConnected(false);
+          }
         }
-        if (disposed || activeGameIdRef.current !== boundGameId) return;
+        if (
+          disposed ||
+          activeGameIdRef.current !== boundGameId ||
+          !isCurrentSocket ||
+          authBlocked
+        ) {
+          return;
+        }
+        pausePendingToolOnSocketChange();
+        if (isHiddenNow()) {
+          clearReconnectTimer();
+          return;
+        }
 
         // 握手前即断开时探测一次 /state 是否为 401 口令鉴权拦截，避免静默重试与无声降级
         if (!opened && !authBlocked) {
@@ -307,34 +458,36 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
             credentials: 'include',
           })
             .then((res) => {
-              if (disposed || activeGameIdRef.current !== boundGameId) return;
-              if (res.status === 401) {
-                authBlocked = true;
-                setAuthRequired(true);
-                if (reconnectTimerRef.current) {
-                  window.clearTimeout(reconnectTimerRef.current);
-                  reconnectTimerRef.current = null;
-                }
+              if (disposed || activeGameIdRef.current !== boundGameId || mySeq !== socketSeq) {
                 return;
               }
-              const delay = Math.min(8000, 800 * 2 ** Math.min(attempt++, 4));
-              reconnectTimerRef.current = window.setTimeout(connect, delay);
+              if (res.status === 401) {
+                authBlocked = true;
+                pendingTool = null;
+                setRunningToolLabel(null);
+                setAuthRequired(true);
+                clearReconnectTimer();
+                return;
+              }
+              scheduleReconnect(mySeq);
             })
             .catch(() => {
-              if (disposed || activeGameIdRef.current !== boundGameId || authBlocked) return;
-              const delay = Math.min(8000, 800 * 2 ** Math.min(attempt++, 4));
-              reconnectTimerRef.current = window.setTimeout(connect, delay);
+              scheduleReconnect(mySeq);
             });
           return;
         }
 
-        if (authBlocked) return;
-        const delay = Math.min(8000, 800 * 2 ** Math.min(attempt++, 4));
-        reconnectTimerRef.current = window.setTimeout(connect, delay);
+        scheduleReconnect(mySeq);
       };
     };
 
-    const handleClientTool = async (callId: string, tool: ClientToolCallPayload) => {
+    const handleClientTool = async (
+      expectedSeq: number,
+      callId: string,
+      messageId: string,
+      tool: ClientToolCallPayload,
+    ) => {
+      if (disposed || activeGameIdRef.current !== boundGameId || expectedSeq !== socketSeq) return;
       if (tool.name === 'demonstrate_on_board') {
         if (lastAskModeRef.current !== 'game_summary') {
           callbacksRef.current.onBoardDemo?.(
@@ -345,50 +498,85 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         return;
       }
       if (tool.name === 'analyze_variation') {
-        setRunningToolLabel(
-          i18n.getFixedT(getActiveLocale())('hookErrors.runningVariation', {
-            moves: tool.args.moves.join(' → '),
-          }),
-        );
+        const label = i18n.getFixedT(getActiveLocale())('hookErrors.runningVariation', {
+          moves: tool.args.moves.join(' → '),
+        });
+        const runId = ++toolRunSeq;
+        pendingTool = {
+          callId,
+          runId,
+          messageId,
+          label,
+          completed: false,
+          awaitingReconnectConfirmation: false,
+        };
+        setRunningToolLabel(label);
         try {
           const output = (await callbacksRef.current.onAnalyzeVariationTool?.(tool.args)) ?? {
             error: i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReadyShort'),
           };
-          sendRaw({ type: 'tool_result', callId, output });
+          completePendingTool(callId, runId, output);
         } catch (err) {
-          sendRaw({
-            type: 'tool_result',
-            callId,
-            output: { error: err instanceof Error ? err.message : String(err) },
+          completePendingTool(callId, runId, {
+            error: err instanceof Error ? err.message : String(err),
           });
-        } finally {
-          setRunningToolLabel(null);
         }
       }
     };
 
     connect();
 
-    // iPad 锁屏唤醒（visibilitychange）时立即重连同步后台已跑完的讲解消息
-    const onVisibility = () => {
+    // iPad 锁屏唤醒（visibilitychange / pageshow）时仅在断线且非鉴权拦截状态下恢复一次，保留健康连接与进行中消息
+    const recoverIfNeeded = () => {
       if (
-        !authBlocked &&
-        document.visibilityState === 'visible' &&
-        wsRef.current?.readyState !== WebSocket.OPEN
+        disposed ||
+        authBlocked ||
+        activeGameIdRef.current !== boundGameId ||
+        isHiddenNow() ||
+        isSocketActive(wsRef.current)
       ) {
-        if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-        connect();
+        return;
+      }
+      clearReconnectTimer();
+      attempt = 0;
+      connect();
+    };
+    const onVisibility = () => {
+      if (isDocumentHidden()) {
+        pageHidden = true;
+        clearReconnectTimer();
+      } else {
+        pageHidden = false;
+        recoverIfNeeded();
+      }
+    };
+    const onPageHide = () => {
+      pageHidden = true;
+      clearReconnectTimer();
+    };
+    const onPageShow = () => {
+      pageHidden = isDocumentHidden();
+      if (!pageHidden) {
+        recoverIfNeeded();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
 
     return () => {
       disposed = true;
+      socketSeq += 1;
+      pendingTool = null;
       document.removeEventListener('visibilitychange', onVisibility);
-      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-      wsRef.current?.close();
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+      clearReconnectTimer();
+      const activeWs = wsRef.current;
+      wsRef.current = null;
+      activeWs?.close();
     };
-  }, [opts.gameId, opts.passcode, opts.authSessionKey, sendRaw, setProfile]);
+  }, [opts.gameId, opts.passcode, opts.authSessionKey, sendRaw]);
 
   const syncGame = useCallback(
     (args: {

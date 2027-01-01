@@ -17,6 +17,149 @@ interface WindowWithWebkitAudio extends Window {
 
 let cachedEnabled: boolean | null = null;
 let sharedAudioCtx: AudioContext | null = null;
+let pageHidden = false;
+let scheduledUntilCtxTime = 0;
+let scheduledUntilWallMs = 0;
+let suspendRequestedForCtx: AudioContext | null = null;
+let lifecycleDoc: Document | null = null;
+let lifecycleWin: Window | null = null;
+
+function isDocumentHidden(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    (document.hidden === true || document.visibilityState === 'hidden')
+  );
+}
+
+function isPageBackgrounded(): boolean {
+  return pageHidden || isDocumentHidden();
+}
+
+function resetScheduledWindow(): void {
+  scheduledUntilCtxTime = 0;
+  scheduledUntilWallMs = 0;
+}
+
+function markScheduledAudio(ctx: AudioContext, endCtxTime: number): void {
+  const remainingSec = Math.max(0, endCtxTime - ctx.currentTime);
+  scheduledUntilCtxTime = Math.max(scheduledUntilCtxTime, endCtxTime);
+  scheduledUntilWallMs = Math.max(scheduledUntilWallMs, Date.now() + Math.ceil(remainingSec * 1000));
+}
+
+function hasScheduledAudioInFlight(ctx: AudioContext): boolean {
+  return Date.now() < scheduledUntilWallMs && ctx.currentTime < scheduledUntilCtxTime;
+}
+
+function closeAudioContext(ctx: AudioContext): void {
+  if (sharedAudioCtx === ctx) {
+    sharedAudioCtx = null;
+  }
+  if (suspendRequestedForCtx === ctx) {
+    suspendRequestedForCtx = null;
+  }
+  resetScheduledWindow();
+  if (ctx.state === 'closed') return;
+  try {
+    if (typeof ctx.close === 'function') {
+      void Promise.resolve(ctx.close()).catch(() => {});
+    } else if (typeof ctx.suspend === 'function' && ctx.state === 'running') {
+      void Promise.resolve(ctx.suspend()).catch(() => {});
+    }
+  } catch {
+    // 忽略浏览器音频上下文关闭异常
+  }
+}
+
+function suspendOrReleaseAudioContext(preferClose: boolean): void {
+  const ctx = sharedAudioCtx;
+  if (!ctx) return;
+  if (ctx.state === 'closed') {
+    sharedAudioCtx = null;
+    if (suspendRequestedForCtx === ctx) {
+      suspendRequestedForCtx = null;
+    }
+    resetScheduledWindow();
+    return;
+  }
+  if (preferClose || hasScheduledAudioInFlight(ctx)) {
+    closeAudioContext(ctx);
+    return;
+  }
+  if (ctx.state !== 'running' || suspendRequestedForCtx === ctx) {
+    return;
+  }
+  if (typeof ctx.suspend === 'function') {
+    suspendRequestedForCtx = ctx;
+    try {
+      void Promise.resolve(ctx.suspend()).catch(() => {
+        if (suspendRequestedForCtx === ctx) {
+          suspendRequestedForCtx = null;
+        }
+      });
+    } catch {
+      if (suspendRequestedForCtx === ctx) {
+        suspendRequestedForCtx = null;
+      }
+    }
+  } else {
+    closeAudioContext(ctx);
+  }
+}
+
+function handleVisibilityChange(): void {
+  if (isDocumentHidden()) {
+    pageHidden = true;
+    suspendOrReleaseAudioContext(false);
+  } else {
+    pageHidden = false;
+  }
+}
+
+function handlePageHide(): void {
+  pageHidden = true;
+  suspendOrReleaseAudioContext(false);
+}
+
+function handlePageShow(): void {
+  pageHidden = isDocumentHidden();
+}
+
+function detachLifecycleListeners(): void {
+  if (lifecycleDoc && typeof lifecycleDoc.removeEventListener === 'function') {
+    lifecycleDoc.removeEventListener('visibilitychange', handleVisibilityChange);
+  }
+  lifecycleDoc = null;
+  if (lifecycleWin && typeof lifecycleWin.removeEventListener === 'function') {
+    lifecycleWin.removeEventListener('pagehide', handlePageHide);
+    lifecycleWin.removeEventListener('pageshow', handlePageShow);
+  }
+  lifecycleWin = null;
+}
+
+function ensureLifecycleListeners(): void {
+  const nextDoc = typeof document !== 'undefined' ? document : null;
+  if (nextDoc !== lifecycleDoc) {
+    if (lifecycleDoc && typeof lifecycleDoc.removeEventListener === 'function') {
+      lifecycleDoc.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    lifecycleDoc = nextDoc;
+    if (lifecycleDoc && typeof lifecycleDoc.addEventListener === 'function') {
+      lifecycleDoc.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+  }
+  const nextWin = typeof window !== 'undefined' ? window : null;
+  if (nextWin !== lifecycleWin) {
+    if (lifecycleWin && typeof lifecycleWin.removeEventListener === 'function') {
+      lifecycleWin.removeEventListener('pagehide', handlePageHide);
+      lifecycleWin.removeEventListener('pageshow', handlePageShow);
+    }
+    lifecycleWin = nextWin;
+    if (lifecycleWin && typeof lifecycleWin.addEventListener === 'function') {
+      lifecycleWin.addEventListener('pagehide', handlePageHide);
+      lifecycleWin.addEventListener('pageshow', handlePageShow);
+    }
+  }
+}
 
 export function loadSoundEnabled(): boolean {
   try {
@@ -46,12 +189,22 @@ export function isSoundEnabled(): boolean {
 export function setSoundEnabled(enabled: boolean): void {
   cachedEnabled = enabled;
   saveSoundEnabled(enabled);
+  if (!enabled) {
+    suspendOrReleaseAudioContext(true);
+  }
 }
 
 /** 测试隔离辅助：重置内部缓存与音频上下文引用 */
 export function resetSoundRuntimeForTest(): void {
+  detachLifecycleListeners();
+  if (sharedAudioCtx) {
+    closeAudioContext(sharedAudioCtx);
+  }
   cachedEnabled = null;
   sharedAudioCtx = null;
+  pageHidden = false;
+  suspendRequestedForCtx = null;
+  resetScheduledWindow();
 }
 
 interface NavigatorWithUserActivation {
@@ -63,14 +216,21 @@ interface NavigatorWithUserActivation {
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
+  ensureLifecycleListeners();
+  if (isPageBackgrounded()) {
+    suspendOrReleaseAudioContext(false);
+    return null;
+  }
   const win = window as WindowWithWebkitAudio;
   const AudioCtx = win.AudioContext ?? win.webkitAudioContext;
   if (!AudioCtx) return null;
   if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
     sharedAudioCtx = new AudioCtx();
+    suspendRequestedForCtx = null;
+    resetScheduledWindow();
   }
   const ctx = sharedAudioCtx;
-  if (ctx.state !== 'running') {
+  if (ctx.state !== 'running' || suspendRequestedForCtx === ctx) {
     // 无当前用户激活手势（如页面初载后台 AI 自动落子）时，避免在 suspended 上下文堆积陈旧节点在后续点击集中爆音；
     // 若用户正在交互或环境不支持 userActivation，则允许异步 resume 并正常调度，防止吞掉首声。
     const ua =
@@ -80,7 +240,10 @@ function getAudioContext(): AudioContext | null {
     if (ua && !ua.isActive) {
       return null;
     }
-    void ctx.resume().catch(() => {});
+    suspendRequestedForCtx = null;
+    if (typeof ctx.resume === 'function') {
+      void Promise.resolve(ctx.resume()).catch(() => {});
+    }
   }
   return ctx;
 }
@@ -118,6 +281,7 @@ function triggerClickNoise(
   filter.connect(gain);
   gain.connect(ctx.destination);
   source.start(startTime);
+  markScheduledAudio(ctx, startTime + durationSec);
 }
 
 function triggerTone(
@@ -147,6 +311,7 @@ function triggerTone(
   gain.connect(ctx.destination);
   osc.start(startTime);
   osc.stop(startTime + durationSec + 0.015);
+  markScheduledAudio(ctx, startTime + durationSec + 0.015);
 }
 
 export function playStoneClack(color: StoneNumColor, capturedCount = 0): void {
