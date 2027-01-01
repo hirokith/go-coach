@@ -1041,7 +1041,7 @@ const zhCN = {
       streak_days_3: { seal: '三日', title: '三日不辍', desc: '连续 3 天完成有效 AI 修行' },
       streak_days_7: { seal: '七日', title: '七日守道', desc: '连续 7 天完成有效 AI 修行' },
       streak_days_14: { seal: '半月', title: '十四日精进', desc: '连续 14 天完成有效 AI 修行' },
-      rank_sdk: { seal: '单级', title: '迈入单级', desc: '战胜 9 级或更强 AI 陪练' },
+      rank_sdk: { seal: '9级+', title: '突破九级', desc: '战胜 9 级或更强 AI 陪练' },
       rank_dan: { seal: '入段', title: '登堂入段', desc: '战胜 1 段或更强 AI 陪练' },
     },
   },

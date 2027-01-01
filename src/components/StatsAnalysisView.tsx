@@ -122,7 +122,7 @@ export function StatsAnalysisView({
     const rawMax = Math.max(...pts.map((p) => p.opponentKyu));
     const topKyu = clampKyu(rawMin - 1);
     const bottomKyu = clampKyu(rawMax + 1);
-    const kyuSpan = Math.max(2, bottomKyu - topKyu);
+    const kyuSpan = Math.max(1, bottomKyu - topKyu);
     const midKyu = clampKyu(Math.round((topKyu + bottomKyu) / 2));
 
     const mapY = (kyu: number) => padTop + ((kyu - topKyu) / kyuSpan) * plotH;
@@ -585,7 +585,7 @@ export function StatsAnalysisView({
                   aria-selected={active}
                   onClick={() => setSealFilter(cat)}
                   className={[
-                    'go-font-display rounded-full border px-2.5 py-1 text-xs font-semibold transition',
+                    'go-font-display any-pointer-coarse:min-h-9 rounded-full border px-2.5 py-1 text-xs font-semibold transition',
                     active
                       ? 'border-[var(--go-accent-border)] bg-[var(--go-accent-soft)] text-[var(--go-accent-text)]'
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/70 text-[var(--go-text-3)] hover:text-[var(--go-text-1)]',

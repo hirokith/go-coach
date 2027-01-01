@@ -530,7 +530,7 @@ describe('PlayerDO cloud sync', () => {
     expect(snapB.profile).toBeNull();
   });
 
-  it('filters invalid practiceHistory records, merges across devices, trims to 100, and survives old clients', async () => {
+  it('filters invalid practiceHistory records, merges across devices, and survives old clients', async () => {
     const playerDo = new PlayerDO(
       { storage: createFakeSqlStorage() } as unknown as DurableObjectState,
       {},

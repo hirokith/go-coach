@@ -185,6 +185,7 @@ describe('BoardScoringOverlay settlement positive feedback (win & loss)', () => 
       />,
     );
     expect(screen.getByText(/本局 4 手/)).toBeTruthy();
+    expect(screen.getByText(/下一印章/)).toBeTruthy();
     expect(screen.getByText(/满 10 手 AI 终局/)).toBeTruthy();
   });
 });

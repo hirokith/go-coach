@@ -18,6 +18,7 @@ import {
 
 export const MIN_PRACTICE_MOVES = 10;
 export const MAX_PRACTICE_HISTORY = 100;
+export const MAX_PRACTICE_DAILY_DAYS = 1500;
 export const DAILY_PRACTICE_GOAL = 1;
 export const HEATMAP_WINDOW_DAYS = 28;
 export const OPPONENT_TREND_MAX_POINTS = 20;
@@ -27,6 +28,7 @@ const DAY_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MIN_VALID_TIMESTAMP = 946_684_800_000; // 2000-01-01T00:00:00Z
 const MAX_FUTURE_DRIFT_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_TIMEZONE_DAY_DRIFT_MS = 38 * 60 * 60 * 1000; // 涵盖全球 UTC-12 ~ UTC+14 时区偏移
+const MAX_DAILY_GAME_COUNT = 1000;
 
 export type AchievementCategory = 'games' | 'wins' | 'consistency' | 'milestone';
 
@@ -50,8 +52,6 @@ export interface AchievementDefinition {
   target: number;
   /** 新手/常规引导优先级（数值越小越优先在进度持平时展示） */
   priority: number;
-  /** 是否依赖启用后新增的每日修行轨迹 */
-  requiresPracticeLog?: boolean;
 }
 
 export interface AchievementProgress {
@@ -112,15 +112,15 @@ export interface SettlementGrowthFeedback {
 
 export const ACHIEVEMENT_DEFINITIONS: readonly AchievementDefinition[] = [
   { id: 'first_game', category: 'games', target: 1, priority: 1 },
-  { id: 'practice_day_1', category: 'consistency', target: 1, priority: 2, requiresPracticeLog: true },
+  { id: 'practice_day_1', category: 'consistency', target: 1, priority: 2 },
   { id: 'first_win', category: 'wins', target: 1, priority: 3 },
-  { id: 'streak_days_3', category: 'consistency', target: 3, priority: 4, requiresPracticeLog: true },
+  { id: 'streak_days_3', category: 'consistency', target: 3, priority: 4 },
   { id: 'win_streak_3', category: 'wins', target: 3, priority: 5 },
   { id: 'games_10', category: 'games', target: 10, priority: 6 },
-  { id: 'streak_days_7', category: 'consistency', target: 7, priority: 7, requiresPracticeLog: true },
+  { id: 'streak_days_7', category: 'consistency', target: 7, priority: 7 },
   { id: 'wins_10', category: 'wins', target: 10, priority: 8 },
   { id: 'rank_sdk', category: 'milestone', target: 9, priority: 9 },
-  { id: 'streak_days_14', category: 'consistency', target: 14, priority: 10, requiresPracticeLog: true },
+  { id: 'streak_days_14', category: 'consistency', target: 14, priority: 10 },
   { id: 'games_30', category: 'games', target: 30, priority: 11 },
   { id: 'rank_dan', category: 'milestone', target: 0, priority: 12 },
 ];
@@ -134,11 +134,14 @@ export function toLocalDayKey(ms: number): string {
   return `${y}-${m}-${day}`;
 }
 
-/** 将 `YYYY-MM-DD` 偏移指定天数，返回新的本地 `YYYY-MM-DD` */
+/** 将 `YYYY-MM-DD` 偏移指定天数，纯公历运算避免夏令时与跨时区漂移 */
 export function shiftLocalDayKey(dayKey: string, deltaDays: number): string {
   const [yStr, mStr, dStr] = dayKey.split('-');
-  const d = new Date(Number(yStr), Number(mStr) - 1, Number(dStr) + deltaDays);
-  return toLocalDayKey(d.getTime());
+  const d = new Date(Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr) + deltaDays));
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 /** 将本地日历日 `YYYY-MM-DD` 转为当日本地中午时间戳（避免夏令时边界偏移） */
@@ -162,26 +165,104 @@ export function msUntilNextLocalMidnight(nowMs: number = Date.now(), bufferMs = 
   return Math.max(1000, nextMidnight - nowMs + bufferMs);
 }
 
-function sanitizeDayKey(raw: unknown, settledAt: number): string | undefined {
-  if (typeof raw !== 'string') return undefined;
+function parseValidCalendarDayKey(raw: unknown, nowMs: number): { dayKey: string; utcNoon: number } | null {
+  if (typeof raw !== 'string') return null;
   const m = DAY_KEY_RE.exec(raw);
-  if (!m) return undefined;
+  if (!m) return null;
   const y = Number(m[1]);
   const mo = Number(m[2]);
   const d = Number(m[3]);
   const utcNoon = Date.UTC(y, mo - 1, d, 12, 0, 0, 0);
   const check = new Date(utcNoon);
   if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== mo || check.getUTCDate() !== d) {
+    return null;
+  }
+  if (utcNoon < MIN_VALID_TIMESTAMP || utcNoon > nowMs + MAX_FUTURE_DRIFT_MS) {
+    return null;
+  }
+  return { dayKey: raw, utcNoon };
+}
+
+function sanitizeDayKey(raw: unknown, settledAt: number, nowMs: number): string | undefined {
+  const parsed = parseValidCalendarDayKey(raw, nowMs);
+  if (!parsed) return undefined;
+  if (Math.abs(parsed.utcNoon - settledAt) > MAX_TIMEZONE_DAY_DRIFT_MS) {
     return undefined;
   }
-  if (Math.abs(utcNoon - settledAt) > MAX_TIMEZONE_DAY_DRIFT_MS) {
-    return undefined;
-  }
-  return raw;
+  return parsed.dayKey;
 }
 
 export function getRecordDayKey(rec: Pick<PracticeGameRecord, 'settledAt' | 'dayKey'>): string {
   return rec.dayKey ?? toLocalDayKey(rec.settledAt);
+}
+
+/** 校验并裁剪精简按日计数表（最多保留最近 MAX_PRACTICE_DAILY_DAYS 个活跃日，按日期升序输出以保持序列化稳定） */
+export function sanitizePracticeDailyCounts(
+  raw: unknown,
+  nowMs: number = Date.now(),
+): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const entries: Array<[string, number]> = [];
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const parsed = parseValidCalendarDayKey(k, nowMs);
+    if (!parsed) continue;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 1) continue;
+    entries.push([parsed.dayKey, Math.min(MAX_DAILY_GAME_COUNT, Math.floor(v))]);
+  }
+  if (entries.length === 0) return {};
+  entries.sort((a, b) => b[0].localeCompare(a[0]));
+  const kept = entries.slice(0, MAX_PRACTICE_DAILY_DAYS).reverse();
+  const out: Record<string, number> = {};
+  for (const [k, cnt] of kept) {
+    out[k] = cnt;
+  }
+  return out;
+}
+
+function mergeDailyCountsWithHistory(
+  sources: ReadonlyArray<Record<string, number> | undefined>,
+  history: readonly PracticeGameRecord[],
+  nowMs: number = Date.now(),
+): Record<string, number> {
+  const merged = new Map<string, number>();
+  for (const src of sources) {
+    if (!src) continue;
+    const clean = sanitizePracticeDailyCounts(src, nowMs);
+    for (const [dayKey, cnt] of Object.entries(clean)) {
+      merged.set(dayKey, Math.max(merged.get(dayKey) ?? 0, cnt));
+    }
+  }
+  const histCounts = new Map<string, number>();
+  for (const rec of history) {
+    const key = getRecordDayKey(rec);
+    histCounts.set(key, (histCounts.get(key) ?? 0) + 1);
+  }
+  for (const [dayKey, cnt] of histCounts) {
+    merged.set(dayKey, Math.max(merged.get(dayKey) ?? 0, cnt));
+  }
+  if (merged.size === 0) return {};
+  const kept = [...merged.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .slice(0, MAX_PRACTICE_DAILY_DAYS)
+    .reverse();
+  const out: Record<string, number> = {};
+  for (const [k, cnt] of kept) {
+    out[k] = Math.min(MAX_DAILY_GAME_COUNT, cnt);
+  }
+  return out;
+}
+
+/** 纯只读聚合档案的有效按日计数（无副作用，兼容仅有 practiceHistory 的旧档案） */
+function collectProfileDayCounts(
+  profile: PlayerProfileState,
+  nowMs: number = Date.now(),
+): Map<string, number> {
+  const merged = mergeDailyCountsWithHistory(
+    [profile.practiceDailyCounts],
+    profile.practiceHistory ?? [],
+    nowMs,
+  );
+  return new Map(Object.entries(merged));
 }
 
 export function sanitizePracticeRecord(
@@ -222,7 +303,7 @@ export function sanitizePracticeRecord(
       : null;
   if (opponentKyu === null) return null;
 
-  const dayKey = sanitizeDayKey(r.dayKey, settledAt);
+  const dayKey = sanitizeDayKey(r.dayKey, settledAt, nowMs);
 
   return {
     gameId: r.gameId,
@@ -256,27 +337,21 @@ export function sanitizePracticeHistory(
     .slice(0, MAX_PRACTICE_HISTORY);
 }
 
-/** 从记录中计算当前连续天数与窗口内最长连续天数 */
-export function computeStreaksFromHistory(
-  history: readonly PracticeGameRecord[],
+/** 从按日计数表计算当前连续天数与全表最长连续天数 */
+export function computeStreaksFromDayCounts(
+  dayCounts: ReadonlyMap<string, number>,
   nowMs: number = Date.now(),
-): { currentStreakDays: number; historyBestStreakDays: number; dayCounts: Map<string, number> } {
-  const dayCounts = new Map<string, number>();
-  for (const rec of history) {
-    const key = getRecordDayKey(rec);
-    dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
-  }
-
+): { currentStreakDays: number; historyBestStreakDays: number } {
   if (dayCounts.size === 0) {
-    return { currentStreakDays: 0, historyBestStreakDays: 0, dayCounts };
+    return { currentStreakDays: 0, historyBestStreakDays: 0 };
   }
 
-  // 计算历史连续最长天数
   const sortedDays = [...dayCounts.keys()].sort();
   let historyBestStreakDays = 0;
   let run = 0;
   let prevKey: string | null = null;
   for (const key of sortedDays) {
+    if ((dayCounts.get(key) ?? 0) <= 0) continue;
     if (prevKey !== null && shiftLocalDayKey(prevKey, 1) === key) {
       run += 1;
     } else {
@@ -290,18 +365,32 @@ export function computeStreaksFromHistory(
   const todayKey = toLocalDayKey(nowMs);
   const yesterdayKey = shiftLocalDayKey(todayKey, -1);
   let anchor: string | null = null;
-  if (dayCounts.has(todayKey)) anchor = todayKey;
-  else if (dayCounts.has(yesterdayKey)) anchor = yesterdayKey;
+  if ((dayCounts.get(todayKey) ?? 0) > 0) anchor = todayKey;
+  else if ((dayCounts.get(yesterdayKey) ?? 0) > 0) anchor = yesterdayKey;
 
   let currentStreakDays = 0;
   if (anchor) {
     let cursor = anchor;
-    while (dayCounts.has(cursor)) {
+    while ((dayCounts.get(cursor) ?? 0) > 0) {
       currentStreakDays += 1;
       cursor = shiftLocalDayKey(cursor, -1);
     }
   }
 
+  return { currentStreakDays, historyBestStreakDays };
+}
+
+/** 从逐局记录计算当前连续天数与窗口内最长连续天数（兼容既有调用） */
+export function computeStreaksFromHistory(
+  history: readonly PracticeGameRecord[],
+  nowMs: number = Date.now(),
+): { currentStreakDays: number; historyBestStreakDays: number; dayCounts: Map<string, number> } {
+  const dayCounts = new Map<string, number>();
+  for (const rec of history) {
+    const key = getRecordDayKey(rec);
+    dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
+  }
+  const { currentStreakDays, historyBestStreakDays } = computeStreaksFromDayCounts(dayCounts, nowMs);
   return { currentStreakDays, historyBestStreakDays, dayCounts };
 }
 
@@ -342,7 +431,13 @@ export function sanitizeProfileState(
   }
 
   const practiceHistory = sanitizePracticeHistory(src.practiceHistory, nowMs);
-  const computed = computeStreaksFromHistory(practiceHistory, nowMs);
+  const rawDailyCounts = sanitizePracticeDailyCounts(src.practiceDailyCounts, nowMs);
+  const hasDailyCounts = Object.keys(rawDailyCounts).length > 0;
+  const practiceDailyCounts =
+    hasDailyCounts || practiceHistory.length > 0
+      ? mergeDailyCountsWithHistory([rawDailyCounts], practiceHistory, nowMs)
+      : {};
+  const computed = computeStreaksFromDayCounts(new Map(Object.entries(practiceDailyCounts)), nowMs);
 
   const rawBestPracticeStreak =
     typeof src.bestPracticeStreakDays === 'number' &&
@@ -368,6 +463,7 @@ export function sanitizeProfileState(
     bestKyu,
     mistakeTagCounts,
     ...(practiceHistory.length > 0 ? { practiceHistory } : {}),
+    ...(Object.keys(practiceDailyCounts).length > 0 ? { practiceDailyCounts } : {}),
     ...(bestPracticeStreakDays > 0 ? { bestPracticeStreakDays } : {}),
     ...(bestWinStreak > 0 ? { bestWinStreak } : {}),
   };
@@ -377,6 +473,7 @@ export function sanitizeProfileState(
  * 合并云端与客户端档案：
  * - 核心升降级字段沿用 LWW（`incomingIsNewer` 决定以哪一端为主），不破坏既有同步语义；
  * - `practiceHistory` 始终按 `gameId` 合并去重（保留最早 `settledAt`）并裁剪至 100 条；
+ * - `practiceDailyCounts` 按天取 max 且至少覆盖合并后的去重记录，裁剪至最近 1500 个活跃日；
  * - `bestPracticeStreakDays` / `bestWinStreak` 始终单调取最大，旧客户端推送更新不会抹掉新字段。
  */
 export function mergeProfilesForSync(
@@ -393,7 +490,12 @@ export function mergeProfilesForSync(
     [...(cleanExisting.practiceHistory ?? []), ...(cleanIncoming.practiceHistory ?? [])],
     nowMs,
   );
-  const computed = computeStreaksFromHistory(mergedHistory, nowMs);
+  const mergedDailyCounts = mergeDailyCountsWithHistory(
+    [cleanExisting.practiceDailyCounts, cleanIncoming.practiceDailyCounts],
+    mergedHistory,
+    nowMs,
+  );
+  const computed = computeStreaksFromDayCounts(new Map(Object.entries(mergedDailyCounts)), nowMs);
   const bestPracticeStreakDays = Math.max(
     cleanExisting.bestPracticeStreakDays ?? 0,
     cleanIncoming.bestPracticeStreakDays ?? 0,
@@ -414,6 +516,7 @@ export function mergeProfilesForSync(
     bestKyu: base.bestKyu,
     mistakeTagCounts: base.mistakeTagCounts,
     ...(mergedHistory.length > 0 ? { practiceHistory: mergedHistory } : {}),
+    ...(Object.keys(mergedDailyCounts).length > 0 ? { practiceDailyCounts: mergedDailyCounts } : {}),
     ...(bestPracticeStreakDays > 0 ? { bestPracticeStreakDays } : {}),
     ...(bestWinStreak > 0 ? { bestWinStreak } : {}),
   };
@@ -423,9 +526,9 @@ export function getPracticeStreakSummary(
   profile: PlayerProfileState,
   nowMs: number = Date.now(),
 ): PracticeStreakSummary {
-  const history = profile.practiceHistory ?? [];
-  const { currentStreakDays, historyBestStreakDays, dayCounts } = computeStreaksFromHistory(
-    history,
+  const dayCounts = collectProfileDayCounts(profile, nowMs);
+  const { currentStreakDays, historyBestStreakDays } = computeStreaksFromDayCounts(
+    dayCounts,
     nowMs,
   );
   const todayKey = toLocalDayKey(nowMs);
@@ -453,12 +556,7 @@ export function buildPracticeHeatmap28Days(
   profile: PlayerProfileState,
   nowMs: number = Date.now(),
 ): HeatmapDayCell[] {
-  const history = profile.practiceHistory ?? [];
-  const dayCounts = new Map<string, number>();
-  for (const rec of history) {
-    const key = getRecordDayKey(rec);
-    dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
-  }
+  const dayCounts = collectProfileDayCounts(profile, nowMs);
 
   const todayKey = toLocalDayKey(nowMs);
   const cells: HeatmapDayCell[] = [];
@@ -507,7 +605,10 @@ export function evaluateAchievements(
   nowMs: number = Date.now(),
 ): AchievementProgress[] {
   const history = profile.practiceHistory ?? [];
-  const totalGames = Math.max(profile.wins + profile.losses, history.length);
+  const dayCounts = collectProfileDayCounts(profile, nowMs);
+  let totalDailyGames = 0;
+  for (const cnt of dayCounts.values()) totalDailyGames += cnt;
+  const totalGames = Math.max(profile.wins + profile.losses, history.length, totalDailyGames);
   const wins = Math.max(0, profile.wins);
   const maxWinStreak = Math.max(profile.bestWinStreak ?? 0, Math.max(0, profile.streak));
   const streakSummary = getPracticeStreakSummary(profile, nowMs);
@@ -652,21 +753,34 @@ export function applyPracticeSettlement(
   const prevHistory = prevClean.practiceHistory ?? [];
   const alreadyRecorded = prevHistory.some((r) => r.gameId === args.gameId);
   const qualifiedPractice = args.moveCount >= MIN_PRACTICE_MOVES && GAME_ID_RE.test(args.gameId);
+  const entryDayKey = toLocalDayKey(nowMs);
 
   let nextHistory = prevHistory;
+  const baseDailyCounts = mergeDailyCountsWithHistory(
+    [prevClean.practiceDailyCounts, rankedProfile.practiceDailyCounts],
+    prevHistory,
+    nowMs,
+  );
+  let nextDailyCounts = baseDailyCounts;
+
   if (qualifiedPractice && !alreadyRecorded) {
     const entry: PracticeGameRecord = {
       gameId: args.gameId,
       settledAt: Math.floor(nowMs),
-      dayKey: toLocalDayKey(nowMs),
+      dayKey: entryDayKey,
       opponentKyu: clampKyu(args.opponentKyu),
       outcome: args.outcome,
       moveCount: Math.floor(args.moveCount),
     };
     nextHistory = sanitizePracticeHistory([entry, ...prevHistory], nowMs);
+    const incrementedDaily: Record<string, number> = {
+      ...baseDailyCounts,
+      [entryDayKey]: Math.min(MAX_DAILY_GAME_COUNT, (baseDailyCounts[entryDayKey] ?? 0) + 1),
+    };
+    nextDailyCounts = mergeDailyCountsWithHistory([incrementedDaily], nextHistory, nowMs);
   }
 
-  const computed = computeStreaksFromHistory(nextHistory, nowMs);
+  const computed = computeStreaksFromDayCounts(new Map(Object.entries(nextDailyCounts)), nowMs);
   const bestPracticeStreakDays = Math.max(
     prevClean.bestPracticeStreakDays ?? 0,
     rankedProfile.bestPracticeStreakDays ?? 0,
@@ -682,6 +796,7 @@ export function applyPracticeSettlement(
   const nextProfile: PlayerProfileState = {
     ...rankedProfile,
     ...(nextHistory.length > 0 ? { practiceHistory: nextHistory } : {}),
+    ...(Object.keys(nextDailyCounts).length > 0 ? { practiceDailyCounts: nextDailyCounts } : {}),
     ...(bestPracticeStreakDays > 0 ? { bestPracticeStreakDays } : {}),
     ...(bestWinStreak > 0 ? { bestWinStreak } : {}),
   };
@@ -714,9 +829,13 @@ export function applyPracticeSettlement(
   };
 }
 
-/** 是否存在尚未被 `practiceHistory` 覆盖的历史战绩（用于战绩页明确提示旧数据起点） */
+/** 是否存在尚未被 `practiceHistory`/`practiceDailyCounts` 覆盖的历史战绩（用于战绩页明确提示旧数据起点） */
 export function hasLegacyStatsBeforePracticeLog(profile: PlayerProfileState): boolean {
   const legacyTotal = profile.wins + profile.losses;
-  const loggedTotal = profile.practiceHistory?.length ?? 0;
-  return legacyTotal > 0 && loggedTotal < Math.min(legacyTotal, MAX_PRACTICE_HISTORY);
+  if (legacyTotal <= 0) return false;
+  const dayCounts = collectProfileDayCounts(profile);
+  let totalDailyGames = 0;
+  for (const cnt of dayCounts.values()) totalDailyGames += cnt;
+  const loggedTotal = Math.max(profile.practiceHistory?.length ?? 0, totalDailyGames);
+  return loggedTotal < legacyTotal;
 }

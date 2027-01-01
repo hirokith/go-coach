@@ -1042,7 +1042,7 @@ const ko: AppMessages = {
       streak_days_3: { seal: '삼일', title: '3일 연속 수련', desc: '3일 연속 유효 AI 대국 완료' },
       streak_days_7: { seal: '칠일', title: '7일 꾸준한 길', desc: '7일 연속 유효 AI 대국 완료' },
       streak_days_14: { seal: '보름', title: '14일 정진', desc: '14일 연속 유효 AI 대국 완료' },
-      rank_sdk: { seal: '한자', title: '한 자릿수 급수', desc: '9급 이상 AI 상대 승리' },
+      rank_sdk: { seal: '9급+', title: '한 자릿수 급수', desc: '9급 이상 AI 상대 승리' },
       rank_dan: { seal: '입단', title: '아마 유단 진입', desc: '1단 이상 AI 상대 승리' },
     },
   },
