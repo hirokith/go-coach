@@ -11,7 +11,10 @@ import type {
   SyncedMistakeRecord,
   SyncedPreferences,
 } from '../../shared/sync';
-import type { PlayerProfileState } from '../../shared/types';
+import {
+  isPlayGuidanceMode,
+  type PlayerProfileState,
+} from '../../shared/types';
 import {
   deleteLocalGame,
   loadLocalGameSnapshot,
@@ -49,6 +52,7 @@ function serializePrefs(prefs: PrefsValue): string {
     showMoveNumbers: prefs.showMoveNumbers,
     locale: prefs.locale,
     defaultRuleset: prefs.defaultRuleset,
+    playGuidanceMode: prefs.playGuidanceMode,
   });
 }
 
@@ -313,6 +317,9 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
                 : cur.prefs.showMoveNumbers,
             locale: snap.prefs.locale ?? cur.prefs.locale,
             defaultRuleset: snap.prefs.defaultRuleset ?? cur.prefs.defaultRuleset,
+            playGuidanceMode: isPlayGuidanceMode(snap.prefs.playGuidanceMode)
+              ? snap.prefs.playGuidanceMode
+              : cur.prefs.playGuidanceMode,
           }
         : cur.prefs;
 
@@ -793,6 +800,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     opts.prefs.showMoveNumbers,
     opts.prefs.locale,
     opts.prefs.defaultRuleset,
+    opts.prefs.playGuidanceMode,
     markDirtyGroupsFromCurrentState,
     pushNow,
   ]);

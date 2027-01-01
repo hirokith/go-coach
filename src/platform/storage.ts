@@ -16,6 +16,7 @@ export const STORAGE_KEYS = {
   locale: 'go-coach:locale',
   localeUpdatedAt: 'go-coach:locale-updated-at',
   defaultRuleset: 'go-coach:default-ruleset',
+  playGuidanceMode: 'go-coach:play-guidance-mode',
   authPromptDismissed: 'go-coach:auth-prompt-dismissed-v1',
   localDataOwner: 'go-coach:local-data-owner-v1',
 } as const;

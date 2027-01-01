@@ -7,6 +7,7 @@ import type {
   MoveFactSheet,
   OpponentMode,
   PlayerColor,
+  PlayGuidanceMode,
 } from '../../shared/types';
 import { buildLocalFallbackCoachReply } from '../../worker/localCoachFallback';
 import { getActiveLocale, i18n } from '../i18n';
@@ -45,6 +46,8 @@ export type EvaluateMoveNodeFn = (
     withBestBranch?: boolean;
     /** 为 false 时仅评估展示，不写入错题本（如复盘随手翻步预览） */
     recordMistake?: boolean;
+    /** 为 true 时允许在对战模式下执行（如终局主动复盘/总结） */
+    allowInMatchMode?: boolean;
     signal?: AbortSignal;
   },
 ) => Promise<MoveFactSheet | null>;
@@ -137,6 +140,8 @@ export interface UseCoachActionsOptions {
   studyMode: boolean;
   opponentMode: OpponentMode;
   opponentModeRef: MutableRefObject<OpponentMode>;
+  playGuidanceModeRef?: MutableRefObject<PlayGuidanceMode>;
+  guidanceDisabledRef?: MutableRefObject<boolean>;
   playerNumColor: StoneNumColor;
   activeFact: MoveFactSheet | null;
   selectedPoints: readonly number[];
@@ -181,6 +186,8 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     studyMode,
     opponentMode,
     opponentModeRef,
+    playGuidanceModeRef,
+    guidanceDisabledRef,
     playerNumColor,
     activeFact,
     selectedPoints,
@@ -214,7 +221,14 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
   const evaluateMoveNode = useCallback<EvaluateMoveNodeFn>(
     async (nodeId, evalOpts = {}) => {
       const engine = engineRef.current;
-      if (!engine || !engineReady || evalOpts.signal?.aborted) return null;
+      const isBlockedByMatchMode = () =>
+        !evalOpts.allowInMatchMode &&
+        (guidanceDisabledRef
+          ? guidanceDisabledRef.current
+          : !studyModeRef.current && playGuidanceModeRef?.current === 'match');
+      if (!engine || !engineReady || evalOpts.signal?.aborted || isBlockedByMatchMode()) {
+        return null;
+      }
       const cached = factsMapRef.current.get(nodeId);
       const hasSatisfiedLedger =
         !evalOpts.withBestBranch ||
@@ -268,6 +282,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
         const reads = await promise;
         if (
           evalOpts.signal?.aborted ||
+          isBlockedByMatchMode() ||
           (gameEpochRef && gameEpochRef.current !== myGameEpoch) ||
           treeRef.current !== tree
         ) {
@@ -335,7 +350,9 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       gameId,
       getCurrentGameTitle,
       onMoveFactReady,
+      guidanceDisabledRef,
       opponentModeRef,
+      playGuidanceModeRef,
       playerColorRef,
       setActiveFact,
       setAnalyzingMove,
@@ -667,6 +684,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           requireDeep: true,
           visits: 32,
           withBestBranch: true,
+          allowInMatchMode: true,
         });
       }
       if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {

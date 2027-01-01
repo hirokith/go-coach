@@ -60,6 +60,7 @@ import {
   type MoveFactSheet,
   type OpponentMode,
   type PlayerColor,
+  type PlayGuidanceMode,
 } from '../../shared/types';
 import { BLACK, type Board19, PASS, type StoneNumColor, WHITE } from '../core/board19';
 import type { AppRouteView } from '../core/gameRouter';
@@ -189,6 +190,7 @@ export interface GameTableViewProps {
   onChangeKyu: (kyu: number) => void;
   studyMode: boolean;
   opponentMode: OpponentMode;
+  playGuidanceMode?: PlayGuidanceMode;
   setupDraft: BoardSetupDraft | null;
   setupPreviewBoard: Board19 | null;
   setupStoneCounts: { black: number; white: number };
@@ -389,6 +391,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   onChangeKyu,
   studyMode,
   opponentMode,
+  playGuidanceMode = 'guided',
   setupDraft,
   setupPreviewBoard,
   setupStoneCounts,
@@ -578,8 +581,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         : null,
     [boardDemo, presentationState, scoringState, setupDraft, studyMode, tacticalOverlay],
   );
+  const isPlayMatchActive = !studyMode && playGuidanceMode === 'match' && !isPlayFinished;
+
   const boardTerritoryViewProp = useMemo(
     () =>
+      !isPlayMatchActive &&
       !setupDraft &&
       !tacticalOverlay &&
       !presentationState &&
@@ -596,6 +602,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     [
       boardDemo,
       isCountingConfirm,
+      isPlayMatchActive,
       judgmentData,
       judgmentOpen,
       presentationState,
@@ -733,7 +740,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   );
 
   const freshActiveFact = useMemo(() => {
-    if (!activeFact) return null;
+    if (!activeFact || isPlayMatchActive) return null;
     return isMoveFreshForTableWhisper({
       moveNum: activeFact.moveNum,
       currentDepth,
@@ -742,10 +749,11 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     })
       ? activeFact
       : null;
-  }, [activeFact, currentDepth, isHumanVsHuman, studyMode]);
+  }, [activeFact, currentDepth, isHumanVsHuman, isPlayMatchActive, studyMode]);
 
   const freshLastMessage = useMemo(() => {
     if (
+      isPlayMatchActive ||
       !lastMessage ||
       lastMessage.role !== 'assistant' ||
       !lastMessage.content ||
@@ -761,7 +769,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     })
       ? lastMessage
       : null;
-  }, [currentDepth, isHumanVsHuman, lastMessage, studyMode]);
+  }, [currentDepth, isHumanVsHuman, isPlayMatchActive, lastMessage, studyMode]);
 
   const spiritMood: SpiritOrbMood = useMemo(() => {
     if (aiThinking || analyzingMove || isCoachBusy) return 'thinking';
@@ -792,7 +800,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     coord: string | null;
     autoSpotlight: boolean;
   } | null>(() => {
-    if (coachDrawerOpen || setupDraft || drillState || tacticalOverlay || liveSolvedBrief) return null;
+    if (isPlayMatchActive || coachDrawerOpen || setupDraft || drillState || tacticalOverlay || liveSolvedBrief) return null;
     if (reviewTask && reviewTask.stage !== 'error') {
       return {
         id: `task_${reviewTask.stage}`,
@@ -881,6 +889,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     freshActiveFact,
     freshLastMessage,
     isHumanVsHuman,
+    isPlayMatchActive,
     liveSolvedBrief,
     reviewTask,
     setupDraft,
@@ -983,7 +992,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
 
   // 桌面端右侧整栏全高佐为漫画大背景触发时机（进入失误反思/试改即以 calm 静候现身，满 3 遍切 hint，答对/破题切 praise，揭晓切 reveal；支招与战术浮卡同步联动）
   const saiBackdropTone: SaiSpiritTone | null = useMemo(() => {
-    if (setupDraft || annotateMode || coachDrawerOpen) return null;
+    if (isPlayMatchActive || setupDraft || annotateMode || coachDrawerOpen) return null;
     if (tacticalOverlay) {
       return resolveTacticalSaiTone(tacticalOverlay.model.source, isLiveMistakeReveal);
     }
@@ -999,6 +1008,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
     coachDrawerOpen,
     drillState,
     isLiveMistakeReveal,
+    isPlayMatchActive,
     judgmentData,
     judgmentOpen,
     liveSolvedBrief,
@@ -1009,7 +1019,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
   ]);
 
   const sidePanelContent =
-    !annotateMode && tacticalOverlay ? (
+    !isPlayMatchActive && !annotateMode && tacticalOverlay ? (
       <BoardTacticalCard
         model={tacticalOverlay.model}
         activeOptionId={tacticalOverlay.activeOptionId}
@@ -1058,7 +1068,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         }
         onClose={onCloseTacticalOverlay}
       />
-    ) : !annotateMode && drillState ? (
+    ) : !annotateMode && drillState && (!isPlayMatchActive || drillState.mode !== 'live_mistake') ? (
       <MistakeRetryCard
         drillState={drillState}
         unsolvedMistakeCount={unsolvedMistakeCount}
@@ -1090,13 +1100,16 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           onCancelConfirm={onCancelConfirmScore}
           onStartNewGame={onOpenNewGame}
           onRequestGameSummary={() => {
+            if (!studyMode && playGuidanceMode === 'match') {
+              onSwitchReview();
+            }
             onSetCoachDrawerOpen(true);
             onRequestGameSummary();
           }}
           onClose={onCloseScoringOverlay}
         />
       </div>
-    ) : !annotateMode && judgmentOpen && judgmentData ? (
+    ) : !isPlayMatchActive && !annotateMode && judgmentOpen && judgmentData ? (
       <div className="w-full max-w-[440px] lg:max-h-full lg:w-full lg:max-w-none lg:overflow-y-auto">
         <BoardScoringOverlay
           mode="judgment"
@@ -1112,7 +1125,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           onClose={onDismissJudgment}
         />
       </div>
-    ) : !annotateMode && !studyMode && liveSolvedBrief ? (
+    ) : !isPlayMatchActive && !annotateMode && !studyMode && liveSolvedBrief ? (
       <MistakeSolvedBriefCard
         brief={liveSolvedBrief}
         onAskCoachDetail={() => {
@@ -1208,7 +1221,9 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               >
                 <TouchTarget axis="vertical" />
                 <span>
-                  {t('game.rankLabel', { rank: formatStandardRankForLocale(currentKyu, locale) })}
+                  {t(playGuidanceMode === 'match' ? 'game.rankLabelMatch' : 'game.rankLabel', {
+                    rank: formatStandardRankForLocale(currentKyu, locale),
+                  })}
                 </span>
                 <ChevronDown className="h-3.5 w-3.5 opacity-80" />
               </button>
@@ -1631,7 +1646,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             }
             interactive={setupDraft ? true : canHumanPlayNow}
             confirmTap={setupDraft ? false : confirmTap}
-            showLiberties={showLiberties}
+            showLiberties={isPlayMatchActive ? false : showLiberties}
             moveNumbers={setupPreviewBoard || drillDisplayBoard || drillState ? null : moveNumbers}
             hintCoord={setupDraft ? null : hintCoord}
             spotlightCoord={effectiveSpotlightCoord}
@@ -1694,8 +1709,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
             </div>
           )}
 
-          {/* 层 B：桌面端弈灵坐镇条（取代右下角悬浮球避免遮挡右栏技能盘） */}
-          {!coachDrawerOpen && (
+          {/* 层 B：桌面端弈灵坐镇条（对战模式隐藏） */}
+          {!isPlayMatchActive && !coachDrawerOpen && (
             <div
               onMouseEnter={() => setWhisperHovered(true)}
               onMouseLeave={() => setWhisperHovered(false)}
@@ -2048,20 +2063,31 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                 </div>
               </>
             ) : (
-              <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 lg:grid lg:w-full lg:grid-cols-3 lg:gap-1.5">
-                <Button
-                  variant={tacticalOverlay?.model.source === 'hint' ? 'primary' : 'warm'}
-                  size="sm"
-                  disabled={aiThinking || !engineReady || isPlayFinished || hintLoading}
-                  onClick={onHint}
-                  className={[
-                    'gap-1 px-2 sm:gap-1.5 sm:px-3 lg:w-full',
-                    showSetupBtn ? 'lg:col-span-3' : '',
-                  ].join(' ')}
-                >
-                  <Lightbulb className="h-3.5 w-3.5" />
-                  <span>{hintLoading ? t('game.hintThinking') : t('game.hint')}</span>
-                </Button>
+              <div
+                className={[
+                  'flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 lg:grid lg:w-full lg:gap-1.5',
+                  isPlayMatchActive
+                    ? showSetupBtn
+                      ? 'lg:grid-cols-2'
+                      : 'lg:grid-cols-3'
+                    : 'lg:grid-cols-3',
+                ].join(' ')}
+              >
+                {!isPlayMatchActive && (
+                  <Button
+                    variant={tacticalOverlay?.model.source === 'hint' ? 'primary' : 'warm'}
+                    size="sm"
+                    disabled={aiThinking || !engineReady || isPlayFinished || hintLoading}
+                    onClick={onHint}
+                    className={[
+                      'gap-1 px-2 sm:gap-1.5 sm:px-3 lg:w-full',
+                      showSetupBtn ? 'lg:col-span-3' : '',
+                    ].join(' ')}
+                  >
+                    <Lightbulb className="h-3.5 w-3.5" />
+                    <span>{hintLoading ? t('game.hintThinking') : t('game.hint')}</span>
+                  </Button>
+                )}
 
                 <Button
                   variant="secondary"
@@ -2074,16 +2100,18 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   <span>{t('game.undo')}</span>
                 </Button>
 
-                <Button
-                  variant={judgmentOpen ? 'primary' : 'secondary'}
-                  size="sm"
-                  disabled={!engineReady && currentDepth < 8}
-                  onClick={onToggleJudgment}
-                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
-                >
-                  <Scale className="h-3.5 w-3.5" />
-                  <span>{t('game.judgment')}</span>
-                </Button>
+                {!isPlayMatchActive && (
+                  <Button
+                    variant={judgmentOpen ? 'primary' : 'secondary'}
+                    size="sm"
+                    disabled={!engineReady && currentDepth < 8}
+                    onClick={onToggleJudgment}
+                    className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                  >
+                    <Scale className="h-3.5 w-3.5" />
+                    <span>{t('game.judgment')}</span>
+                  </Button>
+                )}
 
                 <Button
                   variant="secondary"
@@ -2110,17 +2138,19 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
                   </Button>
                 )}
 
-                <Button
-                  variant={annotateMode ? 'primary' : 'ghost'}
-                  size="sm"
-                  onClick={onToggleAnnotateMode}
-                  className="gap-1 px-2 sm:px-2.5 lg:w-full"
-                  aria-label={t('coach.annotate')}
-                  title={t('game.cannotDropTooltip')}
-                >
-                  <Lasso className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{t('coach.annotate')}</span>
-                </Button>
+                {!isPlayMatchActive && (
+                  <Button
+                    variant={annotateMode ? 'primary' : 'ghost'}
+                    size="sm"
+                    onClick={onToggleAnnotateMode}
+                    className="gap-1 px-2 sm:px-2.5 lg:w-full"
+                    aria-label={t('coach.annotate')}
+                    title={t('game.cannotDropTooltip')}
+                  >
+                    <Lasso className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{t('coach.annotate')}</span>
+                  </Button>
+                )}
 
                 {isPlayFinished ? (
                   <Button
@@ -2184,8 +2214,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         </div>
       </main>
 
-      {/* 四、移动端/窄屏右下角悬浮弈灵精灵 + 单句棋理气泡 */}
-      {!coachDrawerOpen && (
+      {/* 四、移动端/窄屏右下角悬浮弈灵精灵 + 单句棋理气泡（对战模式隐藏） */}
+      {!isPlayMatchActive && !coachDrawerOpen && (
         <div className="fixed right-[calc(0.875rem+env(safe-area-inset-right))] bottom-[calc(4.75rem+var(--app-safe-bottom))] z-30 flex items-end gap-2 sm:bottom-[calc(1rem+var(--app-safe-bottom))] lg:hidden">
           {showWhisper && whisper && (
             <div
@@ -2228,8 +2258,8 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
         </div>
       )}
 
-      {/* 五、按需滑出的毛玻璃藤原佐为棋理对话抽屉 */}
-      {coachDrawerOpen && (
+      {/* 五、按需滑出的毛玻璃藤原佐为棋理对话抽屉（对战模式隐藏） */}
+      {!isPlayMatchActive && coachDrawerOpen && (
         <>
           <div
             className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] lg:hidden"

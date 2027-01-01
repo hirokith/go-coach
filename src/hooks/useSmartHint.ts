@@ -1,7 +1,7 @@
 /**
  * 「✦ 支一招」与当前手棋理透视 Hook（带对局代际校验与引擎取消静默回收）
  */
-import { type Dispatch, type MutableRefObject, type SetStateAction, useCallback, useState } from 'react';
+import { type Dispatch, type MutableRefObject, type SetStateAction, useCallback, useRef, useState } from 'react';
 import type { MoveFactSheet } from '../../shared/types';
 import type { TacticalOverlayState } from '../components/GameTableView';
 import type { GameTree19 } from '../core/sgf';
@@ -24,6 +24,7 @@ export interface UseSmartHintOptions {
   activeFact: MoveFactSheet | null;
   canHumanPlayNow: boolean;
   studyMode: boolean;
+  guidanceDisabledRef?: MutableRefObject<boolean>;
   tacticalOverlay: TacticalOverlayState | null;
   setTacticalOverlay: Dispatch<SetStateAction<TacticalOverlayState | null>>;
   setActiveFact: Dispatch<SetStateAction<MoveFactSheet | null>>;
@@ -45,6 +46,7 @@ export function useSmartHint(opts: UseSmartHintOptions) {
     activeFact,
     canHumanPlayNow,
     studyMode,
+    guidanceDisabledRef,
     tacticalOverlay,
     setTacticalOverlay,
     setActiveFact,
@@ -54,12 +56,23 @@ export function useSmartHint(opts: UseSmartHintOptions) {
   } = opts;
 
   const [hintLoading, setHintLoading] = useState(false);
+  const activeHintReqIdRef = useRef<string | null>(null);
+
+  const cancelSmartHint = useCallback(() => {
+    const reqId = activeHintReqIdRef.current;
+    activeHintReqIdRef.current = null;
+    if (reqId) {
+      engineRef.current?.cancel(reqId);
+    }
+    setHintLoading(false);
+  }, [engineRef]);
 
   const handleSmartHint = useCallback(async () => {
     if (tacticalOverlay?.model.source === 'hint') {
       setTacticalOverlay(null);
       return;
     }
+    if (guidanceDisabledRef?.current) return;
     const engine = engineRef.current;
     if (!engine || !engineReady) {
       showToast(i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReady'));
@@ -67,12 +80,16 @@ export function useSmartHint(opts: UseSmartHintOptions) {
     }
     const myEpoch = gameEpochRef.current;
     setHintLoading(true);
+    let myReqId: string | null = null;
     try {
       const tree = treeRef.current;
       const curNode = tree.current;
-      const { promise } = engine.analyzePosition(tree.recipe(curNode), 36);
+      const { id, promise } = engine.analyzePosition(tree.recipe(curNode), 36);
+      myReqId = id;
+      activeHintReqIdRef.current = id;
       const an = await promise;
       if (
+        guidanceDisabledRef?.current ||
         gameEpochRef.current !== myEpoch ||
         treeRef.current !== tree ||
         treeRef.current.current !== curNode
@@ -93,13 +110,22 @@ export function useSmartHint(opts: UseSmartHintOptions) {
         showToast(i18n.getFixedT(getActiveLocale())('hookErrors.hintNoMoves'));
       }
     } catch (err) {
-      if (isEngineCancelledError(err) || gameEpochRef.current !== myEpoch) return;
+      if (
+        isEngineCancelledError(err) ||
+        guidanceDisabledRef?.current ||
+        gameEpochRef.current !== myEpoch
+      ) {
+        return;
+      }
       showToast(
         err instanceof Error
           ? err.message
           : i18n.getFixedT(getActiveLocale())('hookErrors.hintFailed'),
       );
     } finally {
+      if (myReqId && activeHintReqIdRef.current === myReqId) {
+        activeHintReqIdRef.current = null;
+      }
       setHintLoading(false);
     }
   }, [
@@ -107,6 +133,7 @@ export function useSmartHint(opts: UseSmartHintOptions) {
     engineReady,
     engineRef,
     gameEpochRef,
+    guidanceDisabledRef,
     setTacticalOverlay,
     showTacticalOverlay,
     showToast,
@@ -175,6 +202,7 @@ export function useSmartHint(opts: UseSmartHintOptions) {
 
   return {
     hintLoading,
+    cancelSmartHint,
     handleSmartHint,
     handleOpenCurrentReviewOverlay,
   };

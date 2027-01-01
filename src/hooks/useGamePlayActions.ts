@@ -10,6 +10,7 @@ import type {
   OpponentMode,
   PlayerColor,
   PlayerProfileState,
+  PlayGuidanceMode,
 } from '../../shared/types';
 import { clampKyu } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
@@ -98,6 +99,8 @@ export interface UseGamePlayActionsOptions {
   opponentMode: OpponentMode;
   opponentModeRef: MutableRefObject<OpponentMode>;
   setOpponentMode: Dispatch<SetStateAction<OpponentMode>>;
+  playGuidanceModeRef?: MutableRefObject<PlayGuidanceMode>;
+  onChangePlayGuidanceMode?: (mode: PlayGuidanceMode) => void;
   defaultRuleset?: GoRuleset;
   setupDraft: BoardSetupDraft | null;
   setSetupDraft: Dispatch<SetStateAction<BoardSetupDraft | null>>;
@@ -171,6 +174,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     opponentMode,
     opponentModeRef,
     setOpponentMode,
+    playGuidanceModeRef,
+    onChangePlayGuidanceMode,
     defaultRuleset = 'chinese',
     setupDraft,
     setSetupDraft,
@@ -221,10 +226,19 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const [aiPassNotice, setAiPassNotice] = useState<AiPassNotice | null>(null);
   const dismissAiPassNotice = useCallback(() => setAiPassNotice(null), []);
   const awaitingMistakeGateNodeIdRef = useRef<string | null>(null);
+  const playEvalAbortRef = useRef<AbortController | null>(null);
   const clearMistakeGate = useCallback(() => {
     awaitingMistakeGateNodeIdRef.current = null;
     setAwaitingMistakeGate(false);
   }, []);
+  const cancelPlayEvaluation = useCallback(() => {
+    const controller = playEvalAbortRef.current;
+    playEvalAbortRef.current = null;
+    controller?.abort();
+    clearMistakeGate();
+  }, [clearMistakeGate]);
+
+  useEffect(() => () => cancelPlayEvaluation(), [cancelPlayEvaluation]);
 
   const triggerAiReplyIfNeeded = useCallback(async () => {
     const engine = engineRef.current;
@@ -467,9 +481,14 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       const capturedDelta = Math.max(0, tree.board.captures[moverColor] - prevCaptures);
       playStoneClack(moverColor, capturedDelta);
 
-      // 人机对弈中等待约 50ms 快评完成再决定是否放行 AI 应手，避免 AI 先落子剧透反击点
+      // 人机对弈（仅指导棋模式）中等待约 50ms 快评完成再决定是否放行 AI 应手，避免 AI 先落子剧透反击点；对战模式跳过自动快评与门控
+      const isMatchPlay = !studyMode && playGuidanceModeRef?.current === 'match';
       const shouldGateAiForMistakeCheck =
-        !studyMode && !isHumanVsHuman && node.color === playerNumColor && Boolean(engineReady);
+        !isMatchPlay &&
+        !studyMode &&
+        !isHumanVsHuman &&
+        node.color === playerNumColor &&
+        Boolean(engineReady);
       if (shouldGateAiForMistakeCheck) {
         awaitingMistakeGateNodeIdRef.current = node.id;
         setAwaitingMistakeGate(true);
@@ -483,16 +502,32 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         opponentMode: opponentModeRef.current,
         currentKyu: currentKyuRef.current,
       });
+      if (isMatchPlay) {
+        return;
+      }
       if (shouldGateAiForMistakeCheck) {
+        playEvalAbortRef.current?.abort();
+        const controller = new AbortController();
+        playEvalAbortRef.current = controller;
         const gatedNodeId = node.id;
-        void evaluateMoveNode(gatedNodeId, { fast: true }).finally(() => {
+        void evaluateMoveNode(gatedNodeId, { fast: true, signal: controller.signal }).finally(() => {
+          if (playEvalAbortRef.current === controller) {
+            playEvalAbortRef.current = null;
+          }
           if (awaitingMistakeGateNodeIdRef.current === gatedNodeId) {
             awaitingMistakeGateNodeIdRef.current = null;
             setAwaitingMistakeGate(false);
           }
         });
       } else if (node.color === playerNumColor || studyMode || isHumanVsHuman) {
-        void evaluateMoveNode(node.id, { fast: true });
+        playEvalAbortRef.current?.abort();
+        const controller = new AbortController();
+        playEvalAbortRef.current = controller;
+        void evaluateMoveNode(node.id, { fast: true, signal: controller.signal }).finally(() => {
+          if (playEvalAbortRef.current === controller) {
+            playEvalAbortRef.current = null;
+          }
+        });
       }
     },
     [
@@ -506,6 +541,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       evaluateMoveNode,
       handleDrillPlayPoint,
       opponentModeRef,
+      playGuidanceModeRef,
       playerColor,
       playerNumColor,
       scoringStateRef,
@@ -539,7 +575,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     const node = tree.pass();
     if (!node) return;
 
-    clearMistakeGate();
+    cancelPlayEvaluation();
     playPassTone();
     clearBoardOverlays();
     bumpTree();
@@ -618,7 +654,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
 
   const handleUndo = useCallback(() => {
     if (setupDraft !== null) return;
-    clearMistakeGate();
+    cancelPlayEvaluation();
     abortAiInFlight();
     const tree = treeRef.current;
     clearBoardOverlays();
@@ -666,7 +702,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const handleStepBy = useCallback(
     (delta: number) => {
       const tree = treeRef.current;
-      clearMistakeGate();
+      cancelPlayEvaluation();
       clearBoardOverlays();
       setDrillState(null);
       if (delta < 0) {
@@ -683,7 +719,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const handleJumpMoveNumber = useCallback(
     (targetMove: number) => {
       const tree = treeRef.current;
-      clearMistakeGate();
+      cancelPlayEvaluation();
       clearBoardOverlays();
       setDrillState(null);
       goToMainLineMove(tree, targetMove);
@@ -696,6 +732,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const handleStartNewGame = useCallback(
     (startOpts: {
       opponentMode?: OpponentMode;
+      guidanceMode?: PlayGuidanceMode;
       kyu: number;
       playerColor: PlayerColor;
       handicap: number;
@@ -703,8 +740,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       komi?: number;
       enterSetup?: boolean;
     }) => {
-      clearMistakeGate();
+      cancelPlayEvaluation();
       beginGameSwitch();
+      if (startOpts.guidanceMode) {
+        onChangePlayGuidanceMode?.(startOpts.guidanceMode);
+      }
       const nextMode: OpponentMode = startOpts.opponentMode === 'human' ? 'human' : 'ai';
       const newId = createGameId();
       pendingInitialSyncGameRef.current = newId;
@@ -758,9 +798,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     [
       beginGameSwitch,
       bumpTree,
+      cancelPlayEvaluation,
       currentKyuRef,
       defaultRuleset,
       lastSavedSgfRef,
+      onChangePlayGuidanceMode,
       opponentModeRef,
       pendingInitialSyncGameRef,
       pendingRouteJumpRef,
@@ -780,7 +822,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   );
 
   const handleEnterSetupMode = useCallback(() => {
-    clearMistakeGate();
+    cancelPlayEvaluation();
     abortAiInFlight();
     clearBoardOverlays();
     setDrillState(null);
@@ -934,7 +976,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const handleImportSgfText = useCallback(
     (sgfText: string, asStudy = true) => {
       try {
-        clearMistakeGate();
+        cancelPlayEvaluation();
         beginGameSwitch();
         const loaded = GameTree19.fromSGF(sgfText);
         if (!loaded.info.EV && !loaded.info.GN && loaded.info.PB && loaded.info.PW) {
@@ -1197,6 +1239,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   return {
     aiPassNotice,
     dismissAiPassNotice,
+    cancelPlayEvaluation,
     handlePlayPoint,
     handlePass,
     handleUndo,

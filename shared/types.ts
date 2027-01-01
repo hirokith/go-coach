@@ -310,3 +310,9 @@ export interface PlayerProfileState {
   /** 历史最高 AI 连胜纪录（用于长线连胜成就与兼容回溯） */
   bestWinStreak?: number;
 }
+
+export type PlayGuidanceMode = 'guided' | 'match';
+
+export function isPlayGuidanceMode(value: unknown): value is PlayGuidanceMode {
+  return value === 'guided' || value === 'match';
+}

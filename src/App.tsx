@@ -19,6 +19,7 @@ import type {
   MoveFactSheet,
   OpponentMode,
   PlayerColor,
+  PlayGuidanceMode,
 } from '../shared/types';
 import { formatCompactCreditsBadge } from '../shared/credits';
 import { formatStandardRankForLocale } from '../shared/i18n';
@@ -225,6 +226,8 @@ export default function App() {
     handleChangeLocale,
     defaultRuleset,
     handleChangeDefaultRuleset,
+    playGuidanceMode,
+    handleChangePlayGuidanceMode,
     themeMode,
     handleToggleTheme,
     handleChangeTheme,
@@ -574,8 +577,17 @@ export default function App() {
       showMoveNumbers,
       locale,
       defaultRuleset,
+      playGuidanceMode,
     }),
-    [themeMode, soundEnabled, boardPerspective, showMoveNumbers, locale, defaultRuleset],
+    [
+      themeMode,
+      soundEnabled,
+      boardPerspective,
+      showMoveNumbers,
+      locale,
+      defaultRuleset,
+      playGuidanceMode,
+    ],
   );
   const cloudSync = useCloudSync({
     userId: auth.user?.id ?? null,
@@ -603,6 +615,9 @@ export default function App() {
         }
         if (snap.prefs.defaultRuleset) {
           handleChangeDefaultRuleset(snap.prefs.defaultRuleset);
+        }
+        if (snap.prefs.playGuidanceMode) {
+          handleChangePlayGuidanceMode(snap.prefs.playGuidanceMode);
         }
       }
     },
@@ -642,6 +657,10 @@ export default function App() {
         ? formatCompactCreditsBadge(credits.wallet.availableBalance)
         : null;
 
+  const playGuidanceModeRef = useRef<PlayGuidanceMode>(playGuidanceMode);
+  playGuidanceModeRef.current = playGuidanceMode;
+  const playGuidanceDisabledRef = useRef(false);
+
   const scoring = useScoringAndJudgment({
     initialScoringState,
     treeRef,
@@ -668,6 +687,7 @@ export default function App() {
     setRecentGames,
     gameEpochRef,
     beginAnalyzing,
+    guidanceDisabledRef: playGuidanceDisabledRef,
     setAnalyzingMove,
     onClearBoardOverlays: clearBoardOverlays,
     onSnapshotSaved: handleSnapshotSaved,
@@ -744,6 +764,7 @@ export default function App() {
   clearPresentationRef.current = () => presentation.setPresentationState(null);
   onBoardDemoRef.current = (demo, fallbackMoveNum) => {
     if (drillStateRef.current) return;
+    if (playGuidanceDisabledRef.current) return;
     presentation.openDemoAsPresentation(demo, fallbackMoveNum);
   };
 
@@ -753,6 +774,7 @@ export default function App() {
       if (
         activeViewRef.current !== 'play' ||
         studyModeRef.current ||
+        playGuidanceDisabledRef.current ||
         opponentModeRef.current === 'human' ||
         setupDraftRef.current !== null ||
         scoring.scoringStateRef.current !== null ||
@@ -792,6 +814,8 @@ export default function App() {
     studyMode,
     opponentMode,
     opponentModeRef,
+    playGuidanceModeRef,
+    guidanceDisabledRef: playGuidanceDisabledRef,
     playerNumColor,
     activeFact,
     selectedPoints,
@@ -920,6 +944,8 @@ export default function App() {
     opponentMode,
     opponentModeRef,
     setOpponentMode,
+    playGuidanceModeRef,
+    onChangePlayGuidanceMode: handleChangePlayGuidanceMode,
     defaultRuleset,
     setupDraft,
     setSetupDraft,
@@ -1053,6 +1079,8 @@ export default function App() {
     aiBusy: aiThinking,
   });
   const isPlayFinished = boardModeState.isPlayFinished;
+  const isPlayMatchActive = !studyMode && !isPlayFinished && playGuidanceMode === 'match';
+  playGuidanceDisabledRef.current = isPlayMatchActive;
   const isCountingConfirm = boardModeState.isCountingConfirm;
   const moveNumbers = useMemo(
     () => (showMoveNumbers ? buildMoveNumberMap19(currentNode) : null),
@@ -1220,7 +1248,7 @@ export default function App() {
     studyMode,
   ]);
 
-  const { hintLoading, handleSmartHint, handleOpenCurrentReviewOverlay } = useSmartHint({
+  const { hintLoading, cancelSmartHint, handleSmartHint, handleOpenCurrentReviewOverlay } = useSmartHint({
     engineRef,
     treeRef,
     factsMapRef,
@@ -1229,6 +1257,7 @@ export default function App() {
     activeFact,
     canHumanPlayNow,
     studyMode,
+    guidanceDisabledRef: playGuidanceDisabledRef,
     tacticalOverlay,
     setTacticalOverlay,
     setActiveFact,
@@ -1236,6 +1265,39 @@ export default function App() {
     showTacticalOverlay,
     showToast,
   });
+
+  // 局中切换至「对战模式」时，取消在途快评/支招/形势分析并清除残留引导；若正在实时错手试改则回到原实战手以放行 AI 正常应手
+  const prevPlayGuidanceModeRef = useRef<PlayGuidanceMode>(playGuidanceMode);
+  useEffect(() => {
+    const prev = prevPlayGuidanceModeRef.current;
+    prevPlayGuidanceModeRef.current = playGuidanceMode;
+    if (prev === playGuidanceMode || !isPlayMatchActive) return;
+    gameActions.cancelPlayEvaluation();
+    cancelSmartHint();
+    scoring.resetJudgmentForGameSwitch();
+    setActiveFact(null);
+    setTacticalOverlay(null);
+    clearPresentationRef.current();
+    setBoardDemo(null);
+    setSpotlightCoord(null);
+    setAnnotateMode(false);
+    setSelectedPoints([]);
+    setCoachDrawerOpen(false);
+    setLiveSolvedBrief(null);
+    if (drillStateRef.current?.mode === 'live_mistake') {
+      const mistakeNodeId = drillStateRef.current.mistakeNodeId ?? treeRef.current.current.id;
+      drill.setDrillState(null);
+      handleKeepOriginalLiveMistake(mistakeNodeId);
+    }
+  }, [
+    cancelSmartHint,
+    drill,
+    gameActions.cancelPlayEvaluation,
+    handleKeepOriginalLiveMistake,
+    isPlayMatchActive,
+    playGuidanceMode,
+    scoring.resetJudgmentForGameSwitch,
+  ]);
 
   const handleCommitTacticalMove = useCallback(
     (pt: number) => {
@@ -1473,6 +1535,8 @@ export default function App() {
             onToggleSound={handleToggleSound}
             onOpenSettings={() => setOpenDialog('settings')}
             defaultRuleset={defaultRuleset}
+            playGuidanceMode={playGuidanceMode}
+            onChangePlayGuidanceMode={handleChangePlayGuidanceMode}
             onChangeLocale={handleChangeLocale}
             accountLabel={auth.displayName}
             accountAvatarUrl={auth.avatarUrl}
@@ -1577,6 +1641,7 @@ export default function App() {
             onChangeKyu={gameActions.handleChangeCurrentKyu}
             studyMode={studyMode}
             opponentMode={opponentMode}
+            playGuidanceMode={playGuidanceMode}
             setupDraft={setupDraft}
             setupPreviewBoard={setupPreviewBoard}
             setupStoneCounts={setupStoneCounts}
@@ -1751,7 +1816,10 @@ export default function App() {
             onHint={() => void handleSmartHint()}
             onPass={() => void gameActions.handlePass()}
             coachDrawerOpen={coachDrawerOpen}
-            onSetCoachDrawerOpen={setCoachDrawerOpen}
+            onSetCoachDrawerOpen={(open) => {
+              if (open && isPlayMatchActive) return;
+              setCoachDrawerOpen(open);
+            }}
             connected={session.connected}
             llmConfigured={session.llmConfigured}
             authRequired={session.authRequired}
@@ -1769,6 +1837,7 @@ export default function App() {
             ttsStatusLabel={speech.ttsStatusLabel}
             onDismissReviewError={() => setReviewTask(null)}
             onToggleAnnotateMode={() => {
+              if (isPlayMatchActive) return;
               if (setupDraft) {
                 showToast(t('game.toastSetupFirst'));
                 return;
@@ -1900,6 +1969,7 @@ export default function App() {
         playerColor={playerColor}
         handicap={treeRef.current.handicap}
         defaultRuleset={defaultRuleset}
+        playGuidanceMode={playGuidanceMode}
         onClose={() => setOpenDialog(null)}
         onStartNewGame={gameActions.handleStartNewGame}
       />
@@ -1910,6 +1980,8 @@ export default function App() {
         onChangeLocale={handleChangeLocale}
         defaultRuleset={defaultRuleset}
         onChangeDefaultRuleset={handleChangeDefaultRuleset}
+        playGuidanceMode={playGuidanceMode}
+        onChangePlayGuidanceMode={handleChangePlayGuidanceMode}
         passcode={passcode}
         confirmTap={confirmTap}
         showLiberties={showLiberties}
