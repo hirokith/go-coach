@@ -95,6 +95,51 @@ describe('workbenchHelpers', () => {
     expect(withoutDead?.score).toBeNull();
   });
 
+  it('deriveFinishedScoringFromTree 对 B+T / W+F / TIME / FORFEIT 不重新点目翻转胜者，Jigo 按和棋处理', () => {
+    // 少子反例 1：白凭 7.5 贴目点目明显领先，但 RE 为黑超时胜 B+T / B+Time
+    for (const re of ['B+T', 'B+Time']) {
+      const tree = new GameTree19({ komi: 7.5 });
+      tree.play(coordToPt('D4')!);
+      tree.info.RE = re;
+      const state = deriveFinishedScoringFromTree(tree);
+      expect(state?.mode).toBe('finished');
+      expect(state?.winner).toBe(BLACK);
+      expect(state?.resultCode).toBe(re);
+      expect(state?.headlineZh).toBe(re);
+      expect(state?.resultMarginAbs).toBeNull();
+      expect(state?.score).toBeNull();
+    }
+
+    // 少子反例 2：盘面黑棋多子且无贴目（点目黑大幅领先），但 RE 为白弃权胜 W+F / W+Forfeit
+    for (const re of ['W+F', 'W+Forfeit']) {
+      const tree = new GameTree19({ komi: 0 });
+      tree.play(coordToPt('D4')!);
+      tree.play(coordToPt('Q16')!);
+      tree.play(coordToPt('D16')!);
+      tree.info.RE = re;
+      const state = deriveFinishedScoringFromTree(tree);
+      expect(state?.mode).toBe('finished');
+      expect(state?.winner).toBe(WHITE);
+      expect(state?.resultCode).toBe(re);
+      expect(state?.headlineZh).toBe(re);
+      expect(state?.resultMarginAbs).toBeNull();
+      expect(state?.score).toBeNull();
+    }
+
+    // 少子反例 3：7.5 贴目下 RE[Jigo] 按和棋处理，不被点目覆盖为白胜 7.5 目
+    for (const re of ['Jigo', 'jigo']) {
+      const tree = new GameTree19({ komi: 7.5 });
+      tree.info.RE = re;
+      const state = deriveFinishedScoringFromTree(tree);
+      expect(state?.mode).toBe('finished');
+      expect(state?.winner).toBe(0);
+      expect(state?.resultCode).toBe('0');
+      expect(state?.resultMarginAbs).toBe(0);
+      expect(state?.headlineZh).toBe('和棋');
+      expect(state?.score).toBeNull();
+    }
+  });
+
   it('goToMainLineMove 与 splitProseSectionForMove 行为准确', () => {
     const tree = new GameTree19({ komi: 7.5 });
     tree.play(coordToPt('D4')!);

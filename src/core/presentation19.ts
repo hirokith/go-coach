@@ -4,6 +4,7 @@
  * 将 KataGo 四路对比事实（MoveFactSheet / KeyMoments）、教练工具演示（BoardDemoInstruction）
  * 或历史评语正文中的着法序列，统一编译为可在棋盘上逐帧真实模拟（含提子、打吃高亮、连线轨迹与分步字幕）的幻灯剧本。
  */
+import type { AppLocale } from '../../shared/i18n';
 import type { BoardDemoInstruction, KeyMomentItem, MoveFactSheet } from '../../shared/types';
 import { getActiveLocale, i18n } from '../i18n';
 import {
@@ -12,7 +13,6 @@ import {
   coordToPt,
   D4,
   EMPTY,
-  N,
   PASS,
   POINTS,
   ptToCoord,
@@ -21,7 +21,17 @@ import {
   type StoneNumColor,
   WHITE,
 } from './board19';
-import { regionOf19 } from './explain19';
+import {
+  collectAtariEnemyPoints19,
+  collectCapturedPoints19,
+  lineHeight19,
+  regionOf19,
+} from './tactics/geometry';
+import {
+  createGoCoordScanRegex,
+  createMoveNumMentionRegex,
+  VARIATION_THRESHOLDS,
+} from './tactics/thresholds';
 
 export type PresentationTone = 'good' | 'bad' | 'info';
 export type PresentationBranchKey = 'best' | 'actual' | 'demo';
@@ -40,6 +50,8 @@ export interface PresentationStepFrame {
   color: StoneNumColor;
   tone: PresentationTone;
   badgeZh?: string;
+  /** 不含“① 黑 Q16：”步骤前缀的结构化短说明，供战术浮层直接复用避免反解析文案 */
+  summaryZh?: string;
   captionZh: string;
   capturedPoints: number[];
   atariTargetPoints: number[];
@@ -73,12 +85,6 @@ function stepPrefix(step: number, color: StoneNumColor, coord: string): string {
   const t = i18n.getFixedT(getActiveLocale());
   const colorLabel = color === BLACK ? t('common.blackStone') : t('common.whiteStone');
   return `${num} ${colorLabel} ${coord}`;
-}
-
-function lineDepth19(p: number): number {
-  const x = ptX(p);
-  const y = ptY(p);
-  return Math.min(x, N - 1 - x, y, N - 1 - y) + 1;
 }
 
 function describeGenericStep19(
@@ -129,7 +135,7 @@ function describeGenericStep19(
   }
 
   const reg = t(`regions.${regionOf19(p)}`);
-  const line = lineDepth19(p);
+  const line = lineHeight19(p);
   if (touchesOpp && connectsFriend) {
     return { summaryZh: t('presentation.haneAttach', { region: reg }) };
   }
@@ -153,6 +159,52 @@ export interface StepOverrideMeta {
   badgeZh?: string;
 }
 
+/** 统一解析正解/推荐变化序列（优先取 PV，退回单个有效坐标，排除 PASS） */
+export function resolveVariationCoords19(
+  primaryCoord: string | undefined,
+  pv: readonly string[],
+  maxSteps: number = VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS,
+): string[] {
+  if (pv.length > 0) return pv.slice(0, maxSteps);
+  if (primaryCoord && primaryCoord !== 'PASS') return [primaryCoord];
+  return [];
+}
+
+/** 统一解析 MoveFactSheet 正解首手文案（供幻灯与战术浮层共用） */
+export function resolveFactBestFirstCaption19(fact: MoveFactSheet, locale?: AppLocale): string {
+  const t = i18n.getFixedT(locale ?? getActiveLocale());
+  if (fact.areaPurpose) {
+    return fact.ptLoss >= VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN
+      ? t('presentation.solutionCaptionAreaGain', {
+          region: fact.areaPurpose.regionZh,
+          kind: fact.areaPurpose.kindZh,
+          loss: fact.ptLoss,
+        })
+      : t('presentation.solutionCaptionArea', {
+          region: fact.areaPurpose.regionZh,
+          kind: fact.areaPurpose.kindZh,
+        });
+  }
+  return fact.ptLoss >= VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN
+    ? t('presentation.solutionCaptionBest', { loss: fact.ptLoss })
+    : t('presentation.solutionCaptionGood');
+}
+
+/** 统一解析 MoveFactSheet 实战首手文案（供幻灯与战术浮层共用） */
+export function resolveFactActualFirstCaption19(fact: MoveFactSheet, locale?: AppLocale): string {
+  const t = i18n.getFixedT(locale ?? getActiveLocale());
+  return (
+    fact.tacticalNotesZh[0] ??
+    (fact.ptLoss >= VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN
+      ? t('presentation.actualCaptionMissed', {
+          grade: fact.gradeLabelZh,
+          loss: fact.ptLoss,
+          best: fact.bestCoord,
+        })
+      : `${fact.gradeLabelZh}`)
+  );
+}
+
 /**
  * 在真实 19×19 棋盘上逐帧模拟落子序列，精确追踪每一步的提子、打吃、救子与棋盘快照
  */
@@ -163,13 +215,19 @@ export function simulateVariationFrames19(opts: {
   stepOverrides?: Readonly<Record<number, StepOverrideMeta>>;
   maxSteps?: number;
 }): PresentationStepFrame[] {
-  const { baseBoard, coords, tone, stepOverrides, maxSteps = 5 } = opts;
+  const {
+    baseBoard,
+    coords,
+    tone,
+    stepOverrides,
+    maxSteps = VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS,
+  } = opts;
   const sim = baseBoard.clone();
   const frames: PresentationStepFrame[] = [];
 
   for (const rawCoord of coords) {
     if (frames.length >= maxSteps) break;
-    if (!rawCoord || !rawCoord.trim()) continue;
+    if (!rawCoord?.trim()) continue;
     const p = coordToPt(rawCoord);
     if (p === null) continue;
     if (p === PASS) {
@@ -198,28 +256,8 @@ export function simulateVariationFrames19(opts: {
 
     sim.play(p);
 
-    // 精确找出本帧被提掉的棋子交叉点
-    const capturedPoints: number[] = [];
-    for (const q of POINTS) {
-      if (beforeStep.color[q] === opp && sim.color[q] === EMPTY) {
-        capturedPoints.push(q);
-      }
-    }
-
-    // 找出本帧新陷入打吃（仅剩 1 口气）的相邻对方棋子代表点
-    const seenAtariHeads = new Set<number>();
-    const atariTargetPoints: number[] = [];
-    for (const d of D4) {
-      const nb = p + d;
-      if (sim.color[nb] === opp && sim.libCount(nb) === 1) {
-        const head = sim.head[nb]!;
-        if (!seenAtariHeads.has(head)) {
-          seenAtariHeads.add(head);
-          atariTargetPoints.push(nb);
-        }
-      }
-    }
-
+    const capturedPoints = collectCapturedPoints19(beforeStep, sim, opp);
+    const atariTargetPoints = collectAtariEnemyPoints19(sim, p, opp);
     const rescuedFriendly = hadFriendlyAtariNeighbor && sim.libCount(p) >= 2;
     const step = frames.length + 1;
     const coord = ptToCoord(p);
@@ -235,9 +273,8 @@ export function simulateVariationFrames19(opts: {
 
     const override = stepOverrides?.[step];
     const prefix = stepPrefix(step, mover, coord);
-    const captionZh = override?.captionZh
-      ? `${prefix}：${override.captionZh}`
-      : `${prefix}：${autoDesc.summaryZh}`;
+    const summaryZh = override?.captionZh ?? autoDesc.summaryZh;
+    const captionZh = `${prefix}：${summaryZh}`;
     const badgeZh = override?.badgeZh ?? autoDesc.tacticalBadge;
 
     frames.push({
@@ -247,6 +284,7 @@ export function simulateVariationFrames19(opts: {
       color: mover,
       tone,
       ...(badgeZh ? { badgeZh } : {}),
+      summaryZh,
       captionZh,
       capturedPoints,
       atariTargetPoints,
@@ -266,17 +304,21 @@ export function buildSlideFromFactSheet19(opts: {
   fact: MoveFactSheet;
   isTurningPoint?: boolean;
   moment?: KeyMomentItem;
+  maxSteps?: number;
+  bestFirstCaptionZh?: string;
+  actualFirstCaptionZh?: string;
 }): PresentationSlide | null {
-  const { id, baseBoard, fact, isTurningPoint = false, moment } = opts;
+  const {
+    id,
+    baseBoard,
+    fact,
+    isTurningPoint = false,
+    moment,
+    maxSteps = VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS,
+  } = opts;
   const branches: PresentationBranch[] = [];
 
-  const bestCoords =
-    fact.bestPv.length > 0
-      ? fact.bestPv.slice(0, 5)
-      : fact.bestCoord && fact.bestCoord !== 'PASS'
-        ? [fact.bestCoord]
-        : [];
-
+  const bestCoords = resolveVariationCoords19(fact.bestCoord, fact.bestPv, maxSteps);
   const playedPt = coordToPt(fact.playedCoord);
   const bestPt = coordToPt(fact.bestCoord);
   const hasDivergence =
@@ -284,22 +326,10 @@ export function buildSlideFromFactSheet19(opts: {
     fact.bestCoord !== 'PASS' &&
     fact.playedCoord !== fact.bestCoord;
 
-  const t = i18n.getFixedT(getActiveLocale());
-  if (bestCoords.length > 0) {
-    const firstBestWhy = fact.areaPurpose
-      ? fact.ptLoss >= 1
-        ? t('presentation.solutionCaptionAreaGain', {
-            region: fact.areaPurpose.regionZh,
-            kind: fact.areaPurpose.kindZh,
-            loss: fact.ptLoss,
-          })
-        : t('presentation.solutionCaptionArea', {
-            region: fact.areaPurpose.regionZh,
-            kind: fact.areaPurpose.kindZh,
-          })
-      : fact.ptLoss >= 1
-        ? t('presentation.solutionCaptionBest', { loss: fact.ptLoss })
-        : t('presentation.solutionCaptionGood');
+  const locale = getActiveLocale();
+  const t = i18n.getFixedT(locale);
+  if (bestCoords.length > 0 && bestPt !== null && bestPt !== PASS) {
+    const firstBestWhy = opts.bestFirstCaptionZh ?? resolveFactBestFirstCaption19(fact, locale);
 
     const bestFrames = simulateVariationFrames19({
       baseBoard,
@@ -311,6 +341,7 @@ export function buildSlideFromFactSheet19(opts: {
           captionZh: firstBestWhy,
         },
       },
+      maxSteps,
     });
 
     if (bestFrames.length > 0) {
@@ -336,25 +367,22 @@ export function buildSlideFromFactSheet19(opts: {
 
   const showActualBranch =
     fact.playedCoord !== 'PASS' &&
-    (hasDivergence || fact.ptLoss >= 0.8 || fact.playedPv.length > 0);
+    playedPt !== null &&
+    playedPt !== PASS &&
+    (hasDivergence ||
+      fact.ptLoss >= VARIATION_THRESHOLDS.FACT_META_LOSS_MIN ||
+      fact.playedPv.length > 0);
 
   if (showActualBranch) {
-    const actualCoords = [fact.playedCoord, ...fact.playedPv.slice(0, 4)];
+    const actualCoords = [fact.playedCoord, ...fact.playedPv.slice(0, Math.max(0, maxSteps - 1))];
     const firstActualWhy =
-      fact.tacticalNotesZh[0] ??
-      (fact.ptLoss >= 1
-        ? t('presentation.actualCaptionMissed', {
-            grade: fact.gradeLabelZh,
-            loss: fact.ptLoss,
-            best: fact.bestCoord,
-          })
-        : `${fact.gradeLabelZh}`);
+      opts.actualFirstCaptionZh ?? resolveFactActualFirstCaption19(fact, locale);
 
     const stepOverrides: Record<number, StepOverrideMeta> = {
       1: {
         badgeZh: t('presentation.badgeActual'),
         captionZh:
-          fact.ptLoss >= 1 && !/目|pts/i.test(firstActualWhy)
+          fact.ptLoss >= VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN && !/目|pts/i.test(firstActualWhy)
             ? t('presentation.actualCaptionLossSuffix', {
                 why: firstActualWhy,
                 loss: fact.ptLoss,
@@ -371,21 +399,20 @@ export function buildSlideFromFactSheet19(opts: {
       };
     }
 
+    const isBadActual = hasDivergence || fact.ptLoss >= VARIATION_THRESHOLDS.FACT_ACTUAL_BAD_MIN;
     const actualFrames = simulateVariationFrames19({
       baseBoard,
       coords: actualCoords,
-      tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'info',
+      tone: isBadActual ? 'bad' : 'info',
       stepOverrides,
+      maxSteps,
     });
 
     if (actualFrames.length > 0) {
       branches.push({
         key: 'actual',
-        labelZh:
-          hasDivergence || fact.ptLoss >= 1.2
-            ? t('presentation.labelActualLoss')
-            : t('presentation.labelActualFlow'),
-        tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'info',
+        labelZh: isBadActual ? t('presentation.labelActualLoss') : t('presentation.labelActualFlow'),
+        tone: isBadActual ? 'bad' : 'info',
         baseBoard,
         ...(hasDivergence && bestPt !== null && bestPt !== PASS
           ? {
@@ -410,7 +437,9 @@ export function buildSlideFromFactSheet19(opts: {
     titleZh: isTurningPoint
       ? t('presentation.moveTitleTurning', { n: fact.moveNum })
       : t('presentation.moveTitle', { n: fact.moveNum }),
-    ...(fact.ptLoss >= 1 ? { lossLabelZh: t('presentation.lossLabel', { loss: fact.ptLoss }) } : {}),
+    ...(fact.ptLoss >= VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN
+      ? { lossLabelZh: t('presentation.lossLabel', { loss: fact.ptLoss }) }
+      : {}),
     isTurningPoint,
     branches,
     defaultBranchKey: branches[0]!.key,
@@ -494,10 +523,8 @@ export function buildSlideFromBoardDemo19(opts: {
   };
 }
 
-const MOVE_MENTION_RE =
-  /第\s*(\d{1,3})\s*手|(\d{1,3})\s*手目|(\d{1,3})\s*수|\b[Mm]ove\s+(\d{1,3})\b/g;
-const COORD_SCAN_RE = /(?<![A-Za-z0-9])([A-HJ-T](?:1[0-9]|[1-9]))(?![A-Za-z0-9])/g;
-const COUNTERFACTUAL_SPLIT_RE = /(?:当时若能|当时如果|当时应|其实这时候应该|其实刚才|如果走在|如果黑棋自己先|如果白棋自己先|若能果断|应优先在|更推荐下在)/;
+const COUNTERFACTUAL_SPLIT_RE =
+  /(?:当时若能|当时如果|当时应|其实这时候应该|其实刚才|如果走在|如果黑棋自己先|如果白棋自己先|若能果断|应优先在|更推荐下在)/;
 const MISSED_POINT_PREFIX_RE = /(?:错过|漏过|放过|错失)[^。，；\n]{0,12}$/;
 
 /**
@@ -506,9 +533,7 @@ const MISSED_POINT_PREFIX_RE = /(?:错过|漏过|放过|错失)[^。，；\n]{0,
 export function extractProseMoveNumbers19(text: string): number[] {
   const seen = new Set<number>();
   const result: number[] = [];
-  let match: RegExpExecArray | null;
-  MOVE_MENTION_RE.lastIndex = 0;
-  while ((match = MOVE_MENTION_RE.exec(text)) !== null) {
+  for (const match of text.matchAll(createMoveNumMentionRegex())) {
     const n = Number(match[1] ?? match[2] ?? match[3] ?? match[4]);
     if (n > 0 && !seen.has(n)) {
       seen.add(n);
@@ -516,6 +541,20 @@ export function extractProseMoveNumbers19(text: string): number[] {
     }
   }
   return result;
+}
+
+/** 从评语全文切分出针对指定手数的段落 */
+export function splitProseSectionForMove(fullText: string, moveNum: number): string {
+  const targetRe = new RegExp(`第\\s*${moveNum}\\s*手`);
+  const startMatch = targetRe.exec(fullText);
+  if (!startMatch) return fullText;
+  const tail = fullText.slice(startMatch.index);
+  for (const m of tail.matchAll(/第\s*(\d{1,3})\s*手/g)) {
+    if ((m.index ?? 0) > 0 && Number(m[1]) !== moveNum) {
+      return tail.slice(0, m.index);
+    }
+  }
+  return tail;
 }
 
 function collectLegalSequenceFromClause19(
@@ -533,14 +572,13 @@ function collectLegalSequenceFromClause19(
     }
   }
 
-  COORD_SCAN_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = COORD_SCAN_RE.exec(clause)) !== null) {
-    if (seq.length >= 5) break;
+  for (const m of clause.matchAll(createGoCoordScanRegex())) {
+    if (seq.length >= VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS) break;
     const coord = m[1]!;
     if (seq[seq.length - 1] === coord) continue;
 
-    const prefix = clause.slice(Math.max(0, m.index - 16), m.index);
+    const matchIndex = m.index ?? 0;
+    const prefix = clause.slice(Math.max(0, matchIndex - 16), matchIndex);
     if (opts.skipMissedCoords && MISSED_POINT_PREFIX_RE.test(prefix)) {
       continue;
     }
@@ -560,7 +598,7 @@ function collectLegalSequenceFromClause19(
 
     const p = coordToPt(coord);
     if (p === null || p === PASS) continue;
-    // 盘面已有子的坐标（例如“打吃 E2 一子”中的 E2）自动被 color[p] === EMPTY 过滤！
+    // 盘面已有子的坐标（例如“打吃 E2 一子”中的 E2）自动被 color[p] === EMPTY 过滤
     if (sim.color[p] === EMPTY && sim.isLegal(p, sim.toPlay)) {
       sim.play(p);
       seq.push(coord);
@@ -607,13 +645,12 @@ export function buildFallbackSlideFromProse19(opts: {
   }
 
   // 若推荐子句为空，尝试捕获“错过了 E6 的要点 / 放过了 O10 的急所”中的单点推荐
-  let bestCoords = bestClause
-    ? collectLegalSequenceFromClause19(beforeBoard, bestClause)
-    : [];
+  let bestCoords = bestClause ? collectLegalSequenceFromClause19(beforeBoard, bestClause) : [];
   if (bestCoords.length === 0) {
-    const missedMatch = /(?:错过|漏过|放过|错失|优先在)[^。，；\n]{0,10}?([A-HJ-T](?:1[0-9]|[1-9]))/.exec(
-      proseSection,
-    );
+    const missedMatch =
+      /(?:错过|漏过|放过|错失|优先在)[^。，；\n]{0,10}?([A-HJ-T](?:1[0-9]|[1-9]))/.exec(
+        proseSection,
+      );
     if (missedMatch?.[1]) {
       bestCoords = collectLegalSequenceFromClause19(beforeBoard, missedMatch[1]);
     }
@@ -741,10 +778,7 @@ function boxHitsPt(box: PlacementBoxSpec, p: number): boolean {
 }
 
 /**
- * 基于当前帧与全分支着法 2D 包围盒碰撞检测，在 6 个停靠槽位中选出零遮挡位置：
- * - 绝对禁止遮挡当前正在落下的那一手（含提子点与被打吃警示点）；
- * - 强力避让本分支已落下的前序编号棋子（①②…）以及跨区脱先后的落点（如上方 G15 + 底边 J2 时自动停靠至右上空旷区）；
- * - 在同为零遮挡的候选槽位中优先保持居中与盘面背景子更稀疏的一侧。
+ * 基于当前帧与全分支着法 2D 包围盒碰撞检测，在 6 个停靠槽位中选出零遮挡位置
  */
 export function chooseOverlayPlacement19(
   branch: PresentationBranch,
@@ -819,10 +853,12 @@ export function buildDrillSolutionSlide19(opts: {
   baseBoard: Board19;
   expectedCoord: string;
   playedCoord?: string;
-  bestPv: string[];
-  playedPv: string[];
+  bestPv: readonly string[];
+  playedPv: readonly string[];
   ptLoss?: number;
   noteZh?: string;
+  maxSteps?: number;
+  bestFirstCaptionZh?: string;
 }): PresentationSlide | null {
   const {
     mistakeGameId,
@@ -834,52 +870,59 @@ export function buildDrillSolutionSlide19(opts: {
     playedPv,
     ptLoss,
     noteZh,
+    maxSteps = VARIATION_THRESHOLDS.DEFAULT_MAX_STEPS,
   } = opts;
 
-  const bestCoords = bestPv.length > 0 ? bestPv.slice(0, 5) : [expectedCoord];
+  const bestCoords = resolveVariationCoords19(expectedCoord, bestPv, maxSteps);
   const playedPt = playedCoord ? coordToPt(playedCoord) : null;
   const bestPt = coordToPt(expectedCoord);
   const hasDivergence = Boolean(playedCoord && playedCoord !== expectedCoord);
 
   const t = i18n.getFixedT(getActiveLocale());
   const branches: PresentationBranch[] = [];
-  const bestFrames = simulateVariationFrames19({
-    baseBoard,
-    coords: bestCoords,
-    tone: 'good',
-    stepOverrides: {
-      1: {
-        badgeZh: t('presentation.badgeSolution'),
-        ...(ptLoss && ptLoss >= 1
-          ? { captionZh: t('presentation.drillBestCaption', { loss: ptLoss.toFixed(1) }) }
-          : {}),
-      },
-    },
-  });
-  if (bestFrames.length > 0) {
-    branches.push({
-      key: 'best',
-      labelZh: t('presentation.labelSolutionVar'),
-      tone: 'good',
+  if (bestCoords.length > 0) {
+    const firstBestCaption =
+      opts.bestFirstCaptionZh ??
+      (ptLoss && ptLoss >= VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN
+        ? t('presentation.drillBestCaption', { loss: ptLoss.toFixed(1) })
+        : undefined);
+    const bestFrames = simulateVariationFrames19({
       baseBoard,
-      ...(hasDivergence && playedCoord && playedPt !== null && playedPt !== PASS
-        ? {
-            compareMarker: {
-              pt: playedPt,
-              coord: playedCoord,
-              labelZh: t('presentation.labelActual'),
-              tone: 'bad',
-            },
-          }
-        : {}),
-      frames: bestFrames,
+      coords: bestCoords,
+      tone: 'good',
+      stepOverrides: {
+        1: {
+          badgeZh: t('presentation.badgeSolution'),
+          ...(firstBestCaption ? { captionZh: firstBestCaption } : {}),
+        },
+      },
+      maxSteps,
     });
+    if (bestFrames.length > 0) {
+      branches.push({
+        key: 'best',
+        labelZh: t('presentation.labelSolutionVar'),
+        tone: 'good',
+        baseBoard,
+        ...(hasDivergence && playedCoord && playedPt !== null && playedPt !== PASS
+          ? {
+              compareMarker: {
+                pt: playedPt,
+                coord: playedCoord,
+                labelZh: t('presentation.labelActual'),
+                tone: 'bad',
+              },
+            }
+          : {}),
+        frames: bestFrames,
+      });
+    }
   }
 
-  if (playedCoord) {
+  if (playedCoord && playedCoord !== 'PASS') {
     const actualFrames = simulateVariationFrames19({
       baseBoard,
-      coords: [playedCoord, ...playedPv.slice(0, 4)],
+      coords: [playedCoord, ...playedPv.slice(0, Math.max(0, maxSteps - 1))],
       tone: 'bad',
       stepOverrides: {
         1: {
@@ -887,6 +930,7 @@ export function buildDrillSolutionSlide19(opts: {
           ...(noteZh ? { captionZh: noteZh } : {}),
         },
       },
+      maxSteps,
     });
     if (actualFrames.length > 0) {
       branches.push({
@@ -915,7 +959,7 @@ export function buildDrillSolutionSlide19(opts: {
     id: `drill_sol_${mistakeGameId}_${mistakeMoveNum}`,
     moveNum: mistakeMoveNum,
     titleZh: t('presentation.drillTitle', { n: mistakeMoveNum }),
-    ...(ptLoss && ptLoss >= 1
+    ...(ptLoss && ptLoss >= VARIATION_THRESHOLDS.FACT_LOSS_DISPLAY_MIN
       ? { lossLabelZh: t('presentation.lossLabel', { loss: ptLoss.toFixed(1) }) }
       : {}),
     branches,
