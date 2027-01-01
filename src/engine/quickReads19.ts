@@ -70,6 +70,7 @@ export async function scanGameCrux19(args: {
     pla: h.board.toPlay,
     hashA: h.board.hashA,
     hashB: h.board.hashB,
+    hash: `${h.board.hashA},${h.board.hashB}`,
     board: h.board,
   }));
 
@@ -81,7 +82,7 @@ export async function scanGameCrux19(args: {
     const cur = snaps[idx]!;
     seenSoFar.add(cur.board.hash);
     const ruleset: GoRuleset = recipe.ruleset ?? 'chinese';
-    const { legal, banned } = computeLegalAndBannedMoves19(
+    const { legal, banned, bannedKey } = computeLegalAndBannedMoves19(
       cur.board,
       ruleset,
       seenSoFar,
@@ -109,6 +110,9 @@ export async function scanGameCrux19(args: {
       ruleset,
       effectiveKomi,
       recent: tail,
+      bannedKey,
+      prev,
+      prevPrev,
     });
     reqs.push({
       pos: {

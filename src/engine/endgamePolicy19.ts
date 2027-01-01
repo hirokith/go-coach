@@ -19,7 +19,10 @@ const sign = (c: StoneNumColor): number => (c === BLACK ? 1 : -1);
 /**
  * 初学者（10级~25级）及终局收束检测共用的“一气提子/救打吃”本能反射（无任何二步以上算路）
  */
-export function findOneLibReflexMove19(board: Board19): number | null {
+export function findOneLibReflexMove19(
+  board: Board19,
+  legalMask?: Uint8Array,
+): number | null {
   const me = board.toPlay;
   const opp: StoneNumColor = me === BLACK ? WHITE : BLACK;
   const seenHeads = new Set<number>();
@@ -39,6 +42,7 @@ export function findOneLibReflexMove19(board: Board19): number | null {
 
     const libPt = board.atariLib(h);
     if (!board.isLegal(libPt, me)) continue;
+    if (legalMask && !legalMask[toFlatIndex(libPt)]) continue;
     const sz = board.size[h]!;
 
     if (c === opp && sz > bestCaptureSize) {
@@ -68,9 +72,10 @@ export function isTerritorySettledForPass19(
   board: Board19,
   blackOwnership: Float32Array | number[],
   mode: 'proactive' | 'reply_to_pass',
+  legalMask?: Uint8Array,
 ): boolean {
   const T = ENDGAME_POLICY_TUNING;
-  if (findOneLibReflexMove19(board) !== null) return false;
+  if (findOneLibReflexMove19(board, legalMask) !== null) return false;
   if (mode === 'proactive' && board.moveCount < T.proactivePassMinMoveCount) return false;
   if (mode === 'reply_to_pass' && board.moveCount < T.replyPassMinMoveCount) return false;
 
@@ -81,6 +86,7 @@ export function isTerritorySettledForPass19(
   for (let i = 0; i < AREA; i++) {
     const p = POINTS[i]!;
     if (board.color[p] !== EMPTY || !board.isLegal(p, me)) continue;
+    if (legalMask && !legalMask[i]) continue;
     if (board.isEyeish(p, me)) continue;
 
     const ownAbs = Math.abs(blackOwnership[i] ?? 0);

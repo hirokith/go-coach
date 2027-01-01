@@ -35,10 +35,16 @@ import {
   buildEvalCacheKey19,
   buildPositionFromRecipe19,
   computeLegalAndBannedMoves19,
+  encodeBannedCacheKey19,
   type NetBatchRunner19,
   type NetEvalOutput19,
 } from '../src/engine/evaluator19';
-import { PASS_FLAT } from '../src/engine/features19';
+import {
+  fillInputsV7_19,
+  GLOBAL_CHANNELS,
+  PASS_FLAT,
+  SPATIAL_CHANNELS,
+} from '../src/engine/features19';
 import { MctsSearch19 } from '../src/engine/mcts19';
 import {
   findNoviceChaseAtariMove19,
@@ -180,6 +186,8 @@ describe('evaluator19 (TF-free)', () => {
       .slice(1)
       .slice(-MCTS_SEARCH_TUNING.recentHistoryLen)
       .map((h) => ({ move: toFlatIndex(h.move), color: h.color }));
+    const prevBoard = built.history[built.history.length - 2]?.board;
+    const prevPrevBoard = built.history[built.history.length - 3]?.board;
     const manualKey = buildEvalCacheKey19({
       hashA: built.board.hashA,
       hashB: built.board.hashB,
@@ -188,6 +196,16 @@ describe('evaluator19 (TF-free)', () => {
       ruleset: 'chinese',
       effectiveKomi: 7.5,
       recent: tail,
+      bannedKey: encodeBannedCacheKey19(req.pos.banned),
+      prev: prevBoard
+        ? { hash: `${prevBoard.hashA},${prevBoard.hashB}`, ko: prevBoard.ko ? toFlatIndex(prevBoard.ko) : -1 }
+        : undefined,
+      prevPrev: prevPrevBoard
+        ? {
+            hash: `${prevPrevBoard.hashA},${prevPrevBoard.hashB}`,
+            ko: prevPrevBoard.ko ? toFlatIndex(prevPrevBoard.ko) : -1,
+          }
+        : undefined,
     });
     expect(req.key).toBe(manualKey);
   });
@@ -711,5 +729,307 @@ describe('quickReads19 (TF-free)', () => {
     });
     expect(abortEval).not.toHaveBeenCalled();
     expect(aborted.curve).toHaveLength(0);
+  });
+});
+
+describe('#18 regressions: Chinese positional superko filtering & eval cache key isolation', () => {
+  it('blocks superko-banned moves across reflex, chase-atari, beginner, human, high-dan, and fallback paths (Japanese still allows)', async () => {
+    // 1. Setup a white 1-stone group at (5,5) in atari at (5,6) -> black capturing at (5,6) is superko-banned
+    const b = new Board19();
+    b.toPlay = WHITE;
+    b.play(pt(5, 5));
+    b.toPlay = BLACK;
+    b.play(pt(4, 5));
+    b.toPlay = BLACK;
+    b.play(pt(6, 5));
+    b.toPlay = BLACK;
+    b.play(pt(5, 4));
+    b.toPlay = BLACK;
+    const capturePt = pt(5, 6);
+    const captureFlat = toFlatIndex(capturePt);
+
+    // Record the board hash resulting from playing capturePt so Chinese positional superko bans it
+    const afterCap = b.clone();
+    afterCap.play(capturePt);
+    const seenHashes = new Set<number>([b.hash, afterCap.hash]);
+    const { legal: cnLegal, banned: cnBanned } = computeLegalAndBannedMoves19(
+      b,
+      'chinese',
+      seenHashes,
+    );
+    expect(cnBanned[captureFlat]).toBe(1);
+    expect(cnLegal[captureFlat]).toBe(0);
+
+    // Reflex skips superko-banned capture under Chinese rules
+    expect(findOneLibReflexMove19(b)).toBe(capturePt);
+    expect(findOneLibReflexMove19(b, cnLegal)).toBeNull();
+
+    // Chase-atari skips superko-banned spot
+    const chaseBoard = new Board19();
+    chaseBoard.toPlay = WHITE;
+    chaseBoard.play(pt(10, 10));
+    chaseBoard.toPlay = BLACK;
+    chaseBoard.play(pt(10, 9));
+    chaseBoard.toPlay = BLACK;
+    chaseBoard.play(pt(9, 10));
+    chaseBoard.toPlay = BLACK;
+    const bannedChase = pt(11, 10);
+    const legalChase = pt(10, 11);
+    const afterChase = chaseBoard.clone();
+    afterChase.play(bannedChase);
+    const chaseLegal = computeLegalAndBannedMoves19(
+      chaseBoard,
+      'chinese',
+      new Set([chaseBoard.hash, afterChase.hash]),
+    ).legal;
+    expect(findNoviceChaseAtariMove19(chaseBoard, () => 0, chaseLegal)).toBe(legalChase);
+
+    // Build analysis where banned capturePt dominates EVERY policy/move list
+    const safePt = coordToPt('Q16')!;
+    const policy = new Float32Array(AREA + 1);
+    const humanPolicy = new Float32Array(AREA + 1);
+    policy[captureFlat] = 0.99;
+    policy[toFlatIndex(safePt)] = 0.01;
+    humanPolicy[captureFlat] = 0.99;
+    humanPolicy[toFlatIndex(safePt)] = 0.01;
+
+    const analysis = makeAnalysis({
+      toPlay: BLACK,
+      visits: 100,
+      moves: [
+        { move: capturePt, visits: 90, winrate: 0.9, blackWinrate: 0.9, blackScoreLead: 20, prior: 0.99, pv: [] },
+        { move: safePt, visits: 10, winrate: 0.5, blackWinrate: 0.5, blackScoreLead: 0, prior: 0.01, pv: [] },
+      ],
+      policy,
+      humanPolicy,
+    });
+
+    // Domestic beginner (20k / 15k) with legalMask AND post-check fallback
+    for (const kyu of [20, 15]) {
+      expect(selectDomesticBeginnerMove19(b, kyu, humanPolicy, () => 0.01, cnLegal)).not.toBe(
+        capturePt,
+      );
+      expect(
+        selectBotMoveForKyu19({ board: b, komi: 7.5, kyu, analysis, rand: () => 0.01, legalMask: cnLegal }),
+      ).not.toBe(capturePt);
+      expect(
+        selectBotMoveForKyu19({
+          board: b,
+          komi: 7.5,
+          kyu,
+          analysis,
+          rand: () => 0.01,
+          ruleset: 'chinese',
+          seenHashes,
+        }),
+      ).not.toBe(capturePt);
+    }
+
+    // Human dual-net (5k / 1d) with legalMask AND post-check fallback
+    for (const kyu of [5, 0]) {
+      expect(
+        selectBotMoveForKyu19({ board: b, komi: 7.5, kyu, analysis, rand: () => 0.01, legalMask: cnLegal }),
+      ).toBe(safePt);
+      expect(
+        selectBotMoveForKyu19({
+          board: b,
+          komi: 7.5,
+          kyu,
+          analysis,
+          rand: () => 0.01,
+          ruleset: 'chinese',
+          seenHashes,
+        }),
+      ).toBe(safePt);
+    }
+
+    // High-dan (5d) & single-net fallback (no humanPolicy)
+    expect(
+      selectBotMoveForKyu19({ board: b, komi: 7.5, kyu: -4, analysis, legalMask: cnLegal }),
+    ).toBe(safePt);
+    expect(
+      selectBotMoveForKyu19({
+        board: b,
+        komi: 7.5,
+        kyu: -4,
+        analysis,
+        ruleset: 'chinese',
+        seenHashes,
+      }),
+    ).toBe(safePt);
+    const singleNetAnalysis = { ...analysis, humanPolicy: undefined };
+    expect(
+      selectBotMoveForKyu19({
+        board: b,
+        komi: 7.5,
+        kyu: 5,
+        analysis: singleNetAnalysis,
+        rand: () => 0.01,
+        legalMask: cnLegal,
+      }),
+    ).toBe(safePt);
+
+    // MctsSearch19 exposes rootLegalMask directly matching Chinese superko legality
+    const search = new MctsSearch19(
+      { board: b, seenHashes, history: [{ move: PASS, color: BLACK, board: b.clone() }] },
+      {
+        komi: 7.5,
+        ruleset: 'chinese',
+        evaluator: {
+          maxBatch: 8,
+          evaluatePositions: async (items) => items.map(() => makeEvalOutput({ topFlat: captureFlat })),
+        },
+      },
+    );
+    await search.runPlayouts(1);
+    expect(search.rootLegalMask?.[captureFlat]).toBe(0);
+
+    // Japanese rules still allow the move when only Chinese positional superko banned it
+    expect(
+      selectBotMoveForKyu19({
+        board: b,
+        komi: 6.5,
+        kyu: 5,
+        analysis,
+        rand: () => 0.01,
+        ruleset: 'japanese',
+        seenHashes,
+      }),
+    ).toBe(capturePt);
+  });
+
+  it('distinguishes banned, prev, and prevPrev in eval cache keys and prevents false BatchedNetEvaluator19 hits', async () => {
+    const b = new Board19();
+    const bannedPt = coordToPt('C3')!;
+    const bannedFlat = toFlatIndex(bannedPt);
+    const noBanned = new Uint8Array(AREA);
+    const withBanned = new Uint8Array(AREA);
+    withBanned[bannedFlat] = 1;
+
+    // Build two distinct previous board snapshots that differ in a laddered stone:
+    // White at (0,0) with Black at (1,0), (1,1), (0,2) -> (0,0) has 1 liberty (0,1) which is suicide, so laddered!
+    const ladderBoard = new Board19();
+    ladderBoard.toPlay = WHITE;
+    ladderBoard.play(pt(0, 0));
+    ladderBoard.toPlay = BLACK;
+    ladderBoard.play(pt(1, 0));
+    ladderBoard.toPlay = BLACK;
+    ladderBoard.play(pt(1, 1));
+    ladderBoard.toPlay = BLACK;
+    ladderBoard.play(pt(0, 2));
+    const ladderPt = toFlatIndex(pt(0, 0));
+
+    const prevEmpty = { stones: new Board19().toFlatStones(), ko: -1, hash: '0,0' };
+    const prevLadder = {
+      stones: ladderBoard.toFlatStones(),
+      ko: -1,
+      hash: `${ladderBoard.hashA},${ladderBoard.hashB}`,
+    };
+
+    const basePos = {
+      stones: b.toFlatStones(),
+      ko: -1,
+      pla: BLACK,
+      recent: [
+        { move: toFlatIndex(coordToPt('D4')!), color: BLACK },
+        { move: toFlatIndex(coordToPt('Q16')!), color: WHITE },
+      ],
+      komi: 7.5,
+      ruleset: 'chinese' as const,
+    };
+
+    // Verify fillInputsV7_19 actually encodes banned (ch 6), prev ladder (ch 15), and prevPrev ladder (ch 16)
+    const spA = new Float32Array(AREA * SPATIAL_CHANNELS);
+    const glA = new Float32Array(GLOBAL_CHANNELS);
+    const spB = new Float32Array(AREA * SPATIAL_CHANNELS);
+    const glB = new Float32Array(GLOBAL_CHANNELS);
+    fillInputsV7_19({ ...basePos, banned: noBanned, prev: prevEmpty, prevPrev: prevEmpty }, spA, glA);
+    fillInputsV7_19({ ...basePos, banned: withBanned, prev: prevEmpty, prevPrev: prevEmpty }, spB, glB);
+    expect(spA[bannedFlat * SPATIAL_CHANNELS + 6]).toBe(0);
+    expect(spB[bannedFlat * SPATIAL_CHANNELS + 6]).toBe(1);
+
+    const spPrev = new Float32Array(AREA * SPATIAL_CHANNELS);
+    fillInputsV7_19({ ...basePos, banned: noBanned, prev: prevLadder, prevPrev: prevEmpty }, spPrev, glB);
+    expect(spPrev[ladderPt * SPATIAL_CHANNELS + 15]).toBe(1);
+
+    const spPrevPrev = new Float32Array(AREA * SPATIAL_CHANNELS);
+    fillInputsV7_19(
+      { ...basePos, banned: noBanned, prev: prevEmpty, prevPrev: prevLadder },
+      spPrevPrev,
+      glB,
+    );
+    expect(spPrevPrev[ladderPt * SPATIAL_CHANNELS + 16]).toBe(1);
+
+    // Keys must differ for banned, prev, and prevPrev
+    const keyBase = buildEvalCacheKey19({
+      hashA: b.hashA,
+      hashB: b.hashB,
+      pla: BLACK,
+      ko: -1,
+      ruleset: 'chinese',
+      effectiveKomi: 7.5,
+      recent: basePos.recent,
+      banned: noBanned,
+      prev: prevEmpty,
+      prevPrev: prevEmpty,
+    });
+    const keyBanned = buildEvalCacheKey19({
+      hashA: b.hashA,
+      hashB: b.hashB,
+      pla: BLACK,
+      ko: -1,
+      ruleset: 'chinese',
+      effectiveKomi: 7.5,
+      recent: basePos.recent,
+      banned: withBanned,
+      prev: prevEmpty,
+      prevPrev: prevEmpty,
+    });
+    const keyPrev = buildEvalCacheKey19({
+      hashA: b.hashA,
+      hashB: b.hashB,
+      pla: BLACK,
+      ko: -1,
+      ruleset: 'chinese',
+      effectiveKomi: 7.5,
+      recent: basePos.recent,
+      banned: noBanned,
+      prev: prevLadder,
+      prevPrev: prevEmpty,
+    });
+    const keyPrevPrev = buildEvalCacheKey19({
+      hashA: b.hashA,
+      hashB: b.hashB,
+      pla: BLACK,
+      ko: -1,
+      ruleset: 'chinese',
+      effectiveKomi: 7.5,
+      recent: basePos.recent,
+      banned: noBanned,
+      prev: prevEmpty,
+      prevPrev: prevLadder,
+    });
+
+    expect(new Set([keyBase, keyBanned, keyPrev, keyPrevPrev]).size).toBe(4);
+
+    // BatchedNetEvaluator19 must NOT falsely reuse cached results across any of these differences
+    const evaluateBatch = vi.fn(async (_s: Float32Array, _g: Float32Array, toPlays: Array<1 | 2>) =>
+      toPlays.map(() => makeEvalOutput()),
+    );
+    const ev = new BatchedNetEvaluator19({ evaluateBatch }, 1, 64);
+
+    await ev.evaluatePositions([
+      { pos: { ...basePos, banned: noBanned, prev: prevEmpty, prevPrev: prevEmpty }, key: keyBase },
+    ]);
+    await ev.evaluatePositions([
+      { pos: { ...basePos, banned: withBanned, prev: prevEmpty, prevPrev: prevEmpty }, key: keyBanned },
+    ]);
+    await ev.evaluatePositions([
+      { pos: { ...basePos, banned: noBanned, prev: prevLadder, prevPrev: prevEmpty }, key: keyPrev },
+    ]);
+    await ev.evaluatePositions([
+      { pos: { ...basePos, banned: noBanned, prev: prevEmpty, prevPrev: prevLadder }, key: keyPrevPrev },
+    ]);
+    expect(evaluateBatch).toHaveBeenCalledTimes(4);
   });
 });

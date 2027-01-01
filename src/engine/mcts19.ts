@@ -40,6 +40,7 @@ import {
   type BuiltRecipeState19,
   computeLegalAndBannedMoves19,
   type DirectNetEvalRequest19,
+  encodeBannedCacheKey19,
   type NetBatchRunner19,
   type NetEvalOutput19,
   type PositionEvaluator19,
@@ -75,6 +76,7 @@ export {
   computeLegalAndBannedMoves19,
   computeSettledOwnershipRatio19,
   type DirectNetEvalRequest19,
+  encodeBannedCacheKey19,
   ENDGAME_POLICY_TUNING,
   estimateDeadStones19,
   fastAnalyzeFourWay19,
@@ -142,6 +144,7 @@ export class MctsSearch19 {
   private readonly ownSum = new Float64Array(AREA);
   private centerScore: number | null = null;
   private rootFullPolicy: Float32Array<ArrayBufferLike> = new Float32Array(AREA + 1);
+  private rootLegal: Uint8Array | null = null;
   private readonly workBoard: Board19;
   private readonly tmpBoard: Board19;
 
@@ -172,6 +175,10 @@ export class MctsSearch19 {
     return this.root.n;
   }
 
+  get rootLegalMask(): Uint8Array | null {
+    return this.rootLegal;
+  }
+
   private utility(blackWin: number, blackLoss: number, blackLead: number): number {
     const P = MCTS_SEARCH_TUNING;
     const su = (x: number) => Math.atan(x / P.scoreScale) * (2 / Math.PI);
@@ -179,7 +186,10 @@ export class MctsSearch19 {
     return blackWin - blackLoss + P.staticScore * su(blackLead) + P.dynamicScore * su(blackLead - center);
   }
 
-  private legalAndBanned(b: Board19, pathHashes: Set<number>): { legal: Uint8Array; banned: Uint8Array } {
+  private legalAndBanned(
+    b: Board19,
+    pathHashes: Set<number>,
+  ): { legal: Uint8Array; banned: Uint8Array; bannedKey: string } {
     return computeLegalAndBannedMoves19(b, this.ruleset, this.seenHashes, pathHashes, this.tmpBoard);
   }
 
@@ -273,7 +283,7 @@ export class MctsSearch19 {
       return { path, leaf: node, req: null };
     }
 
-    const { legal, banned } = this.legalAndBanned(b, pathHashes);
+    const { legal, banned, bannedKey } = this.legalAndBanned(b, pathHashes);
     const curSnap = snaps[snaps.length - 1]!;
     const prevSnap = snaps[snaps.length - 2];
     const prevPrevSnap = snaps[snaps.length - 3];
@@ -289,6 +299,9 @@ export class MctsSearch19 {
       ruleset: this.ruleset,
       effectiveKomi,
       recent: tail,
+      bannedKey,
+      prev: prevSnap,
+      prevPrev: prevPrevSnap,
     });
     const pos: KataInputPosition19 = {
       stones: curSnap.stones,
@@ -314,6 +327,7 @@ export class MctsSearch19 {
       const probs = maskedPolicySoftmax(expand.out.policyLogits, expand.legal);
       if (leaf === this.root) {
         this.rootFullPolicy = probs;
+        this.rootLegal = expand.legal;
       }
       const order: number[] = [];
       for (let i = 0; i <= AREA; i++) {

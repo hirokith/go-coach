@@ -21,6 +21,7 @@ import {
   BatchedNetEvaluator19,
   buildDirectNetEvalRequest19,
   buildPositionFromRecipe19,
+  type BuiltRecipeState19,
 } from './evaluator19';
 import { parseKataGoModel } from './katagoParser';
 import { DEFAULT_GPU_BATCH_BUCKETS, KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
@@ -237,9 +238,13 @@ async function warmUpNet(
   return ev;
 }
 
-async function queryHumanPolicy(recipe: PositionRecipe19, kyu: number): Promise<Float32Array | undefined> {
+async function queryHumanPolicy(
+  recipe: PositionRecipe19,
+  kyu: number,
+  prebuilt?: BuiltRecipeState19,
+): Promise<Float32Array | undefined> {
   if (!humanEval) return undefined;
-  const built = buildPositionFromRecipe19(recipe);
+  const built = prebuilt ?? buildPositionFromRecipe19(recipe);
   const req = buildDirectNetEvalRequest19(built, recipe.komi, recipe.ruleset ?? 'chinese');
   const [out] = await humanEval.evaluatePositions(
     [{ pos: req.pos, key: `hsl:${req.key}` }],
@@ -248,15 +253,16 @@ async function queryHumanPolicy(recipe: PositionRecipe19, kyu: number): Promise<
   return out ? maskedPolicySoftmax(out.policyLogits, req.legal) : undefined;
 }
 
-async function runSingleAnalysis(
+async function runSingleAnalysisWithLegal(
   recipe: PositionRecipe19,
   visits: number,
   reqId: string,
   withHumanKyu?: number,
   beforeBatch?: () => Promise<number | void>,
-): Promise<PositionAnalysis19> {
+  prebuilt?: BuiltRecipeState19,
+): Promise<{ analysis: PositionAnalysis19; legalMask: Uint8Array | null }> {
   if (!mainEval) throw new Error('KataGo b18 引擎尚未初始化完成');
-  const built = buildPositionFromRecipe19(recipe);
+  const built = prebuilt ?? buildPositionFromRecipe19(recipe);
   const search = new MctsSearch19(built, {
     komi: recipe.komi,
     ruleset: recipe.ruleset ?? 'chinese',
@@ -268,16 +274,28 @@ async function runSingleAnalysis(
     beforeBatch,
   });
   if (scheduler.isCancelled(reqId)) {
-    return search.toAnalysis(12);
+    return { analysis: search.toAnalysis(12), legalMask: search.rootLegalMask };
   }
   if (withHumanKyu !== undefined && beforeBatch) {
     await beforeBatch();
     if (scheduler.isCancelled(reqId)) {
-      return search.toAnalysis(12);
+      return { analysis: search.toAnalysis(12), legalMask: search.rootLegalMask };
     }
   }
-  const humanPol = withHumanKyu !== undefined ? await queryHumanPolicy(recipe, withHumanKyu) : undefined;
-  return search.toAnalysis(12, humanPol);
+  const humanPol =
+    withHumanKyu !== undefined ? await queryHumanPolicy(recipe, withHumanKyu, built) : undefined;
+  return { analysis: search.toAnalysis(12, humanPol), legalMask: search.rootLegalMask };
+}
+
+async function runSingleAnalysis(
+  recipe: PositionRecipe19,
+  visits: number,
+  reqId: string,
+  withHumanKyu?: number,
+  beforeBatch?: () => Promise<number | void>,
+): Promise<PositionAnalysis19> {
+  return (await runSingleAnalysisWithLegal(recipe, visits, reqId, withHumanKyu, beforeBatch))
+    .analysis;
 }
 
 async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init' }>): Promise<void> {
@@ -444,12 +462,14 @@ async function handleMessage(msg: ActiveEngineRequest, priority: WorkerTaskPrior
   if (msg.type === 'bot_move') {
     const params = getRankBotParams(msg.kyu);
     const built = buildPositionFromRecipe19(msg.recipe);
-    const analysis = await runSingleAnalysis(
+    const ruleset = msg.recipe.ruleset ?? 'chinese';
+    const { analysis, legalMask } = await runSingleAnalysisWithLegal(
       msg.recipe,
       params.visits,
       msg.id,
       params.kyu >= -1 ? msg.kyu : undefined,
       beforeBatch,
+      built,
     );
     if (consumeCancellation(msg.id)) return;
     const chosen = selectBotMoveForKyu19({
@@ -457,6 +477,9 @@ async function handleMessage(msg: ActiveEngineRequest, priority: WorkerTaskPrior
       komi: msg.recipe.komi,
       kyu: msg.kyu,
       analysis,
+      legalMask: legalMask ?? undefined,
+      ruleset,
+      seenHashes: built.seenHashes,
     });
     if (consumeCancellation(msg.id)) return;
     scheduler.clearCancellation(msg.id);

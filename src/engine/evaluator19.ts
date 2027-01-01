@@ -67,7 +67,19 @@ export interface DirectNetEvalRequest19 {
   legal: Uint8Array;
 }
 
-/** 构造与 MctsSearch19 / fastAnalyzeFourWay19 / scanGameCrux19 严格一致的评估缓存键 */
+/** 紧凑编码全局同形禁着掩码（无禁着点时返回空串，零数组分配） */
+export function encodeBannedCacheKey19(banned: Uint8Array | null | undefined): string {
+  if (!banned) return '';
+  let out = '';
+  for (let i = 0; i < AREA; i++) {
+    if (banned[i]) {
+      out = out ? `${out}.${i}` : String(i);
+    }
+  }
+  return out;
+}
+
+/** 构造与 MctsSearch19 / fastAnalyzeFourWay19 / scanGameCrux19 严格一致的评估缓存键（含 banned/prev/prevPrev） */
 export function buildEvalCacheKey19(args: {
   hashA: number;
   hashB: number;
@@ -76,9 +88,28 @@ export function buildEvalCacheKey19(args: {
   ruleset: GoRuleset;
   effectiveKomi: number;
   recent: ReadonlyArray<{ move: number; color: StoneNumColor }>;
+  bannedKey?: string;
+  banned?: Uint8Array | null;
+  prev?: { hash: string; ko: number } | null;
+  prevPrev?: { hash: string; ko: number } | null;
 }): string {
-  const { hashA, hashB, pla, ko, ruleset, effectiveKomi, recent } = args;
-  return `${hashA},${hashB},${pla},${ko},${ruleset},${effectiveKomi},${recent.map((m) => `${m.move}:${m.color}`).join('.')}`;
+  const {
+    hashA,
+    hashB,
+    pla,
+    ko,
+    ruleset,
+    effectiveKomi,
+    recent,
+    bannedKey,
+    banned,
+    prev,
+    prevPrev,
+  } = args;
+  const bKey = bannedKey ?? (banned ? encodeBannedCacheKey19(banned) : '');
+  const p1 = prev ? `${prev.hash},${prev.ko}` : '';
+  const p2 = prevPrev ? `${prevPrev.hash},${prevPrev.ko}` : '';
+  return `${hashA},${hashB},${pla},${ko},${ruleset},${effectiveKomi},${recent.map((m) => `${m.move}:${m.color}`).join('.')}|b:${bKey}|p1:${p1}|p2:${p2}`;
 }
 
 export function buildPositionFromRecipe19(recipe: PositionRecipe19): BuiltRecipeState19 {
@@ -122,9 +153,10 @@ export function computeLegalAndBannedMoves19(
   seenHashes: ReadonlySet<number>,
   pathHashes?: ReadonlySet<number>,
   tmpBoard?: Board19,
-): { legal: Uint8Array; banned: Uint8Array } {
+): { legal: Uint8Array; banned: Uint8Array; bannedKey: string } {
   const legal = new Uint8Array(AREA + 1);
   const banned = new Uint8Array(AREA);
+  let bannedKey = '';
   legal[PASS_FLAT] = 1;
   const c = b.toPlay;
   const checkSuperko = usesPositionalSuperko(ruleset);
@@ -137,12 +169,13 @@ export function computeLegalAndBannedMoves19(
       t.play(p);
       if (seenHashes.has(t.hash) || pathHashes?.has(t.hash)) {
         banned[i] = 1;
+        bannedKey = bannedKey ? `${bannedKey}.${i}` : String(i);
         continue;
       }
     }
     legal[i] = 1;
   }
-  return { legal, banned };
+  return { legal, banned, bannedKey };
 }
 
 export function buildDirectNetEvalRequest19(
@@ -151,7 +184,7 @@ export function buildDirectNetEvalRequest19(
   ruleset: GoRuleset = 'chinese',
 ): DirectNetEvalRequest19 {
   const b = built.board;
-  const { legal, banned } = computeLegalAndBannedMoves19(b, ruleset, built.seenHashes);
+  const { legal, banned, bannedKey } = computeLegalAndBannedMoves19(b, ruleset, built.seenHashes);
 
   const snaps = built.history.slice(-MCTS_SEARCH_TUNING.snapshotHistoryLen).map((h) => ({
     stones: h.board.toFlatStones(),
@@ -159,6 +192,8 @@ export function buildDirectNetEvalRequest19(
     hash: `${h.board.hashA},${h.board.hashB}`,
   }));
   const curSnap = snaps[snaps.length - 1]!;
+  const prevSnap = snaps[snaps.length - 2];
+  const prevPrevSnap = snaps[snaps.length - 3];
   const tail = built.history
     .slice(1)
     .slice(-MCTS_SEARCH_TUNING.recentHistoryLen)
@@ -176,6 +211,9 @@ export function buildDirectNetEvalRequest19(
     ruleset,
     effectiveKomi,
     recent: tail,
+    bannedKey,
+    prev: prevSnap,
+    prevPrev: prevPrevSnap,
   });
   return {
     pos: {
@@ -186,8 +224,8 @@ export function buildDirectNetEvalRequest19(
       komi: effectiveKomi,
       ruleset,
       banned,
-      prev: snaps[snaps.length - 2],
-      prevPrev: snaps[snaps.length - 3],
+      prev: prevSnap,
+      prevPrev: prevPrevSnap,
     },
     key,
     legal,

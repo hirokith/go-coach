@@ -1,6 +1,7 @@
 /**
  * 19×19 按国内标准级段位（25级 ~ 6段）选点与本土化拟人行为策略（不依赖 @tensorflow/tfjs）
  */
+import { type GoRuleset, usesPositionalSuperko } from '../../shared/rules';
 import {
   AREA,
   BLACK,
@@ -14,12 +15,14 @@ import {
   ptX,
   ptY,
   type StoneNumColor,
+  toFlatIndex,
   WHITE,
 } from '../core/board19';
 import type { PositionAnalysis19 } from '../core/explain19';
 import { getRankBotParams } from '../core/rankLadder';
 import { ENDGAME_POLICY_TUNING, MOVE_POLICY_TUNING } from './aiTuning';
 import { findOneLibReflexMove19, isTerritorySettledForPass19 } from './endgamePolicy19';
+import { computeLegalAndBannedMoves19 } from './evaluator19';
 import { PASS_FLAT } from './features19';
 
 const sign = (c: StoneNumColor): number => (c === BLACK ? 1 : -1);
@@ -27,7 +30,11 @@ const sign = (c: StoneNumColor): number => (c === BLACK ? 1 : -1);
 /**
  * 国内吃子入门期（13级~22级）最典型的“见二气就追着叫吃”习性（哪怕打吃方向笨拙是俗手）
  */
-export function findNoviceChaseAtariMove19(board: Board19, rand: () => number): number | null {
+export function findNoviceChaseAtariMove19(
+  board: Board19,
+  rand: () => number,
+  legalMask?: Uint8Array,
+): number | null {
   const T = MOVE_POLICY_TUNING;
   const me = board.toPlay;
   const opp: StoneNumColor = me === BLACK ? WHITE : BLACK;
@@ -44,7 +51,11 @@ export function findNoviceChaseAtariMove19(board: Board19, rand: () => number): 
     const libs = board.chainLibs(p);
     if (libs.length !== T.noviceChaseTargetLibs) continue;
     for (const lp of libs) {
-      if (board.isLegal(lp, me) && board.libsAfter(lp, me, 3) >= T.noviceChaseMinLibsAfter) {
+      if (
+        board.isLegal(lp, me) &&
+        (!legalMask || legalMask[toFlatIndex(lp)]) &&
+        board.libsAfter(lp, me, 3) >= T.noviceChaseMinLibsAfter
+      ) {
         atariSpots.push(lp);
       }
     }
@@ -77,12 +88,13 @@ export function selectDomesticBeginnerMove19(
   kyu: number,
   basePolicy: Float32Array | number[],
   rand: () => number,
+  legalMask?: Uint8Array,
 ): number {
   const T = MOVE_POLICY_TUNING;
   const me = board.toPlay;
 
   // 1. 一气提子/救打吃本能（15级约 68% 概率察觉，20级约 50%，25级约 34%，10级约 86%）
-  const reflexMove = findOneLibReflexMove19(board);
+  const reflexMove = findOneLibReflexMove19(board, legalMask);
   if (reflexMove !== null) {
     const attentionProb = Math.max(
       T.noviceReflexMinProb,
@@ -97,7 +109,7 @@ export function selectDomesticBeginnerMove19(
   if (kyu >= T.noviceChaseMinKyu && kyu <= T.noviceChaseMaxKyu) {
     const chaseProb = kyu >= T.noviceChaseHighKyuCutoff ? T.noviceChaseHighProb : T.noviceChaseLowProb;
     if (rand() < chaseProb) {
-      const chasePt = findNoviceChaseAtariMove19(board, rand);
+      const chasePt = findNoviceChaseAtariMove19(board, rand, legalMask);
       if (chasePt !== null) return chasePt;
     }
   }
@@ -109,6 +121,7 @@ export function selectDomesticBeginnerMove19(
   for (let i = 0; i < AREA; i++) {
     const p = POINTS[i]!;
     if (board.color[p] !== EMPTY || !board.isLegal(p, me)) continue;
+    if (legalMask && !legalMask[i]) continue;
     if (board.isEyeish(p, me)) continue;
     if (board.isSelfAtari(p, me, selfAtariMinChain)) continue;
     ranked.push({ move: p, prob: basePolicy[i] ?? 0 });
@@ -215,17 +228,40 @@ export function isIsolatedFirstLinePoint19(board: Board19, p: number): boolean {
  *    走“合理候选池 + 孤立一路守卫 + 温度加权采样”干净兜底（彻底移除 KaTrain 全盘随机抽奖 `pick-N`）；
  * 3. 国内 3段 ~ 6段：走深度 MCTS 树搜索访问量择优。
  */
-export function selectBotMoveForKyu19(args: {
-  board: Board19;
-  komi: number;
-  kyu: number;
-  analysis: PositionAnalysis19;
-  rand?: () => number;
-}): number {
+function isPointAllowed(
+  board: Board19,
+  p: number,
+  flatIdx: number,
+  legalMask?: Uint8Array,
+): boolean {
+  return (
+    board.color[p] === EMPTY &&
+    board.isLegal(p) &&
+    (!legalMask || legalMask[flatIdx] === 1)
+  );
+}
+
+function buildLegalMaskFromBanned(board: Board19, bannedMask: Uint8Array): Uint8Array {
+  const legal = new Uint8Array(AREA + 1);
+  legal[PASS_FLAT] = 1;
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (!bannedMask[i] && board.color[p] === EMPTY && board.isLegal(p)) {
+      legal[i] = 1;
+    }
+  }
+  return legal;
+}
+
+function selectBotMoveWithMask(
+  board: Board19,
+  kyu: number,
+  analysis: PositionAnalysis19,
+  rand: () => number,
+  legalMask?: Uint8Array,
+): number {
   const E = ENDGAME_POLICY_TUNING;
   const T = MOVE_POLICY_TUNING;
-  const { board, kyu, analysis } = args;
-  const rand = args.rand ?? Math.random;
   const params = getRankBotParams(kyu);
   const s = sign(board.toPlay);
 
@@ -237,7 +273,7 @@ export function selectBotMoveForKyu19(args: {
   // 1. 玩家刚停一手（PASS）：不论 AI 当前领先还是落后，只要盘面已无重大未定边界或 pass 先验达标，立即礼貌响应 PASS 终局
   if (board.lastMove === PASS && board.moveCount >= E.replyPassMinMoveCount) {
     if (passProb >= E.replyPassPolicyThreshold || humanPassProb >= E.replyPassHumanPolicyThreshold) return PASS;
-    if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'reply_to_pass')) {
+    if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'reply_to_pass', legalMask)) {
       return PASS;
     }
   }
@@ -245,7 +281,7 @@ export function selectBotMoveForKyu19(args: {
   // 2. 官子与单官已全部收完：AI 主动停一手提示终局点目（19 路至少 150 手后，且不凭低阈值 humanPassProb 提前停手）
   if (board.moveCount >= E.proactivePassMinMoveCount) {
     if (passProb >= E.proactivePassPolicyThreshold) return PASS;
-    if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'proactive')) {
+    if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'proactive', legalMask)) {
       return PASS;
     }
   }
@@ -253,7 +289,7 @@ export function selectBotMoveForKyu19(args: {
   // 0. 国内 25级 ~ 10级（入门吃子 ~ 初学围空）：优先走本土新手行为模型，绝不被缓存的 humanv0 rank_20k 或 b18 尖峰先验拉高棋力
   if (params.kyu >= T.beginnerMinKyu) {
     const basePol = analysis.humanPolicy ?? analysis.policy;
-    return selectDomesticBeginnerMove19(board, params.kyu, basePol, rand);
+    return selectDomesticBeginnerMove19(board, params.kyu, basePol, rand, legalMask);
   }
 
   // 1. 国内 9级 ~ 2段 双网模式：使用换算后的 humanv0 (rank_18k ~ rank_2k) 真人棋风分布
@@ -263,7 +299,7 @@ export function selectBotMoveForKyu19(args: {
     let maxH = 0;
     for (let i = 0; i < AREA; i++) {
       const p = POINTS[i]!;
-      if (board.color[p] !== EMPTY || !board.isLegal(p)) continue;
+      if (!isPointAllowed(board, p, i, legalMask)) continue;
       if ((hp[i] ?? 0) > maxH) maxH = hp[i]!;
     }
     const cutoff = maxH * T.humanCutoffRatio;
@@ -285,7 +321,7 @@ export function selectBotMoveForKyu19(args: {
         const prob = hp[i] ?? 0;
         if (prob < cutoff) continue;
         const p = POINTS[i]!;
-        if (board.color[p] !== EMPTY || !board.isLegal(p)) continue;
+        if (!isPointAllowed(board, p, i, legalMask)) continue;
         const searched = searchedByMove.get(p);
         let penalty = 1;
         if (
@@ -316,7 +352,9 @@ export function selectBotMoveForKyu19(args: {
 
   // 2. 高段位（国内 3段 ~ 6段，kyu <= -2）：走深度 MCTS 搜索着法
   if (params.kyu <= T.highDanMaxKyu && analysis.moves.length >= 1) {
-    const nonPass = analysis.moves.filter((m) => m.move !== PASS);
+    const nonPass = analysis.moves.filter(
+      (m) => m.move !== PASS && isPointAllowed(board, m.move, toFlatIndex(m.move), legalMask),
+    );
     if (nonPass.length === 0) return PASS;
     if (params.kyu <= T.greedyHighDanMaxKyu) return nonPass[0]!.move;
     const topV = nonPass[0]!.visits;
@@ -335,7 +373,7 @@ export function selectBotMoveForKyu19(args: {
   for (let i = 0; i < AREA; i++) {
     const pr = analysis.policy[i] ?? 0;
     const p = POINTS[i]!;
-    if (pr > 0 && board.color[p] === EMPTY && board.isLegal(p)) {
+    if (pr > 0 && isPointAllowed(board, p, i, legalMask)) {
       legalPolicyMoves.push({ move: p, prob: pr });
     }
   }
@@ -383,4 +421,39 @@ export function selectBotMoveForKyu19(args: {
     if (r <= 0) return pool[i]!.move;
   }
   return pool[0]!.move;
+}
+
+export function selectBotMoveForKyu19(args: {
+  board: Board19;
+  komi: number;
+  kyu: number;
+  analysis: PositionAnalysis19;
+  rand?: () => number;
+  legalMask?: Uint8Array;
+  bannedMask?: Uint8Array;
+  ruleset?: GoRuleset;
+  seenHashes?: ReadonlySet<number>;
+}): number {
+  const { board, kyu, analysis, legalMask, bannedMask, ruleset, seenHashes } = args;
+  const rand = args.rand ?? Math.random;
+  const effectiveLegalMask =
+    legalMask ?? (bannedMask ? buildLegalMaskFromBanned(board, bannedMask) : undefined);
+
+  const chosen = selectBotMoveWithMask(board, kyu, analysis, rand, effectiveLegalMask);
+  if (
+    !effectiveLegalMask &&
+    chosen !== PASS &&
+    ruleset &&
+    seenHashes &&
+    usesPositionalSuperko(ruleset)
+  ) {
+    // 调用方未传入合法掩码时，仅对最终选中手做一次低开销全局同形校验；命中禁着才计算一次合法掩码重选
+    const tmp = board.clone();
+    tmp.play(chosen);
+    if (seenHashes.has(tmp.hash)) {
+      const { legal } = computeLegalAndBannedMoves19(board, ruleset, seenHashes, undefined, tmp);
+      return selectBotMoveWithMask(board, kyu, analysis, rand, legal);
+    }
+  }
+  return chosen;
 }
