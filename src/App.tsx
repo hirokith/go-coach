@@ -33,16 +33,12 @@ import { GuestImportModal } from './components/GuestImportModal';
 import { deriveBoardMode } from './core/boardMode';
 import {
   buildDrillStateFromMistake,
+  deriveVisibleLiveSolvedBrief,
   type DrillSessionState,
-  type LiveMistakeSolvedBrief,
-  shouldKeepLiveSolvedBrief,
 } from './core/drillSession';
 import { DrillsBookView } from './components/DrillsBookView';
 import { EngineBootGate } from './components/EngineBootGate';
-import {
-  GameTableView,
-  type TacticalOverlayState,
-} from './components/GameTableView';
+import { GameTableView } from './components/GameTableView';
 import { GamesLibraryView } from './components/GamesLibraryView';
 import { HomeView } from './components/HomeView';
 import { NewGameDialog } from './components/NewGameDialog';
@@ -82,7 +78,6 @@ import { buildMoveNumberMap19, GameTree19 } from './core/sgf';
 import {
   buildTacticalOverlayFromDrill19,
   buildTacticalOverlayFromFact19,
-  buildTacticalOverlayFromSlide19,
   type TacticalOverlayModel,
 } from './core/tacticalOverlay19';
 import {
@@ -95,6 +90,7 @@ import {
 } from './core/workbenchHelpers';
 import type { WinratePoint19 } from './engine/territory19';
 import { useAuth } from './hooks/useAuth';
+import { useBoardOverlay } from './hooks/useBoardOverlay';
 import {
   clearLocalAccountScopedData,
   shouldAutoSyncBoardToSession,
@@ -160,14 +156,10 @@ export default function App() {
   const [mistakes, setMistakes] = useState<MistakeDrillItem[]>(initialMistakes);
   const setMobileNavOpen = useCallback((_open: boolean | ((prev: boolean) => boolean)) => {}, []);
   const [coachDrawerOpen, setCoachDrawerOpen] = useState(false);
-  const [tacticalOverlay, setTacticalOverlay] = useState<TacticalOverlayState | null>(null);
-  const [liveSolvedBrief, setLiveSolvedBrief] = useState<LiveMistakeSolvedBrief | null>(null);
   const [playerColor, setPlayerColor] = useState<PlayerColor>(initialHydration.playerColor);
   const [opponentMode, setOpponentMode] = useState<OpponentMode>(initialHydration.opponentMode);
   const [setupDraft, setSetupDraft] = useState<BoardSetupDraft | null>(null);
   const [boardVersion, setBoardVersion] = useState(0);
-  const [annotateMode, setAnnotateMode] = useState(false);
-  const [selectedPoints, setSelectedPoints] = useState<number[]>([]);
   const [aiThinking, setAiThinking] = useState(false);
   const [analyzingCount, setAnalyzingCount] = useState(0);
   const analyzingMove = analyzingCount > 0;
@@ -208,8 +200,6 @@ export default function App() {
   const [activeFact, setActiveFact] = useState<MoveFactSheet | null>(null);
   const [keyMoments, setKeyMoments] = useState<KeyMomentItem[]>([]);
   const [winrateCurve, setWinrateCurve] = useState<WinratePoint19[]>([]);
-  const [boardDemo, setBoardDemo] = useState<BoardDemoInstruction | null>(null);
-  const [spotlightCoord, setSpotlightCoord] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState<
     'new_game' | 'settings' | 'sgf_import' | 'photo_import' | 'account' | null
@@ -323,16 +313,6 @@ export default function App() {
   const onAnalyzeVariationToolRef = useRef<
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
   >(async () => ({ error: i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReady') }));
-  const clearPresentationRef = useRef<() => void>(() => {});
-  const prevLocaleRef = useRef(locale);
-  useEffect(() => {
-    if (prevLocaleRef.current === locale) return;
-    prevLocaleRef.current = locale;
-    factsMapRef.current.clear();
-    setActiveFact(null);
-    clearPresentationRef.current();
-    setTacticalOverlay(null);
-  }, [locale]);
   const dismissedMistakeNodeIdsRef = useRef<Set<string>>(new Set());
   const lastAutoReviewKeyRef = useRef<string | null>(null);
   const drillStateRef = useRef<DrillSessionState | null>(initialDrillState);
@@ -342,7 +322,36 @@ export default function App() {
   >(() => {});
   const revealOverlayRef = useRef<(ds: DrillSessionState) => void>(() => {});
   const setScoringStateRef = useRef<(next: ActiveScoringState | null) => void>(() => {});
-  const setJudgmentOpenRef = useRef<(open: boolean) => void>(() => {});
+  const dismissConfirmingScoringRef = useRef<() => void>(() => {});
+  const cancelJudgmentRequestRef = useRef<() => void>(() => {});
+
+  const handleLeaveScoringOverlay = useCallback(() => {
+    dismissConfirmingScoringRef.current();
+  }, []);
+  const handleLeaveJudgmentOverlay = useCallback(() => {
+    cancelJudgmentRequestRef.current();
+  }, []);
+  const handleAutoCloseMobileDrawer = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setCoachDrawerOpen(false);
+    }
+  }, []);
+
+  const boardOverlay = useBoardOverlay({
+    onLeaveScoring: handleLeaveScoringOverlay,
+    onLeaveJudgment: handleLeaveJudgmentOverlay,
+    onAutoCloseMobileDrawer: handleAutoCloseMobileDrawer,
+  });
+
+  const prevLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+    factsMapRef.current.clear();
+    setActiveFact(null);
+    boardOverlay.close('tactical');
+    boardOverlay.close('presentation');
+  }, [boardOverlay.close, locale]);
 
   const bumpTree = useCallback(() => setBoardVersion((v) => v + 1), []);
   const abortAiInFlight = useCallback(() => {
@@ -354,53 +363,14 @@ export default function App() {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3200);
   }, []);
-  const clearBoardOverlays = useCallback(() => {
-    clearPresentationRef.current();
-    setTacticalOverlay(null);
-    setLiveSolvedBrief(null);
-    setBoardDemo(null);
-    setSpotlightCoord(null);
-    setSelectedPoints([]);
-    setAnnotateMode(false);
-  }, []);
-  const showTacticalOverlay = useCallback(
-    (
-      model: TacticalOverlayModel,
-      meta?: {
-        sourceNodeId?: string;
-        sourceFact?: MoveFactSheet;
-        keepPresentation?: boolean;
-        drillSessionKey?: string;
-        drillSyncedState?: DrillSessionState;
-      },
-    ) => {
-      if (!meta?.keepPresentation) {
-        clearPresentationRef.current();
-      }
-      setLiveSolvedBrief(null);
-      setSpotlightCoord(null);
-      setBoardDemo(null);
-      setAnnotateMode(false);
-      setTacticalOverlay((prev) => {
-        const keepActiveOption =
-          prev &&
-          prev.model.id === model.id &&
-          model.options.some((o) => o.id === prev.activeOptionId);
-        return {
-          model,
-          activeOptionId: keepActiveOption ? prev.activeOptionId : model.defaultOptionId,
-          highlightedStep: null,
-          ...(meta?.sourceNodeId ? { sourceNodeId: meta.sourceNodeId } : {}),
-          ...(meta?.sourceFact ? { sourceFact: meta.sourceFact } : {}),
-          ...(meta?.drillSessionKey ? { drillSessionKey: meta.drillSessionKey } : {}),
-          ...(meta?.drillSyncedState ? { drillSyncedState: meta.drillSyncedState } : {}),
-        };
-      });
-      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-        setCoachDrawerOpen(false);
-      }
+  const clearBoardOverlays = boardOverlay.clearAll;
+  const showTacticalOverlay = boardOverlay.openTactical;
+  const handleScoringOverlayOpenChange = useCallback(
+    (open: boolean) => {
+      if (open) boardOverlay.openScoring();
+      else boardOverlay.closeScoring();
     },
-    [],
+    [boardOverlay.closeScoring, boardOverlay.openScoring],
   );
   const handleSnapshotSaved = useCallback((id: string, sgf: string) => {
     lastSavedSgfRef.current.set(
@@ -708,9 +678,22 @@ export default function App() {
     setAnalyzingMove,
     onClearBoardOverlays: clearBoardOverlays,
     onSnapshotSaved: handleSnapshotSaved,
+    judgmentOpen: boardOverlay.judgmentOpen,
+    onJudgmentOpenChange: boardOverlay.setJudgmentOpen,
+    onScoringOverlayOpenChange: handleScoringOverlayOpenChange,
   });
   setScoringStateRef.current = scoring.setScoringState;
-  setJudgmentOpenRef.current = scoring.setJudgmentOpen;
+  dismissConfirmingScoringRef.current = scoring.dismissConfirmingScoring;
+  cancelJudgmentRequestRef.current = scoring.cancelJudgmentRequest;
+
+  const effectiveScoringState = useMemo<ActiveScoringState | null>(() => {
+    if (!scoring.scoringState) return null;
+    const overlayVisible = boardOverlay.scoringOpen;
+    if (scoring.scoringState.overlayVisible === overlayVisible) {
+      return scoring.scoringState;
+    }
+    return { ...scoring.scoringState, overlayVisible };
+  }, [boardOverlay.scoringOpen, scoring.scoringState]);
 
   const beginGameSwitch = useCallback(() => {
     gameEpochRef.current += 1;
@@ -750,16 +733,9 @@ export default function App() {
   }, [beginGameSwitch, bumpTree, scoring.setScoringState, setMessages]);
   resetActiveBoardContextRef.current = resetActiveBoardContext;
 
-  const handleBeforeLaunchSlides = useCallback(
-    (keepDrill: boolean) => {
-      if (!keepDrill) setDrillStateRef.current(null);
-      setJudgmentOpenRef.current(false);
-      scoring.setScoringState((prev) =>
-        prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
-      );
-    },
-    [scoring.setScoringState],
-  );
+  const handleBeforeLaunchSlides = useCallback((keepDrill: boolean) => {
+    if (!keepDrill) setDrillStateRef.current(null);
+  }, []);
 
   const presentation = usePresentationSlides({
     treeRef,
@@ -773,14 +749,13 @@ export default function App() {
     activeFact,
     bumpTree,
     setActiveView,
-    setBoardDemo,
-    setSpotlightCoord,
-    setAnnotateMode,
+    setBoardDemo: boardOverlay.setBoardDemo,
+    setSpotlightCoord: boardOverlay.setSpotlightCoord,
+    setAnnotateMode: boardOverlay.setAnnotateMode,
     onBeforeLaunch: handleBeforeLaunchSlides,
+    presentationState: boardOverlay.presentationState,
+    setPresentationState: boardOverlay.setPresentationState,
   });
-  clearPresentationRef.current = () => presentation.setPresentationState(null);
-  const presentationStateRef = useRef(presentation.presentationState);
-  presentationStateRef.current = presentation.presentationState;
   onBoardDemoRef.current = (demo, fallbackMoveNum) => {
     if (drillStateRef.current) return;
     if (playGuidanceDisabledRef.current) return;
@@ -837,7 +812,7 @@ export default function App() {
     guidanceDisabledRef: playGuidanceDisabledRef,
     playerNumColor,
     activeFact,
-    selectedPoints,
+    selectedPoints: boardOverlay.selectedPoints,
     factsMapRef,
     keyMomentsRef,
     drillStateRef,
@@ -855,9 +830,10 @@ export default function App() {
     gameEpochRef,
     beginAnalyzing,
     setAnalyzingMove,
-    setAnnotateMode,
+    setAnnotateMode: boardOverlay.setAnnotateMode,
     onClearDrill: clearDrill,
     setScoringState: scoring.setScoringState,
+    onDismissScoringOverlay: boardOverlay.closeScoring,
     showToast,
     bumpTree,
     onMoveFactReady: handleMoveFactReady,
@@ -876,8 +852,7 @@ export default function App() {
         showToast(t('game.toastIllegalPos'));
         return false;
       }
-      setTacticalOverlay(null);
-      presentation.setPresentationState(null);
+      clearBoardOverlays();
       tree.goTo(parentNd);
       const moverColor = tree.toPlay;
       const prevCaptures = tree.board.captures[moverColor];
@@ -896,19 +871,18 @@ export default function App() {
       void coachActions.evaluateMoveNode(newNode.id, { fast: true });
       return true;
     },
-    [bumpTree, coachActions, presentation, showToast, syncGame],
+    [bumpTree, clearBoardOverlays, coachActions, showToast, syncGame],
   );
 
   const handleKeepOriginalLiveMistake = useCallback(
     (mistakeNodeId: string) => {
       dismissedMistakeNodeIdsRef.current.add(mistakeNodeId);
-      setTacticalOverlay(null);
-      presentation.setPresentationState(null);
+      clearBoardOverlays();
       const targetNd = treeRef.current.findNodeById(mistakeNodeId);
       if (targetNd) treeRef.current.goTo(targetNd);
       bumpTree();
     },
-    [bumpTree, presentation],
+    [bumpTree, clearBoardOverlays],
   );
 
   const onRevealOverlayStable = useStableCallback((ds: DrillSessionState) =>
@@ -943,16 +917,17 @@ export default function App() {
     getCurrentGameTitle,
     setActiveView,
     setActiveFact,
-    setPresentationState: presentation.setPresentationState,
-    setBoardDemo,
-    setSpotlightCoord,
-    setSelectedPoints,
-    setAnnotateMode,
+    setPresentationState: boardOverlay.setPresentationState,
+    setBoardDemo: boardOverlay.setBoardDemo,
+    setSpotlightCoord: boardOverlay.setSpotlightCoord,
+    setSelectedPoints: boardOverlay.setSelectedPoints,
+    setAnnotateMode: boardOverlay.setAnnotateMode,
     launchPresentationSlides: presentation.launchPresentationSlides,
     onRevealOverlay: onRevealOverlayStable,
     onAdoptLiveMistakeMove: onAdoptLiveMistakeMoveStable,
-    onLiveMistakeSolved: setLiveSolvedBrief,
+    onLiveMistakeSolved: boardOverlay.openSolvedBrief,
     onKeepOriginalLiveMistake: onKeepOriginalLiveMistakeStable,
+    onClearBoardOverlays: clearBoardOverlays,
   });
   setDrillStateRef.current = drill.setDrillState;
   drillStateRef.current = drill.drillState;
@@ -1003,6 +978,7 @@ export default function App() {
     handleDrillPlayPoint: drill.handleDrillPlayPoint,
     evaluateMoveNode: coachActions.evaluateMoveNode,
     clearBoardOverlays,
+    annotateMode: boardOverlay.annotateMode,
     bumpTree,
     syncGame,
     showToast,
@@ -1012,7 +988,7 @@ export default function App() {
     setActiveFact,
     setKeyMoments,
     setWinrateCurve,
-    setSpotlightCoord,
+    setSpotlightCoord: boardOverlay.setSpotlightCoord,
     setMobileNavOpen,
     setReviewTask,
     setAnalyzingMove,
@@ -1020,6 +996,22 @@ export default function App() {
     setMessages,
     setRecentGames,
     setMistakes,
+  });
+
+  const handleCloseTacticalOverlay = useStableCallback(() => {
+    if (drill.drillState?.mode === 'live_mistake' && drill.drillState.status === 'revealed') {
+      drill.handleKeepOriginalLiveMove();
+      return;
+    }
+    boardOverlay.close();
+  });
+
+  const handleDismissActiveOverlay = useStableCallback(() => {
+    if (boardOverlay.kind === 'tactical') {
+      handleCloseTacticalOverlay();
+      return;
+    }
+    boardOverlay.close();
   });
 
   const nav = useWorkbenchNavigation({
@@ -1046,15 +1038,15 @@ export default function App() {
     settingsOpen: settingsOpen || accountOpen,
     drillState: drill.drillState,
     setDrillState: drill.setDrillState,
-    presentationState: presentation.presentationState,
+    presentationState: boardOverlay.presentationState,
     activePresentationFrameCount: presentation.activePresentationBranch?.frames.length ?? 0,
-    setPresentationState: presentation.setPresentationState,
+    setPresentationState: boardOverlay.setPresentationState,
     selectPresentationStep: presentation.selectStep,
     selectPresentationSlide: presentation.selectSlide,
-    scoringState: scoring.scoringState,
+    scoringState: effectiveScoringState,
     setScoringState: scoring.setScoringState,
-    judgmentOpen: scoring.judgmentOpen,
-    setJudgmentOpen: scoring.setJudgmentOpen,
+    judgmentOpen: boardOverlay.judgmentOpen,
+    setJudgmentOpen: boardOverlay.setJudgmentOpen,
     resetJudgmentForGameSwitch: scoring.resetJudgmentForGameSwitch,
     beginGameSwitch,
     abortAiInFlight,
@@ -1068,12 +1060,14 @@ export default function App() {
     setActiveFact,
     setKeyMoments,
     setWinrateCurve,
-    setBoardDemo,
-    setSelectedPoints,
-    setAnnotateMode,
+    setBoardDemo: boardOverlay.setBoardDemo,
+    setSelectedPoints: boardOverlay.setSelectedPoints,
+    setAnnotateMode: boardOverlay.setAnnotateMode,
     setMobileNavOpen,
     setReviewTask,
     setRecentGames,
+    hasActiveOverlay: boardOverlay.kind !== 'none',
+    onDismissActiveOverlay: handleDismissActiveOverlay,
   });
 
   const currentBoard = treeRef.current.board;
@@ -1083,33 +1077,60 @@ export default function App() {
   }, [activeView, currentNode.depth]);
   const totalMainLineMoves = Math.max(0, treeRef.current.mainLine(treeRef.current.root).length - 1);
 
-  // 实战破题简析卡派生显示：玩家落下一手、悔棋、切局或进入复盘/试改时自动收起，交棒日常坐镇条
-  const visibleLiveSolvedBrief =
-    !drill.drillState &&
-    shouldKeepLiveSolvedBrief({
-      brief: liveSolvedBrief,
-      gameId,
-      activeView,
-      studyMode,
-      currentDepth: currentNode.depth,
-      isHumanVsHuman: opponentMode === 'human',
-    })
-      ? liveSolvedBrief
-      : null;
   const boardModeState = deriveBoardMode({
     setupActive: Boolean(setupDraft),
     studyMode,
     opponentMode,
+    playGuidanceMode,
     scoringMode: scoring.scoringState?.mode ?? null,
     drillStatus: drill.drillState?.status ?? null,
+    annotateMode: boardOverlay.annotateMode,
     toPlay: currentBoard.toPlay,
     playerNumColor,
     aiBusy: aiThinking,
   });
+  const canCommitHintMove = boardOverlay.annotateMode
+    ? deriveBoardMode({
+        setupActive: Boolean(setupDraft),
+        studyMode,
+        opponentMode,
+        playGuidanceMode,
+        scoringMode: scoring.scoringState?.mode ?? null,
+        drillStatus: drill.drillState?.status ?? null,
+        annotateMode: false,
+        toPlay: currentBoard.toPlay,
+        playerNumColor,
+        aiBusy: aiThinking,
+      }).canHumanPlay
+    : boardModeState.canHumanPlay;
   const isPlayFinished = boardModeState.isPlayFinished;
-  const isPlayMatchActive = !studyMode && !isPlayFinished && playGuidanceMode === 'match';
+  const isPlayMatchActive = boardModeState.isPlayMatchActive;
   playGuidanceDisabledRef.current = isPlayMatchActive;
   const isCountingConfirm = boardModeState.isCountingConfirm;
+  // 实战破题简析卡派生显示：唯一状态源在 boardOverlay.solvedBrief，由纯函数按局/视图/手数/模式派生
+  const visibleLiveSolvedBrief = useMemo(
+    () =>
+      deriveVisibleLiveSolvedBrief({
+        brief: boardOverlay.solvedBrief,
+        hasDrill: Boolean(drill.drillState),
+        isPlayMatchActive,
+        gameId,
+        activeView,
+        studyMode,
+        currentDepth: currentNode.depth,
+        isHumanVsHuman: opponentMode === 'human',
+      }),
+    [
+      activeView,
+      boardOverlay.solvedBrief,
+      currentNode.depth,
+      drill.drillState,
+      gameId,
+      isPlayMatchActive,
+      opponentMode,
+      studyMode,
+    ],
+  );
   const moveNumbers = useMemo(
     () => (showMoveNumbers ? buildMoveNumberMap19(currentNode) : null),
     [currentNode, showMoveNumbers],
@@ -1131,26 +1152,13 @@ export default function App() {
 
   const liveSelectionContext = useMemo(
     () =>
-      selectedPoints.length > 0
-        ? buildBoardSelectionContext19(currentBoard, selectedPoints, { locale })
+      boardOverlay.selectedPoints.length > 0
+        ? buildBoardSelectionContext19(currentBoard, boardOverlay.selectedPoints, { locale })
         : null,
-    [boardVersion, currentBoard, selectedPoints, locale],
+    [boardOverlay.selectedPoints, boardVersion, currentBoard, locale],
   );
 
   const { evaluateMoveNode } = coachActions;
-
-  // 将所有 PresentationSlide（教练评语第X手、工具演示、关键失误跳转）统一升级为棋盘静态数字透视，
-  // 保留 presentationState 以承接异步快评补全及多幕推演翻页，关闭浮层时一并清空。
-  useEffect(() => {
-    const ps = presentation.presentationState;
-    if (!ps || ps.slides.length === 0) return;
-    const slide = ps.slides[Math.max(0, Math.min(ps.slides.length - 1, ps.slideIdx))];
-    if (!slide) return;
-    const model = buildTacticalOverlayFromSlide19(slide);
-    if (model) {
-      showTacticalOverlay(model, { keepPresentation: true });
-    }
-  }, [presentation.presentationState, showTacticalOverlay]);
 
   const buildDrillRevealOverlayModel = useCallback((ds: DrillSessionState): TacticalOverlayModel | null => {
     const tree = treeRef.current;
@@ -1203,27 +1211,14 @@ export default function App() {
   useEffect(() => {
     const ds = drill.drillState;
     if (!ds || ds.status !== 'revealed') return;
-    if (presentationStateRef.current) return;
     const sessionKey = getDrillSessionKey(ds);
     if (!sessionKey) return;
-    setTacticalOverlay((prev) => {
-      if (!prev || prev.drillSessionKey !== sessionKey) return prev;
-      if (prev.drillSyncedState === ds) return prev;
-      const model = buildDrillRevealOverlayModel(ds);
-      if (!model) return prev;
-      const keepActiveOption = model.options.some((o) => o.id === prev.activeOptionId);
-      return {
-        ...prev,
-        model,
-        activeOptionId: keepActiveOption ? prev.activeOptionId : model.defaultOptionId,
-        highlightedStep: null,
-        ...(ds.mistakeNodeId ? { sourceNodeId: ds.mistakeNodeId } : {}),
-        ...(ds.factSheet ? { sourceFact: ds.factSheet } : {}),
-        drillSessionKey: sessionKey,
-        drillSyncedState: ds,
-      };
+    boardOverlay.syncDrillReveal({
+      sessionKey,
+      drillState: ds,
+      buildModel: buildDrillRevealOverlayModel,
     });
-  }, [buildDrillRevealOverlayModel, drill.drillState]);
+  }, [boardOverlay.syncDrillReveal, buildDrillRevealOverlayModel, drill.drillState]);
 
   // 复盘模式下切换手数，自动在棋盘闪烁该手最佳推荐点并展示 1..5 静态数字变化对比
   useEffect(() => {
@@ -1232,7 +1227,7 @@ export default function App() {
       !studyMode ||
       setupDraft ||
       drill.drillState ||
-      annotateMode
+      boardOverlay.annotateMode
     ) {
       return;
     }
@@ -1297,7 +1292,7 @@ export default function App() {
       window.clearTimeout(timer);
     };
   }, [
-    annotateMode,
+    boardOverlay.annotateMode,
     boardVersion,
     drill.drillState,
     engineReady,
@@ -1316,18 +1311,18 @@ export default function App() {
     gameEpochRef,
     engineReady,
     activeFact,
-    canHumanPlayNow,
+    canHumanPlayNow: canCommitHintMove,
     studyMode,
     guidanceDisabledRef: playGuidanceDisabledRef,
-    tacticalOverlay,
-    setTacticalOverlay,
+    tacticalOverlay: boardOverlay.tacticalOverlay,
+    setTacticalOverlay: boardOverlay.setTacticalOverlay,
     setActiveFact,
     evaluateMoveNode,
     showTacticalOverlay,
     showToast,
   });
 
-  // 局中切换至「对战模式」时，取消在途快评/支招/形势分析并清除残留引导；若正在实时错手试改则回到原实战手以放行 AI 正常应手
+  // 局中切换至「对战模式」时，取消在途快评/支招/形势分析并清除残留引导（保留结算浮层）；若正在实时错手试改则回到原实战手以放行 AI 正常应手
   const prevPlayGuidanceModeRef = useRef<PlayGuidanceMode>(playGuidanceMode);
   useEffect(() => {
     const prev = prevPlayGuidanceModeRef.current;
@@ -1338,20 +1333,15 @@ export default function App() {
     cancelSmartHint();
     scoring.resetJudgmentForGameSwitch();
     setActiveFact(null);
-    setTacticalOverlay(null);
-    clearPresentationRef.current();
-    setBoardDemo(null);
-    setSpotlightCoord(null);
-    setAnnotateMode(false);
-    setSelectedPoints([]);
+    boardOverlay.clearGuidanceOverlays();
     setCoachDrawerOpen(false);
-    setLiveSolvedBrief(null);
     if (drillStateRef.current?.mode === 'live_mistake') {
       const mistakeNodeId = drillStateRef.current.mistakeNodeId ?? treeRef.current.current.id;
       drill.setDrillState(null);
       handleKeepOriginalLiveMistake(mistakeNodeId);
     }
   }, [
+    boardOverlay.clearGuidanceOverlays,
     cancelSmartHint,
     coachActions.cancelActiveCoachActions,
     drill,
@@ -1362,18 +1352,12 @@ export default function App() {
     scoring.resetJudgmentForGameSwitch,
   ]);
 
-  const handleSelectTacticalOption = useCallback((optionId: string) => {
-    setTacticalOverlay((prev) =>
-      prev ? { ...prev, activeOptionId: optionId, highlightedStep: null } : null,
-    );
-  }, []);
+  const handleSelectTacticalOption = boardOverlay.selectTacticalOption;
 
-  const handleHighlightTacticalStep = useCallback((step: number | null) => {
-    setTacticalOverlay((prev) => (prev ? { ...prev, highlightedStep: step } : null));
-  }, []);
+  const handleHighlightTacticalStep = boardOverlay.highlightTacticalStep;
 
   const handleCommitTacticalMove = useStableCallback((pt: number) => {
-    setTacticalOverlay(null);
+    boardOverlay.close('tactical');
     gameActions.handlePlayPoint(pt);
   });
 
@@ -1381,58 +1365,33 @@ export default function App() {
     if (drill.drillState?.mode === 'live_mistake') {
       if (handleAdoptLiveMistakeMove(drill.drillState.parentNodeId, bestPt)) {
         drill.setDrillState(null);
-        setLiveSolvedBrief(null);
+        boardOverlay.clearAll();
       }
       return;
     }
-    setTacticalOverlay(null);
-    setLiveSolvedBrief(null);
+    boardOverlay.clearAll();
     gameActions.handleUndo();
     window.setTimeout(() => {
       gameActions.handlePlayPoint(bestPt);
     }, 60);
   });
 
-  const handleCloseTacticalOverlay = useStableCallback(() => {
-    if (drill.drillState?.mode === 'live_mistake' && drill.drillState.status === 'revealed') {
-      drill.handleKeepOriginalLiveMove();
-      return;
-    }
-    setTacticalOverlay(null);
-    presentation.setPresentationState(null);
-  });
-
-  const handleDismissJudgment = useCallback(() => {
-    scoring.setJudgmentOpen(false);
-  }, [scoring.setJudgmentOpen]);
+  const handleDismissJudgment = boardOverlay.closeJudgment;
 
   const handlePlayPointStable = useStableCallback((p: number) => {
     gameActions.handlePlayPoint(p);
   });
 
-  const handleChangeSelectedPoints = useCallback(
-    (pts: number[]) => {
-      presentation.setPresentationState(null);
-      setTacticalOverlay(null);
-      setBoardDemo(null);
-      setSelectedPoints(pts);
-    },
-    [presentation.setPresentationState],
-  );
+  const handleChangeSelectedPoints = boardOverlay.setSelectedPoints;
 
   const handleExitAnnotateMode = useStableCallback(() => {
-    setAnnotateMode(false);
-    if (selectedPoints.length > 0) {
+    boardOverlay.setAnnotateMode(false);
+    if (boardOverlay.selectedPoints.length > 0) {
       setCoachDrawerOpen(true);
     }
   });
 
-  const handleExitDemoPreview = useCallback(() => {
-    presentation.setPresentationState(null);
-    setTacticalOverlay(null);
-    setBoardDemo(null);
-    setSpotlightCoord(null);
-  }, [presentation.setPresentationState]);
+  const handleExitDemoPreview = boardOverlay.clearAll;
 
   const handleDrillRevealOverlay = useCallback(() => {
     drill.handleDrillReveal();
@@ -1455,28 +1414,25 @@ export default function App() {
   }, [buildDrillRevealOverlayModel, drill, showTacticalOverlay]);
 
   const handleDrillRetryWrapped = useCallback(() => {
-    setTacticalOverlay(null);
-    presentation.setPresentationState(null);
+    boardOverlay.clearAll();
     drill.handleDrillRetry();
-  }, [drill, presentation]);
+  }, [boardOverlay.clearAll, drill]);
 
   const handleReturnFromDrillWrapped = useCallback(() => {
-    setTacticalOverlay(null);
-    presentation.setPresentationState(null);
+    boardOverlay.clearAll();
     drill.handleReturnFromDrill();
-  }, [drill, presentation]);
+  }, [boardOverlay.clearAll, drill]);
 
   const handlePracticeActiveTacticalMove = useCallback(() => {
-    const sourceFact = tacticalOverlay?.sourceFact;
-    const sourceNodeId = tacticalOverlay?.sourceNodeId;
-    setTacticalOverlay(null);
-    presentation.setPresentationState(null);
+    const sourceFact = boardOverlay.tacticalOverlay?.sourceFact;
+    const sourceNodeId = boardOverlay.tacticalOverlay?.sourceNodeId;
+    boardOverlay.clearAll();
     if (sourceFact) {
       drill.handleStartDrill({ ...(sourceNodeId ? { nodeId: sourceNodeId } : {}), fact: sourceFact });
     } else {
       drill.handleStartDrill();
     }
-  }, [drill, presentation, tacticalOverlay]);
+  }, [boardOverlay.clearAll, boardOverlay.tacticalOverlay, drill]);
 
   const renderVenueHeader = (title: string) => (
     <header className="mx-auto w-full max-w-6xl px-4 pt-[calc(0.875rem+var(--app-safe-top))] sm:px-7">
@@ -1764,55 +1720,49 @@ export default function App() {
             showLiberties={showLiberties}
             hintCoord={null}
             hintLoading={hintLoading}
-            spotlightCoord={spotlightCoord}
-            boardDemo={boardDemo}
+            spotlightCoord={boardOverlay.spotlightCoord}
+            boardDemo={boardOverlay.boardDemo}
             demoBaseBoard={
-              boardDemo?.fromNodeId
-                ? (treeRef.current.findNodeById(boardDemo.fromNodeId)?.board ?? null)
+              boardOverlay.boardDemo?.fromNodeId
+                ? (treeRef.current.findNodeById(boardOverlay.boardDemo.fromNodeId)?.board ?? null)
                 : null
             }
-            annotateMode={annotateMode}
-            selectedPoints={selectedPoints}
+            annotateMode={boardOverlay.annotateMode}
+            selectedPoints={boardOverlay.selectedPoints}
             liveSelectionContext={liveSelectionContext}
-            tacticalOverlay={tacticalOverlay}
+            tacticalOverlay={boardOverlay.tacticalOverlay}
             onSelectTacticalOption={handleSelectTacticalOption}
             onHighlightTacticalStep={handleHighlightTacticalStep}
             onCommitTacticalMove={handleCommitTacticalMove}
             onUndoAndPlayBest={handleUndoAndPlayBest}
             onCloseTacticalOverlay={handleCloseTacticalOverlay}
             onOpenCurrentReviewOverlay={() => void handleOpenCurrentReviewOverlay()}
-            presentationState={presentation.presentationState}
+            presentationState={boardOverlay.presentationState}
             activePresentationBranch={presentation.activePresentationBranch}
             activeSlideMoveNum={presentation.activeSlideMoveNum}
             onSelectSlide={presentation.selectSlide}
             onSelectStep={presentation.selectStep}
             onToggleBranch={presentation.toggleBranch}
-            scoringState={scoring.scoringState}
-            judgmentOpen={scoring.judgmentOpen}
+            scoringState={effectiveScoringState}
+            judgmentOpen={boardOverlay.judgmentOpen}
             judgmentData={scoring.judgmentData}
             judgmentLoading={scoring.judgmentLoading}
             onToggleJudgment={scoring.handleToggleTerritoryJudgment}
             onDismissJudgment={handleDismissJudgment}
             onEnterCountingFromJudgment={() => {
-              scoring.setJudgmentOpen(false);
+              boardOverlay.closeJudgment();
               void scoring.handleOpenManualCounting();
             }}
             onToggleDeadStoneChain={scoring.handleToggleDeadStoneChain}
             onConfirmManualScore={scoring.handleConfirmManualScore}
-            onCancelConfirmScore={() => scoring.setScoringState(null)}
-            onCloseScoringOverlay={() => {
-              if (scoring.scoringState?.mode === 'confirming') scoring.setScoringState(null);
-              else {
-                scoring.setScoringState((prev) =>
-                  prev ? { ...prev, overlayVisible: false } : null,
-                );
-              }
+            onCancelConfirmScore={() => {
+              scoring.setScoringState(null);
+              boardOverlay.closeScoring();
             }}
+            onCloseScoringOverlay={boardOverlay.closeScoring}
             onToggleScoringOverlay={() => {
-              scoring.setJudgmentOpen(false);
-              scoring.setScoringState((prev) =>
-                prev ? { ...prev, overlayVisible: !prev.overlayVisible } : null,
-              );
+              if (boardOverlay.scoringOpen) boardOverlay.closeScoring();
+              else if (scoring.scoringState) boardOverlay.openScoring();
             }}
             onRequestManualCounting={() => void scoring.handleOpenManualCounting()}
             onRequestResign={scoring.handleManualResign}
@@ -1820,7 +1770,7 @@ export default function App() {
             drillDisplayBoard={drill.displayBoard}
             drillDisplayLastMove={drill.displayLastMove}
             liveSolvedBrief={visibleLiveSolvedBrief}
-            onDismissLiveSolvedBrief={() => setLiveSolvedBrief(null)}
+            onDismissLiveSolvedBrief={boardOverlay.dismissSolvedBrief}
             unsolvedMistakeCount={drill.unsolvedMistakeCount}
             prevDrillMistake={drill.prevDrillMistake}
             nextDrillMistake={drill.nextDrillMistake}
@@ -1907,15 +1857,9 @@ export default function App() {
                 showToast(t('game.toastSetupFirst'));
                 return;
               }
-              presentation.setPresentationState(null);
-              setTacticalOverlay(null);
-              scoring.setJudgmentOpen(false);
-              setAnnotateMode((v) => !v);
+              boardOverlay.toggleAnnotate();
             }}
-            onClearSelection={() => {
-              setSelectedPoints([]);
-              setAnnotateMode(false);
-            }}
+            onClearSelection={boardOverlay.clearSelection}
             onToggleAutoSpeak={() => speech.toggleAutoSpeak()}
             onSpeakMessage={(m) => speech.speakText(m.content, m.id)}
             onStopSpeaking={speech.stopSpeaking}
@@ -1940,21 +1884,14 @@ export default function App() {
               bumpTree();
               setActiveFact(factsMapRef.current.get(nodeId)?.fact ?? null);
               if (demo) presentation.openDemoAsPresentation(demo, nd.depth);
-              else {
-                presentation.setPresentationState(null);
-                setTacticalOverlay(null);
-                setBoardDemo(null);
-              }
+              else boardOverlay.clearAll();
             }}
             onCoachJumpToMoveNumber={(targetMove) => {
-              setSpotlightCoord(null);
-              presentation.setPresentationState(null);
-              setTacticalOverlay(null);
+              boardOverlay.clearAll();
               if (!studyMode) {
                 goToMainLineMove(treeRef.current, targetMove);
                 setActiveView('review');
                 pushAppRoute({ view: 'review', gameId, moveNum: targetMove > 0 ? targetMove : null });
-                setBoardDemo(null);
                 setActiveFact(factsMapRef.current.get(treeRef.current.current.id)?.fact ?? null);
                 bumpTree();
                 return;
@@ -1962,16 +1899,17 @@ export default function App() {
               gameActions.handleJumpMoveNumber(targetMove);
             }}
             onSpotlightCoord={(coord, contextMsg) => {
-              setSpotlightCoord(coord);
-              if (coord && contextMsg?.nodeId && !presentation.presentationState && !tacticalOverlay) {
+              let fallbackDemo: BoardDemoInstruction | null = null;
+              if (coord && contextMsg?.nodeId && boardOverlay.kind === 'none') {
                 const nd = treeRef.current.findNodeById(contextMsg.nodeId);
                 if (nd && studyMode && treeRef.current.current.id !== nd.id) {
                   treeRef.current.goTo(nd);
                   bumpTree();
-                } else if (nd && !studyMode && !boardDemo) {
-                  setBoardDemo({ fromNodeId: nd.id, moves: [], highlights: [] });
+                } else if (nd && !studyMode) {
+                  fallbackDemo = { fromNodeId: nd.id, moves: [], highlights: [] };
                 }
               }
+              boardOverlay.applySpotlight(coord, fallbackDemo);
             }}
             onSendQuestion={(q, label, qOpts) =>
               void coachActions.handleSendQuestion(q, label, qOpts)

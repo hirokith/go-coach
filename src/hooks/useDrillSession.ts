@@ -81,6 +81,7 @@ export interface UseDrillSessionOptions {
   onAdoptLiveMistakeMove?: (parentNodeId: string, chosenPt: number, isFromReveal: boolean) => boolean;
   onLiveMistakeSolved?: (brief: LiveMistakeSolvedBrief) => void;
   onKeepOriginalLiveMistake?: (mistakeNodeId: string) => void;
+  onClearBoardOverlays?: () => void;
 }
 
 export function getDrillSessionKey(ds: DrillSessionState | null): string | null {
@@ -122,7 +123,30 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     onAdoptLiveMistakeMove,
     onLiveMistakeSolved,
     onKeepOriginalLiveMistake,
+    onClearBoardOverlays,
   } = opts;
+
+  const clearTransientOverlays = useCallback(() => {
+    if (onClearBoardOverlays) {
+      onClearBoardOverlays();
+      setHintCoord?.(null);
+      return;
+    }
+    setPresentationState(null);
+    setBoardDemo(null);
+    setHintCoord?.(null);
+    setSpotlightCoord(null);
+    setSelectedPoints([]);
+    setAnnotateMode(false);
+  }, [
+    onClearBoardOverlays,
+    setAnnotateMode,
+    setBoardDemo,
+    setHintCoord,
+    setPresentationState,
+    setSelectedPoints,
+    setSpotlightCoord,
+  ]);
 
   const [drillState, setDrillState] = useState<DrillSessionState | null>(initialDrillState);
   const drillStateRef = useRef<DrillSessionState | null>(drillState);
@@ -668,8 +692,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           attemptEpochRef.current += 1;
           evaluatingRef.current = false;
           setDrillState(null);
-          setPresentationState(null);
-          setBoardDemo(null);
+          if (!onClearBoardOverlays) {
+            setPresentationState(null);
+            setBoardDemo(null);
+          }
           onLiveMistakeSolved?.(
             buildLiveMistakeSolvedBrief({
               drill: latest,
@@ -798,6 +824,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       engineReady,
       engineRef,
       onAdoptLiveMistakeMove,
+      onClearBoardOverlays,
       onLiveMistakeSolved,
       onRevealOverlay,
       resolveParentNode,
@@ -865,11 +892,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     evaluatingRef.current = false;
     cancelActiveAttempt();
     if (!drillStateRef.current) return;
-    setPresentationState(null);
-    setBoardDemo(null);
-    setHintCoord?.(null);
-    setSpotlightCoord(null);
-    setSelectedPoints([]);
+    clearTransientOverlays();
     setDrillState((prev) =>
       prev
         ? {
@@ -888,7 +911,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           }
         : null,
     );
-  }, [cancelActiveAttempt, setBoardDemo, setHintCoord, setPresentationState, setSelectedPoints, setSpotlightCoord]);
+  }, [cancelActiveAttempt, clearTransientOverlays]);
 
   const handleDrillPlaySolution = useCallback(() => {
     const current = drillStateRef.current;
@@ -919,9 +942,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     const targetMove = current.mistakeMoveNum;
     const targetGame = current.mistakeGameId;
     setDrillState(null);
-    setHintCoord?.(null);
-    setPresentationState(null);
-    setBoardDemo(null);
+    clearTransientOverlays();
     goToMainLineMove(treeRef.current, targetMove);
     setActiveView('review');
     pushAppRoute({ view: 'review', gameId: targetGame, moveNum: targetMove });
@@ -930,12 +951,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
   }, [
     bumpTree,
     cancelActiveAttempt,
+    clearTransientOverlays,
     factsMapRef,
     setActiveFact,
     setActiveView,
-    setBoardDemo,
-    setHintCoord,
-    setPresentationState,
     treeRef,
   ]);
 
@@ -949,12 +968,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     const tree = treeRef.current;
     const targetGame = current.mistakeGameId;
     setDrillState(null);
-    setHintCoord?.(null);
-    setPresentationState(null);
-    setBoardDemo(null);
-    setSpotlightCoord(null);
-    setSelectedPoints([]);
-    setAnnotateMode(false);
+    clearTransientOverlays();
     const restored = tree.findNodeById(returnTo.nodeId);
     if (restored) {
       tree.goTo(restored);
@@ -989,15 +1003,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
   }, [
     bumpTree,
     cancelActiveAttempt,
+    clearTransientOverlays,
     factsMapRef,
     setActiveFact,
     setActiveView,
-    setAnnotateMode,
-    setBoardDemo,
-    setHintCoord,
-    setPresentationState,
-    setSelectedPoints,
-    setSpotlightCoord,
     treeRef,
   ]);
 
@@ -1007,12 +1016,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       attemptEpochRef.current += 1;
       evaluatingRef.current = false;
       cancelActiveAttempt();
-      setPresentationState(null);
-      setBoardDemo(null);
-      setHintCoord?.(null);
-      setSpotlightCoord(null);
-      setSelectedPoints([]);
-      setAnnotateMode(false);
+      clearTransientOverlays();
       const next = buildLiveMistakeSession({
         gameId,
         gameTitle: getCurrentGameTitle(false, currentKyuRef.current),
@@ -1025,15 +1029,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     [
       abortAiInFlight,
       cancelActiveAttempt,
+      clearTransientOverlays,
       currentKyuRef,
       gameId,
       getCurrentGameTitle,
-      setAnnotateMode,
-      setBoardDemo,
-      setHintCoord,
-      setPresentationState,
-      setSelectedPoints,
-      setSpotlightCoord,
     ],
   );
 
@@ -1045,11 +1044,9 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     cancelActiveAttempt();
     const mistakeNodeId = current.mistakeNodeId ?? treeRef.current.current.id;
     setDrillState(null);
-    setHintCoord?.(null);
-    setPresentationState(null);
-    setBoardDemo(null);
+    clearTransientOverlays();
     onKeepOriginalLiveMistake?.(mistakeNodeId);
-  }, [cancelActiveAttempt, onKeepOriginalLiveMistake, setBoardDemo, setHintCoord, setPresentationState, treeRef]);
+  }, [cancelActiveAttempt, clearTransientOverlays, onKeepOriginalLiveMistake, treeRef]);
 
   const enterDrillAtNode = useCallback(
     (nextState: DrillSessionState, parentNodeId: string) => {
@@ -1072,12 +1069,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
             : undefined);
       const parentNd = tree.findNodeById(parentNodeId);
       if (parentNd) tree.goTo(parentNd);
-      setPresentationState(null);
-      setBoardDemo(null);
-      setHintCoord?.(null);
-      setSpotlightCoord(null);
-      setSelectedPoints([]);
-      setAnnotateMode(false);
+      clearTransientOverlays();
       setDrillState(returnTo ? { ...nextState, returnTo } : nextState);
       if (activeView !== 'review') {
         setActiveView('review');
@@ -1095,13 +1087,8 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       activeView,
       bumpTree,
       cancelActiveAttempt,
+      clearTransientOverlays,
       setActiveView,
-      setAnnotateMode,
-      setBoardDemo,
-      setHintCoord,
-      setPresentationState,
-      setSelectedPoints,
-      setSpotlightCoord,
       treeRef,
     ],
   );

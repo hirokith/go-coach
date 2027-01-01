@@ -44,6 +44,8 @@ export interface UsePresentationSlidesOptions {
   setSpotlightCoord: Dispatch<SetStateAction<string | null>>;
   setAnnotateMode: Dispatch<SetStateAction<boolean>>;
   onBeforeLaunch: (keepDrill: boolean) => void;
+  presentationState?: PresentationPlaybackState | null;
+  setPresentationState?: Dispatch<SetStateAction<PresentationPlaybackState | null>>;
 }
 
 export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
@@ -63,9 +65,17 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
     setSpotlightCoord,
     setAnnotateMode,
     onBeforeLaunch,
+    presentationState: controlledPresentationState,
+    setPresentationState: controlledSetPresentationState,
   } = opts;
 
-  const [presentationState, setPresentationState] = useState<PresentationPlaybackState | null>(null);
+  const isControlled = controlledSetPresentationState !== undefined;
+  const [internalPresentationState, setInternalPresentationState] =
+    useState<PresentationPlaybackState | null>(null);
+  const presentationState = isControlled
+    ? (controlledPresentationState ?? null)
+    : internalPresentationState;
+  const setPresentationState = controlledSetPresentationState ?? setInternalPresentationState;
   const presentationStateRef = useRef<PresentationPlaybackState | null>(presentationState);
   presentationStateRef.current = presentationState;
 
@@ -78,9 +88,11 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         slide.branches.find((b) => b.key === slide.defaultBranchKey) ?? slide.branches[0]!;
       const keepDrill = Boolean(launchOpts?.keepDrill);
       onBeforeLaunch(keepDrill);
-      setBoardDemo(null);
-      setSpotlightCoord(null);
-      setAnnotateMode(false);
+      if (!isControlled) {
+        setBoardDemo(null);
+        setSpotlightCoord(null);
+        setAnnotateMode(false);
+      }
       setPresentationState({
         slides,
         slideIdx: safeIdx,
@@ -92,7 +104,17 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         bumpTree();
       }
     },
-    [bumpTree, onBeforeLaunch, setAnnotateMode, setBoardDemo, setSpotlightCoord, studyModeRef, treeRef],
+    [
+      bumpTree,
+      isControlled,
+      onBeforeLaunch,
+      setAnnotateMode,
+      setBoardDemo,
+      setPresentationState,
+      setSpotlightCoord,
+      studyModeRef,
+      treeRef,
+    ],
   );
 
   const openDemoAsPresentation = useCallback(
@@ -235,7 +257,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         });
       }
     },
-    [engineReady, evaluateMoveNodeRef, treeRef],
+    [engineReady, evaluateMoveNodeRef, setPresentationState, treeRef],
   );
 
   const buildSlidesFromKeyMoments = useCallback(
@@ -431,6 +453,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
       launchPresentationSlides,
       setActiveView,
       setBoardDemo,
+      setPresentationState,
       setSpotlightCoord,
       studyMode,
       treeRef,
@@ -460,7 +483,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         };
       });
     },
-    [bumpTree, studyMode, treeRef],
+    [bumpTree, setPresentationState, studyMode, treeRef],
   );
 
   const selectBranch = useCallback((key: PresentationBranchKey) => {
@@ -475,11 +498,11 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         step: 1,
       };
     });
-  }, []);
+  }, [setPresentationState]);
 
   const selectStep = useCallback((step: number) => {
     setPresentationState((prev) => (prev ? { ...prev, step } : null));
-  }, []);
+  }, [setPresentationState]);
 
   const toggleBranch = useCallback(() => {
     setPresentationState((prev) => {
@@ -493,7 +516,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
         step: 1,
       };
     });
-  }, []);
+  }, [setPresentationState]);
 
   return {
     presentationState,

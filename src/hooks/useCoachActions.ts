@@ -165,6 +165,7 @@ export interface UseCoachActionsOptions {
   setAnnotateMode: Dispatch<SetStateAction<boolean>>;
   onClearDrill: () => void;
   setScoringState: Dispatch<SetStateAction<ActiveScoringState | null>>;
+  onDismissScoringOverlay?: () => void;
   showToast: (msg: string) => void;
   bumpTree: () => void;
   onMoveFactReady?: (nodeId: string, fact: MoveFactSheet, fastMode: boolean) => void;
@@ -211,6 +212,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     setAnnotateMode,
     onClearDrill,
     setScoringState,
+    onDismissScoringOverlay,
     showToast,
     bumpTree,
     onMoveFactReady,
@@ -654,9 +656,13 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       return;
     }
 
-    setScoringState((prev) =>
-      prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
-    );
+    if (onDismissScoringOverlay) {
+      onDismissScoringOverlay();
+    } else {
+      setScoringState((prev) =>
+        prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
+      );
+    }
 
     const engine = engineRef.current;
     if (!engine || !engineReady) {
@@ -839,6 +845,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     factsMapRef,
     gameEpochRef,
     keyMomentsRef,
+    onDismissScoringOverlay,
     opponentMode,
     playerNumColor,
     setKeyMoments,
