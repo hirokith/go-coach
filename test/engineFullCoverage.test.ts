@@ -387,10 +387,14 @@ describe('modelCache OPFS, Cache API, IDB & download fallback', () => {
     expect(unpacked.byteLength).toBe(6000);
     expect(await hasCachedModel('custom-opfs')).toBe(false); // gzipped 6000 zeros/42s compresses < 4096
 
-    // Incompressible pseudo-random bytes stay > 4096 bytes even gzipped
+    // Incompressible pseudo-random bytes with valid KataGo v14 header stay > 4096 bytes even gzipped
+    const headerBytes = new TextEncoder().encode(
+      'synth-opfs-v14\n14\n22\n19\n20 20 20 20 40 0.25 30\ntrunk\n1 2 2 2 0 0\nconv1\n3 3 22 2 1 1\n@F16@',
+    );
     const big = new Uint8Array(8192);
+    big.set(headerBytes, 0);
     let seed = 0x12345678;
-    for (let i = 0; i < big.length; i++) {
+    for (let i = headerBytes.length; i < big.length; i++) {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       big[i] = (seed >>> 24) & 0xff;
     }

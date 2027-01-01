@@ -331,6 +331,189 @@ function parseMatBias(p: BinParser): ParsedMatBias {
   return { name, channels, weights };
 }
 
+export interface KataGoModelHeaderInfo {
+  modelName: string;
+  modelVersion: number;
+  numInputChannels: number;
+  numInputGlobalChannels: number;
+  metaEncoderVersion: number;
+  numBlocks: number;
+  trunkNumChannels: number;
+}
+
+const STRICT_INT_RE = /^-?\d+$/;
+const STRICT_FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const HEADER_TOKEN_MAX_LEN = 256;
+
+/**
+ * O(1) KataGo 权重头格式校验：仅扫描开头 ASCII 元信息与首层卷积标记，
+ * 避免为了识别零填充、HTML 或截断文件而解压/解析整份权重。
+ */
+export function inspectKataGoModelHeader(
+  data: Uint8Array,
+  opts?: { totalByteLength?: number },
+): KataGoModelHeaderInfo {
+  if (data.byteLength === 0) {
+    throw new Error('KataGo model header is empty');
+  }
+  const totalLen = opts?.totalByteLength ?? data.byteLength;
+  const decoder = new TextDecoder('ascii');
+  let idx = 0;
+
+  const skipWs = (): void => {
+    while (idx < data.length && isSpace(data[idx]!)) idx++;
+  };
+
+  const readHeaderToken = (label: string): string => {
+    skipWs();
+    if (idx >= data.length) {
+      throw new Error(`Unexpected EOF while reading KataGo model header (${label})`);
+    }
+    const start = idx;
+    while (idx < data.length && !isSpace(data[idx]!)) {
+      const b = data[idx]!;
+      if (b < 0x21 || b > 0x7e) {
+        throw new Error(`Invalid non-ASCII byte in KataGo model header (${label})`);
+      }
+      idx++;
+      if (idx - start > HEADER_TOKEN_MAX_LEN) {
+        throw new Error(`Header token too long in KataGo model (${label})`);
+      }
+    }
+    if (idx <= start) {
+      throw new Error(`Empty token in KataGo model header (${label})`);
+    }
+    return decoder.decode(data.subarray(start, idx));
+  };
+
+  const readStrictInt = (label: string): number => {
+    const tok = readHeaderToken(label);
+    if (!STRICT_INT_RE.test(tok)) {
+      throw new Error(`Invalid integer in KataGo model header (${label}): ${tok}`);
+    }
+    const v = Number.parseInt(tok, 10);
+    if (!Number.isFinite(v)) {
+      throw new Error(`Non-finite integer in KataGo model header (${label}): ${tok}`);
+    }
+    return v;
+  };
+
+  const readStrictFloat = (label: string): number => {
+    const tok = readHeaderToken(label);
+    if (!STRICT_FLOAT_RE.test(tok)) {
+      throw new Error(`Invalid float in KataGo model header (${label}): ${tok}`);
+    }
+    const v = Number.parseFloat(tok);
+    if (!Number.isFinite(v)) {
+      throw new Error(`Non-finite float in KataGo model header (${label}): ${tok}`);
+    }
+    return v;
+  };
+
+  const modelName = readHeaderToken('modelName');
+  if (modelName.startsWith('<')) {
+    throw new Error('KataGo model header looks like HTML/XML');
+  }
+  const modelVersion = readStrictInt('modelVersion');
+  if (modelVersion < 8 || modelVersion > 16) {
+    throw new Error(`Unsupported KataGo model version ${modelVersion} (expected 8..16)`);
+  }
+  const numInputChannels = readStrictInt('numInputChannels');
+  const numInputGlobalChannels = readStrictInt('numInputGlobalChannels');
+  if (numInputChannels !== 22 || numInputGlobalChannels !== 19) {
+    throw new Error(
+      `Unexpected KataGo input channels (${numInputChannels}, ${numInputGlobalChannels})`,
+    );
+  }
+
+  if (modelVersion >= 13) {
+    for (let i = 0; i < 7; i++) {
+      readStrictFloat(`postProcess[${i}]`);
+    }
+  }
+
+  let metaEncoderVersion = 0;
+  if (modelVersion >= 15) {
+    metaEncoderVersion = readStrictInt('metaEncoderVersion');
+    if (metaEncoderVersion !== 0 && metaEncoderVersion !== 1) {
+      throw new Error(`Unsupported metaEncoderVersion ${metaEncoderVersion}`);
+    }
+    for (let i = 0; i < 7; i++) {
+      readStrictInt(`metaReserved[${i}]`);
+    }
+  }
+
+  const trunkTok = readHeaderToken('trunk');
+  if (trunkTok !== 'trunk') {
+    throw new Error(`Expected 'trunk' section in KataGo model header, got '${trunkTok}'`);
+  }
+
+  const numBlocks = readStrictInt('numBlocks');
+  const trunkNumChannels = readStrictInt('trunkNumChannels');
+  if (numBlocks < 1 || trunkNumChannels < 1) {
+    throw new Error(`Invalid trunk dimensions (${numBlocks}, ${trunkNumChannels})`);
+  }
+  for (let i = 0; i < 4; i++) {
+    const dim = readStrictInt(`trunkDim[${i}]`);
+    if (dim < 0) {
+      throw new Error(`Invalid negative trunk dimension (${dim})`);
+    }
+  }
+
+  if (modelVersion >= 15) {
+    const trunkNormKind = readStrictInt('trunkNormKind');
+    if (trunkNormKind !== 0) {
+      throw new Error(`Unsupported trunkNormKind ${trunkNormKind}`);
+    }
+    for (let i = 0; i < 5; i++) {
+      readStrictInt(`trunkReserved[${i}]`);
+    }
+  }
+
+  readHeaderToken('conv1Name');
+  const kernelY = readStrictInt('conv1.kernelY');
+  const kernelX = readStrictInt('conv1.kernelX');
+  const inChannels = readStrictInt('conv1.inChannels');
+  const outChannels = readStrictInt('conv1.outChannels');
+  const dilationY = readStrictInt('conv1.dilationY');
+  const dilationX = readStrictInt('conv1.dilationX');
+  if (
+    kernelY < 1 ||
+    kernelX < 1 ||
+    inChannels !== numInputChannels ||
+    outChannels !== trunkNumChannels ||
+    dilationY < 1 ||
+    dilationX < 1
+  ) {
+    throw new Error('Invalid conv1 shape in KataGo model header');
+  }
+
+  skipWs();
+  if (idx + 5 <= data.length) {
+    const marker = decoder.decode(data.subarray(idx, idx + 5));
+    const count = kernelY * kernelX * inChannels * outChannels;
+    if (marker === '@BIN@') {
+      if (idx + 5 + count * 4 > totalLen) {
+        throw new Error('Truncated @BIN@ conv1 weights in KataGo model');
+      }
+    } else if (marker === '@F16@') {
+      if (idx + 5 + count * 2 > totalLen) {
+        throw new Error('Truncated @F16@ conv1 weights in KataGo model');
+      }
+    }
+  }
+
+  return {
+    modelName,
+    modelVersion,
+    numInputChannels,
+    numInputGlobalChannels,
+    metaEncoderVersion,
+    numBlocks,
+    trunkNumChannels,
+  };
+}
+
 export function parseKataGoModel(data: Uint8Array, recordFp16 = false): ParsedKataGoModel {
   const p = new BinParser(data, recordFp16);
   const modelName = p.readToken();

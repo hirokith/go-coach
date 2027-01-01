@@ -6,8 +6,8 @@ import type { StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import type { PositionRecipe19 } from '../core/sgf';
 import type { EngineWorkerRequest, EngineWorkerResponse } from './katagoWorker';
-import type { ScanGameCruxResult19 } from './mcts19';
 import type { ModelLoadProgress } from './modelCache';
+import type { ScanGameCruxResult19 } from './quickReads19';
 
 export interface EngineReadyStatus {
   backend: string;

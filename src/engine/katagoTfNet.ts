@@ -4,6 +4,7 @@
 import * as tf from '@tensorflow/tfjs';
 import { AREA, BLACK, N, type StoneNumColor } from '../core/board19';
 import { GLOBAL_CHANNELS, SPATIAL_CHANNELS } from './features19';
+import type { NetBatchRunner19, NetEvalOutput19 } from './evaluator19';
 import {
   type ActivationKind,
   NUM_INPUT_META_CHANNELS_V1,
@@ -79,14 +80,7 @@ function valuePool19(x: tf.Tensor4D): tf.Tensor2D {
   return tf.concat([mean, mean.mul(0.5), mean.mul(0.15)], 1) as tf.Tensor2D;
 }
 
-export interface NetEvalOutput19 {
-  policyLogits: Float32Array; // 362 (0..360 board + 361 pass)
-  blackWinProb: number;
-  blackLossProb: number;
-  noResultProb: number;
-  blackScoreLead: number;
-  blackOwnership: Float32Array; // 361 (+1 black, -1 white)
-}
+export type { NetBatchRunner19, NetEvalOutput19 };
 
 export const DEFAULT_GPU_BATCH_BUCKETS = [1, 2, 4, 8] as const;
 
@@ -107,7 +101,7 @@ export function resolveEvalBatchRows(
   return count;
 }
 
-export class KataGoTfNet19 {
+export class KataGoTfNet19 implements NetBatchRunner19 {
   readonly modelName: string;
   readonly modelVersion: number;
   readonly hasMetaEncoder: boolean;
