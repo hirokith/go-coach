@@ -7,7 +7,6 @@ import type {
   CloudSyncPushPayload,
   CloudSyncSnapshot,
   GuestLocalSummary,
-  SyncedGameRecord,
   SyncedMistakeRecord,
   SyncedPreferences,
 } from '../../shared/sync';
@@ -16,14 +15,14 @@ import {
   type PlayerProfileState,
 } from '../../shared/types';
 import {
-  deleteLocalGame,
-  loadLocalGameSnapshot,
+  applySyncedGamesSnapshot,
+  clearLocalGameStorage,
+  collectLocalGameRecords,
   loadLocalPlayerProfile,
   loadRecentGames,
   type RecentGameEntry,
-  saveLocalGameSnapshot,
-  saveLocalPlayerProfile,
-} from '../core/gameRouter';
+  saveLocalPlayerProfileResult,
+} from '../core/gameRepository';
 import { loadMistakeBook, type MistakeDrillItem } from '../core/mistakeBook';
 import { createInitialProfile } from '../core/rankLadder';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
@@ -31,7 +30,7 @@ import {
   readStorageString,
   removeStorageKey,
   STORAGE_KEYS,
-  writeStorageJson,
+  writeStorageJsonResult,
   writeStorageString,
 } from '../platform/storage';
 import { resolveApiUrl } from './useAuth';
@@ -86,13 +85,7 @@ export function buildGuestLocalSummary(): GuestLocalSummary {
 }
 
 export function clearLocalAccountScopedData(): void {
-  const recent = loadRecentGames();
-  for (const g of recent) {
-    removeStorageKey(`${STORAGE_KEYS.gameSgfPrefix}${g.gameId}`);
-  }
-  removeStorageKey(STORAGE_KEYS.recentGames);
-  removeStorageKey(STORAGE_KEYS.lastGameId);
-  removeStorageKey(STORAGE_KEYS.playerProfile);
+  clearLocalGameStorage();
   removeStorageKey(STORAGE_KEYS.mistakeBook);
   removeStorageKey(STORAGE_KEYS.localDataOwner);
 }
@@ -113,18 +106,7 @@ function collectLocalSyncPayload(args: {
     payload.prefs = { ...args.prefs.value, updatedAt: args.prefs.updatedAt };
   }
   if (args.includeGames) {
-    const recent = loadRecentGames();
-    const games: SyncedGameRecord[] = recent.map((entry) => {
-      const snap = loadLocalGameSnapshot(entry.gameId);
-      const updatedAt = Math.max(entry.updatedAt ?? 0, snap?.updatedAt ?? 0);
-      return {
-        gameId: entry.gameId,
-        entry,
-        snapshot: snap ?? null,
-        updatedAt,
-      };
-    });
-    payload.games = games;
+    payload.games = collectLocalGameRecords();
   }
   if (args.includeMistakes) {
     payload.mistakes = loadMistakeBook() as unknown as SyncedMistakeRecord[];
@@ -176,6 +158,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
   const cloudSnapshotRef = useRef<CloudSyncSnapshot | null>(null);
   const activeSyncedUserRef = useRef<string | null>(null);
   const suspendedForUserIdRef = useRef<string | null>(null);
+  const isolatedForUserIdRef = useRef<string | null>(null);
   const pendingDeletedGamesRef = useRef<Array<{ gameId: string; deletedAt: number }>>([]);
   const pendingDeletedMistakesRef = useRef<Array<{ id: string; deletedAt: number }>>([]);
 
@@ -200,6 +183,22 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
   const optsRef = useRef(opts);
   optsRef.current = opts;
   const debounceTimerRef = useRef<number | null>(null);
+
+  const clearBaselines = useCallback(() => {
+    baselineProfileSigRef.current = null;
+    dirtyProfileSigRef.current = null;
+    dirtyProfileAtRef.current = null;
+
+    baselinePrefsSigRef.current = null;
+    dirtyPrefsSigRef.current = null;
+    dirtyPrefsAtRef.current = null;
+
+    baselineGamesSigRef.current = null;
+    dirtyGamesRef.current = false;
+
+    baselineMistakesSigRef.current = null;
+    dirtyMistakesRef.current = false;
+  }, []);
 
   const resetBaselines = useCallback(
     (state: {
@@ -258,39 +257,64 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     dirtyMistakesRef.current = curMistakesSig !== baselineMistakesSigRef.current;
   }, []);
 
+  const ensureSameOwnerBaseline = useCallback(
+    (userId: string) => {
+      if (
+        isolatedForUserIdRef.current !== userId &&
+        baselineProfileSigRef.current === null &&
+        readStorageString(STORAGE_KEYS.localDataOwner, '') === userId
+      ) {
+        const cur = optsRef.current;
+        resetBaselines({
+          profile: cur.profile,
+          prefs: cur.prefs,
+          recentGames: cur.recentGames,
+          mistakes: cur.mistakes,
+        });
+      }
+    },
+    [resetBaselines],
+  );
+
   const applySnapshotLocally = useCallback(
     (
       snap: CloudSyncSnapshot,
-      options?: { resetMissingProfile?: boolean; resetBoardContext?: boolean },
-    ) => {
-      const nextRecent: RecentGameEntry[] = [];
-      for (const g of snap.games) {
-        nextRecent.push(g.entry);
-        if (g.snapshot?.sgf) {
-          saveLocalGameSnapshot(g.gameId, {
-            sgf: g.snapshot.sgf,
-            playerColor: g.snapshot.playerColor,
-            opponentMode: g.snapshot.opponentMode,
-            studyMode: g.snapshot.studyMode,
-            ...(g.snapshot.cursorDepth !== undefined
-              ? { cursorDepth: g.snapshot.cursorDepth }
-              : {}),
-            ...(g.snapshot.deadStoneCoords !== undefined
-              ? { deadStoneCoords: g.snapshot.deadStoneCoords }
-              : {}),
-            updatedAt: g.snapshot.updatedAt || g.updatedAt,
-          });
+      options?: {
+        resetMissingProfile?: boolean;
+        resetBoardContext?: boolean;
+        preserveSameOwnerBaseline?: boolean;
+      },
+    ): boolean => {
+      const handleFailureBaseline = () => {
+        if (!options?.resetBoardContext && options?.preserveSameOwnerBaseline) {
+          // 同 owner 普通失败保留已有基线；若初始失败尚无基线则记录失败当时未变更的本地状态
+          if (baselineProfileSigRef.current === null) {
+            const curState = optsRef.current;
+            resetBaselines({
+              profile: curState.profile,
+              prefs: curState.prefs,
+              recentGames: curState.recentGames,
+              mistakes: curState.mistakes,
+            });
+          }
+          return;
         }
+        // 跨账号隔离 / 游客 / 非同 owner 落盘失败时一律清空基线，防止反向脏写
+        clearBaselines();
+      };
+
+      const gamesApplied = applySyncedGamesSnapshot({
+        games: snap.games,
+        deletedGameIds: snap.deletedGameIds,
+      });
+      if (!gamesApplied.recentWriteResult.ok && !options?.resetBoardContext) {
+        handleFailureBaseline();
+        return false;
       }
-      const deletedSet = new Set(snap.deletedGameIds.map((d) => d.gameId));
-      for (const id of deletedSet) {
-        deleteLocalGame(id);
-      }
-      const trimmedRecent = nextRecent.slice(0, 50);
-      writeStorageJson(STORAGE_KEYS.recentGames, trimmedRecent);
+      const trimmedRecent = gamesApplied.recentGames;
 
       const nextMistakes = snap.mistakes as unknown as MistakeDrillItem[];
-      writeStorageJson(STORAGE_KEYS.mistakeBook, nextMistakes);
+      const mistakesRes = writeStorageJsonResult(STORAGE_KEYS.mistakeBook, nextMistakes);
 
       const cur = optsRef.current;
       const shouldResetProfile = Boolean(!snap.profile?.profile && options?.resetMissingProfile);
@@ -299,9 +323,12 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         : shouldResetProfile
           ? createInitialProfile(15)
           : cur.profile;
-      if (snap.profile?.profile || shouldResetProfile) {
-        saveLocalPlayerProfile(nextProfile);
-      }
+      const profileRes =
+        snap.profile?.profile || shouldResetProfile
+          ? saveLocalPlayerProfileResult(nextProfile)
+          : { ok: true as const };
+
+      const allPersisted = gamesApplied.ok && mistakesRes.ok && profileRes.ok;
 
       const nextPrefs: PrefsValue = snap.prefs
         ? {
@@ -322,6 +349,21 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
               : cur.prefs.playGuidanceMode,
           }
         : cur.prefs;
+
+      if (!allPersisted) {
+        handleFailureBaseline();
+        // 切换账号隔离或跳过游客导入时仍重置为非前账号的安全内存态，但返回 false 禁止误报 synced
+        if (options?.resetBoardContext) {
+          cur.onApplyCloudSnapshot({
+            profile: profileRes.ok ? nextProfile : createInitialProfile(15),
+            recentGames: gamesApplied.recentWriteResult.ok ? trimmedRecent : [],
+            mistakes: mistakesRes.ok ? nextMistakes : [],
+            prefs: null,
+            resetBoardContext: true,
+          });
+        }
+        return false;
+      }
 
       // 应用云端快照前同步更新基线，避免把云端回填误判为本地新改动或残留前账号战绩
       resetBaselines({
@@ -349,12 +391,13 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         prefs: appliedPrefs,
         ...(options?.resetBoardContext ? { resetBoardContext: true } : {}),
       });
+      return true;
     },
-    [resetBaselines],
+    [clearBaselines, resetBaselines],
   );
 
   const isolateForeignCacheAndResetState = useCallback(
-    (snap: CloudSyncSnapshot | null) => {
+    (snap: CloudSyncSnapshot | null): boolean => {
       clearLocalAccountScopedData();
       pendingDeletedGamesRef.current = [];
       pendingDeletedMistakesRef.current = [];
@@ -362,8 +405,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       guestImportPrefsAtRef.current = null;
 
       if (snap?.hasCloudData) {
-        applySnapshotLocally(snap, { resetMissingProfile: true, resetBoardContext: true });
-        return;
+        return applySnapshotLocally(snap, { resetMissingProfile: true, resetBoardContext: true });
       }
 
       const freshProfile = createInitialProfile(15);
@@ -379,6 +421,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         mistakes: [],
         resetBoardContext: true,
       });
+      return true;
     },
     [applySnapshotLocally, resetBaselines],
   );
@@ -390,24 +433,16 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       debounceTimerRef.current = null;
     }
     activeSyncedUserRef.current = null;
+    isolatedForUserIdRef.current = null;
     setSyncedUserId(null);
     pendingDeletedGamesRef.current = [];
     pendingDeletedMistakesRef.current = [];
     guestImportProfileAtRef.current = null;
     guestImportPrefsAtRef.current = null;
-    baselineProfileSigRef.current = null;
-    baselinePrefsSigRef.current = null;
-    baselineGamesSigRef.current = null;
-    baselineMistakesSigRef.current = null;
-    dirtyProfileSigRef.current = null;
-    dirtyProfileAtRef.current = null;
-    dirtyPrefsSigRef.current = null;
-    dirtyPrefsAtRef.current = null;
-    dirtyGamesRef.current = false;
-    dirtyMistakesRef.current = false;
+    clearBaselines();
     setPendingGuestImport(null);
     setStatus('idle');
-  }, []);
+  }, [clearBaselines]);
 
   const pushNow = useCallback(async (): Promise<CloudSyncSnapshot | null> => {
     const curUserId = optsRef.current.userId;
@@ -452,18 +487,103 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
           credentials: 'include',
         });
         if (!res.ok) {
+          ensureSameOwnerBaseline(curUserId);
           setStatus('error');
           return null;
         }
         const snap = (await res.json()) as CloudSyncSnapshot;
-        cloudSnapshotRef.current = snap;
-        if (snap.hasCloudData) {
-          applySnapshotLocally(snap);
+        if (optsRef.current.userId !== curUserId || suspendedForUserIdRef.current === curUserId) {
+          return null;
         }
+        cloudSnapshotRef.current = snap;
+
+        const owner = readStorageString(STORAGE_KEYS.localDataOwner, '');
+        if (owner && owner !== curUserId) {
+          isolatedForUserIdRef.current = curUserId;
+          const applied = isolateForeignCacheAndResetState(snap);
+          const ownerPersisted = writeStorageString(STORAGE_KEYS.localDataOwner, curUserId);
+          setPendingGuestImport(null);
+          if (applied && ownerPersisted) {
+            isolatedForUserIdRef.current = null;
+            activeSyncedUserRef.current = curUserId;
+            setSyncedUserId(curUserId);
+            setLastSyncedAt(snap.serverTime);
+            setStatus('synced');
+            return snap;
+          }
+          activeSyncedUserRef.current = null;
+          setSyncedUserId(null);
+          setStatus('error');
+          return null;
+        }
+
+        const wasPendingIsolation = isolatedForUserIdRef.current === curUserId;
+        if (
+          !owner &&
+          !wasPendingIsolation &&
+          activeSyncedUserRef.current !== curUserId &&
+          buildGuestLocalSummary().hasData
+        ) {
+          guestImportProfileAtRef.current = null;
+          guestImportPrefsAtRef.current = null;
+          setPendingGuestImport(buildGuestLocalSummary());
+          setStatus('idle');
+          return null;
+        }
+
+        if (snap.hasCloudData) {
+          const isSameOwner =
+            !wasPendingIsolation &&
+            (owner === curUserId || activeSyncedUserRef.current === curUserId);
+          const applied = applySnapshotLocally(
+            snap,
+            wasPendingIsolation
+              ? { resetMissingProfile: true, resetBoardContext: true }
+              : { preserveSameOwnerBaseline: isSameOwner },
+          );
+          if (!applied) {
+            activeSyncedUserRef.current = null;
+            setSyncedUserId(null);
+            setStatus('error');
+            return null;
+          }
+        } else if (wasPendingIsolation) {
+          const freshProfile = createInitialProfile(15);
+          resetBaselines({
+            profile: freshProfile,
+            prefs: optsRef.current.prefs,
+            recentGames: [],
+            mistakes: [],
+          });
+          optsRef.current.onApplyCloudSnapshot({
+            profile: freshProfile,
+            recentGames: [],
+            mistakes: [],
+            resetBoardContext: true,
+          });
+        } else if (baselineProfileSigRef.current === null) {
+          resetBaselines({
+            profile: optsRef.current.profile,
+            prefs: optsRef.current.prefs,
+            recentGames: optsRef.current.recentGames,
+            mistakes: optsRef.current.mistakes,
+          });
+        }
+
+        if (!writeStorageString(STORAGE_KEYS.localDataOwner, curUserId)) {
+          activeSyncedUserRef.current = null;
+          setSyncedUserId(null);
+          setStatus('error');
+          return null;
+        }
+        isolatedForUserIdRef.current = null;
+        activeSyncedUserRef.current = curUserId;
+        setSyncedUserId(curUserId);
         setLastSyncedAt(snap.serverTime);
         setStatus('synced');
         return snap;
       } catch {
+        ensureSameOwnerBaseline(curUserId);
         setStatus('error');
         return null;
       }
@@ -511,7 +631,11 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
           : null;
         const mergedSig = mergedServerProfile ? serializeProfile(mergedServerProfile) : null;
         if (mergedServerProfile && mergedSig && mergedSig !== sentProfileSig) {
-          saveLocalPlayerProfile(mergedServerProfile);
+          const saved = saveLocalPlayerProfileResult(mergedServerProfile);
+          if (!saved.ok) {
+            setStatus('error');
+            return null;
+          }
           baselineProfileSigRef.current = mergedSig;
           dirtyProfileSigRef.current = null;
           dirtyProfileAtRef.current = null;
@@ -556,9 +680,12 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         );
       }
 
+      if (!writeStorageString(STORAGE_KEYS.localDataOwner, curUserId)) {
+        setStatus('error');
+        return null;
+      }
       activeSyncedUserRef.current = curUserId;
       setSyncedUserId(curUserId);
-      writeStorageString(STORAGE_KEYS.localDataOwner, curUserId);
       setLastSyncedAt(snap.serverTime);
       setStatus('synced');
       return snap;
@@ -566,27 +693,26 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       setStatus('error');
       return null;
     }
-  }, [applySnapshotLocally, markDirtyGroupsFromCurrentState, pendingGuestImport]);
+  }, [
+    applySnapshotLocally,
+    ensureSameOwnerBaseline,
+    isolateForeignCacheAndResetState,
+    markDirtyGroupsFromCurrentState,
+    pendingGuestImport,
+    resetBaselines,
+  ]);
 
   // 登录或切换账号时拉取云端状态；仅无归属纯游客数据才弹导入确认，其他账号遗留缓存直接隔离
   useEffect(() => {
     if (!opts.userId || !opts.authEnabled) {
       activeSyncedUserRef.current = null;
       suspendedForUserIdRef.current = null;
+      isolatedForUserIdRef.current = null;
       pendingDeletedGamesRef.current = [];
       pendingDeletedMistakesRef.current = [];
       guestImportProfileAtRef.current = null;
       guestImportPrefsAtRef.current = null;
-      baselineProfileSigRef.current = null;
-      baselinePrefsSigRef.current = null;
-      baselineGamesSigRef.current = null;
-      baselineMistakesSigRef.current = null;
-      dirtyProfileSigRef.current = null;
-      dirtyProfileAtRef.current = null;
-      dirtyPrefsSigRef.current = null;
-      dirtyPrefsAtRef.current = null;
-      dirtyGamesRef.current = false;
-      dirtyMistakesRef.current = false;
+      clearBaselines();
       setPendingGuestImport(null);
       setSyncedUserId(null);
       setStatus('idle');
@@ -597,6 +723,8 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       suspendedForUserIdRef.current = null;
     }
     if (activeSyncedUserRef.current === opts.userId) return;
+
+    isolatedForUserIdRef.current = null;
 
     let cancelled = false;
     setSyncedUserId(null);
@@ -609,6 +737,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         });
         if (cancelled) return;
         if (!res.ok) {
+          ensureSameOwnerBaseline(opts.userId!);
           setStatus('error');
           return;
         }
@@ -620,13 +749,21 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
 
         // 若本机缓存明确归属其他账号（例如前账号会话自然过期），严禁进入游客导入流程，直接清空隔离
         if (owner && owner !== opts.userId) {
-          isolateForeignCacheAndResetState(snap);
-          writeStorageString(STORAGE_KEYS.localDataOwner, opts.userId!);
-          activeSyncedUserRef.current = opts.userId;
-          setSyncedUserId(opts.userId);
+          isolatedForUserIdRef.current = opts.userId;
+          const applied = isolateForeignCacheAndResetState(snap);
+          const ownerPersisted = writeStorageString(STORAGE_KEYS.localDataOwner, opts.userId!);
           setPendingGuestImport(null);
-          setLastSyncedAt(snap.serverTime);
-          setStatus('synced');
+          if (applied && ownerPersisted) {
+            isolatedForUserIdRef.current = null;
+            activeSyncedUserRef.current = opts.userId;
+            setSyncedUserId(opts.userId);
+            setLastSyncedAt(snap.serverTime);
+            setStatus('synced');
+          } else {
+            activeSyncedUserRef.current = null;
+            setSyncedUserId(null);
+            setStatus('error');
+          }
           return;
         }
 
@@ -640,7 +777,13 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         }
 
         if (snap.hasCloudData) {
-          applySnapshotLocally(snap);
+          const isSameOwner = owner === opts.userId;
+          if (!applySnapshotLocally(snap, { preserveSameOwnerBaseline: isSameOwner })) {
+            activeSyncedUserRef.current = null;
+            setSyncedUserId(null);
+            setStatus('error');
+            return;
+          }
         } else {
           resetBaselines({
             profile: optsRef.current.profile,
@@ -649,13 +792,22 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
             mistakes: optsRef.current.mistakes,
           });
         }
-        writeStorageString(STORAGE_KEYS.localDataOwner, opts.userId!);
+        if (!writeStorageString(STORAGE_KEYS.localDataOwner, opts.userId!)) {
+          activeSyncedUserRef.current = null;
+          setSyncedUserId(null);
+          setStatus('error');
+          return;
+        }
+        isolatedForUserIdRef.current = null;
         activeSyncedUserRef.current = opts.userId;
         setSyncedUserId(opts.userId);
         setLastSyncedAt(snap.serverTime);
         setStatus('synced');
       } catch {
-        if (!cancelled) setStatus('error');
+        if (!cancelled) {
+          ensureSameOwnerBaseline(opts.userId!);
+          setStatus('error');
+        }
       }
     })();
 
@@ -666,6 +818,8 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     opts.userId,
     opts.authEnabled,
     applySnapshotLocally,
+    clearBaselines,
+    ensureSameOwnerBaseline,
     isolateForeignCacheAndResetState,
     resetBaselines,
   ]);
@@ -677,12 +831,21 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     // 兜底防护：若确认瞬间本机已被标记归属其他账号，绝不上传跨账号数据
     const owner = readStorageString(STORAGE_KEYS.localDataOwner, '');
     if (owner && owner !== uid) {
-      isolateForeignCacheAndResetState(cloudSnapshotRef.current);
-      writeStorageString(STORAGE_KEYS.localDataOwner, uid);
-      activeSyncedUserRef.current = uid;
-      setSyncedUserId(uid);
+      isolatedForUserIdRef.current = uid;
+      const applied = isolateForeignCacheAndResetState(cloudSnapshotRef.current);
+      const ownerPersisted = writeStorageString(STORAGE_KEYS.localDataOwner, uid);
       setPendingGuestImport(null);
-      setStatus('synced');
+      if (applied && ownerPersisted) {
+        isolatedForUserIdRef.current = null;
+        activeSyncedUserRef.current = uid;
+        setSyncedUserId(uid);
+        setLastSyncedAt(cloudSnapshotRef.current?.serverTime ?? Date.now());
+        setStatus('synced');
+      } else {
+        activeSyncedUserRef.current = null;
+        setSyncedUserId(null);
+        setStatus('error');
+      }
       return;
     }
 
@@ -725,13 +888,21 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       cloudSnapshotRef.current = merged;
       guestImportProfileAtRef.current = null;
       guestImportPrefsAtRef.current = null;
-      applySnapshotLocally(merged);
-      writeStorageString(STORAGE_KEYS.localDataOwner, uid);
-      activeSyncedUserRef.current = uid;
-      setSyncedUserId(uid);
+      const applied = applySnapshotLocally(merged);
+      const ownerPersisted = writeStorageString(STORAGE_KEYS.localDataOwner, uid);
       setPendingGuestImport(null);
-      setLastSyncedAt(merged.serverTime);
-      setStatus('synced');
+      if (applied && ownerPersisted) {
+        isolatedForUserIdRef.current = null;
+        activeSyncedUserRef.current = uid;
+        setSyncedUserId(uid);
+        setLastSyncedAt(merged.serverTime);
+        setStatus('synced');
+      } else {
+        isolatedForUserIdRef.current = uid;
+        activeSyncedUserRef.current = null;
+        setSyncedUserId(null);
+        setStatus('error');
+      }
     } catch {
       setStatus('error');
     } finally {
@@ -743,13 +914,21 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     const uid = optsRef.current.userId;
     if (!uid) return;
     const snap = cloudSnapshotRef.current;
-    isolateForeignCacheAndResetState(snap);
-    writeStorageString(STORAGE_KEYS.localDataOwner, uid);
-    activeSyncedUserRef.current = uid;
-    setSyncedUserId(uid);
+    isolatedForUserIdRef.current = uid;
+    const applied = isolateForeignCacheAndResetState(snap);
+    const ownerPersisted = writeStorageString(STORAGE_KEYS.localDataOwner, uid);
     setPendingGuestImport(null);
-    setLastSyncedAt(snap?.serverTime ?? Date.now());
-    setStatus('synced');
+    if (applied && ownerPersisted) {
+      isolatedForUserIdRef.current = null;
+      activeSyncedUserRef.current = uid;
+      setSyncedUserId(uid);
+      setLastSyncedAt(snap?.serverTime ?? Date.now());
+      setStatus('synced');
+    } else {
+      activeSyncedUserRef.current = null;
+      setSyncedUserId(null);
+      setStatus('error');
+    }
   }, [isolateForeignCacheAndResetState]);
 
   const recordDeletedGame = useCallback((gameId: string) => {

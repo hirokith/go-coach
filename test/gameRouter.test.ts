@@ -5,10 +5,18 @@ import {
   buildGamePath,
   buildReviewPath,
   createGameId,
+  deleteLocalGame,
+  loadLocalGameSnapshot,
+  loadLocalPlayerProfile,
+  loadRecentGames,
   parseAppRoute,
   parseGameIdFromPathname,
   parseMoveNumFromSearch,
   pruneOrphanGameSnapshots,
+  resolveInitialGameRoute,
+  saveLocalGameSnapshot,
+  saveLocalPlayerProfile,
+  upsertRecentGame,
 } from '../src/core/gameRouter';
 import {
   buildMistakeId,
@@ -170,6 +178,70 @@ describe('前端全路由解析与生成 (/, /g/:id, /review/:id?m=, /games, /dr
       expect(store.has('go-coach:sgf-v1:g_active_1')).toBe(true);
       expect(store.has('go-coach:sgf-v1:g_orphan_1')).toBe(false);
       expect(store.has('go-coach:other-key')).toBe(true);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      (globalThis as { localStorage?: unknown }).localStorage = prevLocalStorage;
+    }
+  });
+
+  it('gameRouter re-export 保持原存储外部 API 兼容并支撑活跃局路由回退', () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevLocalStorage = (globalThis as { localStorage?: unknown }).localStorage;
+    const mockStorage = {
+      get length() {
+        return store.size;
+      },
+      key(index: number) {
+        return [...store.keys()][index] ?? null;
+      },
+      getItem(key: string) {
+        return store.get(key) ?? null;
+      },
+      setItem(key: string, value: string) {
+        store.set(key, value);
+      },
+      removeItem(key: string) {
+        store.delete(key);
+      },
+    };
+    (globalThis as { window?: unknown }).window = {
+      location: { pathname: '/', search: '', hash: '' },
+      history: { replaceState: () => {}, pushState: () => {} },
+    };
+    (globalThis as { localStorage?: unknown }).localStorage = mockStorage;
+    try {
+      saveLocalGameSnapshot('g_router_1', {
+        sgf: '(;GM[1]FF[4]SZ[19];B[pd])',
+        playerColor: 'black',
+        opponentMode: 'ai',
+        studyMode: false,
+        updatedAt: 1000,
+      });
+      upsertRecentGame({
+        gameId: 'g_router_1',
+        title: 'Compat',
+        moveCount: 1,
+        kyu: 15,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        studyMode: false,
+        updatedAt: 1000,
+      });
+      expect(loadRecentGames().map((g) => g.gameId)).toEqual(['g_router_1']);
+      expect(loadLocalGameSnapshot('g_router_1')?.sgf).toContain('B[pd]');
+      expect(resolveInitialGameRoute().gameId).toBe('g_router_1');
+
+      saveLocalPlayerProfile({
+        currentKyu: 12,
+        wins: 1,
+        losses: 0,
+        streak: 1,
+        bestKyu: 12,
+        mistakeTagCounts: {},
+      });
+      expect(loadLocalPlayerProfile(15).currentKyu).toBe(12);
+      expect(deleteLocalGame('g_router_1')).toEqual([]);
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
       (globalThis as { localStorage?: unknown }).localStorage = prevLocalStorage;
