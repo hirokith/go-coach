@@ -146,6 +146,32 @@ test.describe('Go Coach E2E flows (mocked KataGo Worker)', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test('A ten-move loss earns daily practice and persists through a reload', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('daily-goal-bar')).toHaveCSS('width', '0px');
+    await page.getByRole('button', { name: '开始对弈' }).click();
+    await expect(page.locator('svg[aria-label="19路围棋棋盘"]')).toBeVisible();
+    const points = [[3, 3], [5, 6], [7, 5], [8, 3], [11, 6]];
+    for (const [i, [x, y]] of points.entries()) {
+      await clickBoardPoint(page, x, y);
+      await expect.poll(() => countBoardStones(page)).toBe(2 * (i + 1));
+    }
+    await page.getByRole('button', { name: '终局结算' }).click();
+    await page.getByRole('menuitem', { name: '认输结算' }).click();
+    await expect(page.getByTestId('settlement-new-achievements')).toContainText('今日落子');
+    await page.getByRole('button', { name: '再来一局' }).click();
+    await expect(page.getByRole('dialog', { name: '新开一局' })).toBeVisible();
+
+    await page.goto('/');
+    await expect(page.getByText(/今日目标已达成/)).toBeVisible();
+    await page.getByTestId('home-next-seal-btn').click();
+    await expect(page.getByTestId('achievement-seal-wall')).toContainText('2/12');
+    await expect(page.getByTestId('practice-heatmap-card')).toContainText('连续 1 天');
+    await expect(page.getByTestId('opponent-trend-card')).toContainText('15级');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await waitNoHorizontalOverflow(page);
+  });
+
   test('SGF import, delete active game (D9), preferences persistence & Enter button guard (P4/P5/P6)', async ({
     page,
   }) => {

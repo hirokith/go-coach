@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { formatRulesetNameForLocale } from '../../shared/i18n';
+import {
+  applyPracticeSettlement,
+  type SettlementGrowthFeedback,
+} from '../../shared/practiceGrowth';
 import { isTerritoryRuleset } from '../../shared/rules';
 import { getActiveLocale, i18n } from '../i18n';
 import type { ScoringBreakdown } from '../core/scoringTypes';
@@ -242,6 +246,58 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
               .map((p) => ptToCoord(p))
               .filter((c) => c && c !== 'PASS')
           : undefined;
+
+      const sgf = tree.toSGF();
+      const now = Date.now();
+      const mode = opponentModeRef.current;
+      const moveCount = Math.max(0, tree.mainLine(tree.root).length - 1);
+
+      const shouldRecordRank = mode !== 'human' && args.recordRankOutcome !== false;
+      let growthFeedback: SettlementGrowthFeedback | null = null;
+      if (shouldRecordRank && !settledGamesRef.current.has(gameId)) {
+        settledGamesRef.current.add(gameId);
+        const outcome =
+          args.winner === 0 ? 'draw' : args.winner === playerNumColor ? 'win' : 'loss';
+        const mistakeTags = [...factsMapRef.current.values()].flatMap(
+          (v) => v.fact.tacticalTags,
+        );
+        recordOutcome(outcome, args.marginAbs, mistakeTags);
+        if (profile) {
+          const res = applyGameOutcomeToProfile(profile, outcome, {
+            marginAbs: args.marginAbs,
+            mistakeTags,
+          });
+          const settled = applyPracticeSettlement(profile, res.next, {
+            gameId,
+            settledAt: now,
+            opponentKyu: kyu,
+            outcome,
+            moveCount,
+            rankStep: res.step,
+          });
+          growthFeedback = settled.feedback;
+          setProfile(settled.nextProfile);
+          if (res.step === 'up' || res.step === 'down') {
+            triggerLevelBanner?.(res.step);
+          }
+        } else {
+          setProfile((prev) => {
+            const res = applyGameOutcomeToProfile(prev, outcome, {
+              marginAbs: args.marginAbs,
+              mistakeTags,
+            });
+            return applyPracticeSettlement(prev, res.next, {
+              gameId,
+              settledAt: now,
+              opponentKyu: kyu,
+              outcome,
+              moveCount,
+              rankStep: res.step,
+            }).nextProfile;
+          });
+        }
+      }
+
       setScoringState({
         mode: 'finished',
         overlayVisible: true,
@@ -252,11 +308,9 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         resultMarginAbs: isResignCode ? null : args.marginAbs,
         deadStones: args.deadStones ?? new Set<number>(),
         score: args.score ?? null,
+        ...(growthFeedback ? { growthFeedback } : {}),
       });
 
-      const sgf = tree.toSGF();
-      const now = Date.now();
-      const mode = opponentModeRef.current;
       saveLocalGameSnapshot(gameId, {
         sgf,
         playerColor,
@@ -274,7 +328,6 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         currentKyu: kyu,
       });
 
-      const shouldRecordRank = mode !== 'human' && args.recordRankOutcome !== false;
       playSettlementChime(
         mode === 'human' || args.winner === 0
           ? 'neutral'
@@ -282,38 +335,12 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
             ? 'win'
             : 'loss',
       );
-      if (shouldRecordRank && !settledGamesRef.current.has(gameId)) {
-        settledGamesRef.current.add(gameId);
-        const outcome =
-          args.winner === 0 ? 'draw' : args.winner === playerNumColor ? 'win' : 'loss';
-        const mistakeTags = [...factsMapRef.current.values()].flatMap(
-          (v) => v.fact.tacticalTags,
-        );
-        recordOutcome(outcome, args.marginAbs, mistakeTags);
-        if (profile) {
-          const res = applyGameOutcomeToProfile(profile, outcome, {
-            marginAbs: args.marginAbs,
-            mistakeTags,
-          });
-          setProfile(res.next);
-          if (res.step === 'up' || res.step === 'down') {
-            triggerLevelBanner?.(res.step);
-          }
-        } else {
-          setProfile((prev) =>
-            applyGameOutcomeToProfile(prev, outcome, {
-              marginAbs: args.marginAbs,
-              mistakeTags,
-            }).next,
-          );
-        }
-      }
 
       setRecentGames(
         upsertRecentGame({
           gameId,
           title: getCurrentGameTitle(false, kyu),
-          moveCount: Math.max(0, tree.mainLine(tree.root).length - 1),
+          moveCount,
           kyu,
           playerColor,
           opponentMode: mode,

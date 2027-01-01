@@ -8,6 +8,7 @@
  * 4. 错题本（player_mistakes，支持 deleted_at 墓碑，同题合并取 Math.max(solvedCount)）。
  */
 import { DurableObject } from 'cloudflare:workers';
+import { mergeProfilesForSync, sanitizeProfileState } from '../shared/practiceGrowth';
 import type {
   CloudSyncPushPayload,
   CloudSyncSnapshot,
@@ -90,7 +91,7 @@ export class PlayerDO extends DurableObject<Record<string, unknown>> {
     if (profileRow?.profile_json) {
       try {
         profile = {
-          profile: JSON.parse(String(profileRow.profile_json)) as SyncedProfileEnvelope['profile'],
+          profile: sanitizeProfileState(JSON.parse(String(profileRow.profile_json))),
           updatedAt: Number(profileRow.updated_at ?? 0),
         };
       } catch {
@@ -193,18 +194,48 @@ export class PlayerDO extends DurableObject<Record<string, unknown>> {
 
     if (payload.profile && typeof payload.profile === 'object' && payload.profile.profile) {
       const incomingTs = Number(payload.profile.updatedAt || now);
+      const cleanIncoming = sanitizeProfileState(payload.profile.profile, 15, now);
       const cur = this.ctx.storage.sql
-        .exec('SELECT updated_at FROM player_profile WHERE id = 1')
+        .exec('SELECT profile_json, updated_at FROM player_profile WHERE id = 1')
         .toArray()[0] as Record<string, unknown> | undefined;
-      if (!cur || incomingTs >= Number(cur.updated_at ?? 0)) {
+
+      if (!cur) {
         this.ctx.storage.sql.exec(
           `INSERT INTO player_profile (id, profile_json, updated_at)
            VALUES (1, ?, ?)
            ON CONFLICT(id) DO UPDATE SET profile_json = excluded.profile_json, updated_at = excluded.updated_at`,
-          JSON.stringify(payload.profile.profile),
+          JSON.stringify(cleanIncoming),
           incomingTs,
         );
         changed = true;
+      } else {
+        const curTs = Number(cur.updated_at ?? 0);
+        const incomingIsNewer = incomingTs >= curTs;
+        let existingProfile = cleanIncoming;
+        let parsedExisting = false;
+        try {
+          existingProfile = sanitizeProfileState(JSON.parse(String(cur.profile_json)), 15, now);
+          parsedExisting = true;
+        } catch {
+          parsedExisting = false;
+        }
+        const merged = parsedExisting
+          ? mergeProfilesForSync(existingProfile, cleanIncoming, incomingIsNewer, now)
+          : cleanIncoming;
+        const nextTs = Math.max(curTs, incomingTs);
+        const serializedMerged = JSON.stringify(merged);
+        const shouldPersist =
+          incomingIsNewer || !parsedExisting || serializedMerged !== JSON.stringify(existingProfile);
+        if (shouldPersist) {
+          this.ctx.storage.sql.exec(
+            `INSERT INTO player_profile (id, profile_json, updated_at)
+             VALUES (1, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET profile_json = excluded.profile_json, updated_at = excluded.updated_at`,
+            serializedMerged,
+            nextTs,
+          );
+          changed = true;
+        }
       }
     }
 

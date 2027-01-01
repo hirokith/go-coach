@@ -284,6 +284,16 @@ export interface BoardSelectionContext {
   }>;
 }
 
+export interface PracticeGameRecord {
+  gameId: string;
+  settledAt: number;
+  /** 结算时玩家本地日历日 YYYY-MM-DD（跨时区与 Worker UTC 同步时保留玩家日历口径） */
+  dayKey?: string;
+  opponentKyu: number;
+  outcome: 'win' | 'loss' | 'draw';
+  moveCount: number;
+}
+
 export interface PlayerProfileState {
   currentKyu: number;
   wins: number;
@@ -291,4 +301,12 @@ export interface PlayerProfileState {
   streak: number;
   bestKyu: number | null;
   mistakeTagCounts: Record<string, number>;
+  /** 最近最多 100 条 ≥10 手 AI 正式终局精简记录（按 gameId 幂等，settledAt 固定） */
+  practiceHistory?: PracticeGameRecord[];
+  /** 精简按日有效修行局数（本地 YYYY-MM-DD -> 局数，最多保留最近 1500 个活跃日，支持多年连续天数与热力图） */
+  practiceDailyCounts?: Record<string, number>;
+  /** 历史最长连续修行天数（跨裁剪保留最高纪录） */
+  bestPracticeStreakDays?: number;
+  /** 历史最高 AI 连胜纪录（用于长线连胜成就与兼容回溯） */
+  bestWinStreak?: number;
 }

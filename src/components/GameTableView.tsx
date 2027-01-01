@@ -1085,8 +1085,10 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
           resultCode={scoringState.resultCode}
           resultMarginAbs={scoringState.resultMarginAbs}
           score={scoringState.score}
+          growthFeedback={scoringState.growthFeedback}
           onConfirmScore={onConfirmManualScore}
           onCancelConfirm={onCancelConfirmScore}
+          onStartNewGame={onOpenNewGame}
           onRequestGameSummary={() => {
             onSetCoachDrawerOpen(true);
             onRequestGameSummary();
