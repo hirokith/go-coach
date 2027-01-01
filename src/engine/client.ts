@@ -15,6 +15,11 @@ export interface EngineReadyStatus {
   humanModelName: string | null;
 }
 
+export interface AnalyzeFourWayOptions {
+  interactive?: boolean;
+  onTiming?: (timing: { totalMs: number; computeMs: number }) => void;
+}
+
 export class EngineRequestCancelledError extends Error {
   readonly requestId: string;
   constructor(requestId: string) {
@@ -39,9 +44,11 @@ export class KataGoClient19 {
     string,
     {
       reqType: EngineWorkerReqType;
+      sentAt: number;
       resolve: (val: unknown) => void;
       reject: (err: Error) => void;
       onScanProgress?: (completed: number, total: number) => void;
+      onTiming?: (timing: { totalMs: number; computeMs: number }) => void;
     }
   >();
   private progressListeners = new Set<(p: ModelLoadProgress) => void>();
@@ -105,13 +112,13 @@ export class KataGoClient19 {
         return;
       }
       if (msg.type === 'error') reportDiagnostic('engine', msg.message);
-      checkpoint({ phase: 'idle' });
       if (msg.type === 'cancelled') {
         const item = this.pending.get(msg.id);
         if (item) {
           this.pending.delete(msg.id);
           item.reject(new EngineRequestCancelledError(msg.id));
         }
+        if (this.pending.size === 0) checkpoint({ phase: 'idle' });
         return;
       }
       if (msg.type === 'error') {
@@ -120,11 +127,16 @@ export class KataGoClient19 {
           this.pending.delete(msg.id);
           item.reject(new Error(msg.message));
         }
+        if (this.pending.size === 0) checkpoint({ phase: 'idle' });
         return;
       }
       const entry = this.pending.get(msg.id);
-      if (!entry) return;
+      if (!entry) {
+        if (this.pending.size === 0) checkpoint({ phase: 'idle' });
+        return;
+      }
       this.pending.delete(msg.id);
+      if (this.pending.size === 0) checkpoint({ phase: 'idle' });
       if (msg.type === 'ready') {
         entry.resolve({
           backend: msg.backend,
@@ -136,6 +148,9 @@ export class KataGoClient19 {
       } else if (msg.type === 'analyze_done') {
         entry.resolve(msg.analysis);
       } else if (msg.type === 'four_way_done') {
+        const totalMs = Math.max(0, Math.round(performance.now() - entry.sentAt));
+        const computeMs = Math.max(0, Math.min(totalMs, Math.round(msg.computeMs ?? totalMs)));
+        entry.onTiming?.({ totalMs, computeMs });
         entry.resolve(msg.reads);
       } else if (msg.type === 'scan_game_crux_done') {
         entry.resolve({ candidates: msg.candidates, curve: msg.curve } satisfies ScanGameCruxResult19);
@@ -154,6 +169,7 @@ export class KataGoClient19 {
     payload: DistributiveOmit<Exclude<EngineWorkerRequest, { type: 'cancel' }>, 'id'>,
     callbacks?: {
       onScanProgress?: (completed: number, total: number) => void;
+      onTiming?: (timing: { totalMs: number; computeMs: number }) => void;
     },
   ): { id: string; promise: Promise<T> } {
     const w = this.ensureWorker();
@@ -161,9 +177,11 @@ export class KataGoClient19 {
     const promise = new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
         reqType: payload.type,
+        sentAt: performance.now(),
         resolve: (val) => resolve(val as T),
         reject,
         onScanProgress: callbacks?.onScanProgress,
+        onTiming: callbacks?.onTiming,
       });
       w.postMessage({ ...payload, id } as EngineWorkerRequest);
     });
@@ -202,16 +220,21 @@ export class KataGoClient19 {
     kyu = 15,
     fast = false,
     withBestBranch = false,
+    options?: AnalyzeFourWayOptions,
   ): { id: string; promise: Promise<FourWayReads19> } {
-    return this.sendRequest<FourWayReads19>({
-      type: 'analyze_four_way',
-      beforeRecipe,
-      move,
-      visits,
-      kyu,
-      fast,
-      withBestBranch,
-    });
+    return this.sendRequest<FourWayReads19>(
+      {
+        type: 'analyze_four_way',
+        beforeRecipe,
+        move,
+        visits,
+        kyu,
+        fast,
+        withBestBranch,
+        ...(options?.interactive ? { interactive: true } : {}),
+      },
+      options?.onTiming ? { onTiming: options.onTiming } : undefined,
+    );
   }
 
   scanGameCrux(

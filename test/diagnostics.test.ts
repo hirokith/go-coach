@@ -83,3 +83,35 @@ it('increments consecutive restarts only during a short foreground window', asyn
     expect(JSON.parse(sent.at(-1)!)).toMatchObject({ kind: 'interrupted', repeats: i });
   }
 });
+
+it('reports slow_drill events with total/compute durations under opt-out and dedup controls', async () => {
+  const d = await import('../src/platform/diagnostics');
+  d.startDiagnostics();
+  d.checkpoint({ view: 'review', move: 15, backend: 'webgpu' });
+  d.reportSlowDrill(d.SLOW_DRILL_THRESHOLD_MS - 1, 50);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent).toEqual([]);
+
+  d.reportSlowDrill(2450, 95);
+  d.reportSlowDrill(3100, 120);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent).toHaveLength(1);
+  const parsed = JSON.parse(sent[0]!);
+  expect(isDiagnostic(parsed)).toBe(true);
+  expect(parsed).toMatchObject({
+    kind: 'slow_drill',
+    phase: 'analyze_four_way',
+    durationMs: 2450,
+    computeMs: 95,
+    fault: 'none',
+  });
+  expect(sent[0]).not.toMatch(/sgf|coord|email|user/i);
+
+  d.setDiagnosticsEnabled(false);
+  vi.resetModules();
+  const next = await import('../src/platform/diagnostics');
+  next.startDiagnostics();
+  next.reportSlowDrill(5000, 200);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(sent).toHaveLength(1);
+});

@@ -38,6 +38,7 @@ import {
 import type { GameTree19 } from '../core/sgf';
 import { type FactCacheEntry, goToMainLineMove } from '../core/workbenchHelpers';
 import type { EngineReadyStatus, KataGoClient19 } from '../engine/client';
+import { reportSlowDrill } from '../platform/diagnostics';
 import type { EvaluateMoveNodeFn } from './useCoachActions';
 import type { PresentationPlaybackState } from './usePresentationSlides';
 
@@ -124,7 +125,18 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
   drillStateRef.current = drillState;
   const attemptEpochRef = useRef(0);
   const evaluatingRef = useRef(false);
+  const activeAttemptReqIdRef = useRef<string | null>(null);
   const deepFetchedKeysRef = useRef<Set<string>>(new Set());
+
+  const cancelActiveAttempt = useCallback(() => {
+    const reqId = activeAttemptReqIdRef.current;
+    activeAttemptReqIdRef.current = null;
+    if (reqId) {
+      engineRef?.current?.cancel?.(reqId);
+    }
+  }, [engineRef]);
+
+  useEffect(() => () => cancelActiveAttempt(), [cancelActiveAttempt]);
 
   const resolveParentNode = useCallback(
     (ds: DrillSessionState) => {
@@ -177,8 +189,9 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       prevSessionKeyRef.current = activeSessionKey;
       attemptEpochRef.current += 1;
       evaluatingRef.current = false;
+      cancelActiveAttempt();
     }
-  }, [activeSessionKey]);
+  }, [activeSessionKey, cancelActiveAttempt]);
 
   useEffect(() => {
     const ds = drillStateRef.current;
@@ -266,6 +279,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     if (deepFetchedKeysRef.current.has(activeSessionKey)) return;
 
     deepFetchedKeysRef.current.add(activeSessionKey);
+    const abortController = new AbortController();
     let cancelled = false;
     let settled = false;
     void evaluateMoveNodeRef
@@ -274,6 +288,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         requireDeep: true,
         visits: 32,
         withBestBranch: true,
+        signal: abortController.signal,
       })
       .then((deepFact) => {
         settled = true;
@@ -287,6 +302,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
 
     return () => {
       cancelled = true;
+      abortController.abort();
       if (!settled) {
         deepFetchedKeysRef.current.delete(activeSessionKey);
       }
@@ -394,9 +410,27 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       if (coord !== current.expectedCoord && engineRef?.current && engineReady) {
         evaluatingRef.current = true;
         setDrillState((prev) => (prev ? { ...prev, evaluatingAttempt: true } : null));
+        const attemptStartMs = performance.now();
+        let timing: { totalMs: number; computeMs: number } | null = null;
+        let activeReqId: string | null = null;
         try {
           const beforeRecipe = treeRef.current.recipe(parentNd);
-          const { promise } = engineRef.current.analyzeFourWay(beforeRecipe, p, 1, kyu, true);
+          const { id, promise } = engineRef.current.analyzeFourWay(
+            beforeRecipe,
+            p,
+            1,
+            kyu,
+            true,
+            false,
+            {
+              interactive: true,
+              onTiming: (t) => {
+                timing = t;
+              },
+            },
+          );
+          activeReqId = id;
+          activeAttemptReqIdRef.current = id;
           const reads = await promise;
           if (
             attemptEpochRef.current !== myEpoch ||
@@ -404,6 +438,11 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           ) {
             return;
           }
+          const finalTiming = timing ?? {
+            totalMs: Math.max(0, Math.round(performance.now() - attemptStartMs)),
+            computeMs: 0,
+          };
+          reportSlowDrill(finalTiming.totalMs, finalTiming.computeMs);
           const afterBoard = parentNd.board.clone();
           afterBoard.play(p);
           tryFact = buildMoveFactSheet19({
@@ -418,6 +457,9 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
         } catch {
           tryFact = null;
         } finally {
+          if (activeReqId && activeAttemptReqIdRef.current === activeReqId) {
+            activeAttemptReqIdRef.current = null;
+          }
           if (attemptEpochRef.current === myEpoch) {
             evaluatingRef.current = false;
           }
@@ -635,6 +677,9 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
   const handleDrillReveal = useCallback(() => {
     const current = drillStateRef.current;
     if (!current) return;
+    attemptEpochRef.current += 1;
+    evaluatingRef.current = false;
+    cancelActiveAttempt();
     const explanation =
       current.explanation ??
       buildFullExplanation19({
@@ -657,11 +702,12 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     setHintCoord?.(null);
     setDrillState(nextRevealed);
     onRevealOverlay?.(nextRevealed);
-  }, [onRevealOverlay, setHintCoord]);
+  }, [cancelActiveAttempt, onRevealOverlay, setHintCoord]);
 
   const handleDrillRetry = useCallback(() => {
     attemptEpochRef.current += 1;
     evaluatingRef.current = false;
+    cancelActiveAttempt();
     if (!drillStateRef.current) return;
     setPresentationState(null);
     setBoardDemo(null);
@@ -686,7 +732,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           }
         : null,
     );
-  }, [setBoardDemo, setHintCoord, setPresentationState, setSelectedPoints, setSpotlightCoord]);
+  }, [cancelActiveAttempt, setBoardDemo, setHintCoord, setPresentationState, setSelectedPoints, setSpotlightCoord]);
 
   const handleDrillPlaySolution = useCallback(() => {
     const current = drillStateRef.current;
@@ -713,6 +759,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     if (!current) return;
     attemptEpochRef.current += 1;
     evaluatingRef.current = false;
+    cancelActiveAttempt();
     const targetMove = current.mistakeMoveNum;
     const targetGame = current.mistakeGameId;
     setDrillState(null);
@@ -726,6 +773,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     bumpTree();
   }, [
     bumpTree,
+    cancelActiveAttempt,
     factsMapRef,
     setActiveFact,
     setActiveView,
@@ -741,6 +789,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     if (!returnTo) return;
     attemptEpochRef.current += 1;
     evaluatingRef.current = false;
+    cancelActiveAttempt();
     const tree = treeRef.current;
     const targetGame = current.mistakeGameId;
     setDrillState(null);
@@ -783,6 +832,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     bumpTree();
   }, [
     bumpTree,
+    cancelActiveAttempt,
     factsMapRef,
     setActiveFact,
     setActiveView,
@@ -800,6 +850,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       abortAiInFlight();
       attemptEpochRef.current += 1;
       evaluatingRef.current = false;
+      cancelActiveAttempt();
       setPresentationState(null);
       setBoardDemo(null);
       setHintCoord?.(null);
@@ -817,6 +868,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     },
     [
       abortAiInFlight,
+      cancelActiveAttempt,
       currentKyuRef,
       gameId,
       getCurrentGameTitle,
@@ -834,19 +886,21 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
     if (!current) return;
     attemptEpochRef.current += 1;
     evaluatingRef.current = false;
+    cancelActiveAttempt();
     const mistakeNodeId = current.mistakeNodeId ?? treeRef.current.current.id;
     setDrillState(null);
     setHintCoord?.(null);
     setPresentationState(null);
     setBoardDemo(null);
     onKeepOriginalLiveMistake?.(mistakeNodeId);
-  }, [onKeepOriginalLiveMistake, setBoardDemo, setHintCoord, setPresentationState, treeRef]);
+  }, [cancelActiveAttempt, onKeepOriginalLiveMistake, setBoardDemo, setHintCoord, setPresentationState, treeRef]);
 
   const enterDrillAtNode = useCallback(
     (nextState: DrillSessionState, parentNodeId: string) => {
       abortAiInFlight();
       attemptEpochRef.current += 1;
       evaluatingRef.current = false;
+      cancelActiveAttempt();
       const tree = treeRef.current;
       const current = drillStateRef.current;
       const returnTo =
@@ -884,6 +938,7 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       abortAiInFlight,
       activeView,
       bumpTree,
+      cancelActiveAttempt,
       setActiveView,
       setAnnotateMode,
       setBoardDemo,
