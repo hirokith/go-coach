@@ -23,6 +23,7 @@ import {
   clampKyu,
   type OpponentMode,
   type PlayerColor,
+  type PlayGuidanceMode,
   STRONGEST_KYU,
   WEAKEST_KYU,
 } from '../../shared/types';
@@ -37,9 +38,11 @@ export interface NewGameDialogProps {
   playerColor: PlayerColor;
   handicap: number;
   defaultRuleset?: GoRuleset;
+  playGuidanceMode?: PlayGuidanceMode;
   onClose: () => void;
   onStartNewGame: (opts: {
     opponentMode?: OpponentMode;
+    guidanceMode?: PlayGuidanceMode;
     kyu: number;
     playerColor: PlayerColor;
     handicap: number;
@@ -56,12 +59,14 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
   playerColor,
   handicap,
   defaultRuleset = 'chinese',
+  playGuidanceMode = 'guided',
   onClose,
   onStartNewGame,
 }) => {
   const { t } = useTranslation();
   const locale = useAppLocale();
   const [draftMode, setDraftMode] = useState<OpponentMode>('ai');
+  const [draftGuidanceMode, setDraftGuidanceMode] = useState<PlayGuidanceMode>(playGuidanceMode);
   const [draftKyu, setDraftKyu] = useState(currentKyu);
   const [draftColor, setDraftColor] = useState<ColorChoice>(playerColor);
   const [draftHandicap, setDraftHandicap] = useState(handicap);
@@ -70,12 +75,13 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
   useEffect(() => {
     if (open) {
       setDraftMode('ai');
+      setDraftGuidanceMode(playGuidanceMode);
       setDraftKyu(currentKyu);
       setDraftColor(playerColor);
       setDraftHandicap(handicap);
       setDraftRuleset(defaultRuleset);
     }
-  }, [open, currentKyu, playerColor, handicap, defaultRuleset]);
+  }, [open, currentKyu, playerColor, handicap, defaultRuleset, playGuidanceMode]);
 
   const effectiveKomi = getDefaultKomiForRuleset(draftRuleset, draftHandicap);
 
@@ -84,6 +90,7 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
     if (draftMode === 'human') {
       onStartNewGame({
         opponentMode: 'human',
+        guidanceMode: draftGuidanceMode,
         kyu: draftKyu,
         playerColor: 'black',
         handicap: draftHandicap,
@@ -97,6 +104,7 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
       draftColor === 'random' ? (Math.random() < 0.5 ? 'black' : 'white') : draftColor;
     onStartNewGame({
       opponentMode: 'ai',
+      guidanceMode: draftGuidanceMode,
       kyu: draftKyu,
       playerColor: resolvedColor,
       handicap: draftHandicap,
@@ -141,10 +149,42 @@ export const NewGameDialog: React.FC<NewGameDialogProps> = ({
           value={draftMode}
           onChange={setDraftMode}
           options={[
-            { value: 'ai', label: t('newGame.aiMode'), sublabel: t('newGame.aiModeDesc') },
+            {
+              value: 'ai',
+              label: draftGuidanceMode === 'match' ? t('newGame.aiModeMatch') : t('newGame.aiMode'),
+              sublabel:
+                draftGuidanceMode === 'match'
+                  ? t('newGame.aiModeMatchDesc')
+                  : t('newGame.aiModeDesc'),
+            },
             { value: 'human', label: t('newGame.humanMode'), sublabel: t('newGame.humanModeDesc') },
           ]}
         />
+
+        {/* 指导棋 / 对战模式令牌（独立于 AI/双人、等级与规则） */}
+        <div className="space-y-1.5">
+          <span className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
+            {t('newGame.guidanceModeLabel')}
+          </span>
+          <GameTokenPicker
+            ariaLabel={t('newGame.guidanceModeAria')}
+            columnsClass="grid-cols-2"
+            value={draftGuidanceMode}
+            onChange={setDraftGuidanceMode}
+            options={[
+              {
+                value: 'guided',
+                label: t('newGame.guidedMode'),
+                sublabel: t('newGame.guidedModeDesc'),
+              },
+              {
+                value: 'match',
+                label: t('newGame.matchMode'),
+                sublabel: t('newGame.matchModeDesc'),
+              },
+            ]}
+          />
+        </div>
 
         {draftMode === 'ai' && (
           <>

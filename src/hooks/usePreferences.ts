@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { type AppLocale, getDefaultRulesetForLocale } from '../../shared/i18n';
 import { type GoRuleset, isGoRuleset } from '../../shared/rules';
+import { isPlayGuidanceMode, type PlayGuidanceMode } from '../../shared/types';
 import { isSoundEnabled, setSoundEnabled } from '../core/gameSound';
 import {
   applyThemeToDocument,
@@ -25,6 +26,10 @@ export function usePreferences() {
     const saved = readStorageString(STORAGE_KEYS.defaultRuleset, '');
     if (isGoRuleset(saved)) return saved;
     return getDefaultRulesetForLocale(getActiveLocale());
+  });
+  const [playGuidanceMode, setPlayGuidanceModeState] = useState<PlayGuidanceMode>(() => {
+    const saved = readStorageString(STORAGE_KEYS.playGuidanceMode, '');
+    return isPlayGuidanceMode(saved) ? saved : 'guided';
   });
   const [themeMode, setThemeMode] = useState<GoThemeMode>(() => loadThemeMode());
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
@@ -115,6 +120,11 @@ export function usePreferences() {
     setDefaultRulesetState(next);
   }, []);
 
+  const handleChangePlayGuidanceMode = useCallback((next: PlayGuidanceMode) => {
+    writeStorageString(STORAGE_KEYS.playGuidanceMode, next);
+    setPlayGuidanceModeState(next);
+  }, []);
+
   const hasExplicitLocale = readStoredExplicitLocale() !== null;
 
   return {
@@ -123,6 +133,8 @@ export function usePreferences() {
     handleChangeLocale,
     defaultRuleset,
     handleChangeDefaultRuleset,
+    playGuidanceMode,
+    handleChangePlayGuidanceMode,
     themeMode,
     handleToggleTheme,
     handleChangeTheme,

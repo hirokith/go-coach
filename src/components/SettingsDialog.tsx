@@ -28,6 +28,7 @@ import {
 } from '../../shared/i18n';
 import { KOKORO_VOICE_OPTIONS, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
 import { GO_RULESETS, type GoRuleset } from '../../shared/rules';
+import type { PlayGuidanceMode } from '../../shared/types';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
 import { diagnosticsEnabled, setDiagnosticsEnabled } from '../platform/diagnostics';
 import { useAppLocale } from '../i18n';
@@ -41,6 +42,8 @@ export interface SettingsDialogProps {
   onChangeLocale?: (locale: AppLocale) => void;
   defaultRuleset?: GoRuleset;
   onChangeDefaultRuleset?: (ruleset: GoRuleset) => void;
+  playGuidanceMode?: PlayGuidanceMode;
+  onChangePlayGuidanceMode?: (mode: PlayGuidanceMode) => void;
   passcode: string;
   confirmTap: boolean;
   showLiberties: boolean;
@@ -81,6 +84,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onChangeLocale,
   defaultRuleset = 'chinese',
   onChangeDefaultRuleset,
+  playGuidanceMode = 'guided',
+  onChangePlayGuidanceMode,
   passcode,
   confirmTap,
   showLiberties,
@@ -185,6 +190,33 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 />
               </div>
             )}
+          </div>
+        )}
+
+        {/* 下棋模式（局中实时切换并记住选择） */}
+        {onChangePlayGuidanceMode && (
+          <div className="space-y-1.5 border-b border-[var(--go-line)] pb-3.5">
+            <span className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
+              {t('settings.guidanceModeLabel')}
+            </span>
+            <GameTokenPicker
+              ariaLabel={t('settings.guidanceModeAria')}
+              columnsClass="grid-cols-2"
+              value={playGuidanceMode}
+              onChange={onChangePlayGuidanceMode}
+              options={[
+                {
+                  value: 'guided',
+                  label: t('newGame.guidedMode'),
+                  sublabel: t('newGame.guidedModeDesc'),
+                },
+                {
+                  value: 'match',
+                  label: t('newGame.matchMode'),
+                  sublabel: t('newGame.matchModeDesc'),
+                },
+              ]}
+            />
           </div>
         )}
 

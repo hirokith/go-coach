@@ -56,6 +56,7 @@ import {
   type OpponentMode,
   type PlayerColor,
   type PlayerProfileState,
+  type PlayGuidanceMode,
   STRONGEST_KYU,
   WEAKEST_KYU,
 } from '../../shared/types';
@@ -69,7 +70,7 @@ import { useAppLocale } from '../i18n';
 import { BrandLogoIcon } from './BrandLogoIcon';
 import { CharacterAvatar } from './CharacterAvatar';
 import { MiniBoardThumbnail } from './MiniBoardThumbnail';
-import { CornerFiligree } from './ui/GameModalShell';
+import { CornerFiligree, GameTokenPicker } from './ui/GameModalShell';
 import { Button, IconButton, TouchTarget } from './ui/TouchControls';
 
 export interface HomeViewProps {
@@ -85,6 +86,8 @@ export interface HomeViewProps {
   onToggleSound: () => void;
   onOpenSettings: () => void;
   defaultRuleset?: GoRuleset;
+  playGuidanceMode?: PlayGuidanceMode;
+  onChangePlayGuidanceMode?: (mode: PlayGuidanceMode) => void;
   onChangeLocale?: (locale: AppLocale) => void;
   accountLabel?: string;
   accountAvatarUrl?: string | null;
@@ -93,6 +96,7 @@ export interface HomeViewProps {
   onOpenAccount?: () => void;
   onStartQuickGame: (opts: {
     opponentMode?: OpponentMode;
+    guidanceMode?: PlayGuidanceMode;
     kyu: number;
     playerColor: PlayerColor;
     handicap: number;
@@ -163,6 +167,7 @@ export function HomeView(props: HomeViewProps) {
       draftColor === 'random' ? (Math.random() < 0.5 ? 'black' : 'white') : draftColor;
     props.onStartQuickGame({
       opponentMode: 'ai',
+      guidanceMode: props.playGuidanceMode ?? 'guided',
       kyu: draftKyu,
       playerColor: resolvedColor,
       handicap: 0,
@@ -499,7 +504,16 @@ export function HomeView(props: HomeViewProps) {
 
           <div>
             <div className="flex items-center gap-2.5">
-              <span className="go-seal px-2 py-1.5 text-xs font-bold">{t('home.aiCoachSeal')}</span>
+              <span
+                className={[
+                  'px-2 py-1.5 text-xs font-bold',
+                  props.playGuidanceMode === 'match' ? 'go-seal-gold' : 'go-seal',
+                ].join(' ')}
+              >
+                {props.playGuidanceMode === 'match'
+                  ? t('home.matchSeal')
+                  : t('home.aiCoachSeal')}
+              </span>
               <div>
                 <h2 className="go-font-display text-xl font-bold tracking-wider text-[var(--go-text-1)]">
                   {t('home.aiCoachCardTitle')}
@@ -592,6 +606,28 @@ export function HomeView(props: HomeViewProps) {
                 );
               })}
             </div>
+          </div>
+
+          {/* 指导棋 / 对战模式选择 */}
+          <div className="space-y-1.5">
+            <GameTokenPicker
+              ariaLabel={t('newGame.guidanceModeAria')}
+              columnsClass="grid-cols-2"
+              value={props.playGuidanceMode ?? 'guided'}
+              onChange={(mode) => props.onChangePlayGuidanceMode?.(mode)}
+              options={[
+                {
+                  value: 'guided',
+                  label: t('newGame.guidedMode'),
+                  sublabel: t('newGame.guidedModeDesc'),
+                },
+                {
+                  value: 'match',
+                  label: t('newGame.matchMode'),
+                  sublabel: t('newGame.matchModeDesc'),
+                },
+              ]}
+            />
           </div>
 
           <Button

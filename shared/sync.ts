@@ -3,7 +3,7 @@
  */
 import type { AppLocale, GameResultReason } from './i18n';
 import type { GoRuleset } from './rules';
-import type { OpponentMode, PlayerColor, PlayerProfileState } from './types';
+import type { OpponentMode, PlayerColor, PlayerProfileState, PlayGuidanceMode } from './types';
 
 export interface SyncedPreferences {
   themeMode?: 'night' | 'day';
@@ -12,6 +12,7 @@ export interface SyncedPreferences {
   showMoveNumbers?: boolean;
   locale?: AppLocale;
   defaultRuleset?: GoRuleset;
+  playGuidanceMode?: PlayGuidanceMode;
   updatedAt: number;
 }
 

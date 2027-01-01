@@ -62,6 +62,7 @@ export interface UseScoringAndJudgmentOptions {
   setRecentGames: Dispatch<SetStateAction<RecentGameEntry[]>>;
   gameEpochRef?: MutableRefObject<number>;
   beginAnalyzing?: (delayMs?: number) => () => void;
+  guidanceDisabledRef?: MutableRefObject<boolean>;
   setAnalyzingMove: Dispatch<SetStateAction<boolean>>;
   onClearBoardOverlays: () => void;
   onSnapshotSaved: (gameId: string, sgf: string) => void;
@@ -94,6 +95,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     setRecentGames,
     gameEpochRef,
     beginAnalyzing,
+    guidanceDisabledRef,
     setAnalyzingMove,
     onClearBoardOverlays,
     onSnapshotSaved,
@@ -123,6 +125,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
 
   const refreshTerritoryJudgment = useCallback(
     async (node: GameNode19) => {
+      if (guidanceDisabledRef?.current) return;
       const tree = treeRef.current;
       const cacheKey = `${gameId}:${node.id}`;
       const cached = judgmentCacheRef.current.get(cacheKey);
@@ -173,6 +176,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         activeJudgmentReqIdRef.current = id;
         const an = await promise;
         if (activeJudgmentReqIdRef.current === id) activeJudgmentReqIdRef.current = null;
+        if (guidanceDisabledRef?.current) return;
         if (judgmentReqEpochRef.current !== myEpoch) return;
         if (gameEpochRef && gameEpochRef.current !== myGameEpoch) return;
         const next = buildTerritoryJudgment19({
@@ -197,16 +201,21 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         }
       }
     },
-    [currentKyuRef, engineReady, engineRef, gameEpochRef, gameId, treeRef],
+    [currentKyuRef, engineReady, engineRef, gameEpochRef, gameId, guidanceDisabledRef, treeRef],
   );
 
   const handleToggleTerritoryJudgment = useCallback(() => {
     if (judgmentOpen) {
       judgmentReqEpochRef.current += 1;
+      if (activeJudgmentReqIdRef.current) {
+        engineRef.current?.cancel(activeJudgmentReqIdRef.current);
+        activeJudgmentReqIdRef.current = null;
+      }
       setJudgmentOpen(false);
       setJudgmentLoading(false);
       return;
     }
+    if (guidanceDisabledRef?.current) return;
     onClearBoardOverlays();
     setScoringState((prev) =>
       prev ? (prev.mode === 'finished' ? { ...prev, overlayVisible: false } : null) : null,
