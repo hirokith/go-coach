@@ -1,3 +1,4 @@
+import { notePwaUpdate } from '../platform/diagnostics';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type BeforeInstallPromptEvent,
@@ -92,6 +93,7 @@ export function usePwa(): PwaState {
     const triggerReload = () => {
       if (reloadingRef.current) return;
       reloadingRef.current = true;
+      notePwaUpdate();
       window.location.reload();
     };
 
@@ -221,6 +223,7 @@ export function usePwa(): PwaState {
     }
     if (!reloadingRef.current) {
       reloadingRef.current = true;
+      notePwaUpdate();
       window.location.reload();
     }
   }, []);

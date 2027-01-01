@@ -11,6 +11,7 @@ import * as tf from '@tensorflow/tfjs';
 import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
 import '@tensorflow/tfjs-backend-webgpu';
 
+import type { DiagnosticEvent } from '../../shared/diagnostics';
 import { kyuToHumanSlProfile } from '../../shared/types';
 import { BLACK, PASS, type StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
@@ -91,6 +92,10 @@ export type EngineWorkerRequest =
     };
 
 export type EngineWorkerResponse =
+  | { type: 'backend'; backend: DiagnosticEvent['backend'] }
+  | { type: 'task'; phase: DiagnosticEvent['phase'] }
+  | { type: 'memory'; tensors: number; tensorMiB: number; gpuMiB: number }
+  | { type: 'gpu_lost' }
   | {
       type: 'progress';
       progress: ModelLoadProgress;
@@ -165,6 +170,17 @@ async function selectBestTfBackend(): Promise<{ backend: string; gpu: boolean }>
       const ok = await tf.setBackend(b);
       if (!ok) continue;
       await tf.ready();
+      post({ type: 'backend', backend: b });
+      if (b === 'webgl') {
+        const gl = (tf.backend() as { gpgpu?: { gl?: WebGLRenderingContext } }).gpgpu?.gl;
+        gl?.canvas?.addEventListener('webglcontextlost', () => post({ type: 'gpu_lost' }), { once: true });
+      }
+      if (b === 'webgpu') {
+        const device = (tf.backend() as { device?: GPUDevice }).device;
+        void device?.lost?.then(info => {
+          if (info.reason !== 'destroyed') post({ type: 'gpu_lost' });
+        });
+      }
       return { backend: b, gpu: b === 'webgpu' || b === 'webgl' };
     } catch {
       // try next backend
@@ -257,6 +273,7 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
         const parsedMain = parseKataGoModel(mainBytes);
         mainNet = new KataGoTfNet19(parsedMain);
         mainEval = await warmUpNet(mainNet, gpu, 'main');
+        sampleMemory();
         post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'ready' } });
       } catch (err) {
         mainNet?.dispose();
@@ -310,6 +327,15 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
   }
 }
 
+// Sample between requests. These are TF.js counters, not OS resident memory.
+function sampleMemory() {
+  try {
+    const info = tf.memory() as ReturnType<typeof tf.memory> & { numBytesAllocatedInGPU?: number; numBytesInGPUAllocated?: number };
+    post({ type: 'memory', tensors: info.numTensors, tensorMiB: Math.round(info.numBytes / 1048576),
+      gpuMiB: Math.round((info.numBytesAllocatedInGPU ?? info.numBytesInGPUAllocated ?? 0) / 1048576) });
+  } catch { /* a lost backend may no longer expose counters */ }
+}
+
 self.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
   const msg = ev.data;
   // cancel 指令走带外即时标记，其余 GPU 推理任务严格按 FIFO 串行调度，杜绝并发争抢 GPU 导致简评滞后于 AI 落子
@@ -318,7 +344,10 @@ self.onmessage = (ev: MessageEvent<EngineWorkerRequest>) => {
     return;
   }
   taskQueue = taskQueue
-    .then(() => handleMessage(msg))
+    .then(async () => {
+      await handleMessage(msg);
+      sampleMemory();
+    })
     .catch((err) => {
       post({
         type: 'error',
@@ -335,11 +364,12 @@ function consumeCancellation(id: string): boolean {
   return true;
 }
 
-async function handleMessage(msg: EngineWorkerRequest): Promise<void> {
+async function handleMessage(msg: Exclude<EngineWorkerRequest, { type: 'cancel' }>): Promise<void> {
   if ('id' in msg && consumeCancellation(msg.id)) {
     return;
   }
 
+  post({ type: 'task', phase: msg.type });
   if (msg.type === 'init') {
     await ensureInitialized(msg);
     post({

@@ -217,11 +217,15 @@ describe('KataGoTfNet19 real CPU forward pass', () => {
     const global = new Float32Array(GLOBAL_CHANNELS);
     const meta = new Float32Array(192);
     fillHumanSlMeta19('rank_15k', 'black', meta);
+    const before = tf.memory().numTensors;
     const outputs = await net.evaluateBatch(spatial, global, [BLACK], meta);
     expect(outputs).toHaveLength(1);
     expect(outputs[0]!.policyLogits.length).toBe(AREA + 1);
     expect(outputs[0]!.blackOwnership.length).toBe(AREA);
     expect(Number.isFinite(outputs[0]!.blackWinProb)).toBe(true);
+    const repeated = await net.evaluateBatch(spatial, global, [BLACK], meta);
+    expect(repeated).toEqual(outputs);
+    expect(tf.memory().numTensors).toBe(before);
     net.dispose();
   });
 });

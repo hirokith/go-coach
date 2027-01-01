@@ -278,25 +278,32 @@ export class KataGoTfNet19 {
   private runBlocks(trunk: tf.Tensor4D, blocks: TfBlock[]): tf.Tensor4D {
     let x = trunk;
     for (const blk of blocks) {
-      if (blk.kind === 'ordinary') {
-        const a = bnAct(x, blk.preBN, blk.preAct);
-        const b = conv2d(a, blk.w1);
-        const c = bnAct(b, blk.midBN, blk.midAct);
-        x = x.add(conv2d(c, blk.w2)) as tf.Tensor4D;
-      } else if (blk.kind === 'gpool') {
-        const a = bnAct(x, blk.preBN, blk.preAct);
-        let reg = conv2d(a, blk.w1a);
-        const gp = gpool19(bnAct(conv2d(a, blk.w1b), blk.gpoolBN, blk.gpoolAct));
-        const gpBias = tf.matMul(gp, blk.w1r.w) as tf.Tensor2D;
-        reg = reg.add(gpBias.reshape([gpBias.shape[0], 1, 1, gpBias.shape[1]])) as tf.Tensor4D;
-        x = x.add(conv2d(bnAct(reg, blk.midBN, blk.midAct), blk.w2)) as tf.Tensor4D;
-      } else {
-        const a = bnAct(x, blk.preBN, blk.preAct);
-        let mid = conv2d(a, blk.preConv);
-        mid = this.runBlocks(mid, blk.blocks);
-        const c = bnAct(mid, blk.postBN, blk.postAct);
-        x = x.add(conv2d(c, blk.postConv)) as tf.Tensor4D;
-      }
+      // The outer tidy spans the whole network. End each block's scope here
+      // so TF.js can reuse intermediate GPU buffers during the same forward pass.
+      const input = x;
+      x = tf.tidy(() => {
+        if (blk.kind === 'ordinary') {
+          const a = bnAct(input, blk.preBN, blk.preAct);
+          const b = conv2d(a, blk.w1);
+          const c = bnAct(b, blk.midBN, blk.midAct);
+          return input.add(conv2d(c, blk.w2)) as tf.Tensor4D;
+        } else if (blk.kind === 'gpool') {
+          const a = bnAct(input, blk.preBN, blk.preAct);
+          let reg = conv2d(a, blk.w1a);
+          const gp = gpool19(bnAct(conv2d(a, blk.w1b), blk.gpoolBN, blk.gpoolAct));
+          const gpBias = tf.matMul(gp, blk.w1r.w) as tf.Tensor2D;
+          reg = reg.add(gpBias.reshape([gpBias.shape[0], 1, 1, gpBias.shape[1]])) as tf.Tensor4D;
+          return input.add(conv2d(bnAct(reg, blk.midBN, blk.midAct), blk.w2)) as tf.Tensor4D;
+        } else {
+          const a = bnAct(input, blk.preBN, blk.preAct);
+          let mid = conv2d(a, blk.preConv);
+          mid = this.runBlocks(mid, blk.blocks);
+          const c = bnAct(mid, blk.postBN, blk.postAct);
+          return input.add(conv2d(c, blk.postConv)) as tf.Tensor4D;
+        }
+      });
+      // Only intermediate outputs belong to this loop. The caller owns trunk.
+      if (input !== trunk) input.dispose();
     }
     return x;
   }

@@ -195,6 +195,8 @@ const zhCN = {
     appStatusLabel: '应用与连接状态',
     standaloneMode: '独立应用 (PWA)',
     browserMode: '浏览器窗口',
+    diagnostics: '发送故障诊断',
+    diagnosticsDesc: '帮助排查闪退和更新重载。仅发送设备类型、版本、手数与运行状态，不含棋谱和账号。',
     updateNow: '立即更新',
   },
   game: {

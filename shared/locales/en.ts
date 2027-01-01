@@ -196,6 +196,8 @@ const en: AppMessages = {
     appStatusLabel: 'App & Network Status',
     standaloneMode: 'PWA Standalone',
     browserMode: 'Browser Tab',
+    diagnostics: 'Send diagnostics',
+    diagnosticsDesc: 'Report errors and update reloads with device class, version, move number and runtime data. No game records or account details.',
     updateNow: 'Update Now',
   },
   game: {

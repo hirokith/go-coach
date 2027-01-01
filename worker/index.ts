@@ -7,6 +7,7 @@
  * 2. `/api/session/:gameId/*`：家庭访问口令（FAMILY_PASSCODE）鉴权后路由至对应 `GameCoachDO`；
  * 3. 静态 PWA 资源转发并注入 `COOP/COEP` 隔离头，确保 WASM 多线程加速可用。
  */
+import { isDiagnostic } from '../shared/diagnostics';
 import { resolveAllowedFontPath } from '../shared/fontAssetKeys';
 import {
   type AllowedKokoroHfTarget,
@@ -166,6 +167,31 @@ function streamAndCacheTarget(
 export default {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === '/api/diagnostics') {
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      if (request.headers.get('Origin') !== url.origin ||
+          request.headers.get('Content-Type') !== 'application/json') {
+        return new Response(null, { status: 403 });
+      }
+      if (!env.DB || !env.DIAGNOSTIC_LIMIT) return new Response(null, { status: 503 });
+      const limit = await env.DIAGNOSTIC_LIMIT.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' });
+      if (!limit.success) return new Response(null, { status: 429 });
+      const body = request.body && await readStreamWithLimit(request.body, 1024);
+      if (!body) return new Response(null, { status: 413 });
+      let event: unknown;
+      try {
+        event = JSON.parse(new TextDecoder().decode(body));
+      } catch {
+        return new Response(null, { status: 400 });
+      }
+      if (!isDiagnostic(event) || Math.abs(event.at - Date.now()) > 86400000) {
+        return new Response(null, { status: 400 });
+      }
+      await env.DB.prepare('INSERT INTO client_diagnostics (id, event) VALUES (?, ?) ON CONFLICT(id) DO NOTHING')
+        .bind(event.id, JSON.stringify(event)).run();
+      return new Response(null, { status: 204 });
+    }
 
     // CORS 预检（支持本地 Vite 5173 直连 Wrangler 8787 调试）
     if (request.method === 'OPTIONS') {

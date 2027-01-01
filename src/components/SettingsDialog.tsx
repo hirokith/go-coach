@@ -29,6 +29,7 @@ import {
 import { KOKORO_VOICE_OPTIONS, type KokoroVoiceId } from '../../shared/kokoroModelKeys';
 import { GO_RULESETS, type GoRuleset } from '../../shared/rules';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
+import { diagnosticsEnabled, setDiagnosticsEnabled } from '../platform/diagnostics';
 import { useAppLocale } from '../i18n';
 import { GameModalShell, GameSwitch, GameTokenPicker } from './ui/GameModalShell';
 import { BoardPerspectiveIcon } from './ui/GoIcons';
@@ -114,6 +115,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onClearModelCache,
 }) => {
   const { t } = useTranslation();
+  const [diagnostics, setDiagnostics] = React.useState(diagnosticsEnabled);
   const hookLocale = useAppLocale();
   const activeLocale = propLocale ?? hookLocale;
   const mainFileRef = useRef<HTMLInputElement>(null);
@@ -240,6 +242,15 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             onChange={onToggleConfirmTap}
             label={t('settings.confirmTapLabel')}
             description={t('settings.confirmTapDesc')}
+          />
+          <GameSwitch
+            checked={diagnostics}
+            onChange={(enabled) => {
+              setDiagnosticsEnabled(enabled);
+              setDiagnostics(enabled);
+            }}
+            label={t('settings.diagnostics')}
+            description={t('settings.diagnosticsDesc')}
           />
           <GameSwitch
             checked={showLiberties}
