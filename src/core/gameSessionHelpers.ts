@@ -3,7 +3,11 @@
  *
  * 零 DOM、零存储、零引擎依赖。
  */
-import { formatGameResultForLocale, formatGameRuleSummaryForLocale } from '../../shared/i18n';
+import {
+  formatGameResultForLocale,
+  formatGameRuleSummaryForLocale,
+  parseResultCode,
+} from '../../shared/i18n';
 import type { SettlementGrowthFeedback } from '../../shared/practiceGrowth';
 import type { GoRuleset } from '../../shared/rules';
 import type { MoveFactSheet, OpponentMode, PlayerColor } from '../../shared/types';
@@ -48,13 +52,18 @@ export function deriveFinishedScoringFromTree(
   if (!re && !tree.isOver()) return null;
 
   const locale = getActiveLocale();
-  if (/^([BW])\+R(?:esign)?$/i.test(re)) {
-    const isBlack = re.toUpperCase().startsWith('B');
-    const resultCode = isBlack ? 'B+R' : 'W+R';
+  const parsedRe = re ? parseResultCode(re) : null;
+  if (parsedRe?.byResign) {
+    const isBlack = parsedRe.winner === 'black';
+    const isResignCode = /^([BW])\+R(?:esign)?$/i.test(re);
+    const resultCode = isResignCode ? parsedRe.code : re;
+    const headlineZh = isResignCode
+      ? formatGameResultForLocale({ resultCode: parsedRe.code }, locale)
+      : re;
     return {
       mode: 'finished',
       overlayVisible: false,
-      headlineZh: formatGameResultForLocale({ resultCode }, locale),
+      headlineZh,
       winner: isBlack ? BLACK : WHITE,
       resultCode,
       resultMarginAbs: null,
@@ -78,18 +87,10 @@ export function deriveFinishedScoringFromTree(
   let parsedWinner: StoneNumColor | 0 | null = null;
   let parsedMarginAbs: number | null = null;
   let parsedResultCode: string | null = null;
-  if (re === '0' || /^draw$/i.test(re)) {
-    parsedWinner = 0;
-    parsedMarginAbs = 0;
-    parsedResultCode = '0';
-  } else {
-    const m = /^([BW])\+([0-9]+(?:\.[0-9]+)?)$/i.exec(re);
-    if (m) {
-      const isBlack = m[1]!.toUpperCase() === 'B';
-      parsedWinner = isBlack ? BLACK : WHITE;
-      parsedMarginAbs = Number(m[2]);
-      parsedResultCode = `${isBlack ? 'B' : 'W'}+${m[2]}`;
-    }
+  if (parsedRe && !parsedRe.byResign) {
+    parsedWinner = parsedRe.winner === 'draw' ? 0 : parsedRe.winner === 'black' ? BLACK : WHITE;
+    parsedMarginAbs = parsedRe.margin ?? 0;
+    parsedResultCode = parsedRe.code;
   }
 
   if (parsedResultCode !== null && parsedWinner !== null && parsedMarginAbs !== null) {

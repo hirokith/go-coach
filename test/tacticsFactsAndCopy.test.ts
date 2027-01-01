@@ -16,6 +16,7 @@ import {
   formatSidebarEngineState,
 } from '../src/core/engineStatusFormat';
 import {
+  analyzeGameReviewOverview19,
   analyzeImmediateTactic19,
   analyzeMoveFacts19,
   buildMoveFactSheet19,
@@ -23,6 +24,7 @@ import {
   classifyMoveGrade19,
   describeImmediateTacticZh,
   getGamePhase19,
+  GRADE_ZH,
   type ImmediateTacticFact,
   type PositionAnalysis19,
   renderMoveFactSheet19,
@@ -49,6 +51,7 @@ import {
 } from '../src/core/tacticalOverlay19';
 import { renderImmediateTacticFact } from '../src/core/tactics/copy';
 import { hasFatalTacticalTag } from '../src/core/tactics/tags';
+import { OVERVIEW_THRESHOLDS } from '../src/core/tactics/thresholds';
 import * as workbenchHelpers from '../src/core/workbenchHelpers';
 import { downloadSgfString, hydrateTreeFromLocal } from '../src/core/workbenchIo';
 import { setUserLocale } from '../src/i18n';
@@ -461,5 +464,175 @@ describe('P6 tactics structured facts and 4-locale copy parity', () => {
 
     expect(formatGameRuleSummary(0, 6.5)).toBe('黑贴 6.5 目');
     expect(splitProseSectionForMove('第5手 A；第10手 B。', 5)).toBe('第5手 A；');
+  });
+
+  it('localizes gradeLabelZh across all 4 locales for all 5 grades while keeping zh-CN compatible', () => {
+    const baseBoard = new Board19();
+    const move = coordToPt('R14')!;
+    const afterBoard = baseBoard.clone();
+    afterBoard.play(move);
+    const best = coordToPt('Q16')!;
+    const gradeSamples: Array<{
+      grade: MoveFactSheet['grade'];
+      leadAfter: number;
+      wrAfter: number;
+      bestMove: number;
+    }> = [
+      { grade: 'best', leadAfter: 2.0, wrAfter: 0.55, bestMove: move },
+      { grade: 'good', leadAfter: 1.0, wrAfter: 0.52, bestMove: best },
+      { grade: 'inaccuracy', leadAfter: -0.5, wrAfter: 0.48, bestMove: best },
+      { grade: 'mistake', leadAfter: -4.0, wrAfter: 0.35, bestMove: best },
+      { grade: 'blunder', leadAfter: -10.0, wrAfter: 0.2, bestMove: best },
+    ];
+    const expectedLabels = {
+      'zh-CN': {
+        best: GRADE_ZH.best,
+        good: GRADE_ZH.good,
+        inaccuracy: GRADE_ZH.inaccuracy,
+        mistake: GRADE_ZH.mistake,
+        blunder: GRADE_ZH.blunder,
+      },
+      ja: {
+        best: '最善手',
+        good: '好手',
+        inaccuracy: '緩手',
+        mistake: '悪手',
+        blunder: '大悪手',
+      },
+      ko: {
+        best: '최선',
+        good: '호수',
+        inaccuracy: '완착',
+        mistake: '실수',
+        blunder: '대악수',
+      },
+      en: {
+        best: 'Best',
+        good: 'Good',
+        inaccuracy: 'Inaccuracy',
+        mistake: 'Mistake',
+        blunder: 'Blunder',
+      },
+    } as const;
+
+    for (const sample of gradeSamples) {
+      const args = {
+        moveNum: 10,
+        beforeBoard: baseBoard,
+        afterBoard,
+        move,
+        kyu: 10,
+        reads: {
+          before: makeAn({
+            toPlay: BLACK,
+            blackWinrate: 0.55,
+            blackScoreLead: 2.0,
+            bestMove: sample.bestMove,
+          }),
+          after: makeAn({
+            toPlay: WHITE,
+            blackWinrate: sample.wrAfter,
+            blackScoreLead: sample.leadAfter,
+            bestMove: coordToPt('D4')!,
+          }),
+        },
+      };
+      const analysis = analyzeMoveFacts19(args);
+      expect(analysis.grade).toBe(sample.grade);
+
+      for (const loc of APP_LOCALES) {
+        setUserLocale(loc, { persist: false });
+        const rendered = renderMoveFactSheet19(analysis, loc);
+        const viaFacade = buildMoveFactSheet19(args);
+        expect(rendered.gradeLabelZh).toBe(expectedLabels[loc][sample.grade]);
+        expect(viaFacade.gradeLabelZh).toBe(expectedLabels[loc][sample.grade]);
+        if (loc === 'en') {
+          expect(rendered.gradeLabelZh).not.toMatch(/[\u4e00-\u9fff]/);
+        }
+      }
+    }
+  });
+
+  it('aligns analyzeGameReviewOverview19 habit selection with OVERVIEW_THRESHOLDS', () => {
+    const baseCurve = [
+      { moveNum: 0, blackWinratePct: 50, blackScoreLead: 0 },
+      { moveNum: 120, blackWinratePct: 48, blackScoreLead: -0.5 },
+    ];
+    const makeCrux = (count: number, estimatedPtLoss: number, wrLoss: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        moveNum: i + 1,
+        mover: BLACK,
+        estimatedPtLoss,
+        wrLoss,
+      }));
+    const makeTurning = (ptLoss: number) => [
+      {
+        nodeId: 'n_30',
+        moveNum: 30,
+        playedCoord: 'D4',
+        bestCoord: 'Q16',
+        ptLoss,
+        isTurningPoint: true,
+        factSheet: {
+          moveNum: 30,
+          mover: 'black',
+          playerRankLabel: '10级',
+          coachTier: 'beginner',
+          phase: 'opening',
+          playedCoord: 'D4',
+          bestCoord: 'Q16',
+          grade: 'mistake',
+          gradeLabelZh: '失误',
+          ptLoss,
+          wrLossPct: 15,
+          blackWinrateAfter: 35,
+          blackScoreLeadAfter: -ptLoss,
+          playedPv: ['Q16'],
+          bestPv: ['Q16'],
+          tacticalTags: [],
+          tacticalNotesZh: [],
+        } satisfies MoveFactSheet,
+      },
+    ];
+
+    const volatileByBlunders = analyzeGameReviewOverview19({
+      curve: baseCurve,
+      cruxCandidates: makeCrux(OVERVIEW_THRESHOLDS.HABIT_VOLATILE_BLUNDERS, 10, 0.2),
+      keyMoments: [],
+      totalMoves: 120,
+      komi: 7.5,
+      reviewTarget: 'both',
+    });
+    expect(volatileByBlunders.habits).toEqual(['volatile']);
+
+    const volatileByMistakes = analyzeGameReviewOverview19({
+      curve: baseCurve,
+      cruxCandidates: makeCrux(OVERVIEW_THRESHOLDS.HABIT_VOLATILE_MISTAKES, 4.5, 0.12),
+      keyMoments: [],
+      totalMoves: 120,
+      komi: 7.5,
+      reviewTarget: 'both',
+    });
+    expect(volatileByMistakes.habits).toEqual(['volatile']);
+
+    const closeByTurning = analyzeGameReviewOverview19({
+      curve: baseCurve,
+      cruxCandidates: makeCrux(OVERVIEW_THRESHOLDS.HABIT_VOLATILE_BLUNDERS - 1, 10, 0.2),
+      keyMoments: makeTurning(OVERVIEW_THRESHOLDS.HABIT_CLOSE_TURNING_PT_LOSS),
+      totalMoves: 120,
+      komi: 7.5,
+      reviewTarget: 'both',
+    });
+    expect(closeByTurning.habits).toEqual(['close']);
+
+    const steady = analyzeGameReviewOverview19({
+      curve: baseCurve,
+      cruxCandidates: makeCrux(OVERVIEW_THRESHOLDS.HABIT_VOLATILE_MISTAKES - 1, 4.5, 0.12),
+      keyMoments: makeTurning(OVERVIEW_THRESHOLDS.HABIT_CLOSE_TURNING_PT_LOSS - 0.5),
+      totalMoves: 120,
+      komi: 7.5,
+      reviewTarget: 'both',
+    });
+    expect(steady.habits).toEqual(['steady']);
   });
 });

@@ -48,6 +48,7 @@ import {
   GAME_PHASE_THRESHOLDS,
   KEY_MOMENTS_THRESHOLDS,
   MOVE_GRADE_THRESHOLDS,
+  OVERVIEW_THRESHOLDS,
   OWNERSHIP_LEDGER_THRESHOLDS,
   TACTIC_THRESHOLDS,
 } from './thresholds';
@@ -1742,9 +1743,16 @@ export function analyzeGameReviewOverview19(args: {
     habits.push('ladder');
   }
   if (habits.length === 0) {
-    if (totalBlunders >= 8 || totalMistakes >= 16) habits.push('volatile');
-    else if (turning && turning.ptLoss >= 8) habits.push('close');
-    else habits.push('steady');
+    if (
+      totalBlunders >= OVERVIEW_THRESHOLDS.HABIT_VOLATILE_BLUNDERS ||
+      totalMistakes >= OVERVIEW_THRESHOLDS.HABIT_VOLATILE_MISTAKES
+    ) {
+      habits.push('volatile');
+    } else if (turning && turning.ptLoss >= OVERVIEW_THRESHOLDS.HABIT_CLOSE_TURNING_PT_LOSS) {
+      habits.push('close');
+    } else {
+      habits.push('steady');
+    }
   }
 
   return {

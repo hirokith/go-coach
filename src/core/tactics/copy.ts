@@ -657,7 +657,7 @@ export function renderMoveFactSheet19(
     playedCoord: analysis.playedCoord,
     bestCoord: analysis.bestCoord,
     grade: analysis.grade,
-    gradeLabelZh: GRADE_ZH[analysis.grade],
+    gradeLabelZh: getGradeLabel(analysis.grade, loc),
     ptLoss: analysis.ptLoss,
     wrLossPct: analysis.wrLossPct,
     blackWinrateAfter: analysis.blackWinrateAfter,
