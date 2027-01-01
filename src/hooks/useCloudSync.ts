@@ -7,7 +7,6 @@ import type {
   CloudSyncPushPayload,
   CloudSyncSnapshot,
   GuestLocalSummary,
-  SyncedGameRecord,
   SyncedMistakeRecord,
   SyncedPreferences,
 } from '../../shared/sync';
@@ -16,14 +15,14 @@ import {
   type PlayerProfileState,
 } from '../../shared/types';
 import {
-  deleteLocalGame,
-  loadLocalGameSnapshot,
+  applySyncedGamesSnapshot,
+  clearLocalGameStorage,
+  collectLocalGameRecords,
   loadLocalPlayerProfile,
   loadRecentGames,
   type RecentGameEntry,
-  saveLocalGameSnapshot,
-  saveLocalPlayerProfile,
-} from '../core/gameRouter';
+  saveLocalPlayerProfileResult,
+} from '../core/gameRepository';
 import { loadMistakeBook, type MistakeDrillItem } from '../core/mistakeBook';
 import { createInitialProfile } from '../core/rankLadder';
 import type { BoardPerspective, GoThemeMode } from '../core/theme';
@@ -31,7 +30,7 @@ import {
   readStorageString,
   removeStorageKey,
   STORAGE_KEYS,
-  writeStorageJson,
+  writeStorageJsonResult,
   writeStorageString,
 } from '../platform/storage';
 import { resolveApiUrl } from './useAuth';
@@ -86,13 +85,7 @@ export function buildGuestLocalSummary(): GuestLocalSummary {
 }
 
 export function clearLocalAccountScopedData(): void {
-  const recent = loadRecentGames();
-  for (const g of recent) {
-    removeStorageKey(`${STORAGE_KEYS.gameSgfPrefix}${g.gameId}`);
-  }
-  removeStorageKey(STORAGE_KEYS.recentGames);
-  removeStorageKey(STORAGE_KEYS.lastGameId);
-  removeStorageKey(STORAGE_KEYS.playerProfile);
+  clearLocalGameStorage();
   removeStorageKey(STORAGE_KEYS.mistakeBook);
   removeStorageKey(STORAGE_KEYS.localDataOwner);
 }
@@ -113,18 +106,7 @@ function collectLocalSyncPayload(args: {
     payload.prefs = { ...args.prefs.value, updatedAt: args.prefs.updatedAt };
   }
   if (args.includeGames) {
-    const recent = loadRecentGames();
-    const games: SyncedGameRecord[] = recent.map((entry) => {
-      const snap = loadLocalGameSnapshot(entry.gameId);
-      const updatedAt = Math.max(entry.updatedAt ?? 0, snap?.updatedAt ?? 0);
-      return {
-        gameId: entry.gameId,
-        entry,
-        snapshot: snap ?? null,
-        updatedAt,
-      };
-    });
-    payload.games = games;
+    payload.games = collectLocalGameRecords();
   }
   if (args.includeMistakes) {
     payload.mistakes = loadMistakeBook() as unknown as SyncedMistakeRecord[];
@@ -262,35 +244,18 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     (
       snap: CloudSyncSnapshot,
       options?: { resetMissingProfile?: boolean; resetBoardContext?: boolean },
-    ) => {
-      const nextRecent: RecentGameEntry[] = [];
-      for (const g of snap.games) {
-        nextRecent.push(g.entry);
-        if (g.snapshot?.sgf) {
-          saveLocalGameSnapshot(g.gameId, {
-            sgf: g.snapshot.sgf,
-            playerColor: g.snapshot.playerColor,
-            opponentMode: g.snapshot.opponentMode,
-            studyMode: g.snapshot.studyMode,
-            ...(g.snapshot.cursorDepth !== undefined
-              ? { cursorDepth: g.snapshot.cursorDepth }
-              : {}),
-            ...(g.snapshot.deadStoneCoords !== undefined
-              ? { deadStoneCoords: g.snapshot.deadStoneCoords }
-              : {}),
-            updatedAt: g.snapshot.updatedAt || g.updatedAt,
-          });
-        }
+    ): boolean => {
+      const gamesApplied = applySyncedGamesSnapshot({
+        games: snap.games,
+        deletedGameIds: snap.deletedGameIds,
+      });
+      if (!gamesApplied.recentWriteResult.ok && !options?.resetBoardContext) {
+        return false;
       }
-      const deletedSet = new Set(snap.deletedGameIds.map((d) => d.gameId));
-      for (const id of deletedSet) {
-        deleteLocalGame(id);
-      }
-      const trimmedRecent = nextRecent.slice(0, 50);
-      writeStorageJson(STORAGE_KEYS.recentGames, trimmedRecent);
+      const trimmedRecent = gamesApplied.recentGames;
 
       const nextMistakes = snap.mistakes as unknown as MistakeDrillItem[];
-      writeStorageJson(STORAGE_KEYS.mistakeBook, nextMistakes);
+      const mistakesRes = writeStorageJsonResult(STORAGE_KEYS.mistakeBook, nextMistakes);
 
       const cur = optsRef.current;
       const shouldResetProfile = Boolean(!snap.profile?.profile && options?.resetMissingProfile);
@@ -299,9 +264,12 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         : shouldResetProfile
           ? createInitialProfile(15)
           : cur.profile;
-      if (snap.profile?.profile || shouldResetProfile) {
-        saveLocalPlayerProfile(nextProfile);
-      }
+      const profileRes =
+        snap.profile?.profile || shouldResetProfile
+          ? saveLocalPlayerProfileResult(nextProfile)
+          : { ok: true as const };
+
+      const allPersisted = gamesApplied.ok && mistakesRes.ok && profileRes.ok;
 
       const nextPrefs: PrefsValue = snap.prefs
         ? {
@@ -322,6 +290,26 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
               : cur.prefs.playGuidanceMode,
           }
         : cur.prefs;
+
+      if (!allPersisted) {
+        // 切换账号隔离或跳过游客导入时仍重置内存态避免前账号泄漏，但返回 false 禁止误报 synced
+        if (options?.resetBoardContext) {
+          resetBaselines({
+            profile: nextProfile,
+            prefs: nextPrefs,
+            recentGames: trimmedRecent,
+            mistakes: nextMistakes,
+          });
+          cur.onApplyCloudSnapshot({
+            ...(snap.profile?.profile || shouldResetProfile ? { profile: nextProfile } : {}),
+            recentGames: trimmedRecent,
+            mistakes: nextMistakes,
+            prefs: null,
+            resetBoardContext: true,
+          });
+        }
+        return false;
+      }
 
       // 应用云端快照前同步更新基线，避免把云端回填误判为本地新改动或残留前账号战绩
       resetBaselines({
@@ -349,12 +337,13 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         prefs: appliedPrefs,
         ...(options?.resetBoardContext ? { resetBoardContext: true } : {}),
       });
+      return true;
     },
     [resetBaselines],
   );
 
   const isolateForeignCacheAndResetState = useCallback(
-    (snap: CloudSyncSnapshot | null) => {
+    (snap: CloudSyncSnapshot | null): boolean => {
       clearLocalAccountScopedData();
       pendingDeletedGamesRef.current = [];
       pendingDeletedMistakesRef.current = [];
@@ -362,8 +351,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       guestImportPrefsAtRef.current = null;
 
       if (snap?.hasCloudData) {
-        applySnapshotLocally(snap, { resetMissingProfile: true, resetBoardContext: true });
-        return;
+        return applySnapshotLocally(snap, { resetMissingProfile: true, resetBoardContext: true });
       }
 
       const freshProfile = createInitialProfile(15);
@@ -379,6 +367,7 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         mistakes: [],
         resetBoardContext: true,
       });
+      return true;
     },
     [applySnapshotLocally, resetBaselines],
   );
@@ -457,8 +446,9 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         }
         const snap = (await res.json()) as CloudSyncSnapshot;
         cloudSnapshotRef.current = snap;
-        if (snap.hasCloudData) {
-          applySnapshotLocally(snap);
+        if (snap.hasCloudData && !applySnapshotLocally(snap)) {
+          setStatus('error');
+          return null;
         }
         setLastSyncedAt(snap.serverTime);
         setStatus('synced');
@@ -511,7 +501,11 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
           : null;
         const mergedSig = mergedServerProfile ? serializeProfile(mergedServerProfile) : null;
         if (mergedServerProfile && mergedSig && mergedSig !== sentProfileSig) {
-          saveLocalPlayerProfile(mergedServerProfile);
+          const saved = saveLocalPlayerProfileResult(mergedServerProfile);
+          if (!saved.ok) {
+            setStatus('error');
+            return null;
+          }
           baselineProfileSigRef.current = mergedSig;
           dirtyProfileSigRef.current = null;
           dirtyProfileAtRef.current = null;
@@ -620,13 +614,17 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
 
         // 若本机缓存明确归属其他账号（例如前账号会话自然过期），严禁进入游客导入流程，直接清空隔离
         if (owner && owner !== opts.userId) {
-          isolateForeignCacheAndResetState(snap);
+          const applied = isolateForeignCacheAndResetState(snap);
           writeStorageString(STORAGE_KEYS.localDataOwner, opts.userId!);
           activeSyncedUserRef.current = opts.userId;
           setSyncedUserId(opts.userId);
           setPendingGuestImport(null);
-          setLastSyncedAt(snap.serverTime);
-          setStatus('synced');
+          if (applied) {
+            setLastSyncedAt(snap.serverTime);
+            setStatus('synced');
+          } else {
+            setStatus('error');
+          }
           return;
         }
 
@@ -640,7 +638,10 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
         }
 
         if (snap.hasCloudData) {
-          applySnapshotLocally(snap);
+          if (!applySnapshotLocally(snap)) {
+            setStatus('error');
+            return;
+          }
         } else {
           resetBaselines({
             profile: optsRef.current.profile,
@@ -725,13 +726,17 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
       cloudSnapshotRef.current = merged;
       guestImportProfileAtRef.current = null;
       guestImportPrefsAtRef.current = null;
-      applySnapshotLocally(merged);
+      const applied = applySnapshotLocally(merged);
       writeStorageString(STORAGE_KEYS.localDataOwner, uid);
       activeSyncedUserRef.current = uid;
       setSyncedUserId(uid);
       setPendingGuestImport(null);
-      setLastSyncedAt(merged.serverTime);
-      setStatus('synced');
+      if (applied) {
+        setLastSyncedAt(merged.serverTime);
+        setStatus('synced');
+      } else {
+        setStatus('error');
+      }
     } catch {
       setStatus('error');
     } finally {
@@ -743,13 +748,17 @@ export function useCloudSync(opts: UseCloudSyncOptions) {
     const uid = optsRef.current.userId;
     if (!uid) return;
     const snap = cloudSnapshotRef.current;
-    isolateForeignCacheAndResetState(snap);
+    const applied = isolateForeignCacheAndResetState(snap);
     writeStorageString(STORAGE_KEYS.localDataOwner, uid);
     activeSyncedUserRef.current = uid;
     setSyncedUserId(uid);
     setPendingGuestImport(null);
-    setLastSyncedAt(snap?.serverTime ?? Date.now());
-    setStatus('synced');
+    if (applied) {
+      setLastSyncedAt(snap?.serverTime ?? Date.now());
+      setStatus('synced');
+    } else {
+      setStatus('error');
+    }
   }, [isolateForeignCacheAndResetState]);
 
   const recordDeletedGame = useCallback((gameId: string) => {

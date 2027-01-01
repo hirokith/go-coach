@@ -1210,4 +1210,357 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
       setUserLocale('zh-CN', { persist: false });
     });
   });
+
+  it('syncs offline local games on reconnect without leaking internal v field and handles tombstones & rollback format', async () => {
+    // 准备一条本地旧版 v0 对局与一条孤儿快照（离线阶段写入）
+    window.localStorage.setItem(
+      STORAGE_KEYS.recentGames,
+      JSON.stringify([
+        {
+          gameId: 'offline_g1',
+          title: '离线对局',
+          kyu: 12,
+          playerColor: 'black',
+          opponentMode: 'ai',
+          moveCount: 18,
+          updatedAt: 3000,
+        },
+      ]),
+    );
+    window.localStorage.setItem(
+      `${STORAGE_KEYS.gameSgfPrefix}offline_g1`,
+      JSON.stringify({
+        sgf: '(;GM[1]FF[4]SZ[19];B[pd];W[dd])',
+        playerColor: 'black',
+        opponentMode: 'ai',
+        studyMode: false,
+        cursorDepth: 2,
+        updatedAt: 3000,
+      }),
+    );
+    window.localStorage.setItem(
+      `${STORAGE_KEYS.gameSgfPrefix}stale_orphan`,
+      JSON.stringify({
+        sgf: '(;GM[1]FF[4]SZ[19];B[qq])',
+        playerColor: 'black',
+        studyMode: false,
+        updatedAt: 1000,
+      }),
+    );
+
+    const pushBodies: Array<Record<string, unknown>> = [];
+    const cloudSnap: CloudSyncSnapshot = {
+      hasCloudData: true,
+      serverTime: 5000,
+      profile: {
+        profile: { currentKyu: 12, wins: 1, losses: 0, streak: 1, bestKyu: 12, mistakeTagCounts: {} },
+        updatedAt: 4000,
+      },
+      prefs: null,
+      games: [
+        {
+          gameId: 'offline_g1',
+          entry: {
+            gameId: 'offline_g1',
+            title: '离线对局',
+            kyu: 12,
+            playerColor: 'black',
+            opponentMode: 'ai',
+            studyMode: false,
+            moveCount: 18,
+            updatedAt: 3000,
+          },
+          snapshot: {
+            sgf: '(;GM[1]FF[4]SZ[19];B[pd];W[dd])',
+            playerColor: 'black',
+            opponentMode: 'ai',
+            studyMode: false,
+            cursorDepth: 2,
+            updatedAt: 3000,
+          },
+          updatedAt: 3000,
+        },
+        {
+          gameId: 'deleted_cloud_g',
+          entry: {
+            gameId: 'deleted_cloud_g',
+            title: '已删局',
+            kyu: 12,
+            playerColor: 'white',
+            studyMode: false,
+            moveCount: 5,
+            updatedAt: 2000,
+          },
+          snapshot: {
+            sgf: '(;GM[1]FF[4]SZ[19];B[dp])',
+            playerColor: 'white',
+            studyMode: false,
+            updatedAt: 2000,
+          },
+          updatedAt: 2000,
+        },
+      ],
+      deletedGameIds: [{ gameId: 'deleted_cloud_g', deletedAt: 4500 }],
+      mistakes: [],
+      deletedMistakeIds: [],
+    };
+
+    let pushCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) return Response.json(cloudSnap);
+        if (url.endsWith('/api/me/sync/push')) {
+          pushCount += 1;
+          pushBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          if (pushCount === 1) {
+            throw new Error('offline');
+          }
+          return Response.json(cloudSnap);
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const onApply = vi.fn();
+    const { result } = renderHook(() =>
+      useCloudSync({
+        userId: 'u_offline',
+        authEnabled: true,
+        profile: { currentKyu: 12, wins: 1, losses: 0, streak: 1, bestKyu: 12, mistakeTagCounts: {} },
+        recentGames: [],
+        mistakes: [],
+        prefs: {
+          themeMode: 'night',
+          soundEnabled: true,
+          boardPerspective: 'tilt',
+          showMoveNumbers: false,
+        },
+        onApplyCloudSnapshot: onApply,
+      }),
+    );
+
+    // 游客旧版 v0 存档进入确认流
+    await waitFor(() => expect(result.current.pendingGuestImport?.gameCount).toBe(1));
+
+    // 首次离线导入失败，不丢失本地数据
+    await act(async () => {
+      await result.current.confirmGuestImport();
+    });
+    expect(result.current.status).toBe('error');
+    expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}offline_g1`)).toContain('B[pd]');
+
+    // 网络恢复后重试成功：推送 payload 不泄露内部 v 字段，墓碑与孤儿已清理，存储保持旧版回退格式
+    await act(async () => {
+      await result.current.confirmGuestImport();
+    });
+    expect(result.current.status).toBe('synced');
+    const pushedGames = pushBodies[1]?.games as Array<{
+      gameId: string;
+      snapshot?: Record<string, unknown> | null;
+    }>;
+    expect(pushedGames).toHaveLength(1);
+    expect(pushedGames[0]?.gameId).toBe('offline_g1');
+    expect('v' in (pushedGames[0]?.snapshot ?? {})).toBe(false);
+
+    const rawRecent = JSON.parse(window.localStorage.getItem(STORAGE_KEYS.recentGames) ?? 'null');
+    expect(Array.isArray(rawRecent)).toBe(true);
+    expect(rawRecent.map((g: { gameId: string }) => g.gameId)).toEqual(['offline_g1']);
+    expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}deleted_cloud_g`)).toBeNull();
+    expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}stale_orphan`)).toBeNull();
+  });
+
+  it('survives quota exceeded when applying cloud snapshot without wiping existing local games', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.localDataOwner, 'u_quota');
+    saveLocalGameSnapshot('existing_g1', {
+      sgf: '(;GM[1]FF[4]SZ[19];B[pd])',
+      playerColor: 'black',
+      opponentMode: 'ai',
+      studyMode: false,
+      updatedAt: 1000,
+    });
+    writeStorageJson(STORAGE_KEYS.recentGames, [
+      {
+        gameId: 'existing_g1',
+        title: '已有棋局',
+        kyu: 15,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        studyMode: false,
+        moveCount: 1,
+        updatedAt: 1000,
+      },
+    ]);
+
+    const origSetItem = window.localStorage.setItem.bind(window.localStorage);
+    const setItemSpy = vi
+      .spyOn(window.localStorage, 'setItem')
+      .mockImplementation((key: string, value: string) => {
+        if (key.startsWith(STORAGE_KEYS.gameSgfPrefix) || key === STORAGE_KEYS.recentGames) {
+          const err = new Error('quota exceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        origSetItem(key, value);
+      });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) {
+          return Response.json({
+            hasCloudData: true,
+            serverTime: 2000,
+            profile: null,
+            prefs: null,
+            games: [
+              {
+                gameId: 'cloud_big_g',
+                entry: {
+                  gameId: 'cloud_big_g',
+                  title: '云端大棋谱',
+                  kyu: 10,
+                  playerColor: 'black',
+                  studyMode: false,
+                  moveCount: 200,
+                  updatedAt: 2000,
+                },
+                snapshot: {
+                  sgf: '(;GM[1]FF[4]SZ[19];B[dd])',
+                  playerColor: 'black',
+                  studyMode: false,
+                  updatedAt: 2000,
+                },
+                updatedAt: 2000,
+              },
+            ],
+            deletedGameIds: [],
+            mistakes: [],
+            deletedMistakeIds: [],
+          } satisfies CloudSyncSnapshot);
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const onApply = vi.fn();
+    try {
+      const { result } = renderHook(() =>
+        useCloudSync({
+          userId: 'u_quota',
+          authEnabled: true,
+          profile: { currentKyu: 15, wins: 0, losses: 0, streak: 0, bestKyu: null, mistakeTagCounts: {} },
+          recentGames: [],
+          mistakes: [],
+          prefs: {
+            themeMode: 'night',
+            soundEnabled: true,
+            boardPerspective: 'tilt',
+            showMoveNumbers: false,
+          },
+          onApplyCloudSnapshot: onApply,
+        }),
+      );
+
+      await waitFor(() => expect(result.current.status).toBe('error'));
+      expect(onApply).not.toHaveBeenCalled();
+      expect(result.current.syncedUserId).toBeNull();
+      // 写入云端失败时既有本地棋局与快照不得被误删或清空
+      expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}existing_g1`)).toContain(
+        'B[pd]',
+      );
+      expect(window.localStorage.getItem(STORAGE_KEYS.recentGames)).toContain('existing_g1');
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it('reports error and preserves existing good snapshot when cloud returns malformed or empty snapshot', async () => {
+    window.localStorage.setItem(STORAGE_KEYS.localDataOwner, 'u_bad_snap');
+    saveLocalGameSnapshot('existing_g2', {
+      sgf: '(;GM[1]FF[4]SZ[19];B[dd])',
+      playerColor: 'black',
+      opponentMode: 'ai',
+      studyMode: false,
+      updatedAt: 1000,
+    });
+    writeStorageJson(STORAGE_KEYS.recentGames, [
+      {
+        gameId: 'existing_g2',
+        title: '良好棋局',
+        kyu: 15,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        studyMode: false,
+        moveCount: 1,
+        updatedAt: 1000,
+      },
+    ]);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/me/sync/state')) {
+          return Response.json({
+            hasCloudData: true,
+            serverTime: 2000,
+            profile: null,
+            prefs: null,
+            games: [
+              {
+                gameId: 'existing_g2',
+                entry: {
+                  gameId: 'existing_g2',
+                  title: '良好棋局',
+                  kyu: 15,
+                  playerColor: 'black',
+                  studyMode: false,
+                  moveCount: 2,
+                  updatedAt: 2000,
+                },
+                snapshot: {
+                  sgf: '   ',
+                  playerColor: 'black',
+                  studyMode: false,
+                  updatedAt: 2000,
+                },
+                updatedAt: 2000,
+              },
+            ],
+            deletedGameIds: [],
+            mistakes: [],
+            deletedMistakeIds: [],
+          } satisfies CloudSyncSnapshot);
+        }
+        return Response.json({}, { status: 404 });
+      }),
+    );
+
+    const onApply = vi.fn();
+    const { result } = renderHook(() =>
+      useCloudSync({
+        userId: 'u_bad_snap',
+        authEnabled: true,
+        profile: { currentKyu: 15, wins: 0, losses: 0, streak: 0, bestKyu: null, mistakeTagCounts: {} },
+        recentGames: [],
+        mistakes: [],
+        prefs: {
+          themeMode: 'night',
+          soundEnabled: true,
+          boardPerspective: 'tilt',
+          showMoveNumbers: false,
+        },
+        onApplyCloudSnapshot: onApply,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(onApply).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(`${STORAGE_KEYS.gameSgfPrefix}existing_g2`)).toContain(
+      'B[dd]',
+    );
+  });
 });

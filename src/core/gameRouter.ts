@@ -9,17 +9,32 @@
  * 4. `/drills`：独立错题训练视图 (`view = 'drills'`)
  * 5. `/stats`：独立棋力分析视图 (`view = 'stats'`)
  */
-import type { GameResultReason } from '../../shared/i18n';
-import { sanitizeProfileState } from '../../shared/practiceGrowth';
-import type { GoRuleset } from '../../shared/rules';
-import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
-import { createInitialProfile } from './rankLadder';
+import {
+  deleteLocalGame,
+  loadLastGameId,
+  loadLocalGameSnapshot,
+  loadLocalPlayerProfile,
+  loadRecentGames,
+  type LocalGameSnapshot,
+  pruneOrphanGameSnapshots,
+  type RecentGameEntry,
+  saveLastGameId,
+  saveLocalGameSnapshot,
+  saveLocalPlayerProfile,
+  upsertRecentGame,
+} from './gameRepository';
 
-const LAST_GAME_STORAGE_KEY = 'go-coach:game-id';
-const RECENT_GAMES_STORAGE_KEY = 'go-coach:recent-games-v1';
-const GAME_SGF_PREFIX = 'go-coach:sgf-v1:';
-const PROFILE_STORAGE_KEY = 'go-coach:player-profile-v1';
-const MAX_RECENT_GAMES = 50;
+export type { LocalGameSnapshot, RecentGameEntry };
+export {
+  deleteLocalGame,
+  loadLocalGameSnapshot,
+  loadLocalPlayerProfile,
+  loadRecentGames,
+  pruneOrphanGameSnapshots,
+  saveLocalGameSnapshot,
+  saveLocalPlayerProfile,
+  upsertRecentGame,
+};
 
 const HOME_PATH_RE = /^\/$/;
 const PLAY_PATH_RE = /^\/g\/([a-zA-Z0-9_-]{3,48})\/?$/;
@@ -43,33 +58,6 @@ export interface ResolvedAppRoute {
   moveNum: number | null;
   drill: boolean;
   fromUrl: boolean;
-}
-
-export interface RecentGameEntry {
-  gameId: string;
-  title: string;
-  moveCount: number;
-  kyu: number;
-  playerColor: PlayerColor;
-  opponentMode?: OpponentMode;
-  studyMode: boolean;
-  ruleset?: GoRuleset;
-  handicap?: number;
-  komi?: number;
-  resultCode?: string;
-  resultReason?: GameResultReason;
-  resultZh?: string;
-  updatedAt: number;
-}
-
-export interface LocalGameSnapshot {
-  sgf: string;
-  playerColor: PlayerColor;
-  opponentMode?: OpponentMode;
-  studyMode: boolean;
-  cursorDepth?: number;
-  deadStoneCoords?: string[];
-  updatedAt: number;
 }
 
 export function createGameId(): string {
@@ -169,13 +157,9 @@ export function buildAppUrl(route: {
 }
 
 function getFallbackGameId(): string {
-  try {
-    const saved = localStorage.getItem(LAST_GAME_STORAGE_KEY);
-    if (saved && /^[a-zA-Z0-9_-]{3,48}$/.test(saved)) {
-      return saved;
-    }
-  } catch {
-    // ignore
+  const saved = loadLastGameId();
+  if (saved) {
+    return saved;
   }
   const recent = loadRecentGames();
   if (recent[0]) {
@@ -201,11 +185,7 @@ export function resolveInitialGameRoute(): ResolvedAppRoute {
   if (parsed) {
     const activeGameId = parsed.gameId ?? fallbackId;
     if (parsed.gameId) {
-      try {
-        localStorage.setItem(LAST_GAME_STORAGE_KEY, parsed.gameId);
-      } catch {
-        // ignore
-      }
+      saveLastGameId(parsed.gameId);
     }
     return {
       view: parsed.view,
@@ -244,7 +224,7 @@ export function pushAppRoute(route: {
   if (typeof window === 'undefined') return;
   try {
     if (route.gameId) {
-      localStorage.setItem(LAST_GAME_STORAGE_KEY, route.gameId);
+      saveLastGameId(route.gameId);
     }
     const nextUrl = buildAppUrl(route);
     const curUrl = `${window.location.pathname}${window.location.search}`;
@@ -269,7 +249,7 @@ export function replaceAppRoute(route: {
   if (typeof window === 'undefined') return;
   try {
     if (route.gameId) {
-      localStorage.setItem(LAST_GAME_STORAGE_KEY, route.gameId);
+      saveLastGameId(route.gameId);
     }
     const nextUrl = buildAppUrl(route);
     const curUrl = `${window.location.pathname}${window.location.search}`;
@@ -287,183 +267,4 @@ export function replaceAppRoute(route: {
 
 export function pushGameRoute(gameId: string): void {
   pushAppRoute({ view: 'play', gameId });
-}
-
-export function loadRecentGames(): RecentGameEntry[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(RECENT_GAMES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (x): x is RecentGameEntry =>
-          Boolean(x) &&
-          typeof x.gameId === 'string' &&
-          typeof x.moveCount === 'number' &&
-          typeof x.updatedAt === 'number',
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, MAX_RECENT_GAMES);
-  } catch {
-    return [];
-  }
-}
-
-export function pruneOrphanGameSnapshots(keepGameIds?: ReadonlySet<string>): number {
-  if (typeof window === 'undefined') return 0;
-  try {
-    const knownIds = new Set(loadRecentGames().map((x) => x.gameId));
-    if (keepGameIds) {
-      for (const id of keepGameIds) knownIds.add(id);
-    }
-    const keysToRemove: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith(GAME_SGF_PREFIX)) continue;
-      const gameId = key.slice(GAME_SGF_PREFIX.length);
-      if (!knownIds.has(gameId)) keysToRemove.push(key);
-    }
-    for (const key of keysToRemove) {
-      localStorage.removeItem(key);
-    }
-    return keysToRemove.length;
-  } catch {
-    return 0;
-  }
-}
-
-export function upsertRecentGame(entry: RecentGameEntry): RecentGameEntry[] {
-  const existing = loadRecentGames();
-  const prev = existing.find((x) => x.gameId === entry.gameId);
-  const nextResultCode = Object.prototype.hasOwnProperty.call(entry, 'resultCode')
-    ? entry.resultCode
-    : prev?.resultCode;
-  const nextResultReason = Object.prototype.hasOwnProperty.call(entry, 'resultReason')
-    ? entry.resultReason
-    : prev?.resultReason;
-  const nextResultZh = Object.prototype.hasOwnProperty.call(entry, 'resultZh')
-    ? entry.resultZh
-    : prev?.resultZh;
-  const merged: RecentGameEntry = {
-    ...prev,
-    ...entry,
-    ...(entry.opponentMode !== undefined
-      ? { opponentMode: entry.opponentMode }
-      : prev?.opponentMode !== undefined
-        ? { opponentMode: prev.opponentMode }
-        : {}),
-    ...(entry.ruleset !== undefined
-      ? { ruleset: entry.ruleset }
-      : prev?.ruleset !== undefined
-        ? { ruleset: prev.ruleset }
-        : {}),
-    ...(entry.handicap !== undefined
-      ? { handicap: entry.handicap }
-      : prev?.handicap !== undefined
-        ? { handicap: prev.handicap }
-        : {}),
-    ...(entry.komi !== undefined
-      ? { komi: entry.komi }
-      : prev?.komi !== undefined
-        ? { komi: prev.komi }
-        : {}),
-  };
-  if (nextResultCode) merged.resultCode = nextResultCode;
-  else delete merged.resultCode;
-  if (nextResultReason) merged.resultReason = nextResultReason;
-  else delete merged.resultReason;
-  if (nextResultZh) merged.resultZh = nextResultZh;
-  else delete merged.resultZh;
-  const rest = existing.filter((x) => x.gameId !== entry.gameId);
-  const allSorted = [merged, ...rest].sort((a, b) => b.updatedAt - a.updatedAt);
-  const next = allSorted.slice(0, MAX_RECENT_GAMES);
-
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(RECENT_GAMES_STORAGE_KEY, JSON.stringify(next));
-      for (const evicted of allSorted.slice(MAX_RECENT_GAMES)) {
-        localStorage.removeItem(`${GAME_SGF_PREFIX}${evicted.gameId}`);
-      }
-      pruneOrphanGameSnapshots(new Set([entry.gameId]));
-    } catch {
-      // ignore
-    }
-  }
-  return next;
-}
-
-export function saveLocalGameSnapshot(gameId: string, snapshot: LocalGameSnapshot): void {
-  if (typeof window === 'undefined' || !gameId) return;
-  try {
-    localStorage.setItem(`${GAME_SGF_PREFIX}${gameId}`, JSON.stringify(snapshot));
-  } catch {
-    // ignore
-  }
-}
-
-export function loadLocalGameSnapshot(gameId: string): LocalGameSnapshot | null {
-  if (typeof window === 'undefined' || !gameId) return null;
-  try {
-    const raw = localStorage.getItem(`${GAME_SGF_PREFIX}${gameId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<LocalGameSnapshot>;
-    if (!parsed || typeof parsed.sgf !== 'string') return null;
-    const cursorDepth =
-      typeof parsed.cursorDepth === 'number' &&
-      Number.isInteger(parsed.cursorDepth) &&
-      parsed.cursorDepth >= 0
-        ? parsed.cursorDepth
-        : undefined;
-    const deadStoneCoords = Array.isArray(parsed.deadStoneCoords)
-      ? parsed.deadStoneCoords.filter(
-          (c): c is string => typeof c === 'string' && c.trim().length > 0,
-        )
-      : undefined;
-    return {
-      sgf: parsed.sgf,
-      playerColor: parsed.playerColor === 'white' ? 'white' : 'black',
-      opponentMode: parsed.opponentMode === 'human' ? 'human' : 'ai',
-      studyMode: Boolean(parsed.studyMode),
-      ...(cursorDepth !== undefined ? { cursorDepth } : {}),
-      ...(deadStoneCoords !== undefined ? { deadStoneCoords } : {}),
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function deleteLocalGame(gameId: string): RecentGameEntry[] {
-  const next = loadRecentGames().filter((x) => x.gameId !== gameId);
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(RECENT_GAMES_STORAGE_KEY, JSON.stringify(next));
-      localStorage.removeItem(`${GAME_SGF_PREFIX}${gameId}`);
-    } catch {
-      // ignore
-    }
-  }
-  return next;
-}
-
-export function loadLocalPlayerProfile(defaultKyu = 15): PlayerProfileState {
-  if (typeof window === 'undefined') return createInitialProfile(defaultKyu);
-  try {
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (!raw) return createInitialProfile(defaultKyu);
-    return sanitizeProfileState(JSON.parse(raw), defaultKyu);
-  } catch {
-    return createInitialProfile(defaultKyu);
-  }
-}
-
-export function saveLocalPlayerProfile(profile: PlayerProfileState): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-  } catch {
-    // ignore
-  }
 }
