@@ -11,7 +11,7 @@ import {
   type RedeemCodeResponse,
 } from '../../shared/credits';
 import { resolveApiUrl } from './useAuth';
-import { getActiveLocale } from '../i18n';
+import { getActiveLocale, i18n } from '../i18n';
 
 async function readApiError(res: Response, fallback: string): Promise<string> {
   try {
@@ -98,7 +98,9 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
       body: JSON.stringify({ code }),
     });
     if (!res.ok) {
-      throw new Error(await readApiError(res, '兑换失败，请检查兑换码'));
+      throw new Error(
+        await readApiError(res, i18n.getFixedT(getActiveLocale())('hookErrors.redeemFail')),
+      );
     }
     const data = (await res.json()) as RedeemCodeResponse;
     setWallet(data.wallet);
@@ -129,7 +131,9 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
         body: JSON.stringify(req),
       });
       if (!res.ok) {
-        throw new Error(await readApiError(res, '生成兑换码失败'));
+        throw new Error(
+          await readApiError(res, i18n.getFixedT(getActiveLocale())('hookErrors.generateCodeFail')),
+        );
       }
       const data = (await res.json()) as CreateRedemptionCodeResponse;
       setAdminCodes((prev) => [...data.rows, ...prev]);
@@ -150,7 +154,9 @@ export function useCredits(userId: string | null, isAdmin: boolean): UseCreditsR
         body: JSON.stringify({ status }),
       });
       if (!res.ok) {
-        throw new Error(await readApiError(res, '更新兑换码状态失败'));
+        throw new Error(
+          await readApiError(res, i18n.getFixedT(getActiveLocale())('hookErrors.updateCodeFail')),
+        );
       }
       setAdminCodes((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
     },

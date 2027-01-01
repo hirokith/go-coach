@@ -332,7 +332,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
     async (args: { fromNodeId: string; moves: string[]; reason?: string }) => {
       const engine = engineRef.current;
       if (!engine || !engineReady) {
-        return { error: '棋力引擎准备中，请稍候' };
+        return { error: i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReady') };
       }
       const tree = treeRef.current;
       const startNode = tree.findNodeById(args.fromNodeId) ?? tree.current;
@@ -343,11 +343,15 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
       for (const coord of args.moves) {
         const p = coordToPt(coord);
         if (p === null) {
-          return { error: `坐标 "${coord}" 无效` };
+          return {
+            error: i18n.getFixedT(getActiveLocale())('hookErrors.invalidCoord', { coord }),
+          };
         }
         const mover = simBoard.toPlay;
         if (p !== PASS && !simBoard.isLegal(p, mover)) {
-          return { error: `坐标 ${coord} 在当前局面不合法` };
+          return {
+            error: i18n.getFixedT(getActiveLocale())('hookErrors.illegalCoord', { coord }),
+          };
         }
         simBoard.play(p);
         appliedMoves.push([p, mover]);
@@ -454,7 +458,7 @@ export function useCoachActions(opts: UseCoachActionsOptions) {
           ? rawCur
           : null);
     if (!node) {
-      showToast('请先落子后再请老师点评');
+      showToast(i18n.getFixedT(getActiveLocale())('hookErrors.playBeforeReview'));
       return;
     }
 

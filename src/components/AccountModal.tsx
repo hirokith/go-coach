@@ -26,7 +26,6 @@ import {
 } from 'lucide-react';
 import {
   type AuthUserProfile,
-  DEFAULT_PLAYER_DISPLAY_NAME,
   isValidEmail,
   isValidOtpCode,
   MAX_DISPLAY_NAME_LENGTH,
@@ -437,7 +436,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <div className="flex items-center gap-3 rounded-lg border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 p-3">
               <img
                 src={HIKARU_CHARACTER.avatarUrl}
-                alt={DEFAULT_PLAYER_DISPLAY_NAME}
+                alt={t('common.characters.hikaruShort')}
                 className="h-11 w-11 shrink-0 rounded-full object-cover object-top ring-1 ring-[var(--go-accent-border)]/60"
               />
               <div className="min-w-0 text-xs leading-relaxed text-[var(--go-text-2)]">

@@ -241,12 +241,13 @@ export function buildBoardSelectionContext19(
           return acc + (analysis.blackOwnership[idx] ?? 0) * colorSign;
         }, 0) / stones.length;
       survivalScore = +avgOwn.toFixed(2);
+      const tSel = i18n.getFixedT(getActiveLocale());
       survivalZh =
         avgOwn >= 0.45
-          ? '基本活棋'
+          ? tSel('selection.alive')
           : avgOwn <= -0.45
-            ? '大概率被吃(死子)'
-            : '死活未定';
+            ? tSel('selection.dead')
+            : tSel('selection.unsettled');
     }
 
     return {
@@ -281,21 +282,39 @@ export function buildBoardSelectionContext19(
         }))
       : undefined;
 
+  const tSel = i18n.getFixedT(getActiveLocale());
+  const listSep = getActiveLocale() === 'en' ? ', ' : '、';
   let summaryZh: string;
   if (kind === 'single_empty') {
-    summaryZh = `${regionZh}选点 ${ptToCoord(uniquePts[0]!)}`;
+    summaryZh = tSel('selection.summaryPoint', { region: regionZh, coord: ptToCoord(uniquePts[0]!) });
   } else if (kind === 'multi_empty' && labeledPoints) {
-    summaryZh = `候选点 ${labeledPoints.map((l) => `${l.label}(${l.coord})`).join('、')}`;
+    summaryZh = tSel('selection.summaryCandidates', {
+      items: labeledPoints.map((l) => `${l.label}(${l.coord})`).join(listSep),
+    });
   } else if (uniquePts.length === 1 && chains[0]) {
     const ch = chains[0];
-    summaryZh = `${regionZh}${ch.color === 'black' ? '黑' : '白'}棋 ${ch.repCoord}（整块${ch.stoneCount}子·${ch.liberties}气）`;
+    summaryZh = tSel('selection.summarySingleChain', {
+      region: regionZh,
+      color: ch.color === 'black' ? tSel('common.blackStone') : tSel('common.whiteStone'),
+      coord: ch.repCoord,
+      count: ch.stoneCount,
+      libs: ch.liberties,
+    });
   } else if (totalStonesInSel > 0) {
     const stoneParts: string[] = [];
-    if (blackInSel > 0) stoneParts.push(`黑${blackInSel}子`);
-    if (whiteInSel > 0) stoneParts.push(`白${whiteInSel}子`);
-    summaryZh = `${regionZh} ${bboxCoordRange}（${stoneParts.join('·')}）`;
+    if (blackInSel > 0) stoneParts.push(tSel('selection.blackStones', { count: blackInSel }));
+    if (whiteInSel > 0) stoneParts.push(tSel('selection.whiteStones', { count: whiteInSel }));
+    summaryZh = tSel('selection.summaryMixed', {
+      region: regionZh,
+      range: bboxCoordRange,
+      stones: stoneParts.join(' · '),
+    });
   } else {
-    summaryZh = `${regionZh} ${bboxCoordRange} 空域（${uniquePts.length}处）`;
+    summaryZh = tSel('selection.summaryEmpty', {
+      region: regionZh,
+      range: bboxCoordRange,
+      count: uniquePts.length,
+    });
   }
 
   let localBestMoves: BoardSelectionContext['localBestMoves'];

@@ -1,7 +1,7 @@
 import type { MoveFactSheet, OpponentMode, PlayerColor } from '../../shared/types';
 import { formatGameResultForLocale, formatGameRuleSummaryForLocale } from '../../shared/i18n';
 import type { GoRuleset } from '../../shared/rules';
-import { getActiveLocale } from '../i18n';
+import { getActiveLocale, i18n } from '../i18n';
 import type { ScoringBreakdown } from './scoringTypes';
 import type { EngineReadyStatus } from '../engine/client';
 import type { ModelLoadProgress } from '../engine/modelCache';
@@ -225,25 +225,26 @@ export function formatEngineBootStatus(
   engineProgress: ModelLoadProgress | null,
 ): EngineBootStatus | null {
   if (engineReady) return null;
+  const t = i18n.getFixedT(getActiveLocale());
   if (engineError) {
     return {
-      shortLabel: '引擎受阻 · 点此设置',
-      detail: `引擎加载受阻：${engineError}（可在“设置”中手动导入本地 b18 模型）`,
+      shortLabel: t('engineStatus.blockedShort'),
+      detail: t('engineStatus.blockedDetail', { error: engineError }),
       isError: true,
       isDownloading: false,
     };
   }
   if (!engineProgress) {
     return {
-      shortLabel: '准备引擎…',
-      detail: '正在初始化 KataGo b18 引擎...',
+      shortLabel: t('engineStatus.preparingShort'),
+      detail: t('engineStatus.preparingDetail'),
       isError: false,
       isDownloading: false,
     };
   }
   const isHuman = engineProgress.modelKey.includes('human');
-  const shortNet = isHuman ? '棋风网' : '引擎';
-  const netLabel = isHuman ? '人类棋风网络 (humanv0)' : '主分析引擎 (b18)';
+  const shortNet = t(isHuman ? 'engineStatus.netHumanShort' : 'engineStatus.netMainShort');
+  const netLabel = t(isHuman ? 'engineStatus.netHumanFull' : 'engineStatus.netMainFull');
   if (engineProgress.phase === 'downloading') {
     const mb = ((engineProgress.loadedBytes ?? 0) / 1048576).toFixed(1);
     const pct = engineProgress.totalBytes
@@ -256,33 +257,44 @@ export function formatEngineBootStatus(
       ? ` / ${(engineProgress.totalBytes / 1048576).toFixed(1)} MB`
       : '';
     return {
-      shortLabel: pct !== null ? `下载${shortNet} ${pct}%` : `下载${shortNet} ${mb}MB`,
-      detail: `首次下载${netLabel}权重 (${mb}${totalMb})，完成后永久缓存在本机...`,
+      shortLabel:
+        pct !== null
+          ? t('engineStatus.downloadPct', { net: shortNet, pct })
+          : t('engineStatus.downloadMb', { net: shortNet, mb }),
+      detail: t('engineStatus.downloadDetail', { net: netLabel, mb, total: totalMb }),
       isError: false,
       isDownloading: true,
     };
   }
   if (engineProgress.phase === 'decompressing') {
     return {
-      shortLabel: engineProgress.fromCache ? `加载${shortNet}…` : `缓存${shortNet}…`,
-      detail: engineProgress.fromCache
-        ? `已命中本机缓存，正在秒读${netLabel}...`
-        : `正在解压${netLabel}并写入本机持久化缓存...`,
+      shortLabel: t(
+        engineProgress.fromCache
+          ? 'engineStatus.loadingCacheShort'
+          : 'engineStatus.cachingShort',
+        { net: shortNet },
+      ),
+      detail: t(
+        engineProgress.fromCache
+          ? 'engineStatus.loadingCacheDetail'
+          : 'engineStatus.unpackingDetail',
+        { net: netLabel },
+      ),
       isError: false,
       isDownloading: false,
     };
   }
   if (engineProgress.phase === 'compiling_gpu') {
     return {
-      shortLabel: '编译 WebGPU…',
-      detail: '正在编译 WebGPU 神经网络加速管线...',
+      shortLabel: t('engineStatus.compilingShort'),
+      detail: t('engineStatus.compilingDetail'),
       isError: false,
       isDownloading: false,
     };
   }
   return {
-    shortLabel: '准备引擎…',
-    detail: '正在检查本机引擎缓存...',
+    shortLabel: t('engineStatus.preparingShort'),
+    detail: t('engineStatus.checkCacheDetail'),
     isError: false,
     isDownloading: false,
   };
@@ -293,24 +305,29 @@ export function formatSidebarEngineState(
   engineError: string | null,
   bootStatus: EngineBootStatus | null,
 ): SidebarEngineState {
+  const t = i18n.getFixedT(getActiveLocale());
   if (engineReady) {
     return {
       status: 'ready',
-      headline: '本地对弈引擎已就绪',
-      subline: engineReady.humanModelName ? '拟真棋风已启用' : '标准对弈模式',
+      headline: t('engineStatus.sidebarReadyHeadline'),
+      subline: t(
+        engineReady.humanModelName
+          ? 'engineStatus.sidebarReadyHumanSub'
+          : 'engineStatus.sidebarReadyStdSub',
+      ),
     };
   }
   if (engineError) {
     return {
       status: 'error',
-      headline: '本地引擎加载受阻',
-      subline: '点击打开设置导入模型',
+      headline: t('engineStatus.sidebarBlockedHeadline'),
+      subline: t('engineStatus.sidebarBlockedSub'),
     };
   }
   return {
     status: 'loading',
-    headline: bootStatus?.shortLabel ?? '正在准备引擎…',
-    subline: '正在加载本地棋力模型',
+    headline: bootStatus?.shortLabel ?? t('engineStatus.sidebarLoadingHeadline'),
+    subline: t('engineStatus.sidebarLoadingSub'),
   };
 }
 

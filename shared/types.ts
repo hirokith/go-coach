@@ -101,7 +101,7 @@ export interface AreaPurposeFact {
   region: BoardRegion19;
   regionZh: string;
   kind: 'claims' | 'protects' | 'reduces' | 'builds';
-  kindZh: '围空' | '护空' | '破空' | '成势';
+  kindZh: string;
   gainPts: number;
   isMutualKeyPoint: boolean;
 }
@@ -197,7 +197,7 @@ export interface MoveFactSheet {
 
 export interface GameStageSummary {
   key: 'opening' | 'middlegame' | 'endgame';
-  labelZh: '布局' | '中盘' | '官子与收束';
+  labelZh: string;
   rangeLabelZh: string;
   startMove: number;
   endMove: number;
@@ -258,7 +258,7 @@ export interface BoardSelectionChainFact {
   liberties: number;
   inAtari: boolean;
   survivalScore?: number;
-  survivalZh?: '基本活棋' | '死活未定' | '大概率被吃(死子)';
+  survivalZh?: string;
 }
 
 export interface BoardSelectionContext {

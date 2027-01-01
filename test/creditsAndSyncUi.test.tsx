@@ -14,6 +14,7 @@ import {
   shouldAutoSyncBoardToSession,
   useCloudSync,
 } from '../src/hooks/useCloudSync';
+import { useAuth } from '../src/hooks/useAuth';
 import { useCredits } from '../src/hooks/useCredits';
 import { saveLocalGameSnapshot } from '../src/core/gameRouter';
 import { readStorageString, STORAGE_KEYS, writeStorageJson } from '../src/platform/storage';
@@ -1087,6 +1088,67 @@ describe('GuestImportModal, AccountModal credits/admin tabs, useCredits, useClou
     expect(screen.queryByText(/6\.5/)).toBeNull();
     expect(screen.queryByText(/resignation/i)).toBeNull();
     expect(screen.queryByText('Territory')).toBeNull();
+    act(() => {
+      setUserLocale('zh-CN', { persist: false });
+    });
+  });
+
+  it('returns localized default player name in useAuth for guests and default-named users', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({ authenticated: false, authEnabled: true, user: null }),
+      ),
+    );
+    const { result, rerender } = renderHook(() => useAuth());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    for (const [loc, expected] of [
+      ['ja', 'ヒカル'],
+      ['ko', '히카루'],
+      ['en', 'Hikaru'],
+      ['zh-CN', '小光'],
+    ] as const) {
+      act(() => {
+        setUserLocale(loc, { persist: false });
+      });
+      rerender();
+      expect(result.current.displayName).toBe(expected);
+    }
+
+    // Logged-in user with empty custom displayName (server default effectiveDisplayName: '小光')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          authenticated: true,
+          authEnabled: true,
+          user: { ...NORMAL_USER, displayName: '', effectiveDisplayName: '小光' },
+        }),
+      ),
+    );
+    act(() => {
+      setUserLocale('ja', { persist: false });
+    });
+    const { result: loggedInDefault } = renderHook(() => useAuth());
+    await waitFor(() => expect(loggedInDefault.current.loading).toBe(false));
+    expect(loggedInDefault.current.displayName).toBe('ヒカル');
+
+    // Logged-in user with custom nickname keeps custom name
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          authenticated: true,
+          authEnabled: true,
+          user: { ...NORMAL_USER, displayName: 'Alice', effectiveDisplayName: 'Alice' },
+        }),
+      ),
+    );
+    const { result: loggedInCustom } = renderHook(() => useAuth());
+    await waitFor(() => expect(loggedInCustom.current.loading).toBe(false));
+    expect(loggedInCustom.current.displayName).toBe('Alice');
+
     act(() => {
       setUserLocale('zh-CN', { persist: false });
     });

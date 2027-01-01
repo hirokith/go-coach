@@ -22,7 +22,7 @@ import type {
 } from '../shared/types';
 import { formatCompactCreditsBadge } from '../shared/credits';
 import { formatStandardRankForLocale } from '../shared/i18n';
-import { applyCloudLocalePreference } from './i18n';
+import { applyCloudLocalePreference, getActiveLocale, i18n } from './i18n';
 import { AccountModal, type AccountModalTab } from './components/AccountModal';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import { CharacterAvatar } from './components/CharacterAvatar';
@@ -249,6 +249,13 @@ export default function App() {
   const aiEpochRef = useRef(0);
   const gameEpochRef = useRef(0);
   const factsMapRef = useRef<Map<string, FactCacheEntry>>(new Map());
+  const prevLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+    factsMapRef.current.clear();
+    setActiveFact(null);
+  }, [locale]);
   const settledGamesRef = useRef<Set<string>>(
     new Set(
       initialHydration.tree.info.RE || initialHydration.tree.isOver()
@@ -309,7 +316,7 @@ export default function App() {
   );
   const onAnalyzeVariationToolRef = useRef<
     (args: { fromNodeId: string; moves: string[]; reason?: string }) => Promise<unknown>
-  >(async () => ({ error: '棋力引擎准备中，请稍候' }));
+  >(async () => ({ error: i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReady') }));
   const clearPresentationRef = useRef<() => void>(() => {});
   const dismissedMistakeNodeIdsRef = useRef<Set<string>>(new Set());
   const lastAutoReviewKeyRef = useRef<string | null>(null);
@@ -1697,7 +1704,11 @@ export default function App() {
                     : '';
                 showToast(t('game.toastLinkCopied', { suffix }));
               } catch {
-                showToast(`当前链接：${window.location.pathname}${window.location.search}`);
+                showToast(
+                  t('hookErrors.currentLink', {
+                    url: `${window.location.pathname}${window.location.search}`,
+                  }),
+                );
               }
             }}
             onOpenNewGame={() => setOpenDialog('new_game')}

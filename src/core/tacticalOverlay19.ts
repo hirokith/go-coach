@@ -8,7 +8,8 @@
  * - 静态数字编号变化模拟（1..5 黑白编号棋子，免动画一眼看清局部定型与提子结果）
  * - 棋盘侧翼锚定战术说明浮卡数据（自动避开战斗重心侧）
  */
-import { formatRefutationClauseZh, type MoveFactSheet, type PlayerColor } from '../../shared/types';
+import type { MoveFactSheet, PlayerColor } from '../../shared/types';
+import { getActiveLocale, i18n } from '../i18n';
 import {
   BLACK,
   type Board19,
@@ -20,7 +21,11 @@ import {
   type StoneNumColor,
   WHITE,
 } from './board19';
-import { type PositionAnalysis19, REGION_ZH, regionOf19 } from './explain19';
+import {
+  formatLocalizedRefutationClause,
+  type PositionAnalysis19,
+  regionOf19,
+} from './explain19';
 import {
   type PresentationSlide,
   type PresentationStepFrame,
@@ -166,6 +171,7 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
   const limited = picked.slice(0, Math.max(1, Math.min(3, maxCandidates)));
   const options: TacticalOptionBranch[] = [];
 
+  const t = i18n.getFixedT(getActiveLocale());
   for (let i = 0; i < limited.length; i++) {
     const cand = limited[i]!;
     const tag = CANDIDATE_TAGS[i] ?? 'C';
@@ -177,10 +183,10 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
     const scoreGap = +(topLead - cand.blackScoreLead * moverSign).toFixed(1);
     const metaBadgeZh =
       i === 0
-        ? `胜率 ${wrPct}%`
+        ? t('tacticalOverlay.wrPct', { wr: wrPct })
         : scoreGap >= 0.2
-          ? `-${scoreGap}目`
-          : `胜率 ${wrPct}%`;
+          ? t('tacticalOverlay.scoreGap', { gap: scoreGap })
+          : t('tacticalOverlay.wrPct', { wr: wrPct });
 
     const frames = simulateVariationFrames19({
       baseBoard,
@@ -188,7 +194,10 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
       tone: i === 0 ? 'good' : 'info',
       stepOverrides: {
         1: {
-          badgeZh: i === 0 ? '推荐' : `候选${tag}`,
+          badgeZh:
+            i === 0
+              ? t('tacticalOverlay.badgeRec')
+              : t('tacticalOverlay.badgeCand', { tag }),
         },
       },
       maxSteps: 5,
@@ -198,17 +207,37 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
 
     const steps = framesToStepItems(frames);
     const { allCapturedPoints, allAtariPoints } = summarizeCapturedAndAtari(baseBoard, frames);
-    const regionZh = REGION_ZH[regionOf19(cand.move)];
-    const firstSummary = steps[0]?.summaryZh ?? `在${regionZh}抢占要点`;
+    const regionZh = t(`regions.${regionOf19(cand.move)}`);
+    const firstSummary =
+      steps[0]?.summaryZh ?? t('tacticalOverlay.firstSummaryFallback', { region: regionZh });
     const headlineZh =
       i === 0
-        ? `首选 ${anchorCoord}（${regionZh}）· ${firstSummary}，当前行棋方胜率约 ${wrPct}%`
-        : `备选 ${anchorCoord}（${regionZh}）· ${firstSummary}${scoreGap >= 0.2 ? `，较首选略亏约 ${scoreGap} 目` : ''}`;
+        ? t('tacticalOverlay.summaryBest', {
+            coord: anchorCoord,
+            region: regionZh,
+            summary: firstSummary,
+            wr: wrPct,
+          })
+        : scoreGap >= 0.2
+          ? t('tacticalOverlay.summaryAltGap', {
+              coord: anchorCoord,
+              region: regionZh,
+              summary: firstSummary,
+              gap: scoreGap,
+            })
+          : t('tacticalOverlay.summaryAlt', {
+              coord: anchorCoord,
+              region: regionZh,
+              summary: firstSummary,
+            });
 
     options.push({
       id: `opt_${tag.toLowerCase()}_${anchorCoord}`,
       tag,
-      tabLabelZh: i === 0 ? `★ 首选 ${anchorCoord}` : `候选${tag} ${anchorCoord}`,
+      tabLabelZh:
+        i === 0
+          ? t('tacticalOverlay.tabBest', { coord: anchorCoord })
+          : t('tacticalOverlay.tabCand', { tag, coord: anchorCoord }),
       metaBadgeZh,
       tone: i === 0 ? 'good' : 'alt',
       anchorPt: cand.move,
@@ -228,7 +257,7 @@ export function buildTacticalOverlayFromAnalysis19(opts: {
     id,
     source: 'hint',
     moveNum,
-    titleZh: `第 ${moveNum + 1} 手 · AI 支一招`,
+    titleZh: t('tacticalOverlay.hintTitle', { n: moveNum + 1 }),
     options,
     defaultOptionId: options[0]!.id,
     preferredSide: computePreferredSide(options[0]!.steps),
@@ -297,12 +326,22 @@ export function buildTacticalOverlayFromFact19(opts: {
         ? [fact.bestCoord]
         : [];
 
+  const t = i18n.getFixedT(getActiveLocale());
   if (bestCoords.length > 0 && bestPt !== null && bestPt !== PASS) {
     const firstBestWhy = fact.areaPurpose
-      ? `抢占${fact.areaPurpose.regionZh}${fact.areaPurpose.kindZh}急所${fact.ptLoss >= 1 ? `，较实战挽回约 ${fact.ptLoss} 目` : ''}`
+      ? fact.ptLoss >= 1
+        ? t('presentation.solutionCaptionAreaGain', {
+            region: fact.areaPurpose.regionZh,
+            kind: fact.areaPurpose.kindZh,
+            loss: fact.ptLoss,
+          })
+        : t('presentation.solutionCaptionArea', {
+            region: fact.areaPurpose.regionZh,
+            kind: fact.areaPurpose.kindZh,
+          })
       : fact.ptLoss >= 1
-        ? `全局最佳选点，较实战挽回约 ${fact.ptLoss} 目`
-        : '符合棋理的稳健好点';
+        ? t('presentation.solutionCaptionBest', { loss: fact.ptLoss })
+        : t('presentation.solutionCaptionGood');
 
     const bestFrames = simulateVariationFrames19({
       baseBoard,
@@ -310,7 +349,7 @@ export function buildTacticalOverlayFromFact19(opts: {
       tone: 'good',
       stepOverrides: {
         1: {
-          badgeZh: '正解',
+          badgeZh: t('presentation.badgeSolution'),
           captionZh: firstBestWhy,
         },
       },
@@ -320,8 +359,10 @@ export function buildTacticalOverlayFromFact19(opts: {
     const bestOpt = buildOptionFromFrames({
       id: 'best',
       tag: '正',
-      tabLabelZh: '✦ 推荐正解',
-      ...(fact.ptLoss >= 0.8 ? { metaBadgeZh: `挽回 +${fact.ptLoss}目` } : {}),
+      tabLabelZh: t('tacticalOverlay.tabSolution'),
+      ...(fact.ptLoss >= 0.8
+        ? { metaBadgeZh: t('tacticalOverlay.metaRecover', { loss: fact.ptLoss }) }
+        : {}),
       tone: 'good',
       headlineZh: firstBestWhy,
       baseBoard,
@@ -340,21 +381,30 @@ export function buildTacticalOverlayFromFact19(opts: {
     const firstActualWhy =
       fact.tacticalNotesZh[0] ??
       (fact.ptLoss >= 1
-        ? `${fact.gradeLabelZh}（亏损 ${fact.ptLoss} 目），错失 ${fact.bestCoord} 要点`
+        ? t('presentation.actualCaptionMissed', {
+            grade: fact.gradeLabelZh,
+            loss: fact.ptLoss,
+            best: fact.bestCoord,
+          })
         : `${fact.gradeLabelZh}`);
     const stepOverrides: Record<number, { badgeZh?: string; captionZh?: string }> = {
       1: {
-        badgeZh: '实战',
+        badgeZh: t('presentation.badgeActual'),
         captionZh:
-          fact.ptLoss >= 1 && !firstActualWhy.includes('目')
-            ? `${firstActualWhy}（亏损 ${fact.ptLoss} 目）`
+          fact.ptLoss >= 1 && !/目|pts/i.test(firstActualWhy)
+            ? t('presentation.actualCaptionLossSuffix', {
+                why: firstActualWhy,
+                loss: fact.ptLoss,
+              })
             : firstActualWhy,
       },
     };
     if (fact.refutation && actualCoords[1] === fact.refutation.replyCoord) {
       stepOverrides[2] = {
-        badgeZh: '反击',
-        captionZh: `对手反击，${fact.refutation.consequenceZh}`,
+        badgeZh: t('presentation.badgeCounter'),
+        captionZh: t('presentation.counterCaption', {
+          consequence: fact.refutation.consequenceZh,
+        }),
       };
     }
 
@@ -366,14 +416,20 @@ export function buildTacticalOverlayFromFact19(opts: {
       maxSteps: 5,
     });
 
+    const sep = getActiveLocale() === 'en' || getActiveLocale() === 'ko' ? '; ' : '；';
     const actualOpt = buildOptionFromFrames({
       id: 'actual',
       tag: '实',
-      tabLabelZh: hasDivergence || fact.ptLoss >= 1.2 ? '⚠ 实战变化' : '实战进程',
-      ...(fact.ptLoss >= 0.8 ? { metaBadgeZh: `亏 -${fact.ptLoss}目` } : {}),
+      tabLabelZh:
+        hasDivergence || fact.ptLoss >= 1.2
+          ? t('tacticalOverlay.tabActualLoss')
+          : t('tacticalOverlay.tabActualFlow'),
+      ...(fact.ptLoss >= 0.8
+        ? { metaBadgeZh: t('tacticalOverlay.metaLoss', { loss: fact.ptLoss }) }
+        : {}),
       tone: hasDivergence || fact.ptLoss >= 1.2 ? 'bad' : 'alt',
       headlineZh: fact.refutation
-        ? `${firstActualWhy}；${formatRefutationClauseZh(fact.refutation, '对手可')}`
+        ? `${firstActualWhy}${sep}${formatLocalizedRefutationClause(fact.refutation, 'rival')}`
         : firstActualWhy,
       baseBoard,
       frames: actualFrames,
@@ -385,8 +441,10 @@ export function buildTacticalOverlayFromFact19(opts: {
 
   const titleZh =
     source === 'mistake_alert'
-      ? `第 ${fact.moveNum} 手 · ${fact.gradeLabelZh}提醒`
-      : `第 ${fact.moveNum} 手${isTurningPoint ? ' · 胜负处' : ' · 棋理透视'}`;
+      ? t('tacticalOverlay.titleMistake', { n: fact.moveNum, grade: fact.gradeLabelZh })
+      : isTurningPoint
+        ? t('tacticalOverlay.titleTurning', { n: fact.moveNum })
+        : t('tacticalOverlay.titleReview', { n: fact.moveNum });
 
   return {
     id,
@@ -417,6 +475,7 @@ export function buildTacticalOverlayFromDrill19(opts: {
         ? [drill.expectedCoord]
         : [];
 
+  const t = i18n.getFixedT(getActiveLocale());
   if (bestCoords.length > 0) {
     const bestFrames = simulateVariationFrames19({
       baseBoard,
@@ -424,11 +483,11 @@ export function buildTacticalOverlayFromDrill19(opts: {
       tone: 'good',
       stepOverrides: {
         1: {
-          badgeZh: '正解',
+          badgeZh: t('presentation.badgeSolution'),
           captionZh:
             drill.ptLoss && drill.ptLoss >= 1
-              ? `推荐正解，较实战挽回约 ${drill.ptLoss} 目`
-              : '本题推荐正解起点',
+              ? t('tacticalOverlay.drillCaptionRecover', { loss: drill.ptLoss })
+              : t('tacticalOverlay.drillCaptionDefault'),
         },
       },
       maxSteps: 5,
@@ -436,12 +495,15 @@ export function buildTacticalOverlayFromDrill19(opts: {
     const bestOpt = buildOptionFromFrames({
       id: 'best',
       tag: '正',
-      tabLabelZh: '✦ 正解变化',
-      ...(drill.ptLoss && drill.ptLoss >= 1 ? { metaBadgeZh: `+${drill.ptLoss}目` } : {}),
+      tabLabelZh: t('tacticalOverlay.drillTabSolution'),
+      ...(drill.ptLoss && drill.ptLoss >= 1
+        ? { metaBadgeZh: t('tacticalOverlay.metaPlus', { loss: drill.ptLoss }) }
+        : {}),
       tone: 'good',
       headlineZh:
         bestFrames.length > 0
-          ? (framesToStepItems(bestFrames)[0]?.summaryZh ?? `推荐落点 ${bestFrames[0]!.coord}`)
+          ? (framesToStepItems(bestFrames)[0]?.summaryZh ??
+            t('tacticalOverlay.drillBestSummaryFallback', { coord: bestFrames[0]!.coord }))
           : '',
       baseBoard,
       frames: bestFrames,
@@ -461,7 +523,7 @@ export function buildTacticalOverlayFromDrill19(opts: {
       tone: 'bad',
       stepOverrides: {
         1: {
-          badgeZh: '实战',
+          badgeZh: t('presentation.badgeActual'),
           ...(drill.noteZh ? { captionZh: drill.noteZh } : {}),
         },
       },
@@ -470,13 +532,15 @@ export function buildTacticalOverlayFromDrill19(opts: {
     const actualOpt = buildOptionFromFrames({
       id: 'actual',
       tag: '实',
-      tabLabelZh: '⚠ 实战误着',
-      ...(drill.ptLoss && drill.ptLoss >= 1 ? { metaBadgeZh: `-${drill.ptLoss}目` } : {}),
+      tabLabelZh: t('tacticalOverlay.drillTabActual'),
+      ...(drill.ptLoss && drill.ptLoss >= 1
+        ? { metaBadgeZh: t('tacticalOverlay.metaMinus', { loss: drill.ptLoss }) }
+        : {}),
       tone: 'bad',
       headlineZh:
         drill.noteZh ??
         (actualFrames.length > 0 ? framesToStepItems(actualFrames)[0]?.summaryZh : undefined) ??
-        `实战落点 ${drill.playedCoord}`,
+        t('tacticalOverlay.drillActualFallback', { coord: drill.playedCoord }),
       baseBoard,
       frames: actualFrames,
     });
@@ -489,7 +553,7 @@ export function buildTacticalOverlayFromDrill19(opts: {
     id: `drill_${drill.mistakeGameId}_${drill.mistakeMoveNum}`,
     source: 'drill_solution',
     moveNum: drill.mistakeMoveNum,
-    titleZh: `第 ${drill.mistakeMoveNum} 手 · 正解变化图`,
+    titleZh: t('tacticalOverlay.drillTitle', { n: drill.mistakeMoveNum }),
     options,
     defaultOptionId: options[0]!.id,
     preferredSide: computePreferredSide(options[0]!.steps),
@@ -517,14 +581,15 @@ export function buildTacticalOverlayFromSlide19(
     const tone: TacticalOptionTone =
       br.tone === 'bad' ? 'bad' : br.tone === 'good' ? 'good' : 'alt';
 
+    const t = i18n.getFixedT(getActiveLocale());
     options.push({
       id: br.key,
       tag,
       tabLabelZh:
         br.key === 'best'
-          ? '✦ 推荐正解'
+          ? t('tacticalOverlay.tabSolution')
           : br.key === 'actual'
-            ? '⚠ 实战变化'
+            ? t('tacticalOverlay.tabActualLoss')
             : `✦ ${br.labelZh}`,
       ...(isActual && slide.lossLabelZh ? { metaBadgeZh: slide.lossLabelZh } : {}),
       tone,

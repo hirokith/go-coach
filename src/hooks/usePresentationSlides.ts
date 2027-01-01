@@ -332,7 +332,7 @@ export function usePresentationSlides(opts: UsePresentationSlidesOptions) {
                 )
               : Math.max(
                   0,
-                  slides.findIndex((s) => s.titleZh.includes('胜负处')),
+                  slides.findIndex((s) => s.isTurningPoint || s.titleZh.includes('胜负处')),
                 );
           launchPresentationSlides(slides, targetIdx);
           if (toEnrich.length > 0) {

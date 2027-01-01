@@ -11,6 +11,7 @@ import {
 } from '../components/EngineBootGate';
 import { type EngineReadyStatus, KataGoClient19 } from '../engine/client';
 import { clearCachedModels } from '../engine/modelCache';
+import { getActiveLocale, i18n } from '../i18n';
 
 export interface UseEngineBootOptions {
   showToast: (msg: string) => void;
@@ -45,7 +46,7 @@ export function useEngineBoot({ showToast }: UseEngineBootOptions) {
       const status = await engine.init({ enableDualNet: true });
       if (!isDualEngineBootReady(status)) {
         setEngineReady(null);
-        setEngineError('分级陪练资源尚未就绪，请重新加载');
+        setEngineError(i18n.getFixedT(getActiveLocale())('hookErrors.engineBootHumanNotReady'));
         return;
       }
       setEngineReady(status);
@@ -61,20 +62,21 @@ export function useEngineBoot({ showToast }: UseEngineBootOptions) {
     async (slot: BootModelSlot, file: File) => {
       const engine = engineRef.current;
       if (!engine) return;
+      const t = i18n.getFixedT(getActiveLocale());
       try {
-        showToast(`正在解析并缓存 ${file.name}...`);
+        showToast(t('hookErrors.toastParsingModel', { name: file.name }));
         const bytes = new Uint8Array(await file.arrayBuffer());
         const status = await engine.uploadCustomModel(slot, bytes);
         if (isDualEngineBootReady(status)) {
           setEngineReady(status);
           setEngineError(null);
-          showToast('模型导入并缓存成功！');
+          showToast(t('hookErrors.toastModelImported'));
         } else {
           setEngineError(null);
           void startDualEngineBoot(false);
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : '模型解析失败';
+        const message = err instanceof Error ? err.message : t('hookErrors.toastModelParseFail');
         setEngineError(message);
         showToast(message);
       }
@@ -85,17 +87,18 @@ export function useEngineBoot({ showToast }: UseEngineBootOptions) {
   const handleEnableHumanNet = useCallback(async () => {
     const engine = engineRef.current;
     if (!engine) return;
+    const t = i18n.getFixedT(getActiveLocale());
     try {
-      showToast('正在下载拟真棋风模型…');
+      showToast(t('hookErrors.toastDownloadingHuman'));
       const status = await engine.init({ enableDualNet: true });
       setEngineReady(status);
       showToast(
         status.humanModelName
-          ? '拟真棋风模型已启用'
-          : '未能加载拟真棋风模型，继续使用标准模式',
+          ? t('hookErrors.toastHumanEnabled')
+          : t('hookErrors.toastHumanFallback'),
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '模型加载失败');
+      showToast(err instanceof Error ? err.message : t('hookErrors.toastModelLoadFail'));
     }
   }, [showToast]);
 
@@ -103,7 +106,7 @@ export function useEngineBoot({ showToast }: UseEngineBootOptions) {
     async (onBeforeReboot?: () => void) => {
       await clearCachedModels();
       onBeforeReboot?.();
-      showToast('本地模型缓存已清空，正在重新准备双核引擎');
+      showToast(i18n.getFixedT(getActiveLocale())('hookErrors.toastCacheCleared'));
       void startDualEngineBoot(true);
     },
     [showToast, startDualEngineBoot],
@@ -112,7 +115,7 @@ export function useEngineBoot({ showToast }: UseEngineBootOptions) {
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) {
-      setEngineError('当前浏览器暂不支持本地对弈引擎，请更换新版浏览器打开');
+      setEngineError(i18n.getFixedT(getActiveLocale())('hookErrors.browserUnsupported'));
       return;
     }
     const unsubscribe = engine.onProgress((p) => {

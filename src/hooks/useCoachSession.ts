@@ -22,7 +22,7 @@ import type {
 import type { AppLocale } from '../../shared/i18n';
 import type { GoRuleset } from '../../shared/rules';
 import { loadLocalPlayerProfile, saveLocalPlayerProfile } from '../core/gameRouter';
-import { getActiveLocale } from '../i18n';
+import { getActiveLocale, i18n } from '../i18n';
 
 export interface UseCoachSessionOptions {
   gameId: string;
@@ -345,10 +345,14 @@ export function useCoachSession(opts: UseCoachSessionOptions) {
         return;
       }
       if (tool.name === 'analyze_variation') {
-        setRunningToolLabel(`正在推演变化 ${tool.args.moves.join(' → ')} ...`);
+        setRunningToolLabel(
+          i18n.getFixedT(getActiveLocale())('hookErrors.runningVariation', {
+            moves: tool.args.moves.join(' → '),
+          }),
+        );
         try {
           const output = (await callbacksRef.current.onAnalyzeVariationTool?.(tool.args)) ?? {
-            error: '本地引擎未就绪',
+            error: i18n.getFixedT(getActiveLocale())('hookErrors.engineNotReadyShort'),
           };
           sendRaw({ type: 'tool_result', callId, output });
         } catch (err) {

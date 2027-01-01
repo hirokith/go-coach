@@ -112,7 +112,9 @@ export function resolveCoachFactSummaryZh(fact: MoveFactSheet): string | null {
   const root = fact.rootCauseZh?.trim();
   const raw = root || fact.tacticalNotesZh[0]?.trim() || '';
   if (!raw) return null;
-  return /[。！？!?]$/.test(raw) ? raw : `${raw}。`;
+  if (/[。！？!?.]$/.test(raw)) return raw;
+  const endPunct = /[A-Za-z]$/.test(raw) || /[\uac00-\ud7af]$/.test(raw) ? '.' : '。';
+  return `${raw}${endPunct}`;
 }
 
 const GRADE_PILL_STYLE: Record<MoveFactSheet['grade'], string> = {

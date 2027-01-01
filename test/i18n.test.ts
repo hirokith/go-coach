@@ -9,6 +9,12 @@ import {
 } from '../shared/i18n';
 import { LOCALE_MESSAGES } from '../shared/locales';
 import { normalizeGoSpeechText, splitGoSpeechClauses } from '../src/tts/normalizeGoSpeechText';
+import { AREA, BLACK, Board19, coordToPt, WHITE } from '../src/core/board19';
+import { buildMoveFactSheet19, type PositionAnalysis19 } from '../src/core/explain19';
+import { buildDirectionHint19 } from '../src/core/progressiveHint19';
+import { buildTacticalOverlayFromFact19 } from '../src/core/tacticalOverlay19';
+import { formatEngineBootStatus } from '../src/core/workbenchHelpers';
+import { i18n, setUserLocale } from '../src/i18n';
 import { getWorkerT } from '../worker/i18n';
 import { getStaticCoachInstructions } from '../worker/prompt';
 
@@ -125,5 +131,113 @@ describe('TTS text normalization and segmentation', () => {
     expect(enClauses.length).toBe(3);
     const jaClauses = splitGoSpeechClauses('まずは右上を見ましょう。次に下辺です。', 110, 'ja');
     expect(jaClauses.length).toBe(2);
+  });
+});
+
+describe('core Go explanations, overlays, hints & status across locales', () => {
+  const makeStubAnalysis = (toPlay: 1 | 2, bestMove: number, blackWinrate = 0.5, blackScoreLead = 0): PositionAnalysis19 => {
+    const policy = new Float32Array(AREA + 1);
+    return {
+      toPlay,
+      visits: 16,
+      blackWinrate,
+      blackScoreLead,
+      blackOwnership: new Float32Array(AREA),
+      moves: [
+        {
+          move: bestMove,
+          visits: 16,
+          winrate: toPlay === BLACK ? blackWinrate : 1 - blackWinrate,
+          blackWinrate,
+          blackScoreLead,
+          prior: 0.4,
+          pv: [],
+        },
+      ],
+      policy,
+    };
+  };
+
+  it('localizes 3rd-line R14 explanation, tactical overlay, direction hint & engine status', () => {
+    const before = new Board19();
+    const r14 = coordToPt('R14')!;
+    const after = before.clone();
+    after.play(r14);
+    const reads = {
+      before: makeStubAnalysis(BLACK, r14, 0.52, 0.4),
+      after: makeStubAnalysis(WHITE, coordToPt('D4')!, 0.52, 0.4),
+    };
+
+    try {
+      // Japanese: must emit natural Japanese prose, zero simplified Chinese leak
+      setUserLocale('ja', { persist: false });
+      const factJa = buildMoveFactSheet19({
+        beforeBoard: before,
+        afterBoard: after,
+        move: r14,
+        moveNum: 1,
+        kyu: 15,
+        reads,
+      });
+      const noteJa = factJa.tacticalNotesZh.join(' ');
+      expect(noteJa).toContain('三線の実利重視の手');
+      expect(noteJa).not.toContain('三线实地着法');
+      expect(noteJa).not.toContain('稳健抢占角边根据地');
+      const overlayJa = buildTacticalOverlayFromFact19({
+        id: 'ov_ja',
+        source: 'review_fact',
+        baseBoard: before,
+        fact: factJa,
+      });
+      expect(overlayJa?.titleZh).toContain('1手目');
+      const bootJa = formatEngineBootStatus(null, null, null);
+      expect(bootJa?.shortLabel).toBe('エンジン準備中…');
+
+      // Korean: must emit Hangul, zero Chinese leak
+      setUserLocale('ko', { persist: false });
+      const factKo = buildMoveFactSheet19({
+        beforeBoard: before,
+        afterBoard: after,
+        move: r14,
+        moveNum: 1,
+        kyu: 15,
+        reads,
+      });
+      const noteKo = factKo.tacticalNotesZh.join(' ');
+      expect(noteKo).toMatch(/[\uac00-\ud7af]/);
+      expect(noteKo).not.toContain('三线');
+      const hintKo = buildDirectionHint19({
+        beforeBoard: before,
+        expectedCoord: 'D4',
+        playedCoord: 'R14',
+        fact: factKo,
+      });
+      expect(hintKo.headlineZh).toMatch(/[\uac00-\ud7af]/);
+
+      // English: must emit English with zero CJK characters
+      setUserLocale('en', { persist: false });
+      const factEn = buildMoveFactSheet19({
+        beforeBoard: before,
+        afterBoard: after,
+        move: r14,
+        moveNum: 1,
+        kyu: 15,
+        reads,
+      });
+      const noteEn = factEn.tacticalNotesZh.join(' ');
+      expect(noteEn).toContain('3rd-line territory move');
+      expect(noteEn).not.toMatch(/[\u4e00-\u9fff]/);
+      const overlayEn = buildTacticalOverlayFromFact19({
+        id: 'ov_en',
+        source: 'review_fact',
+        baseBoard: before,
+        fact: factEn,
+      });
+      expect(overlayEn?.titleZh).toContain('Move 1');
+      expect(overlayEn?.titleZh).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(i18n.getFixedT('en')('common.characters.hikaruShort')).toBe('Hikaru');
+    } finally {
+      setUserLocale('zh-CN', { persist: false });
+    }
   });
 });

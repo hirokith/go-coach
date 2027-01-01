@@ -1,6 +1,8 @@
 /**
  * 简体中文主词典（全站 i18n Key 与插值参数类型单一真源）
  */
+import coreZhCN from './core/zh-CN';
+
 const zhCN = {
   common: {
     brand: '弈境',
@@ -969,6 +971,7 @@ const zhCN = {
     otpExpiry: '验证码 {{minutes}} 分钟内有效，请勿告知他人。如非本人操作，请直接忽略本邮件。',
     otpFooter: '弈境 · sai.tensio.cc',
   },
+  ...coreZhCN,
 };
 
 export default zhCN;

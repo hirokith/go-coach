@@ -11,7 +11,7 @@ import type {
   PlayerColor,
   PlayerProfileState,
 } from '../../shared/types';
-import { clampKyu, formatStandardRank } from '../../shared/types';
+import { clampKyu } from '../../shared/types';
 import type { ReviewTaskProgress } from '../components/CoachPanel';
 import type { DrillSessionState } from '../core/drillSession';
 import type { ScoringBreakdown } from '../core/scoringTypes';
@@ -1147,8 +1147,11 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       const prevEntry = loadRecentGames().find((g) => g.gameId === gameId);
       if (prevEntry) {
         const nextTitle =
-          !prevEntry.studyMode && /^人机对弈\s*[（(].+[)）]$/.test(prevEntry.title)
-            ? `人机对弈 (${formatStandardRank(nextKyu)})`
+          !prevEntry.studyMode &&
+          /^(?:人机对弈|AI\s*対局|AI\s*대국|vs\s+AI)\s*[（(].+[)）]$/.test(prevEntry.title)
+            ? i18n.getFixedT(getActiveLocale())('game.aiPlayingTitle', {
+                rank: formatStandardRankForLocale(nextKyu, getActiveLocale()),
+              })
             : prevEntry.title;
         setRecentGames(
           upsertRecentGame({

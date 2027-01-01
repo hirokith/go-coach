@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import {
   type BoardDemoInstruction,
-  formatRefutationClauseZh,
   type KeyMomentItem,
   type MoveFactSheet,
 } from '../../shared/types';
+import { getActiveLocale, i18n } from '../i18n';
 import {
   buildInitialTopCoords,
   buildLiveMistakeSession,
@@ -15,7 +15,7 @@ import {
   type LiveMistakeSolvedBrief,
 } from '../core/drillSession';
 import { BLACK, type Board19, coordToPt, PASS, ptToCoord } from '../core/board19';
-import { buildMoveFactSheet19 } from '../core/explain19';
+import { buildMoveFactSheet19, formatLocalizedRefutationClause } from '../core/explain19';
 import { playDrillFeedback, playIllegalTap } from '../core/gameSound';
 import { type AppRouteView, pushAppRoute } from '../core/gameRouter';
 import {
@@ -200,7 +200,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           deepFact.bestCoord !== 'PASS' ? deepFact.bestCoord : prev.expectedCoord;
         const nextTriedCoords = prev.triedCoords.filter((c) => c !== nextExpected);
         const noteZh = deepFact.refutation?.consequenceZh
-          ? `实战走 ${deepFact.playedCoord} 后，${formatRefutationClauseZh(deepFact.refutation, '对方可')}`
+          ? i18n.getFixedT(getActiveLocale())('explain.refutation.afterPlayed', {
+              coord: deepFact.playedCoord,
+              clause: formatLocalizedRefutationClause(deepFact.refutation, 'opponent'),
+            })
           : deepFact.tacticalNotesZh[0] ?? prev.noteZh;
         const nextDirectionHint =
           prev.wrongAttemptCount >= DIRECTION_HINT_THRESHOLD
@@ -349,11 +352,11 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
                   ...prev.attempts,
                   {
                     coord,
-                    feedbackZh: '正是实战下错的位置，换个思路试试看',
+                    feedbackZh: i18n.getFixedT(getActiveLocale())('drill.triedPlayed'),
                     counted: false,
                   },
                 ],
-                feedback: `${coord} 正是实战下错的位置，换个思路试试看`,
+                feedback: i18n.getFixedT(getActiveLocale())('drill.triedPlayedFull', { coord }),
               }
             : null,
         );
@@ -371,11 +374,11 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
                   ...prev.attempts,
                   {
                     coord,
-                    feedbackZh: '刚才已经试过这个位置了，换一处想想',
+                    feedbackZh: i18n.getFixedT(getActiveLocale())('drill.triedDuplicate'),
                     counted: false,
                   },
                 ],
-                feedback: `${coord} 刚才已经试过了，换一处再想想`,
+                feedback: i18n.getFixedT(getActiveLocale())('drill.triedDuplicateFull', { coord }),
               }
             : null,
         );
@@ -540,7 +543,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
           attempts: [...latest.attempts, nextAttemptRecord],
           explanation,
           evaluatingAttempt: false,
-          feedback: `已尝试 ${REVEAL_ANSWER_THRESHOLD} 遍，为你揭晓正解 ${latest.expectedCoord} 与完整原因`,
+          feedback: i18n.getFixedT(getActiveLocale())('drill.revealedAfterTries', {
+            count: REVEAL_ANSWER_THRESHOLD,
+            coord: latest.expectedCoord,
+          }),
         };
         setHintCoord?.(null);
         setDrillState(revealedState);
@@ -902,7 +908,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
       if (!nd || !nd.parent) return;
 
       const noteZh = targetFact.refutation?.consequenceZh
-        ? `实战走 ${targetFact.playedCoord} 后，${formatRefutationClauseZh(targetFact.refutation, '对方可')}`
+        ? i18n.getFixedT(getActiveLocale())('explain.refutation.afterPlayed', {
+            coord: targetFact.playedCoord,
+            clause: formatLocalizedRefutationClause(targetFact.refutation, 'opponent'),
+          })
         : targetFact.tacticalNotesZh[0];
 
       enterDrillAtNode(
@@ -954,7 +963,10 @@ export function useDrillSession(opts: UseDrillSessionOptions) {
 
       setActiveFact(moment.factSheet);
       const noteZh = moment.factSheet.refutation?.consequenceZh
-        ? `实战走 ${moment.factSheet.playedCoord} 后，${formatRefutationClauseZh(moment.factSheet.refutation, '对方可')}`
+        ? i18n.getFixedT(getActiveLocale())('explain.refutation.afterPlayed', {
+            coord: moment.factSheet.playedCoord,
+            clause: formatLocalizedRefutationClause(moment.factSheet.refutation, 'opponent'),
+          })
         : moment.factSheet.tacticalNotesZh[0];
 
       enterDrillAtNode(
