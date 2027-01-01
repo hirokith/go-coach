@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import pako from 'pako';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inspectKataGoModelHeader } from '../src/engine/katagoParser';
@@ -14,9 +15,24 @@ import {
   saveCustomModelToCache,
 } from '../src/engine/modelCache';
 
-const REAL_MAIN_PATH = '/tmp/gc-models/kata1-b18c384nbt.f16.bin.gz';
-const REAL_HUMAN_PATH = '/tmp/gc-models/b18c384nbt-humanv0.f16.bin.gz';
-const HAS_REAL_MODELS = existsSync(REAL_MAIN_PATH) && existsSync(REAL_HUMAN_PATH);
+const REAL_MODEL_DIR = process.env.GOCOACH_MODEL_DIR?.trim() ?? '';
+const REAL_MAIN_FILENAME = 'kata1-b18c384nbt.f16.bin.gz';
+const REAL_HUMAN_FILENAME = 'b18c384nbt-humanv0.f16.bin.gz';
+const REAL_MODEL_TEST_TIMEOUT_MS = 30_000;
+
+function resolveRealModelPaths(): { mainPath: string; humanPath: string } {
+  const mainPath = join(REAL_MODEL_DIR, REAL_MAIN_FILENAME);
+  const humanPath = join(REAL_MODEL_DIR, REAL_HUMAN_FILENAME);
+  const missing: string[] = [];
+  if (!existsSync(mainPath)) missing.push(mainPath);
+  if (!existsSync(humanPath)) missing.push(humanPath);
+  if (missing.length > 0) {
+    throw new Error(
+      `GOCOACH_MODEL_DIR (${REAL_MODEL_DIR}) 缺少必需的模型权重文件: ${missing.join(', ')}`,
+    );
+  }
+  return { mainPath, humanPath };
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -333,11 +349,12 @@ describe('inspectKataGoModelHeader real format validation', () => {
     expect(inspectKataGoModelHeader(v15).metaEncoderVersion).toBe(1);
   });
 
-  it.skipIf(!HAS_REAL_MODELS)(
-    'accepts real read-only KataGo models in /tmp/gc-models/',
+  it.skipIf(!REAL_MODEL_DIR)(
+    'accepts real read-only KataGo models in GOCOACH_MODEL_DIR',
     () => {
-      const mainRaw = pako.ungzip(new Uint8Array(readFileSync(REAL_MAIN_PATH)));
-      const humanRaw = pako.ungzip(new Uint8Array(readFileSync(REAL_HUMAN_PATH)));
+      const { mainPath, humanPath } = resolveRealModelPaths();
+      const mainRaw = pako.ungzip(new Uint8Array(readFileSync(mainPath)));
+      const humanRaw = pako.ungzip(new Uint8Array(readFileSync(humanPath)));
       const mainInfo = inspectKataGoModelHeader(mainRaw);
       const humanInfo = inspectKataGoModelHeader(humanRaw);
       expect(mainInfo.modelVersion).toBe(14);
@@ -347,6 +364,7 @@ describe('inspectKataGoModelHeader real format validation', () => {
       expect(humanInfo.metaEncoderVersion).toBe(1);
       expect(humanInfo.trunkNumChannels).toBe(384);
     },
+    REAL_MODEL_TEST_TIMEOUT_MS,
   );
 });
 
@@ -394,11 +412,12 @@ describe('multi-layer offline self-healing & WebKit 4096-zero repro', () => {
     expect(cache.putSpy).not.toHaveBeenCalled();
   });
 
-  it.skipIf(!HAS_REAL_MODELS)(
+  it.skipIf(!REAL_MODEL_DIR)(
     'reproduces Mac WebKit dual real-model config with 4096-zero OPFS humanv0 and heals offline',
     async () => {
-      const mainGz = new Uint8Array(readFileSync(REAL_MAIN_PATH));
-      const humanGz = new Uint8Array(readFileSync(REAL_HUMAN_PATH));
+      const { mainPath, humanPath } = resolveRealModelPaths();
+      const mainGz = new Uint8Array(readFileSync(mainPath));
+      const humanGz = new Uint8Array(readFileSync(humanPath));
       const zero4096 = new Uint8Array(4096);
 
       const opfs = createOpfsMock(
@@ -436,6 +455,7 @@ describe('multi-layer offline self-healing & WebKit 4096-zero repro', () => {
       expect(opfs.rootRemoveSpy).not.toHaveBeenCalled();
       expect(opfs.files.get(`${HUMAN_B18_CACHE_KEY}.bin.gz`)?.byteLength).toBe(humanGz.byteLength);
     },
+    REAL_MODEL_TEST_TIMEOUT_MS,
   );
 
   it('re-downloads ONLY the broken model when all its layers are corrupt, preserving the other model', async () => {
