@@ -568,7 +568,9 @@ export function useWorkbenchNavigation(opts: UseWorkbenchNavigationOptions) {
 
       if (scoringState?.overlayVisible && e.key === 'Escape') {
         e.preventDefault();
-        if (scoringState.mode === 'confirming') {
+        if (onDismissActiveOverlay) {
+          onDismissActiveOverlay();
+        } else if (scoringState.mode === 'confirming') {
           setScoringState(null);
         } else {
           setScoringState((prev) => (prev ? { ...prev, overlayVisible: false } : null));

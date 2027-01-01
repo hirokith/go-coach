@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardDemoInstruction, MoveFactSheet } from '../shared/types';
@@ -501,6 +502,136 @@ describe('useBoardOverlay P4 互斥状态机与可恢复底层状态', () => {
     });
     expect(onDismissActiveOverlay).toHaveBeenCalledTimes(1);
   });
+
+  it('#20 useWorkbenchNavigation 配合 useBoardOverlay 按 Escape 关闭终局结算浮层（保留结果）与点目确认浮层（彻底清空）', () => {
+    const finishedScoring = {
+      mode: 'finished' as const,
+      overlayVisible: true,
+      headlineZh: '黑胜',
+      winner: BLACK,
+      resultCode: 'B+R',
+      resultMarginAbs: null,
+      deadStones: new Set<number>(),
+      score: null,
+    };
+    const confirmingScoring = {
+      mode: 'confirming' as const,
+      overlayVisible: true,
+      headlineZh: '黑胜 1.5 目',
+      winner: BLACK,
+      deadStones: new Set<number>(),
+      score: null,
+    };
+
+    const { result } = renderHook(() => {
+      const [rawScoring, setRawScoring] = useState<
+        | typeof finishedScoring
+        | typeof confirmingScoring
+        | null
+      >(null);
+      const overlay = useBoardOverlay({
+        onLeaveScoring: () => {
+          setRawScoring((prev) => (prev?.mode === 'confirming' ? null : prev));
+        },
+      });
+      const effectiveScoring = rawScoring
+        ? { ...rawScoring, overlayVisible: overlay.scoringOpen }
+        : null;
+
+      useWorkbenchNavigation({
+        treeRef: { current: new GameTree19() },
+        gameId: 'g-score-esc',
+        activeView: 'play',
+        isWorkbenchView: true,
+        boardVersion: 0,
+        playerColor: 'black',
+        opponentMode: 'ai',
+        setOpponentMode: vi.fn(),
+        setupDraft: null,
+        setSetupDraft: vi.fn(),
+        currentKyu: 15,
+        recentGames: [],
+        mistakesRef: { current: [] },
+        factsMapRef: { current: new Map() },
+        settledGamesRef: { current: new Set() },
+        lastSavedSgfRef: { current: new Map() },
+        pendingInitialSyncGameRef: { current: null },
+        pendingRouteJumpRef: { current: null },
+        photoModalOpen: false,
+        newGameOpen: false,
+        settingsOpen: false,
+        drillState: null,
+        setDrillState: vi.fn(),
+        presentationState: null,
+        activePresentationFrameCount: 0,
+        setPresentationState: vi.fn(),
+        selectPresentationStep: vi.fn(),
+        scoringState: effectiveScoring,
+        setScoringState: setRawScoring as never,
+        judgmentOpen: false,
+        setJudgmentOpen: vi.fn(),
+        resetJudgmentForGameSwitch: vi.fn(),
+        abortAiInFlight: vi.fn(),
+        clearBoardOverlays: overlay.clearAll,
+        bumpTree: vi.fn(),
+        getCurrentGameTitle: () => '测试局',
+        handleStartNewGame: vi.fn(),
+        setActiveView: vi.fn(),
+        setGameId: vi.fn(),
+        setPlayerColor: vi.fn(),
+        setActiveFact: vi.fn(),
+        setKeyMoments: vi.fn(),
+        setWinrateCurve: vi.fn(),
+        setBoardDemo: overlay.setBoardDemo,
+        setSelectedPoints: overlay.setSelectedPoints,
+        setAnnotateMode: overlay.setAnnotateMode,
+        setMobileNavOpen: vi.fn(),
+        setReviewTask: vi.fn(),
+        setRecentGames: vi.fn(),
+        hasActiveOverlay: overlay.kind !== 'none',
+        onDismissActiveOverlay: overlay.close,
+      });
+
+      return { overlay, rawScoring, setRawScoring, effectiveScoring };
+    });
+
+    // 1. finished 终局结算：Escape 关闭浮层但保留底层终局结果，可再次打开
+    act(() => {
+      result.current.setRawScoring(finishedScoring);
+      result.current.overlay.openScoring();
+    });
+    expect(result.current.overlay.scoringOpen).toBe(true);
+    expect(result.current.effectiveScoring?.overlayVisible).toBe(true);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(result.current.overlay.kind).toBe('none');
+    expect(result.current.overlay.scoringOpen).toBe(false);
+    expect(result.current.rawScoring?.mode).toBe('finished');
+    expect(result.current.effectiveScoring?.overlayVisible).toBe(false);
+
+    act(() => {
+      result.current.overlay.openScoring();
+    });
+    expect(result.current.overlay.scoringOpen).toBe(true);
+    expect(result.current.effectiveScoring?.overlayVisible).toBe(true);
+
+    // 2. confirming 点目确认：Escape 取消并彻底清空 confirming 状态（无残留）
+    act(() => {
+      result.current.setRawScoring(confirmingScoring);
+      result.current.overlay.openScoring();
+    });
+    expect(result.current.overlay.scoringOpen).toBe(true);
+    expect(result.current.rawScoring?.mode).toBe('confirming');
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(result.current.overlay.kind).toBe('none');
+    expect(result.current.overlay.scoringOpen).toBe(false);
+    expect(result.current.rawScoring).toBeNull();
+  });
 });
 
 describe('App P4 端到端互斥、切局清理与终局底层状态恢复', () => {
@@ -631,6 +762,53 @@ describe('App P4 端到端互斥、切局清理与终局底层状态恢复', () 
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /结算单/ })).toBeNull();
       expect(screen.queryByRole('button', { name: '关闭战术透视' })).toBeNull();
+    });
+  });
+
+  it('#20 App：终局结算按 Escape 可关闭并保留「结算单」可恢复；点目确认按 Escape 取消且无残留', async () => {
+    window.history.replaceState(null, '', '/');
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '开始对弈' }));
+    await screen.findByLabelText('19路围棋棋盘');
+
+    // 1. 进入点目确认态（confirming）-> 按 Escape 取消且恢复可落子态（无残留）
+    fireEvent.click(screen.getByRole('button', { name: /终局|认输或数子/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /点目结算/ }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: '确认结算' }).length).toBeGreaterThan(0);
+    });
+    expect(screen.getByRole('button', { name: '停一手' }).hasAttribute('disabled')).toBe(true);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    await waitFor(() => {
+      expect(screen.queryAllByRole('button', { name: '确认结算' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: '继续对弈' })).toHaveLength(0);
+    });
+    expect(screen.queryByRole('button', { name: /结算单/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '停一手' }).hasAttribute('disabled')).toBe(false);
+
+    // 2. 认输终局（finished）-> 按 Escape 关闭结算浮层，但保留「结算单」并可恢复
+    fireEvent.click(screen.getByRole('button', { name: /终局|认输或数子/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /认输/ }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /结算单/ }).length).toBeGreaterThan(0);
+      expect(screen.getAllByRole('button', { name: /再来一局/ }).length).toBeGreaterThan(0);
+    });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    await waitFor(() => {
+      expect(screen.queryAllByRole('button', { name: /再来一局/ })).toHaveLength(0);
+    });
+    expect(screen.getAllByRole('button', { name: /结算单/ }).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /结算单/ }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /再来一局/ }).length).toBeGreaterThan(0);
     });
   });
 });
