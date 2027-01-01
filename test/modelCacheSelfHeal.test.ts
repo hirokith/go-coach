@@ -4,6 +4,7 @@ import pako from 'pako';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inspectKataGoModelHeader } from '../src/engine/katagoParser';
 import {
+  computeIntegrityDigest,
   HUMAN_B18_CACHE_KEY,
   hasCachedModel,
   loadOrDownloadModelBytes,
@@ -736,5 +737,231 @@ describe('multi-layer offline self-healing & WebKit 4096-zero repro', () => {
         spec: { expectedSha256: wrongSha },
       }),
     ).rejects.toThrow();
+  });
+
+  it('rebuilds gzip manifest when repairing OPFS from a raw Cache Storage or IDB source with existing raw manifest (source untouched)', async () => {
+    const key = 'raw-manifest-repair';
+    const raw = buildSyntheticKataPayload('raw-src-v14', 14, 8192);
+    const { alg: rawAlg, digest: rawDigest } = await computeIntegrityDigest(raw);
+    const rawManifest: ModelCacheManifestEntry = {
+      schemaVersion: MODEL_CACHE_SCHEMA_VERSION,
+      key,
+      modelVersion: `${key}:v1`,
+      storedBytes: raw.byteLength,
+      unpackedBytes: raw.byteLength,
+      storedFormat: 'raw',
+      integrityAlg: rawAlg,
+      integrityDigest: rawDigest,
+      source: 'legacy_migrated',
+      verifiedAt: 100,
+      updatedAt: 100,
+    };
+    const zero4096 = new Uint8Array(4096);
+
+    // 1. Raw source with raw manifest in Cache Storage
+    const opfs1 = createOpfsMock(new Map([[`${key}.bin.gz`, zero4096]]));
+    const cache1 = createCacheApiMock(
+      new Map([
+        [
+          cacheUrl(key),
+          {
+            bytes: raw,
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(raw.byteLength),
+              'X-Model-Manifest': JSON.stringify(rawManifest),
+            },
+          },
+        ],
+      ]),
+    );
+    const fetchSpy = vi.fn(async () => {
+      throw new Error('must recover offline with 0 fetches');
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const loaded1 = await loadOrDownloadModelBytes(key, ['https://example.test/raw']);
+    expect(loaded1).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const repairedOpfsGz = opfs1.files.get(`${key}.bin.gz`)!;
+    expect(repairedOpfsGz[0]).toBe(0x1f);
+    expect(repairedOpfsGz[1]).toBe(0x8b);
+    const { digest: gzDigest } = await computeIntegrityDigest(repairedOpfsGz);
+    const opfsManifest = JSON.parse(
+      new TextDecoder().decode(opfs1.files.get(`${key}.manifest.json`)!),
+    ) as ModelCacheManifestEntry;
+    expect(opfsManifest.storedFormat).toBe('gzip');
+    expect(opfsManifest.storedBytes).toBe(repairedOpfsGz.byteLength);
+    expect(opfsManifest.unpackedBytes).toBe(raw.byteLength);
+    expect(opfsManifest.integrityDigest).toBe(gzDigest);
+    expect(opfsManifest.integrityDigest).not.toBe(rawDigest);
+
+    // Undamaged Cache Storage source layer remains untouched (raw bytes + raw manifest)
+    expect(cache1.putSpy).not.toHaveBeenCalled();
+    expect(cache1.entries.get(cacheUrl(key))?.bytes).toEqual(raw);
+    const cacheManifestAfter = JSON.parse(
+      cache1.entries.get(cacheUrl(key))?.headers?.['x-model-manifest'] ??
+        cache1.entries.get(cacheUrl(key))?.headers?.['X-Model-Manifest'] ??
+        '{}',
+    ) as ModelCacheManifestEntry;
+    expect(cacheManifestAfter.storedFormat).toBe('raw');
+    expect(cacheManifestAfter.integrityDigest).toBe(rawDigest);
+
+    // Subsequent startup with forceFullVerify succeeds from repaired OPFS (0 fetch)
+    const warmOpfs = await loadOrDownloadModelBytes(key, ['https://example.test/raw'], undefined, {
+      forceFullVerify: true,
+    });
+    expect(warmOpfs).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Removing OPFS -> raw Cache Storage source also passes forceFullVerify (0 fetch)
+    opfs1.files.clear();
+    const fromCacheSource = await loadOrDownloadModelBytes(
+      key,
+      ['https://example.test/raw'],
+      undefined,
+      { forceFullVerify: true },
+    );
+    expect(fromCacheSource).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // 2. Raw source with raw manifest in IDB
+    const opfs2 = createOpfsMock(new Map([[`${key}.bin.gz`, zero4096]]));
+    createCacheApiMock();
+    const { dbStore } = createIdbMock(
+      new Map<string, unknown>([
+        [`${key}:meta`, { totalBytes: raw.byteLength, chunks: 1, manifest: rawManifest }],
+        [`${key}:part:0`, raw],
+      ]),
+    );
+    const loaded2 = await loadOrDownloadModelBytes(key, ['https://example.test/raw']);
+    expect(loaded2).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const repairedOpfsGz2 = opfs2.files.get(`${key}.bin.gz`)!;
+    const opfsManifest2 = JSON.parse(
+      new TextDecoder().decode(opfs2.files.get(`${key}.manifest.json`)!),
+    ) as ModelCacheManifestEntry;
+    expect(opfsManifest2.storedFormat).toBe('gzip');
+    expect(opfsManifest2.storedBytes).toBe(repairedOpfsGz2.byteLength);
+    expect(opfsManifest2.integrityDigest).not.toBe(rawDigest);
+
+    const idbMetaAfter = dbStore.get(`${key}:meta`) as { manifest: ModelCacheManifestEntry };
+    expect(idbMetaAfter.manifest.storedFormat).toBe('raw');
+    expect(idbMetaAfter.manifest.integrityDigest).toBe(rawDigest);
+    expect(dbStore.get(`${key}:part:0`)).toEqual(raw);
+
+    expect(
+      await loadOrDownloadModelBytes(key, ['https://example.test/raw'], undefined, {
+        forceFullVerify: true,
+      }),
+    ).toEqual(raw);
+    opfs2.files.clear();
+    expect(
+      await loadOrDownloadModelBytes(key, ['https://example.test/raw'], undefined, {
+        forceFullVerify: true,
+      }),
+    ).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('repairs OPFS with gzip manifest and backfills IDB with raw manifest when raw IDB source lacks manifest', async () => {
+    const key = 'raw-idb-nomf';
+    const raw = buildSyntheticKataPayload('raw-idb-v14', 14, 8192);
+    const opfs = createOpfsMock(new Map([[`${key}.bin.gz`, new Uint8Array(4096)]]));
+    createCacheApiMock();
+    const { dbStore } = createIdbMock(
+      new Map<string, unknown>([
+        [`${key}:meta`, { totalBytes: raw.byteLength, chunks: 1 }],
+        [`${key}:part:0`, raw],
+      ]),
+    );
+    const fetchSpy = vi.fn(async () => {
+      throw new Error('must recover offline with 0 fetches');
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    expect(await loadOrDownloadModelBytes(key, ['https://example.test/m'])).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const opfsGz = opfs.files.get(`${key}.bin.gz`)!;
+    const opfsManifest = JSON.parse(
+      new TextDecoder().decode(opfs.files.get(`${key}.manifest.json`)!),
+    ) as ModelCacheManifestEntry;
+    expect(opfsManifest.storedFormat).toBe('gzip');
+    expect(opfsManifest.storedBytes).toBe(opfsGz.byteLength);
+
+    const idbMeta = dbStore.get(`${key}:meta`) as { manifest: ModelCacheManifestEntry };
+    expect(idbMeta.manifest.storedFormat).toBe('raw');
+    expect(idbMeta.manifest.storedBytes).toBe(raw.byteLength);
+
+    expect(
+      await loadOrDownloadModelBytes(key, ['https://example.test/m'], undefined, {
+        forceFullVerify: true,
+      }),
+    ).toEqual(raw);
+    opfs.files.clear();
+    expect(
+      await loadOrDownloadModelBytes(key, ['https://example.test/m'], undefined, {
+        forceFullVerify: true,
+      }),
+    ).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps legacy raw .bin readable when coexisting with corrupt .bin.gz and gzip manifest in OPFS', async () => {
+    const key = 'coexist-bin-gz';
+    const raw = buildSyntheticKataPayload('coexist-v14', 14, 8192);
+    const validGz = pako.gzip(raw);
+    const { alg: gzAlg, digest: gzDigest } = await computeIntegrityDigest(validGz);
+    const gzipManifest: ModelCacheManifestEntry = {
+      schemaVersion: MODEL_CACHE_SCHEMA_VERSION,
+      key,
+      modelVersion: `${key}:v1`,
+      storedBytes: validGz.byteLength,
+      unpackedBytes: raw.byteLength,
+      storedFormat: 'gzip',
+      integrityAlg: gzAlg,
+      integrityDigest: gzDigest,
+      source: 'download',
+      verifiedAt: 100,
+      updatedAt: 100,
+    };
+
+    const opfs = createOpfsMock(
+      new Map([
+        [`${key}.bin.gz`, new Uint8Array(4096)],
+        [`${key}.bin`, raw],
+        [`${key}.manifest.json`, new TextEncoder().encode(JSON.stringify(gzipManifest))],
+      ]),
+    );
+    createCacheApiMock();
+    const fetchSpy = vi.fn(async () => {
+      throw new Error('must recover offline from legacy .bin');
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    expect(await hasCachedModel(key)).toBe(true);
+    const loaded = await loadOrDownloadModelBytes(key, ['https://example.test/m']);
+    expect(loaded).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    expect(opfs.files.has(`${key}.bin`)).toBe(false);
+    const healedGz = opfs.files.get(`${key}.bin.gz`)!;
+    expect(healedGz[0]).toBe(0x1f);
+    expect(healedGz[1]).toBe(0x8b);
+    const healedManifest = JSON.parse(
+      new TextDecoder().decode(opfs.files.get(`${key}.manifest.json`)!),
+    ) as ModelCacheManifestEntry;
+    expect(healedManifest.storedFormat).toBe('gzip');
+    expect(healedManifest.storedBytes).toBe(healedGz.byteLength);
+
+    expect(
+      await loadOrDownloadModelBytes(key, ['https://example.test/m'], undefined, {
+        forceFullVerify: true,
+      }),
+    ).toEqual(raw);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

@@ -466,6 +466,18 @@ async function readOpfsCandidates(key: string): Promise<{
   return { candidates, hadInvalidEntry };
 }
 
+function manifestAppliesToOpfsFile(
+  manifest: ModelCacheManifestEntry | null,
+  filename: string,
+): ModelCacheManifestEntry | null {
+  if (!manifest) return null;
+  const isGzFile = filename.endsWith('.bin.gz');
+  if (manifest.storedFormat === 'gzip') return isGzFile ? manifest : null;
+  if (manifest.storedFormat === 'raw') return !isGzFile ? manifest : null;
+  // 缺少 storedFormat 的旧 manifest 仅约束 .bin.gz，不阻断回退读取旧版未压缩 .bin
+  return isGzFile ? manifest : null;
+}
+
 async function inspectOpfsHealth(
   key: string,
   spec: ModelIntegritySpec,
@@ -484,7 +496,8 @@ async function inspectOpfsHealth(
         const fh = (await dir.getFileHandle(filename, { create: false })) as FileHandleWithSync;
         const peek = await peekFileHandlePrefix(fh, OPFS_PREFIX_PEEK_BYTES);
         if (!peek || peek.size < MIN_STORED_WEIGHT_BYTES) continue;
-        if (manifest && peek.size !== manifest.storedBytes) continue;
+        const fileManifest = manifestAppliesToOpfsFile(manifest, filename);
+        if (fileManifest && peek.size !== fileManifest.storedBytes) continue;
         if (spec.expectedStoredBytes !== undefined && peek.size !== spec.expectedStoredBytes) continue;
         if (filename.endsWith('.bin.gz')) {
           if (!isGzipBytes(peek.prefix)) continue;
@@ -1006,7 +1019,11 @@ async function validateCachedCandidate<T>(
   hasExplicitModelVersion: boolean,
   options: ModelLoadOptions | undefined,
   parse: (unpacked: Uint8Array) => T,
-): Promise<{ parsed: T; unpacked: Uint8Array } | null> {
+): Promise<{
+  parsed: T;
+  unpacked: Uint8Array;
+  effectiveManifest: ModelCacheManifestEntry | null;
+} | null> {
   const { bytes, manifest, filename } = candidate;
 
   // OPFS 中的 .bin.gz 必须具备 gzip 魔数，避免 4096 字节全零文件绕过大小检查
@@ -1014,13 +1031,14 @@ async function validateCachedCandidate<T>(
     return null;
   }
 
-  if (manifest) {
-    if (!manifestMatchesSpec(manifest, key, spec, hasExplicitModelVersion)) {
-      return null;
-    }
-    if (bytes.byteLength !== manifest.storedBytes) {
-      return null;
-    }
+  if (manifest && !manifestMatchesSpec(manifest, key, spec, hasExplicitModelVersion)) {
+    return null;
+  }
+
+  const effectiveManifest = filename ? manifestAppliesToOpfsFile(manifest, filename) : manifest;
+
+  if (effectiveManifest && bytes.byteLength !== effectiveManifest.storedBytes) {
+    return null;
   }
 
   if (spec.expectedStoredBytes !== undefined && bytes.byteLength !== spec.expectedStoredBytes) {
@@ -1029,8 +1047,12 @@ async function validateCachedCandidate<T>(
 
   if (spec.expectedSha256) {
     const expected = spec.expectedSha256.toLowerCase();
-    if (manifest && manifest.integrityAlg === 'sha256' && !options?.forceFullVerify) {
-      if (manifest.integrityDigest.toLowerCase() !== expected) return null;
+    if (
+      effectiveManifest &&
+      effectiveManifest.integrityAlg === 'sha256' &&
+      !options?.forceFullVerify
+    ) {
+      if (effectiveManifest.integrityDigest.toLowerCase() !== expected) return null;
     } else {
       const computed = await computeIntegrityDigest(bytes, 'sha256');
       if (computed.alg !== 'sha256' || computed.digest.toLowerCase() !== expected) return null;
@@ -1038,11 +1060,11 @@ async function validateCachedCandidate<T>(
   }
 
   // 热启动默认不做全量重哈希；仅显式要求 forceFullVerify 时复核整包摘要
-  if (options?.forceFullVerify && manifest) {
-    const computed = await computeIntegrityDigest(bytes, manifest.integrityAlg);
+  if (options?.forceFullVerify && effectiveManifest) {
+    const computed = await computeIntegrityDigest(bytes, effectiveManifest.integrityAlg);
     if (
-      computed.alg !== manifest.integrityAlg ||
-      computed.digest.toLowerCase() !== manifest.integrityDigest.toLowerCase()
+      computed.alg !== effectiveManifest.integrityAlg ||
+      computed.digest.toLowerCase() !== effectiveManifest.integrityDigest.toLowerCase()
     ) {
       return null;
     }
@@ -1059,7 +1081,10 @@ async function validateCachedCandidate<T>(
   if (unpacked.byteLength < minUnpacked || unpacked[0] === 0x3c) {
     return null;
   }
-  if (manifest?.unpackedBytes !== undefined && unpacked.byteLength !== manifest.unpackedBytes) {
+  if (
+    effectiveManifest?.unpackedBytes !== undefined &&
+    unpacked.byteLength !== effectiveManifest.unpackedBytes
+  ) {
     return null;
   }
 
@@ -1079,25 +1104,40 @@ async function validateCachedCandidate<T>(
     return null;
   }
 
-  return { parsed, unpacked };
+  return { parsed, unpacked, effectiveManifest };
 }
 
-async function buildLegacyMigratedManifest(
-  key: string,
-  spec: ModelIntegritySpec,
-  bytes: Uint8Array,
-  unpackedBytes: number,
-): Promise<ModelCacheManifestEntry> {
+async function buildManifestForStoredBytes(args: {
+  key: string;
+  spec: ModelIntegritySpec;
+  bytes: Uint8Array;
+  unpackedBytes: number;
+  baseManifest: ModelCacheManifestEntry | null;
+  allowReuseBase: boolean;
+}): Promise<ModelCacheManifestEntry> {
+  const { key, spec, bytes, unpackedBytes, baseManifest, allowReuseBase } = args;
+  const format: 'gzip' | 'raw' = isGzipBytes(bytes) ? 'gzip' : 'raw';
+  if (
+    allowReuseBase &&
+    baseManifest &&
+    baseManifest.storedBytes === bytes.byteLength &&
+    (baseManifest.storedFormat === undefined || baseManifest.storedFormat === format) &&
+    (baseManifest.unpackedBytes === undefined || baseManifest.unpackedBytes === unpackedBytes)
+  ) {
+    return baseManifest;
+  }
   const { alg, digest } = await computeIntegrityDigest(bytes);
   return buildManifest({
     key,
     modelVersion: spec.modelVersion,
     storedBytes: bytes.byteLength,
     unpackedBytes,
-    storedFormat: isGzipBytes(bytes) ? 'gzip' : 'raw',
+    storedFormat: format,
     integrityAlg: alg,
     integrityDigest: digest,
-    source: 'legacy_migrated',
+    source: baseManifest?.source ?? 'legacy_migrated',
+    sourceUrl: baseManifest?.sourceUrl,
+    etag: baseManifest?.etag,
   });
 }
 
@@ -1123,37 +1163,60 @@ export async function loadOrDownloadParsedModel<T>(
   const tryRepairLayers = async (
     source: LayerReadCandidate,
     unpacked: Uint8Array,
+    effectiveManifest: ModelCacheManifestEntry | null,
   ): Promise<void> => {
-    const needBackfill =
-      !source.manifest && (source.layer === 'opfs' || source.layer === 'idb');
-    if (damagedLayers.size === 0 && !needBackfill) return;
+    const needRepair = damagedLayers.size > 0;
+    const needSourceBackfill =
+      !effectiveManifest &&
+      !damagedLayers.has(source.layer) &&
+      (source.layer === 'opfs' || source.layer === 'idb');
+    if (!needRepair && !needSourceBackfill) return;
 
-    const toStore =
-      damagedLayers.size > 0
-        ? isGzipBytes(source.bytes)
-          ? source.bytes
-          : pako.gzip(unpacked)
-        : source.bytes;
-    const manifest =
-      source.manifest ??
-      (await buildLegacyMigratedManifest(key, spec, toStore, unpacked.byteLength));
+    const bytesChanged = !isGzipBytes(source.bytes);
+    let repairedBytes: Uint8Array | null = null;
+    let repairedManifest: ModelCacheManifestEntry | null = null;
 
-    if (damagedLayers.has('opfs')) {
-      await writeToOpfs(key, toStore, manifest, { removeLegacyBin: true });
-    } else if (!source.manifest && source.layer === 'opfs') {
-      await writeOpfsManifest(key, manifest);
+    if (needRepair) {
+      repairedBytes = bytesChanged ? pako.gzip(unpacked) : source.bytes;
+      repairedManifest = await buildManifestForStoredBytes({
+        key,
+        spec,
+        bytes: repairedBytes,
+        unpackedBytes: unpacked.byteLength,
+        baseManifest: effectiveManifest,
+        allowReuseBase: !bytesChanged,
+      });
+
+      if (damagedLayers.has('opfs')) {
+        await writeToOpfs(key, repairedBytes, repairedManifest, { removeLegacyBin: true });
+      }
+      if (damagedLayers.has('cache')) {
+        await writeToCacheApi(key, repairedBytes, repairedManifest);
+      }
+      if (damagedLayers.has('idb')) {
+        await writeToChunkedIdb(key, repairedBytes, repairedManifest);
+      }
     }
 
-    if (damagedLayers.has('cache')) {
-      await writeToCacheApi(key, toStore, manifest);
-    }
-
-    if (damagedLayers.has('idb')) {
-      await writeToChunkedIdb(key, toStore, manifest);
-    } else if (!source.manifest && source.layer === 'idb') {
-      const meta = await readIdbMeta(key);
-      if (meta) {
-        await writeIdbMeta(key, { ...meta, manifest });
+    if (needSourceBackfill) {
+      const sourceManifest =
+        repairedManifest && !bytesChanged
+          ? repairedManifest
+          : await buildManifestForStoredBytes({
+              key,
+              spec,
+              bytes: source.bytes,
+              unpackedBytes: unpacked.byteLength,
+              baseManifest: null,
+              allowReuseBase: false,
+            });
+      if (source.layer === 'opfs') {
+        await writeOpfsManifest(key, sourceManifest);
+      } else if (source.layer === 'idb') {
+        const meta = await readIdbMeta(key);
+        if (meta) {
+          await writeIdbMeta(key, { ...meta, manifest: sourceManifest });
+        }
       }
     }
   };
@@ -1181,7 +1244,7 @@ export async function loadOrDownloadParsedModel<T>(
       parse,
     );
     if (ok) {
-      await tryRepairLayers(cand, ok.unpacked);
+      await tryRepairLayers(cand, ok.unpacked, ok.effectiveManifest);
       return ok.parsed;
     }
     hadAnyInvalid = true;
@@ -1211,7 +1274,7 @@ export async function loadOrDownloadParsedModel<T>(
       parse,
     );
     if (ok) {
-      await tryRepairLayers(cacheRead.candidate, ok.unpacked);
+      await tryRepairLayers(cacheRead.candidate, ok.unpacked, ok.effectiveManifest);
       return ok.parsed;
     }
     hadAnyInvalid = true;
@@ -1241,7 +1304,7 @@ export async function loadOrDownloadParsedModel<T>(
       parse,
     );
     if (ok) {
-      await tryRepairLayers(idbRead.candidate, ok.unpacked);
+      await tryRepairLayers(idbRead.candidate, ok.unpacked, ok.effectiveManifest);
       return ok.parsed;
     }
     hadAnyInvalid = true;
