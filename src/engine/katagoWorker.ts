@@ -17,31 +17,29 @@ import { BLACK, PASS, type StoneNumColor } from '../core/board19';
 import type { FourWayReads19, PositionAnalysis19 } from '../core/explain19';
 import { getRankBotParams } from '../core/rankLadder';
 import type { PositionRecipe19 } from '../core/sgf';
-import { parseKataGoModel } from './katagoParser';
-import { DEFAULT_GPU_BATCH_BUCKETS, KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
 import {
   BatchedNetEvaluator19,
   buildDirectNetEvalRequest19,
   buildPositionFromRecipe19,
-  fastAnalyzeFourWay19,
-  type FastCruxCandidate19,
-  MctsSearch19,
-  scanGameCrux19,
-  selectBotMoveForKyu19,
-  type WinratePoint19,
-} from './mcts19';
+} from './evaluator19';
+import { parseKataGoModel } from './katagoParser';
+import { DEFAULT_GPU_BATCH_BUCKETS, KataGoTfNet19, maskedPolicySoftmax } from './katagoTfNet';
+import { MctsSearch19 } from './mcts19';
 import {
   DEFAULT_HUMAN_MODEL_URLS,
   DEFAULT_MAIN_MODEL_URLS,
   hasCachedModel,
   HUMAN_B18_CACHE_KEY,
-  loadOrDownloadModelBytes,
+  loadOrDownloadParsedModel,
   MAIN_B18_CACHE_KEY,
   maybeGunzipWeights,
   type ModelLoadProgress,
   saveCustomModelToCache,
   shouldEnableDualNetByDefault,
 } from './modelCache';
+import { selectBotMoveForKyu19 } from './movePolicy19';
+import { fastAnalyzeFourWay19, type FastCruxCandidate19, scanGameCrux19 } from './quickReads19';
+import type { WinratePoint19 } from './territory19';
 import { WorkerPriorityScheduler, type WorkerTaskPriority } from './workerScheduler';
 
 export type EngineWorkerRequest =
@@ -293,16 +291,16 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
     activeBackend = backend;
 
     if (!mainNet) {
-      const mainBytes = await loadOrDownloadModelBytes(
+      const parsedMain = await loadOrDownloadParsedModel(
         MAIN_B18_CACHE_KEY,
         msg.mainUrls ?? DEFAULT_MAIN_MODEL_URLS,
+        (bytes) => parseKataGoModel(bytes),
         (progress) => {
           post({ type: 'progress', progress });
         },
       );
       post({ type: 'progress', progress: { modelKey: MAIN_B18_CACHE_KEY, phase: 'compiling_gpu' } });
       try {
-        const parsedMain = parseKataGoModel(mainBytes);
         mainNet = new KataGoTfNet19(parsedMain);
         mainEval = await warmUpNet(mainNet, gpu, 'main');
         sampleMemory();
@@ -324,15 +322,15 @@ async function ensureInitialized(msg: Extract<EngineWorkerRequest, { type: 'init
     const wantDual = requireDual || (await hasCachedModel(HUMAN_B18_CACHE_KEY));
     if (wantDual && !humanNet) {
       try {
-        const humanBytes = await loadOrDownloadModelBytes(
+        const parsedHuman = await loadOrDownloadParsedModel(
           HUMAN_B18_CACHE_KEY,
           msg.humanUrls ?? DEFAULT_HUMAN_MODEL_URLS,
+          (bytes) => parseKataGoModel(bytes),
           (progress) => {
             post({ type: 'progress', progress });
           },
         );
         post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'compiling_gpu' } });
-        const parsedHuman = parseKataGoModel(humanBytes);
         humanNet = new KataGoTfNet19(parsedHuman);
         humanEval = await warmUpNet(humanNet, gpu, 'human');
         post({ type: 'progress', progress: { modelKey: HUMAN_B18_CACHE_KEY, phase: 'ready' } });
