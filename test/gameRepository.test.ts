@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   applySyncedGamesSnapshot,
@@ -7,6 +8,7 @@ import {
   deleteLocalGame,
   type GameRepositoryChangeEvent,
   getGameSnapshotStorageKey,
+  isPlausibleSgf,
   loadLastGameId,
   loadLocalGameSnapshot,
   loadLocalPlayerProfile,
@@ -24,6 +26,7 @@ import {
   subscribeLocalPlayerProfile,
   subscribeRecentGames,
   upsertRecentGame,
+  upsertRecentGameResult,
 } from '../src/core/gameRepository';
 import { STORAGE_KEYS } from '../src/platform/storage';
 
@@ -496,12 +499,18 @@ describe('core/gameRepository 棋谱仓库与版本化存储 (P6)', () => {
       }
     };
 
-    // 回归 ①：已有 50 局，插入第 51 局时最近列表写抛 QuotaExceededError，gid_0 不得被删除
+    // 回归 ①：已有 50 局，插入第 51 局时最近列表写抛 QuotaExceededError，gid_0 不得被删除，且返回持久化原列表
     seed50();
     setItemGuard = (key) => {
       if (key === STORAGE_KEYS.recentGames) throw makeQuotaError();
     };
-    upsertRecentGame(makeEntry('gid_51', { updatedAt: 52 }));
+    const upsertRes = upsertRecentGameResult(makeEntry('gid_51', { updatedAt: 52 }));
+    expect(upsertRes.ok).toBe(false);
+    expect(upsertRes.errorKind).toBe('quota_exceeded');
+    expect(upsertRes.entries).toHaveLength(50);
+    expect(upsertRes.entries.some((g) => g.gameId === 'gid_51')).toBe(false);
+    const returnedByWrapper = upsertRecentGame(makeEntry('gid_51', { updatedAt: 52 }));
+    expect(returnedByWrapper.some((g) => g.gameId === 'gid_51')).toBe(false);
     const missingFromIndex = loadRecentGames().filter((g) => !loadLocalGameSnapshot(g.gameId));
     expect(missingFromIndex).toEqual([]);
     expect(backing.has(getGameSnapshotStorageKey('gid_0'))).toBe(true);
@@ -542,7 +551,7 @@ describe('core/gameRepository 棋谱仓库与版本化存储 (P6)', () => {
     expect(backing.has(getGameSnapshotStorageKey('gid_0'))).toBe(false);
     expect(backing.get(STORAGE_KEYS.recentGames)).toBe(JSON.stringify([{ bad: true }, null]));
 
-    // 回归 ③：云合并写第 4 个快照时配额错误，前 3 个不得被误删，失败列表精准报告第 4 个
+    // 回归 ③：云合并写第 4 个快照时配额错误，不提交残缺索引、不清理旧快照，保留成功写的快照并精准报告第 4 个
     seed50();
     setItemGuard = (key) => {
       if (key === getGameSnapshotStorageKey('gid_63')) throw makeQuotaError();
@@ -556,14 +565,16 @@ describe('core/gameRepository 棋谱仓库与版本化存储 (P6)', () => {
       })),
     });
     expect(syncRes.ok).toBe(false);
+    expect(syncRes.recentWriteResult.ok).toBe(false);
     expect(syncRes.failedSnapshotIds).toEqual(['gid_63']);
+    // 成功写入的快照保留
     expect(backing.has(getGameSnapshotStorageKey('gid_60'))).toBe(true);
     expect(backing.has(getGameSnapshotStorageKey('gid_61'))).toBe(true);
     expect(backing.has(getGameSnapshotStorageKey('gid_62'))).toBe(true);
-    const syncMissing = loadRecentGames()
-      .filter((g) => !loadLocalGameSnapshot(g.gameId))
-      .map((g) => g.gameId);
-    expect(syncMissing).toEqual(syncRes.failedSnapshotIds);
+    // 原索引与旧快照完整保留，未提交残缺索引
+    expect(loadRecentGames()).toHaveLength(50);
+    expect(loadRecentGames().some((g) => g.gameId === 'gid_63')).toBe(false);
+    expect(loadRecentGames().filter((g) => !loadLocalGameSnapshot(g.gameId))).toEqual([]);
 
     // 回归 ④：真满盘下 replaceRecentGames / 显式删除均安全
     seed50();
@@ -669,6 +680,74 @@ describe('core/gameRepository 棋谱仓库与版本化存储 (P6)', () => {
     expect(mixedRes.failedSnapshotIds).toEqual(['gid_1']);
     expect(loadLocalGameSnapshot('gid_1')?.sgf).toBe(snap.sgf);
     expect(loadRecentGames()).toHaveLength(50);
+  });
+
+  it('按有效时间裁剪续下局并阻止畸形 SGF 覆盖好局（覆盖 quota3.cjs）', () => {
+    const snap = {
+      sgf: '(;SZ[19];B[dd];W[pp])',
+      playerColor: 'black' as const,
+      studyMode: false,
+      updatedAt: 100,
+    };
+    const seed50 = () => {
+      backing.clear();
+      setItemGuard = null;
+      backing.set(
+        STORAGE_KEYS.recentGames,
+        JSON.stringify(
+          Array.from({ length: 50 }, (_, i) => makeEntry(`gid_${i}`, { updatedAt: i + 1 })),
+        ),
+      );
+      for (let i = 0; i < 50; i++) {
+        backing.set(getGameSnapshotStorageKey(`gid_${i}`), JSON.stringify(snap));
+      }
+    };
+
+    // quota3 回归 ①：51 局云合并中 gid_0 的 entry.updatedAt=1 但 snapshot/record.updatedAt=200
+    seed50();
+    const trimRes = applySyncedGamesSnapshot({
+      games: Array.from({ length: 51 }, (_, i) => ({
+        gameId: `gid_${i}`,
+        entry: makeEntry(`gid_${i}`, { updatedAt: i + 1 }),
+        snapshot: { ...snap, updatedAt: i === 0 ? 200 : i + 1 },
+        updatedAt: i === 0 ? 200 : i + 1,
+      })),
+    });
+    expect(trimRes.ok).toBe(true);
+    expect(loadLocalGameSnapshot('gid_0')?.sgf).toBe(snap.sgf);
+    expect(loadRecentGames()[0]?.gameId).toBe('gid_0');
+    expect(loadRecentGames()[0]?.updatedAt).toBe(200);
+    // 淘汰的应是最旧的 gid_1 而非刚续下的 gid_0
+    expect(backing.has(getGameSnapshotStorageKey('gid_1'))).toBe(false);
+    // 后续再 upsert 新局时，gid_0 仍因有效时间 200 留存不被误删
+    upsertRecentGame(makeEntry('gid_99', { updatedAt: 150 }));
+    expect(loadLocalGameSnapshot('gid_0')?.sgf).toBe(snap.sgf);
+    expect(loadRecentGames().some((g) => g.gameId === 'gid_0')).toBe(true);
+
+    // quota3 回归 ②：非空损坏 SGF "corrupt" / 未闭合括号 / 孤立符号不得覆盖好局
+    seed50();
+    for (const badSgf of ['corrupt', '(;B[dd', '(;B[dd]) trailing', '(;B[dd]) ] (;W[pp])', '(;B[dd] (x))']) {
+      const badRes = applySyncedGamesSnapshot({
+        games: [
+          {
+            gameId: 'gid_0',
+            entry: makeEntry('gid_0', { updatedAt: 200 }),
+            snapshot: { ...snap, sgf: badSgf },
+            updatedAt: 200,
+          },
+        ],
+      });
+      expect(badRes.ok).toBe(false);
+      expect(badRes.failedSnapshotIds).toEqual(['gid_0']);
+      expect(loadLocalGameSnapshot('gid_0')?.sgf).toBe(snap.sgf);
+    }
+
+    // 兼容合法 SGF：空根、注释内括号与转义、多分支及真实 FoxWQ / Yike 夹具
+    expect(isPlausibleSgf('(;)')).toBe(true);
+    expect(isPlausibleSgf('\uFEFF(;C[hi ) \\] ( there\\\\];B[dd])')).toBe(true);
+    expect(isPlausibleSgf('(;B[dd](;W[pp])(;W[dp]))')).toBe(true);
+    expect(isPlausibleSgf(readFileSync('test/fixtures/foxwq-293.sgf', 'utf8'))).toBe(true);
+    expect(isPlausibleSgf(readFileSync('test/fixtures/yike-259.sgf', 'utf8'))).toBe(true);
   });
 
   it('collectLocalGameRecords / applySyncedGamesSnapshot / clearLocalGameStorage 保持协议纯净与墓碑清理', () => {

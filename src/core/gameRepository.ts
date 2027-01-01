@@ -190,6 +190,58 @@ function normalizeRecentGameList(rawItems: readonly unknown[]): RecentGameEntry[
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_RECENT_GAMES);
 }
 
+/**
+ * 轻量 SGF 结构校验：拦截明显畸形字符串（如 "corrupt"、未闭合括号/方括号、孤立符号），
+ * 同时兼容空根 `(;)`、注释内括号/转义、多分支变着及 FoxWQ/Yike 真实棋谱。
+ */
+export function isPlausibleSgf(sgf: unknown): sgf is string {
+  if (typeof sgf !== 'string') return false;
+  const trimmed = sgf.replace(/^\uFEFF/, '').trim();
+  if (trimmed.length < 3 || trimmed[0] !== '(' || trimmed[trimmed.length - 1] !== ')') {
+    return false;
+  }
+
+  let depth = 0;
+  let inBracket = false;
+  let escaped = false;
+  let seenRootClose = false;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]!;
+    if (inBracket) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === ']') {
+        inBracket = false;
+      }
+      continue;
+    }
+
+    if (ch === '[') {
+      if (depth === 0) return false;
+      inBracket = true;
+    } else if (ch === ']') {
+      return false;
+    } else if (ch === '(') {
+      let j = i + 1;
+      while (j < trimmed.length && /\s/.test(trimmed[j]!)) j++;
+      if (trimmed[j] !== ';') return false;
+      depth += 1;
+      seenRootClose = false;
+    } else if (ch === ')') {
+      if (depth === 0) return false;
+      depth -= 1;
+      if (depth === 0) seenRootClose = true;
+    } else if (depth === 0 && !/\s/.test(ch)) {
+      return false;
+    }
+  }
+
+  return !inBracket && !escaped && depth === 0 && seenRootClose;
+}
+
 export function sanitizeLocalGameSnapshot(raw: unknown): LocalGameSnapshot | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -304,7 +356,7 @@ export function replaceRecentGames(entries: readonly RecentGameEntry[]): RecentG
   }
   return {
     ...res,
-    entries: normalized,
+    entries: res.ok ? normalized : loadRecentGames(),
   };
 }
 
@@ -370,7 +422,7 @@ export function upsertRecentGameResult(entry: RecentGameEntry): RecentGamesWrite
   }
   return {
     ...writeRes,
-    entries: next,
+    entries: writeRes.ok ? next : existing,
   };
 }
 
@@ -418,7 +470,7 @@ export function deleteLocalGame(gameId: string): RecentGameEntry[] {
   if (res.ok) {
     writeGameRepoMetaBestEffort(next.length);
   }
-  return next;
+  return res.ok ? next : recentMeta.value;
 }
 
 export function loadLocalPlayerProfile(defaultKyu = 15): PlayerProfileState {
@@ -468,6 +520,7 @@ export function applySyncedGamesSnapshot(args: {
   let hasMalformedEntry = false;
   const invalidEntryIds: string[] = [];
   const failedSnapshotIdSet = new Set<string>();
+  let firstSnapshotErrorKind: StorageWriteErrorKind | undefined;
 
   const candidates: Array<{
     gameId: string;
@@ -498,10 +551,13 @@ export function applySyncedGamesSnapshot(args: {
       continue;
     }
     const hasProvidedSnapshot = record.snapshot !== null && record.snapshot !== undefined;
-    const cleanSnapshot = hasProvidedSnapshot ? sanitizeLocalGameSnapshot(record.snapshot) : null;
+    const rawCleanSnapshot = hasProvidedSnapshot ? sanitizeLocalGameSnapshot(record.snapshot) : null;
+    const cleanSnapshot =
+      rawCleanSnapshot && isPlausibleSgf(rawCleanSnapshot.sgf) ? rawCleanSnapshot : null;
     if (hasProvidedSnapshot && !cleanSnapshot) {
-      // 损坏/空快照不得覆盖本地已有好数据，记入失败列表
+      // 损坏/空/明显畸形 SGF 快照不得覆盖本地已有好数据，记入失败列表
       failedSnapshotIdSet.add(cleanEntry.gameId);
+      firstSnapshotErrorKind ??= 'serialization';
     }
     const effectiveUpdatedAt = Math.max(
       cleanEntry.updatedAt,
@@ -512,7 +568,8 @@ export function applySyncedGamesSnapshot(args: {
     );
     candidates.push({
       gameId: cleanEntry.gameId,
-      entry: cleanEntry,
+      // 索引条目统一落盘有效时间戳，保证裁剪与后续 upsert 新鲜度语义一致
+      entry: { ...cleanEntry, updatedAt: effectiveUpdatedAt },
       snapshot: cleanSnapshot
         ? {
             ...cleanSnapshot,
@@ -541,22 +598,38 @@ export function applySyncedGamesSnapshot(args: {
       byId.set(item.gameId, item);
     }
   }
-  const sortedAll = [...byId.values()].sort((a, b) => b.entry.updatedAt - a.entry.updatedAt);
+  const sortedAll = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
   const trimmed = sortedAll.slice(0, MAX_RECENT_GAMES);
   const evicted = sortedAll.slice(MAX_RECENT_GAMES);
 
-  // 先写本批快照（无配额清理，绝不误删同批已写入的快照）
+  // 先写本批合法快照（无配额清理，保留成功写的快照）
   for (const item of trimmed) {
     if (!item.snapshot) continue;
     const res = saveGameSnapshotResult(item.gameId, item.snapshot);
     if (!res.ok) {
       failedSnapshotIdSet.add(item.gameId);
+      firstSnapshotErrorKind ??= res.errorKind ?? 'unknown';
     }
   }
 
   const failedSnapshotIds = [...failedSnapshotIdSet].filter((id) =>
     trimmed.some((item) => item.gameId === id),
   );
+  // 批次内任意快照失败时，不提交残缺索引、不清理旧快照或墓碑
+  if (failedSnapshotIds.length > 0) {
+    const existing = loadRecentGames();
+    return {
+      ok: false,
+      recentGames: existing,
+      failedSnapshotIds,
+      recentWriteResult: {
+        ok: false,
+        errorKind: firstSnapshotErrorKind ?? 'unknown',
+        entries: existing,
+      },
+    };
+  }
+
   const recentWriteResult = replaceRecentGames(trimmed.map((item) => item.entry));
   if (recentWriteResult.ok) {
     // 仅在新索引成功持久化后，删除云端显式墓碑与确认超出 50 局上限的淘汰项
@@ -569,7 +642,7 @@ export function applySyncedGamesSnapshot(args: {
   }
 
   return {
-    ok: recentWriteResult.ok && failedSnapshotIds.length === 0,
+    ok: recentWriteResult.ok,
     recentGames: recentWriteResult.ok ? recentWriteResult.entries : loadRecentGames(),
     failedSnapshotIds,
     recentWriteResult,
