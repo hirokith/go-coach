@@ -75,6 +75,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   return (
     <span
       data-character-avatar={character}
+      data-feedback-redact={character === 'hikaru' && Boolean(customAvatarUrl) ? 'true' : undefined}
       aria-hidden={decorative ? 'true' : undefined}
       className={`relative inline-flex shrink-0 items-center justify-center rounded-full ${dim.wrap} ${className}`}
     >

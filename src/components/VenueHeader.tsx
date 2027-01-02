@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
+  MessageSquareWarning,
   Moon,
   ScrollText,
   Settings,
@@ -30,6 +31,7 @@ export interface VenueHeaderProps {
   onToggleTheme: () => void;
   onToggleSound: () => void;
   onOpenSettings: () => void;
+  onOpenFeedback?: () => void;
   onOpenAccount: () => void;
 }
 
@@ -46,6 +48,7 @@ export function VenueHeader({
   onToggleTheme,
   onToggleSound,
   onOpenSettings,
+  onOpenFeedback,
   onOpenAccount,
 }: VenueHeaderProps) {
   const { t } = useTranslation();
@@ -114,11 +117,23 @@ export function VenueHeader({
               <VolumeX className="h-4 w-4" />
             )}
           </IconButton>
+          {onOpenFeedback && (
+            <IconButton
+              size="md"
+              data-feedback-exclude="true"
+              onClick={onOpenFeedback}
+              title={t('nav.feedback')}
+              aria-label={t('nav.feedback')}
+            >
+              <MessageSquareWarning className="h-4 w-4" />
+            </IconButton>
+          )}
           <IconButton size="md" onClick={onOpenSettings} aria-label={t('nav.settings')}>
             <Settings className="h-4 w-4" />
           </IconButton>
           <button
             type="button"
+            data-feedback-redact="true"
             onClick={onOpenAccount}
             aria-label={authUserLoggedIn ? `${t('nav.account')}: ${playerDisplayName}` : t('nav.login')}
             className="go-font-display inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--go-line-strong)] bg-[var(--go-surface-2)]/85 py-1 pr-2.5 pl-1 text-xs font-semibold text-[var(--go-text-1)] transition hover:border-[var(--go-accent-border)] hover:text-[var(--go-accent-text)]"

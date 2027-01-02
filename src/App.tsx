@@ -13,9 +13,14 @@ import {
 import { formatCompactCreditsBadge } from '../shared/credits';
 import { formatStandardRankForLocale } from '../shared/i18n';
 import { applyCloudLocalePreference, getActiveLocale, i18n } from './i18n';
+import type {
+  FeedbackDevice,
+  FeedbackViewport,
+} from '../shared/feedback';
 import { AccountModal, type AccountModalTab } from './components/AccountModal';
 import { AmbientLightCanvas } from './components/AmbientLightCanvas';
 import type { ReviewTaskProgress } from './components/CoachPanel';
+import { FeedbackModal } from './components/FeedbackModal';
 import { GuestImportModal } from './components/GuestImportModal';
 import { VenueHeader } from './components/VenueHeader';
 import { copyCurrentGameLink, copySavedGameLink } from './components/game-table/tableClipboard';
@@ -81,6 +86,7 @@ import {
   hydrateTreeFromLocal,
 } from './core/workbenchHelpers';
 import type { WinratePoint19 } from './engine/territory19';
+import { useAdminFeedback } from './hooks/useAdminFeedback';
 import { useAuth } from './hooks/useAuth';
 import { useBoardOverlay } from './hooks/useBoardOverlay';
 import {
@@ -92,6 +98,8 @@ import { type EvaluateMoveNodeFn, useCoachActions } from './hooks/useCoachAction
 import { useCoachSession } from './hooks/useCoachSession';
 import { useCredits } from './hooks/useCredits';
 import { getDrillSessionKey, useDrillSession } from './hooks/useDrillSession';
+import { resolveFeedbackContext, useFeedback } from './hooks/useFeedback';
+import { isRunningStandalone } from './pwa/pwaCore';
 import { checkpoint } from './platform/diagnostics';
 import { useEngineBoot } from './hooks/useEngineBoot';
 import { useGamePlayActions } from './hooks/useGamePlayActions';
@@ -194,19 +202,32 @@ export default function App() {
   const [winrateCurve, setWinrateCurve] = useState<WinratePoint19[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState<
-    'new_game' | 'settings' | 'sgf_import' | 'photo_import' | 'account' | null
+    'new_game' | 'settings' | 'sgf_import' | 'photo_import' | 'account' | 'feedback' | null
   >(null);
+  const openDialogRef = useRef(openDialog);
+  openDialogRef.current = openDialog;
+  const coachDrawerOpenRef = useRef(coachDrawerOpen);
+  coachDrawerOpenRef.current = coachDrawerOpen;
+  const feedbackCapturePendingRef = useRef(false);
   const photoModalOpen = openDialog === 'photo_import';
   const sgfImportOpen = openDialog === 'sgf_import';
   const newGameOpen = openDialog === 'new_game';
   const settingsOpen = openDialog === 'settings';
   const accountOpen = openDialog === 'account';
+  const feedbackOpen = openDialog === 'feedback';
   const auth = useAuth();
   const credits = useCredits(auth.user?.id ?? null, auth.user?.role === 'admin');
+  const feedback = useFeedback();
+  const adminFeedback = useAdminFeedback(auth.user?.id ?? null, auth.user?.role === 'admin');
   const [accountTab, setAccountTab] = useState<AccountModalTab>('profile');
   const openAccountModal = useCallback((tab: AccountModalTab = 'profile') => {
+    if (feedbackCapturePendingRef.current) return;
     setAccountTab(tab);
     setOpenDialog('account');
+  }, []);
+  const openSettingsModal = useCallback(() => {
+    if (feedbackCapturePendingRef.current) return;
+    setOpenDialog('settings');
   }, []);
   const canAutoSyncBoardToSessionRef = useRef(false);
   const deferredInitialSyncGameRef = useRef<string | null>(null);
@@ -1046,7 +1067,7 @@ export default function App() {
     pendingRouteJumpRef,
     photoModalOpen,
     newGameOpen,
-    settingsOpen: settingsOpen || accountOpen,
+    settingsOpen: settingsOpen || accountOpen || sgfImportOpen || feedbackOpen,
     drillState: drill.drillState,
     setDrillState: drill.setDrillState,
     presentationState: boardOverlay.presentationState,
@@ -1441,6 +1462,89 @@ export default function App() {
     }
   }, [boardOverlay.clearAll, boardOverlay.tacticalOverlay, drill]);
 
+  const handleOpenFeedback = useCallback(
+    (source?: 'settings' | 'settlement') => {
+      if (feedbackCapturePendingRef.current) return;
+
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const device: FeedbackDevice =
+        /iPad/.test(ua) || (/Macintosh/.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1)
+          ? 'ipad'
+          : /iPhone/.test(ua)
+            ? 'iphone'
+            : /Android/.test(ua)
+              ? 'android'
+              : /Macintosh|Windows|Linux/i.test(ua)
+                ? 'desktop'
+                : 'other';
+
+      const width = typeof window !== 'undefined' ? window.innerWidth : 1024;
+      const viewport: FeedbackViewport =
+        width < 640 ? 'narrow' : width < 1024 ? 'tablet' : 'desktop';
+
+      const rawBuild = import.meta.url.match(/\/index-([\w-]+)\.js/)?.[1] ?? '0.1.0';
+      const context = resolveFeedbackContext({
+        source,
+        activeView,
+        moveDepth: currentNode.depth,
+        scoringMode: scoring.scoringState?.mode ?? null,
+        scoringOverlayVisible: Boolean(boardOverlay.scoringOpen),
+        judgmentOpen: Boolean(boardOverlay.judgmentOpen),
+        setupActive: Boolean(setupDraft),
+        drillMode: drill.drillState?.mode ?? null,
+        opponentMode,
+        playGuidanceMode,
+        locale,
+        theme: themeMode,
+        appMode: isRunningStandalone() ? 'standalone' : 'tab',
+        device,
+        viewport,
+        build: rawBuild,
+      });
+
+      const isSensitiveNow = () =>
+        openDialogRef.current === 'settings' ||
+        openDialogRef.current === 'account' ||
+        coachDrawerOpenRef.current ||
+        Boolean(
+          typeof document !== 'undefined' &&
+            document.querySelector('[data-feedback-sensitive-surface="true"]'),
+        );
+
+      const sensitive = source === 'settings' || isSensitiveNow();
+
+      if (source === 'settings') {
+        setOpenDialog(null);
+      }
+
+      feedbackCapturePendingRef.current = true;
+      void feedback
+        .openFeedback({ context, sensitive, isSensitiveNow })
+        .then((shouldOpen) => {
+          if (shouldOpen) {
+            setOpenDialog('feedback');
+          }
+        })
+        .finally(() => {
+          feedbackCapturePendingRef.current = false;
+        });
+    },
+    [
+      activeView,
+      boardOverlay.judgmentOpen,
+      boardOverlay.scoringOpen,
+      currentNode.depth,
+      drill.drillState?.mode,
+      feedback,
+      locale,
+      opponentMode,
+      playGuidanceMode,
+      scoring.scoringState?.mode,
+      setupDraft,
+      themeMode,
+    ],
+  );
+
   const venueHeaderSharedProps = {
     activeView,
     themeMode,
@@ -1452,7 +1556,8 @@ export default function App() {
     onOpenStandalonePage: nav.openStandalonePage,
     onToggleTheme: handleToggleTheme,
     onToggleSound: handleToggleSound,
-    onOpenSettings: () => setOpenDialog('settings'),
+    onOpenSettings: openSettingsModal,
+    onOpenFeedback: () => handleOpenFeedback(),
     onOpenAccount: () => openAccountModal('profile'),
   };
 
@@ -1499,7 +1604,8 @@ export default function App() {
             onInstallPwa={() => void handleInstallPwa()}
             onToggleTheme={handleToggleTheme}
             onToggleSound={handleToggleSound}
-            onOpenSettings={() => setOpenDialog('settings')}
+            onOpenSettings={openSettingsModal}
+            onOpenFeedback={() => handleOpenFeedback()}
             defaultRuleset={defaultRuleset}
             playGuidanceMode={playGuidanceMode}
             onChangePlayGuidanceMode={handleChangePlayGuidanceMode}
@@ -1752,7 +1858,7 @@ export default function App() {
             }}
             coachActions={{
               onSetDrawerOpen: (open) => {
-                if (open && isPlayMatchActive) return;
+                if (open && (isPlayMatchActive || feedbackCapturePendingRef.current)) return;
                 setCoachDrawerOpen(open);
               },
               onDismissReviewError: () => setReviewTask(null),
@@ -1848,7 +1954,12 @@ export default function App() {
                   showToast,
                 }),
               onOpenNewGame: () => setOpenDialog('new_game'),
-              onOpenSettings: () => setOpenDialog('settings'),
+              onOpenSettings: openSettingsModal,
+              onOpenFeedback: () => handleOpenFeedback(),
+              onOpenSettlementFeedback: () =>
+                handleOpenFeedback(
+                  scoring.scoringState?.mode === 'finished' ? 'settlement' : undefined,
+                ),
               onOpenAccount: () => openAccountModal('profile'),
               onOpenCredits: () => openAccountModal('credits'),
             }}
@@ -1951,6 +2062,7 @@ export default function App() {
             : t('game.enginePreparing')
         }
         onClose={() => setOpenDialog(null)}
+        onOpenFeedback={() => handleOpenFeedback('settings')}
         onInstallPwa={() => void handleInstallPwa()}
         onApplyPwaUpdate={pwa.applyUpdate}
         onChangePasscode={handleChangePasscode}
@@ -1998,6 +2110,29 @@ export default function App() {
         onLoadAdminCodes={credits.loadAdminCodes}
         onCreateAdminCodes={credits.createAdminCodes}
         onToggleAdminCodeStatus={credits.toggleAdminCodeStatus}
+        adminFeedback={adminFeedback}
+      />
+
+      <FeedbackModal
+        open={feedbackOpen}
+        captureStatus={feedback.captureStatus}
+        screenshot={feedback.screenshot}
+        previewUrl={feedback.previewUrl}
+        description={feedback.description}
+        imageError={feedback.imageError}
+        context={feedback.context}
+        submitting={feedback.submitting}
+        replacingImage={feedback.replacingImage}
+        submitError={feedback.submitError}
+        submittedReport={feedback.submittedReport}
+        onClose={() => {
+          feedback.closeFeedback();
+          setOpenDialog(null);
+        }}
+        onChangeDescription={feedback.setDescription}
+        onRemoveScreenshot={feedback.removeScreenshot}
+        onReplaceScreenshot={(file) => void feedback.replaceScreenshot(file)}
+        onSubmit={() => void feedback.submit()}
       />
 
       <GuestImportModal

@@ -62,6 +62,7 @@ export interface GameTableSidePanelProps {
   coachActions: TableCoachActions;
   onOpenNewGame: () => void;
   onSwitchReview: () => void;
+  onOpenFeedback?: () => void;
 }
 
 export function GameTableSidePanel({
@@ -81,6 +82,7 @@ export function GameTableSidePanel({
   coachActions,
   onOpenNewGame,
   onSwitchReview,
+  onOpenFeedback,
 }: GameTableSidePanelProps) {
   const { t } = useTranslation();
   const { studyMode, opponentMode, playGuidanceMode = 'guided', playerNumColor } = game;
@@ -179,6 +181,7 @@ export function GameTableSidePanel({
           onConfirmScore={scoringActions.onConfirmManualScore}
           onCancelConfirm={scoringActions.onCancelConfirmScore}
           onStartNewGame={onOpenNewGame}
+          onOpenFeedback={onOpenFeedback}
           onRequestGameSummary={() => {
             if (!studyMode && playGuidanceMode === 'match') {
               onSwitchReview();

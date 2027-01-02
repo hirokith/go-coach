@@ -370,6 +370,7 @@ export const GameTableView: React.FC<GameTableViewProps> = ({
               coachActions={coachActions}
               onOpenNewGame={navigation.onOpenNewGame}
               onSwitchReview={navigation.onSwitchReview}
+              onOpenFeedback={navigation.onOpenSettlementFeedback ?? navigation.onOpenFeedback}
             />
           </div>
 

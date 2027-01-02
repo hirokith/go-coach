@@ -19,6 +19,7 @@ import { checkFamilyPasscode } from './auth';
 import { handleAuthAndProfileRequest } from './auth/routes';
 import { isAllowedMutationOrigin, resolveSessionFromRequest } from './auth/session';
 import { handleCreditsAndAdminRequest } from './credits/routes';
+import { handleFeedbackRequest } from './feedback/routes';
 import { formatHtmlLang } from '../shared/i18n';
 import { GameCoachDO, type WorkerEnv } from './gameCoachDO';
 import { buildLocalizedErrorJson, getWorkerT, resolveRequestLocale } from './i18n';
@@ -255,6 +256,15 @@ export default {
       const stub = env.PLAYER_DO.get(doId);
       const res = await stub.fetch(request);
       return withApiCors(res);
+    }
+
+    if (url.pathname === '/api/feedback' || url.pathname.startsWith('/api/admin/feedback')) {
+      const res = await handleFeedbackRequest(request, url, env);
+      const originHeader = request.headers.get('Origin');
+      if (originHeader && isAllowedMutationOrigin(request, url)) {
+        return withApiCors(res);
+      }
+      return res;
     }
 
     if (url.pathname.startsWith('/api/credits/') || url.pathname.startsWith('/api/admin/')) {

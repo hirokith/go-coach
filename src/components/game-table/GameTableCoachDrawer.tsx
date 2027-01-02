@@ -66,6 +66,8 @@ export function GameTableCoachDrawer({
       />
       <aside
         role="dialog"
+        data-feedback-redact="true"
+        data-feedback-sensitive-surface="true"
         aria-label={t('game.coachDrawerAria', { name: saiName })}
         className="go-modal-panel fixed top-[max(0.5rem,var(--app-safe-top))] right-[calc(0.5rem+env(safe-area-inset-right))] bottom-[max(0.5rem,var(--app-safe-bottom))] z-50 flex w-[calc(100vw-1rem)] max-w-[396px] flex-col overflow-hidden rounded-lg lg:top-3 lg:right-5 lg:bottom-4"
       >

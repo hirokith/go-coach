@@ -16,6 +16,7 @@ import {
   FileUp,
   Flame,
   LayoutGrid,
+  MessageSquareWarning,
   Minus,
   Moon,
   Play,
@@ -85,6 +86,7 @@ export interface HomeViewProps {
   onToggleTheme: () => void;
   onToggleSound: () => void;
   onOpenSettings: () => void;
+  onOpenFeedback?: () => void;
   defaultRuleset?: GoRuleset;
   playGuidanceMode?: PlayGuidanceMode;
   onChangePlayGuidanceMode?: (mode: PlayGuidanceMode) => void;
@@ -328,6 +330,18 @@ export function HomeView(props: HomeViewProps) {
               <VolumeX className="h-4 w-4" />
             )}
           </IconButton>
+          {props.onOpenFeedback && (
+            <IconButton
+              tone="outlined"
+              size="md"
+              data-feedback-exclude="true"
+              onClick={props.onOpenFeedback}
+              title={t('nav.feedback')}
+              aria-label={t('nav.feedback')}
+            >
+              <MessageSquareWarning className="h-4 w-4" />
+            </IconButton>
+          )}
           <IconButton
             tone="outlined"
             size="md"
@@ -340,6 +354,7 @@ export function HomeView(props: HomeViewProps) {
           {props.onOpenAccount && (
             <button
               type="button"
+              data-feedback-redact="true"
               onClick={props.onOpenAccount}
               aria-label={
                 props.accountLoggedIn

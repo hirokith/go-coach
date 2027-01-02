@@ -244,6 +244,8 @@ export interface TableNavigationActions {
   onShareLink: () => void;
   onOpenNewGame: () => void;
   onOpenSettings: () => void;
+  onOpenFeedback?: () => void;
+  onOpenSettlementFeedback?: () => void;
   onOpenAccount?: () => void;
   onOpenCredits?: () => void;
 }

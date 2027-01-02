@@ -255,7 +255,10 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
                 </p>
                 {drillState.solvedQuality === 'good' &&
                   drillState.solvedCoord !== drillState.expectedCoord && (
-                    <p className="mt-1 text-sm text-[var(--go-text-2)]">
+                    <p
+                      data-feedback-redact={playerDisplayName?.trim() ? 'true' : undefined}
+                      className="mt-1 text-sm text-[var(--go-text-2)]"
+                    >
                       {t('drillCard.solvedAltNote', {
                         name: addressedName,
                         coord: drillState.expectedCoord,
@@ -284,7 +287,10 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
           ) : drillState.feedback ? (
             <span>{drillState.feedback}</span>
           ) : (
-            <span className="text-[var(--go-text-2)]">
+            <span
+              data-feedback-redact={playerDisplayName?.trim() ? 'true' : undefined}
+              className="text-[var(--go-text-2)]"
+            >
               {drillState.playedCoord
                 ? t('drillCard.promptPlayed', {
                     name: addressedName,

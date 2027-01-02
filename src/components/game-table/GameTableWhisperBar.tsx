@@ -45,6 +45,7 @@ export function DesktopWhisperBar({
   const { t } = useTranslation();
   return (
     <div
+      data-feedback-redact="true"
       onMouseEnter={() => onHoverChange(true)}
       onMouseLeave={() => onHoverChange(false)}
       className={[
@@ -101,6 +102,7 @@ export function MobileWhisperFab({
     <div className="fixed right-[calc(0.875rem+env(safe-area-inset-right))] bottom-[calc(4.75rem+var(--app-safe-bottom))] z-30 flex items-end gap-2 sm:bottom-[calc(1rem+var(--app-safe-bottom))] lg:hidden">
       {showWhisper && whisper && (
         <div
+          data-feedback-redact="true"
           onMouseEnter={() => onHoverChange(true)}
           onMouseLeave={() => onHoverChange(false)}
           className={[

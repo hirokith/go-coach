@@ -10,6 +10,7 @@ import {
   Download,
   DownloadCloud,
   Globe,
+  MessageSquareWarning,
   Moon,
   RefreshCw,
   Settings,
@@ -68,6 +69,7 @@ export interface SettingsDialogProps {
   installingPwa?: boolean;
   updateAvailable?: boolean;
   onClose: () => void;
+  onOpenFeedback?: () => void;
   onChangePasscode: (val: string) => void;
   onToggleConfirmTap: (val: boolean) => void;
   onToggleShowLiberties: (val: boolean) => void;
@@ -110,6 +112,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   installingPwa = false,
   updateAvailable = false,
   onClose,
+  onOpenFeedback,
   onChangePasscode,
   onToggleConfirmTap,
   onToggleShowLiberties,
@@ -150,7 +153,10 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       icon={<Settings className="h-4 w-4" />}
       ariaLabel={t('settings.title')}
     >
-      <div className="space-y-4 overflow-y-auto px-6 py-4 text-sm">
+      <div
+        data-feedback-sensitive-surface="true"
+        className="space-y-4 overflow-y-auto px-6 py-4 text-sm"
+      >
         {/* 语言与默认围棋规则 */}
         {(onChangeLocale || onChangeDefaultRuleset) && (
           <div className="space-y-3 border-b border-[var(--go-line)] pb-3.5">
@@ -340,7 +346,10 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         )}
 
         {/* 家庭口令 */}
-        <div className="space-y-1.5 border-t border-[var(--go-line)] pt-3.5">
+        <div
+          data-feedback-redact="true"
+          className="space-y-1.5 border-t border-[var(--go-line)] pt-3.5"
+        >
           <label className="go-font-display text-xs font-semibold text-[var(--go-text-2)]">
             {t('settings.passcodeLabel')}
           </label>
@@ -444,7 +453,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             </span>
           </div>
 
-          {((canInstallPwa && onInstallPwa) || (updateAvailable && onApplyPwaUpdate)) && (
+          {((canInstallPwa && onInstallPwa) || (updateAvailable && onApplyPwaUpdate) || onOpenFeedback) && (
             <div className="flex flex-wrap gap-2">
               {canInstallPwa && onInstallPwa && (
                 <Button
@@ -464,6 +473,18 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 <Button variant="primary" size="sm" onClick={onApplyPwaUpdate} className="px-3">
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>{t('settings.updateNow')}</span>
+                </Button>
+              )}
+              {onOpenFeedback && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-feedback-exclude="true"
+                  onClick={onOpenFeedback}
+                  className="px-3"
+                >
+                  <MessageSquareWarning className="h-3.5 w-3.5" />
+                  <span>{t('nav.feedback')}</span>
                 </Button>
               )}
             </div>

@@ -8,7 +8,17 @@
  */
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Award, Calculator, Check, CheckCircle2, Flame, Swords, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  Calculator,
+  Check,
+  CheckCircle2,
+  Flame,
+  MessageSquareWarning,
+  Swords,
+  X,
+} from 'lucide-react';
 import { formatStandardRankForLocale } from '../../shared/i18n';
 import type { SettlementGrowthFeedback } from '../../shared/practiceGrowth';
 import { isTerritoryRuleset } from '../../shared/rules';
@@ -48,6 +58,7 @@ export interface BoardScoringOverlayProps {
   onCancelConfirm?: () => void;
   onRequestGameSummary?: () => void;
   onStartNewGame?: () => void;
+  onOpenFeedback?: () => void;
   onClose: () => void;
 }
 
@@ -153,6 +164,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   onCancelConfirm,
   onRequestGameSummary,
   onStartNewGame,
+  onOpenFeedback,
   onClose,
 }) => {
   const { t } = useTranslation();
@@ -356,15 +368,29 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           </span>
         </div>
 
-        <IconButton
-          size="sm"
-          onClick={onClose}
-          className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
-          title={t('common.close')}
-          aria-label={t('common.close')}
-        >
-          <X className="h-3.5 w-3.5" />
-        </IconButton>
+        <div className="flex shrink-0 items-center gap-1">
+          {onOpenFeedback && (mode === 'finished' || mode === 'confirming') && (
+            <IconButton
+              size="sm"
+              data-feedback-exclude="true"
+              onClick={onOpenFeedback}
+              className="rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
+              title={t('nav.feedback')}
+              aria-label={t('nav.feedback')}
+            >
+              <MessageSquareWarning className="h-3.5 w-3.5" />
+            </IconButton>
+          )}
+          <IconButton
+            size="sm"
+            onClick={onClose}
+            className="-mr-1 rounded-md text-[var(--go-text-3)] hover:text-[var(--go-text-1)]"
+            title={t('common.close')}
+            aria-label={t('common.close')}
+          >
+            <X className="h-3.5 w-3.5" />
+          </IconButton>
+        </div>
       </div>
 
       {mode === 'judgment' && judgment ? (
@@ -455,6 +481,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
               </p>
               {moodSublineZh && (
                 <p
+                  data-feedback-redact={isHumanVsAi ? 'true' : undefined}
                   className={[
                     'mt-1 text-sm leading-relaxed',
                     isHumanVsAi && isPlayerWin
@@ -490,7 +517,10 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65',
                   ].join(' ')}
                 >
-                  <span className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-xs text-[var(--go-text-2)]">
+                  <span
+                    data-feedback-redact={isHumanVsAi && blackIsPlayer ? 'true' : undefined}
+                    className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-xs text-[var(--go-text-2)]"
+                  >
                     {isHumanVsAi ? (
                       <CharacterAvatar
                         character={blackIsPlayer ? 'hikaru' : 'sai'}
@@ -525,7 +555,10 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                       : 'border-[var(--go-line)] bg-[var(--go-surface-2)]/65',
                   ].join(' ')}
                 >
-                  <span className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-xs text-[var(--go-text-2)]">
+                  <span
+                    data-feedback-redact={isHumanVsAi && whiteIsPlayer ? 'true' : undefined}
+                    className="go-font-display flex min-w-0 items-center gap-1.5 truncate text-xs text-[var(--go-text-2)]"
+                  >
                     {isHumanVsAi ? (
                       <CharacterAvatar
                         character={whiteIsPlayer ? 'hikaru' : 'sai'}
