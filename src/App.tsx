@@ -316,12 +316,17 @@ export default function App() {
   const setScoringStateRef = useRef<(next: ActiveScoringState | null) => void>(() => {});
   const dismissConfirmingScoringRef = useRef<() => void>(() => {});
   const cancelJudgmentRequestRef = useRef<() => void>(() => {});
+  const cancelPendingPassRef = useRef<() => void>(() => {});
+  const cancelManualCountingRef = useRef<() => void>(() => {});
 
   const handleLeaveScoringOverlay = useCallback(() => {
     dismissConfirmingScoringRef.current();
   }, []);
   const handleLeaveJudgmentOverlay = useCallback(() => {
     cancelJudgmentRequestRef.current();
+  }, []);
+  const handleCancelPendingPass = useCallback(() => {
+    cancelPendingPassRef.current();
   }, []);
   const handleAutoCloseMobileDrawer = useCallback(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -349,6 +354,7 @@ export default function App() {
   const abortAiInFlight = useCallback(() => {
     aiEpochRef.current += 1;
     aiInFlightNodeIdRef.current = null;
+    cancelPendingPassRef.current();
     setAiThinking(false);
   }, []);
   const showToast = useCallback((msg: string) => {
@@ -670,6 +676,7 @@ export default function App() {
     setAnalyzingMove,
     onClearBoardOverlays: clearBoardOverlays,
     onSnapshotSaved: handleSnapshotSaved,
+    onCancelPendingPass: handleCancelPendingPass,
     judgmentOpen: boardOverlay.judgmentOpen,
     onJudgmentOpenChange: boardOverlay.setJudgmentOpen,
     onScoringOverlayOpenChange: handleScoringOverlayOpenChange,
@@ -677,6 +684,7 @@ export default function App() {
   setScoringStateRef.current = scoring.setScoringState;
   dismissConfirmingScoringRef.current = scoring.dismissConfirmingScoring;
   cancelJudgmentRequestRef.current = scoring.cancelJudgmentRequest;
+  cancelManualCountingRef.current = scoring.cancelManualCountingRequest;
 
   const effectiveScoringState = useMemo<ActiveScoringState | null>(() => {
     if (!scoring.scoringState) return null;
@@ -690,6 +698,7 @@ export default function App() {
   const beginGameSwitch = useCallback(() => {
     gameEpochRef.current += 1;
     abortAiInFlight();
+    cancelManualCountingRef.current();
     engineRef.current?.cancelActiveAnalyses();
     scoring.clearScoringForGameSwitch();
     clearBoardOverlays();
@@ -972,6 +981,7 @@ export default function App() {
     finalizeGameSettlement: scoring.finalizeGameSettlement,
     openDoublePassRiskConfirm: scoring.openDoublePassRiskConfirm,
     dismissConfirmingScoring: scoring.dismissConfirmingScoring,
+    onCancelPendingManualCounting: scoring.cancelManualCountingRequest,
     resetJudgmentForGameSwitch: scoring.resetJudgmentForGameSwitch,
     drillState: drill.drillState,
     setDrillState: drill.setDrillState,
@@ -997,6 +1007,7 @@ export default function App() {
     setRecentGames,
     setMistakes,
   });
+  cancelPendingPassRef.current = gameActions.cancelPassEvaluation;
 
   const handleCloseTacticalOverlay = useStableCallback(() => {
     if (drill.drillState?.mode === 'live_mistake' && drill.drillState.status === 'revealed') {

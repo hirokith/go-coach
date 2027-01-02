@@ -270,6 +270,63 @@ export function canAllowAiPass19(args: {
 }
 
 /**
+ * 判定某个候选非 PASS 点在当前盘面上是否为合法且有意义的着法：
+ * 遵守禁着/超劫掩码，避免填自眼、无意义自打吃、已封口己方实空填子与对方实空送死。
+ */
+export function isMeaningfulNonPassMove19(args: {
+  board: Board19;
+  move: number;
+  legalMask?: Uint8Array;
+  readiness: CountingReadiness19;
+  blackOwnership?: Float32Array | number[] | null;
+}): boolean {
+  const { board, move: p, legalMask, readiness } = args;
+  const flatIdx = toFlatIndex(p);
+  if (p === PASS || flatIdx < 0 || flatIdx >= AREA) return false;
+  const me = board.toPlay;
+  const opp: StoneNumColor = me === BLACK ? WHITE : BLACK;
+  const mySign = sign(me);
+  const ownership =
+    readiness.hasOwnership && args.blackOwnership && args.blackOwnership.length >= AREA
+      ? args.blackOwnership
+      : null;
+  const settledOwnThreshold = ENDGAME_POLICY_TUNING.meaningfulMoveSettledOwnThreshold;
+
+  if (board.color[p] !== EMPTY || !board.isLegal(p, me)) return false;
+  if (legalMask && !legalMask[flatIdx]) return false;
+  if (board.isEyeish(p, me)) return false;
+
+  if (board.isSelfAtari(p, me, 1)) {
+    let capturesLiveEnemy = false;
+    for (let d = 0; d < 4; d++) {
+      const q = p + D4[d]!;
+      if (board.color[q] !== opp) continue;
+      const hq = board.head[q]!;
+      if (!board.inAtari(hq)) continue;
+      const ownForMe = ownership ? (ownership[toFlatIndex(q)] ?? 0) * mySign : 0;
+      const isDeadInMyTerritory =
+        readiness.deadStones.has(q) && ownership !== null && ownForMe >= settledOwnThreshold;
+      if (!isDeadInMyTerritory) {
+        capturesLiveEnemy = true;
+        break;
+      }
+    }
+    if (!capturesLiveEnemy) return false;
+  }
+
+  const pointOwner = readiness.owner[p]!;
+  if (ownership) {
+    const ownForMe = (ownership[flatIdx] ?? 0) * mySign;
+    if (pointOwner === me && ownForMe >= settledOwnThreshold) return false;
+    if (pointOwner === opp && ownForMe <= -settledOwnThreshold) return false;
+  } else if (pointOwner === me) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
  * 未收完局面被拦截 PASS 时，优选合法且有意义的非 PASS 替代手：
  * 遵守禁着/超劫掩码，避免填自眼、已封口己方实空填子与对方实空无意义送死；
  * 全盘无有效着点时返回 null（允许停手，防止无限续弈）。
@@ -282,54 +339,20 @@ export function selectMeaningfulNonPassAlternative19(args: {
   readiness: CountingReadiness19;
 }): number | null {
   const { board, kyu, analysis, legalMask, readiness } = args;
-  const T = ENDGAME_POLICY_TUNING;
   const me = board.toPlay;
-  const opp: StoneNumColor = me === BLACK ? WHITE : BLACK;
-  const mySign = sign(me);
-  const ownership = readiness.hasOwnership ? analysis.blackOwnership : null;
-  const settledOwnThreshold = T.meaningfulMoveSettledOwnThreshold;
-
-  const isMeaningfulNonPassMove = (p: number, flatIdx: number): boolean => {
-    if (p === PASS || flatIdx < 0 || flatIdx >= AREA) return false;
-    if (board.color[p] !== EMPTY || !board.isLegal(p, me)) return false;
-    if (legalMask && !legalMask[flatIdx]) return false;
-    if (board.isEyeish(p, me)) return false;
-
-    if (board.isSelfAtari(p, me, 1)) {
-      let capturesLiveEnemy = false;
-      for (let d = 0; d < 4; d++) {
-        const q = p + D4[d]!;
-        if (board.color[q] !== opp) continue;
-        const hq = board.head[q]!;
-        if (!board.inAtari(hq)) continue;
-        const ownForMe = ownership ? (ownership[toFlatIndex(q)] ?? 0) * mySign : 0;
-        const isDeadInMyTerritory =
-          readiness.deadStones.has(q) && ownership !== null && ownForMe >= settledOwnThreshold;
-        if (!isDeadInMyTerritory) {
-          capturesLiveEnemy = true;
-          break;
-        }
-      }
-      if (!capturesLiveEnemy) return false;
-    }
-
-    const pointOwner = readiness.owner[p]!;
-    if (ownership) {
-      const ownForMe = (ownership[flatIdx] ?? 0) * mySign;
-      if (pointOwner === me && ownForMe >= settledOwnThreshold) return false;
-      if (pointOwner === opp && ownForMe <= -settledOwnThreshold) return false;
-    } else if (pointOwner === me) {
-      return false;
-    }
-
-    return true;
-  };
+  const isMeaningfulNonPassMove = (p: number): boolean =>
+    isMeaningfulNonPassMove19({
+      board,
+      move: p,
+      legalMask,
+      readiness,
+      blackOwnership: analysis.blackOwnership,
+    });
 
   // 1. 优先保留已搜索候选中的合法有意义非 PASS 着法
   for (const m of analysis.moves) {
     if (m.move === PASS) continue;
-    const flatIdx = toFlatIndex(m.move);
-    if (isMeaningfulNonPassMove(m.move, flatIdx)) return m.move;
+    if (isMeaningfulNonPassMove(m.move)) return m.move;
   }
 
   // 2. 双网人类级段位优先查阅 humanPolicy，再查阅主网 policy
@@ -341,7 +364,7 @@ export function selectMeaningfulNonPassAlternative19(args: {
       const pr = policy[i] ?? 0;
       if (pr <= bestProb) continue;
       const p = POINTS[i]!;
-      if (isMeaningfulNonPassMove(p, i)) {
+      if (isMeaningfulNonPassMove(p)) {
         bestProb = pr;
         bestMove = p;
       }
@@ -367,7 +390,7 @@ export function selectMeaningfulNonPassAlternative19(args: {
   for (let i = 0; i < AREA; i++) {
     const p = POINTS[i]!;
     if (readiness.owner[p] !== EMPTY) continue;
-    if (!isMeaningfulNonPassMove(p, i)) continue;
+    if (!isMeaningfulNonPassMove(p)) continue;
     if (!isIsolatedFirstLineLocal(board, p)) return p;
     if (firstLineFallback === null) firstLineFallback = p;
   }

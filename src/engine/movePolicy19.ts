@@ -26,6 +26,7 @@ import {
   canAllowAiPass19,
   type CountingReadiness19,
   findOneLibReflexMove19,
+  isMeaningfulNonPassMove19,
   isTerritorySettledForPass19,
   selectMeaningfulNonPassAlternative19,
 } from './endgamePolicy19';
@@ -287,8 +288,31 @@ function selectBotMoveWithMask(
   };
   const canPass = (mode: 'proactive' | 'reply_to_pass'): boolean =>
     canAllowAiPass19({ board, mode, readiness: getReadiness() });
+  let passShortcutIntercepted = false;
   const finalizeMove = (chosen: number): number => {
-    if (chosen !== PASS) return chosen;
+    if (chosen !== PASS) {
+      if (!passShortcutIntercepted) return chosen;
+      if (
+        isMeaningfulNonPassMove19({
+          board,
+          move: chosen,
+          legalMask,
+          readiness: getReadiness(),
+          blackOwnership: analysis.blackOwnership,
+        })
+      ) {
+        return chosen;
+      }
+      return (
+        selectMeaningfulNonPassAlternative19({
+          board,
+          kyu: params.kyu,
+          analysis,
+          legalMask,
+          readiness: getReadiness(),
+        }) ?? PASS
+      );
+    }
     if (canPass(passMode)) return PASS;
     return (
       selectMeaningfulNonPassAlternative19({
@@ -302,17 +326,17 @@ function selectBotMoveWithMask(
   };
 
   const top = analysis.moves[0];
-  if ((!top || top.move === PASS) && canPass(passMode)) return PASS;
+  if (!top || top.move === PASS) {
+    return finalizeMove(PASS);
+  }
   const passProb = analysis.policy[PASS_FLAT] ?? 0;
   const humanPassProb = analysis.humanPolicy?.[PASS_FLAT] ?? 0;
 
   // 1. 玩家刚停一手（PASS）：仅在盘面已无重大未定边界、死活未定棋块与战术争夺时才响应 PASS，不机械跟停
   if (board.lastMove === PASS && board.moveCount >= E.replyPassMinMoveCount) {
-    if (
-      (passProb >= E.replyPassPolicyThreshold || humanPassProb >= E.replyPassHumanPolicyThreshold) &&
-      canPass('reply_to_pass')
-    ) {
-      return PASS;
+    if (passProb >= E.replyPassPolicyThreshold || humanPassProb >= E.replyPassHumanPolicyThreshold) {
+      if (canPass('reply_to_pass')) return PASS;
+      passShortcutIntercepted = true;
     }
     if (
       isTerritorySettledForPass19(
@@ -329,7 +353,10 @@ function selectBotMoveWithMask(
 
   // 2. 官子与单官已全部收完：AI 主动停一手提示终局点目（19 路至少 150 手后，且不凭低阈值 humanPassProb 提前停手）
   if (board.moveCount >= E.proactivePassMinMoveCount) {
-    if (passProb >= E.proactivePassPolicyThreshold && canPass('proactive')) return PASS;
+    if (passProb >= E.proactivePassPolicyThreshold) {
+      if (canPass('proactive')) return PASS;
+      passShortcutIntercepted = true;
+    }
     if (
       isTerritorySettledForPass19(
         board,
@@ -438,8 +465,9 @@ function selectBotMoveWithMask(
   if (legalPolicyMoves.length === 0) return finalizeMove(PASS);
 
   const first = legalPolicyMoves[0]!;
-  if (passProb > first.prob && board.moveCount > T.fallbackPassMinMoveCount && canPass(passMode)) {
-    return PASS;
+  if (passProb > first.prob && board.moveCount > T.fallbackPassMinMoveCount) {
+    if (canPass(passMode)) return PASS;
+    passShortcutIntercepted = true;
   }
 
   const maxPool = Math.max(

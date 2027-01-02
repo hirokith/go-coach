@@ -468,6 +468,149 @@ describe('181 手未封口实局与 AI 过早停手防护', () => {
       }),
     ).toBeNull();
   });
+
+  it('被拦截的首选 PASS / !top / 概率捷径均不填白方自眼 C17；正常非 PASS 选点照常保留；无有效着点时从入口返回 PASS', () => {
+    const board = buildUnclosed181Board();
+    const eye = at('C17');
+    const k3 = at('K3');
+    expect(board.isEyeish(eye, WHITE)).toBe(true);
+    expect(board.isLegal(eye, WHITE)).toBe(true);
+
+    const policy = new Float32Array(AREA + 1);
+    policy[PASS_FLAT] = 0.99;
+    policy[toFlatIndex(eye)] = 0.007;
+    policy[toFlatIndex(k3)] = 0.003;
+
+    // 1. 主选 PASS 被拦截：100 个固定随机数下，6 级双网与单网均 0 次填自眼 C17，全部选 K3
+    for (const dual of [true, false]) {
+      const an = makeAnalysis({
+        blackOwnership: new Float32Array(AREA),
+        policy,
+        humanPolicy: dual ? policy : undefined,
+        moves: [
+          {
+            move: PASS,
+            visits: 23,
+            winrate: 0.004,
+            blackWinrate: 0.996,
+            blackScoreLead: 67,
+            prior: 0.99,
+            pv: [],
+          },
+          {
+            move: k3,
+            visits: 1,
+            winrate: 0.004,
+            blackWinrate: 0.996,
+            blackScoreLead: 67,
+            prior: 0.003,
+            pv: [],
+          },
+        ],
+      });
+      let eyeCount = 0;
+      let k3Count = 0;
+      for (let i = 0; i < 100; i++) {
+        const picked = selectBotMoveForKyu19({
+          board,
+          komi: 7.5,
+          kyu: 6,
+          analysis: an,
+          rand: () => i / 100,
+        });
+        if (picked === eye) eyeCount++;
+        if (picked === k3) k3Count++;
+      }
+      expect(eyeCount, `dual=${dual} must never fill self-eye C17`).toBe(0);
+      expect(k3Count, `dual=${dual} must pick meaningful alternative K3`).toBe(100);
+    }
+
+    // 2. !top (moves: []) 同样直接走有意义替代，不填自眼
+    const noTopPicked = selectBotMoveForKyu19({
+      board,
+      komi: 7.5,
+      kyu: 6,
+      analysis: makeAnalysis({
+        blackOwnership: new Float32Array(AREA),
+        policy,
+        humanPolicy: policy,
+        moves: [],
+      }),
+      rand: () => 0.1,
+    });
+    expect(noTopPicked).toBe(k3);
+
+    // 3. 被拦截的主动 PASS 概率捷径（top !== PASS 但 passProb >= 0.55）：
+    //    残尾采样命中自眼 C17 时应改选有意义替代 K3，而命中有效非 PASS 点 Q4 时照常保留
+    const q4 = at('Q4');
+    const q5 = at('Q5');
+    const shortcutHuman = new Float32Array(AREA + 1);
+    shortcutHuman[toFlatIndex(eye)] = 0.6;
+    shortcutHuman[toFlatIndex(q5)] = 0.4;
+    const shortcutAnalysis = makeAnalysis({
+      blackOwnership: new Float32Array(AREA),
+      policy,
+      humanPolicy: shortcutHuman,
+      moves: [
+        {
+          move: k3,
+          visits: 10,
+          winrate: 0.004,
+          blackWinrate: 0.996,
+          blackScoreLead: 67,
+          prior: 0.003,
+          pv: [],
+        },
+      ],
+    });
+    expect(
+      selectBotMoveForKyu19({
+        board,
+        komi: 7.5,
+        kyu: 6,
+        analysis: shortcutAnalysis,
+        rand: () => 0.05, // 采样命中 C17（自眼）-> 被替换为 K3
+      }),
+    ).toBe(k3);
+    expect(
+      selectBotMoveForKyu19({
+        board,
+        komi: 7.5,
+        kyu: 6,
+        analysis: shortcutAnalysis,
+        rand: () => 0.95, // 采样命中 Q5（有效非 PASS）-> 保留 Q5
+      }),
+    ).toBe(q5);
+    expect(q4).not.toBe(q5);
+
+    // 4. 未满 150 手但盘面已无任何有效非 PASS 着点时，从 selectBotMoveForKyu19 入口干净返回 PASS
+    const { board: earlyClosed, ownership: closedOwn } = buildClosedCloseMarginBoard(WHITE, 120);
+    const passOnlyPolicy = new Float32Array(AREA + 1);
+    passOnlyPolicy[PASS_FLAT] = 1;
+    expect(
+      selectBotMoveForKyu19({
+        board: earlyClosed,
+        komi: 7.5,
+        kyu: 6,
+        analysis: makeAnalysis({
+          blackOwnership: closedOwn,
+          policy: passOnlyPolicy,
+          humanPolicy: passOnlyPolicy,
+          moves: [
+            {
+              move: PASS,
+              visits: 10,
+              winrate: 0.5,
+              blackWinrate: 0.5,
+              blackScoreLead: -0.5,
+              prior: 1,
+              pv: [],
+            },
+          ],
+        }),
+      }),
+    ).toBe(PASS);
+  });
 });
 
 describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程', () => {
@@ -510,6 +653,7 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
     const { result } = renderHook(() => {
       const [boardVersion, setBoardVersion] = React.useState(0);
       const [aiThinking, setAiThinking] = React.useState(false);
+      const cancelPendingPassRef = React.useRef<() => void>(() => {});
       const bump = () => {
         bumpTree();
         setBoardVersion((v) => v + 1);
@@ -532,6 +676,7 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
         abortAiInFlight: () => {
           aiEpochRef.current += 1;
           aiInFlightNodeIdRef.current = null;
+          cancelPendingPassRef.current();
           setAiThinking(false);
         },
         bumpTree: bump,
@@ -545,6 +690,7 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
         setAnalyzingMove: vi.fn(),
         onClearBoardOverlays: vi.fn(),
         onSnapshotSaved: vi.fn(),
+        onCancelPendingPass: () => cancelPendingPassRef.current(),
         onScoringOverlayOpenChange,
       });
 
@@ -576,6 +722,7 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
         abortAiInFlight: () => {
           aiEpochRef.current += 1;
           aiInFlightNodeIdRef.current = null;
+          cancelPendingPassRef.current();
           setAiThinking(false);
         },
         factsMapRef,
@@ -589,6 +736,7 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
         finalizeGameSettlement: scoring.finalizeGameSettlement,
         openDoublePassRiskConfirm: scoring.openDoublePassRiskConfirm,
         dismissConfirmingScoring: scoring.dismissConfirmingScoring,
+        onCancelPendingManualCounting: scoring.cancelManualCountingRequest,
         resetJudgmentForGameSwitch: scoring.resetJudgmentForGameSwitch,
         drillState: null,
         setDrillState: vi.fn(),
@@ -613,6 +761,7 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
         setRecentGames,
         setMistakes: vi.fn(),
       });
+      cancelPendingPassRef.current = play.cancelPassEvaluation;
 
       return { scoring, play };
     });
@@ -620,6 +769,7 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
     return {
       result,
       treeRef,
+      activeViewRef,
       recordOutcome,
       setProfile,
       setRecentGames,
@@ -888,5 +1038,260 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
     expect(reviewTree.board.passes).toBe(2);
     expect(reviewTree.info.RE).toBeUndefined();
     expect(hookReview.result.current.scoring.scoringState).toBeNull();
+  });
+
+  function createDeferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it('竞态：挂起的第二停手评估遇认输后迟到成功（风险/无风险）或失败均不覆盖 RE[W+R]、棋谱与战绩', async () => {
+    for (const scenario of ['risky_resolve', 'settled_resolve', 'error_fallback'] as const) {
+      const setup = scenario === 'settled_resolve' ? buildClosedTree() : null;
+      const tree = setup ? setup.tree : new GameTree19({ ruleset: 'chinese', komi: 7.5 });
+      if (setup) {
+        tree.board.toPlay = WHITE;
+        tree.pass();
+      } else {
+        tree.play(at('D4'));
+        tree.play(at('Q16'));
+        tree.play(at('D16'));
+        tree.pass();
+      }
+      const sgfBeforeResignPasses = tree.board.passes;
+      const deferred = createDeferred<PositionAnalysis19>();
+      const cancel = vi.fn();
+      const engine = {
+        analyzePosition: vi.fn(() => ({ id: `req-${scenario}`, promise: deferred.promise })),
+        cancel,
+        selectBotMove: vi.fn(),
+      } as unknown as KataGoClient19;
+
+      const { result, recordOutcome, setProfile } = setupIntegratedHooks({
+        tree,
+        opponentMode: 'ai',
+        engine,
+      });
+
+      let passPromise!: Promise<void>;
+      act(() => {
+        passPromise = result.current.play.handlePass();
+      });
+      expect(engine.analyzePosition).toHaveBeenCalledTimes(1);
+
+      // 在途期间玩家认输 -> 取消挂起的第二停手请求并写入 RE[W+R]
+      act(() => {
+        result.current.scoring.handleManualResign();
+      });
+      expect(cancel).toHaveBeenCalledWith(`req-${scenario}`);
+      expect(tree.info.RE).toBe('W+R');
+      expect(tree.board.passes).toBe(sgfBeforeResignPasses);
+      expect(result.current.scoring.scoringState?.mode).toBe('finished');
+      expect(result.current.scoring.scoringState?.resultCode).toBe('W+R');
+      expect(recordOutcome).toHaveBeenCalledTimes(1);
+      expect(setProfile).toHaveBeenCalledTimes(1);
+
+      // 模拟旧分析迟到返回（风险成功 / 无风险成功 / 非取消异常降级）
+      await act(async () => {
+        if (scenario === 'error_fallback') {
+          deferred.reject(new Error('late engine failure'));
+        } else if (scenario === 'settled_resolve') {
+          deferred.resolve(makeAnalysis({ blackOwnership: setup!.ownership }));
+        } else {
+          deferred.resolve(makeAnalysis({ blackOwnership: new Float32Array(AREA) }));
+        }
+        await passPromise;
+      });
+
+      expect(tree.info.RE, scenario).toBe('W+R');
+      expect(tree.board.passes, scenario).toBe(sgfBeforeResignPasses);
+      expect(tree.toSGF(), scenario).not.toContain('B[]');
+      expect(result.current.scoring.scoringState?.mode, scenario).toBe('finished');
+      expect(result.current.scoring.scoringState?.resultCode, scenario).toBe('W+R');
+      expect(result.current.scoring.scoringState?.doublePassRisk, scenario).toBeUndefined();
+      expect(recordOutcome, scenario).toHaveBeenCalledTimes(1);
+      expect(setProfile, scenario).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('竞态：挂起的第二停手不抢占手动点目；手动点目在途不覆盖认输；离开对弈丢弃迟到返回；无竞争正常回填', async () => {
+    // 1. 第二停手挂起 -> 打开手动点目 -> 旧分析迟到成功/失败均不抢占手动点目确认态
+    for (const outcome of ['resolve', 'reject'] as const) {
+      const tree = new GameTree19({ ruleset: 'chinese', komi: 7.5 });
+      tree.play(at('D4'));
+      tree.play(at('Q16'));
+      tree.play(at('D16'));
+      tree.pass();
+
+      const passDeferred = createDeferred<PositionAnalysis19>();
+      const manualDeferred = createDeferred<PositionAnalysis19>();
+      let callIdx = 0;
+      const cancel = vi.fn();
+      const engine = {
+        analyzePosition: vi.fn(() => {
+          callIdx += 1;
+          return callIdx === 1
+            ? { id: `pass-${outcome}`, promise: passDeferred.promise }
+            : { id: `manual-${outcome}`, promise: manualDeferred.promise };
+        }),
+        cancel,
+        selectBotMove: vi.fn(),
+      } as unknown as KataGoClient19;
+
+      const { result } = setupIntegratedHooks({ tree, opponentMode: 'ai', engine });
+      let passPromise!: Promise<void>;
+      act(() => {
+        passPromise = result.current.play.handlePass();
+      });
+
+      let manualPromise!: Promise<void>;
+      act(() => {
+        manualPromise = result.current.scoring.handleOpenManualCounting();
+      });
+      expect(cancel).toHaveBeenCalledWith(`pass-${outcome}`);
+
+      await act(async () => {
+        manualDeferred.resolve(makeAnalysis({ blackOwnership: new Float32Array(AREA) }));
+        await manualPromise;
+      });
+      expect(result.current.scoring.scoringState?.mode).toBe('confirming');
+      expect(result.current.scoring.scoringState?.doublePassRisk).toBeUndefined();
+
+      await act(async () => {
+        if (outcome === 'resolve') {
+          passDeferred.resolve(makeAnalysis({ blackOwnership: new Float32Array(AREA) }));
+        } else {
+          passDeferred.reject(new Error('late error'));
+        }
+        await passPromise;
+      });
+      expect(result.current.scoring.scoringState?.mode).toBe('confirming');
+      expect(result.current.scoring.scoringState?.doublePassRisk).toBeUndefined();
+      expect(tree.info.RE).toBeUndefined();
+      expect(tree.board.passes).toBe(1);
+    }
+
+    // 2. 手动点目在途 -> 认输 -> 旧手动点目分析迟到成功或失败均不覆盖认输结果
+    for (const outcome of ['resolve', 'reject'] as const) {
+      const tree = new GameTree19({ ruleset: 'chinese', komi: 7.5 });
+      tree.play(at('D4'));
+      tree.play(at('Q16'));
+
+      const manualDeferred = createDeferred<PositionAnalysis19>();
+      const cancel = vi.fn();
+      const engine = {
+        analyzePosition: vi.fn(() => ({ id: `m-only-${outcome}`, promise: manualDeferred.promise })),
+        cancel,
+        selectBotMove: vi.fn(),
+      } as unknown as KataGoClient19;
+
+      const { result } = setupIntegratedHooks({ tree, opponentMode: 'ai', engine });
+      let manualPromise!: Promise<void>;
+      act(() => {
+        manualPromise = result.current.scoring.handleOpenManualCounting();
+      });
+      act(() => {
+        result.current.scoring.handleManualResign();
+      });
+      expect(cancel).toHaveBeenCalledWith(`m-only-${outcome}`);
+      expect(tree.info.RE).toBe('W+R');
+
+      await act(async () => {
+        if (outcome === 'resolve') {
+          manualDeferred.resolve(makeAnalysis({ blackOwnership: new Float32Array(AREA) }));
+        } else {
+          manualDeferred.reject(new Error('late manual error'));
+        }
+        await manualPromise;
+      });
+      expect(result.current.scoring.scoringState?.mode).toBe('finished');
+      expect(result.current.scoring.scoringState?.resultCode).toBe('W+R');
+      expect(tree.info.RE).toBe('W+R');
+    }
+
+    // 3. 挂起的第二停手 -> 离开对弈（activeViewRef='review'）-> 迟到返回不修改棋谱也不弹结算浮层
+    {
+      const tree = new GameTree19({ ruleset: 'chinese', komi: 7.5 });
+      tree.play(at('D4'));
+      tree.play(at('Q16'));
+      tree.play(at('D16'));
+      tree.pass();
+      const passDeferred = createDeferred<PositionAnalysis19>();
+      const engine = {
+        analyzePosition: vi.fn(() => ({ id: 'leave-play', promise: passDeferred.promise })),
+        cancel: vi.fn(),
+        selectBotMove: vi.fn(),
+      } as unknown as KataGoClient19;
+      const { result, activeViewRef } = setupIntegratedHooks({ tree, opponentMode: 'ai', engine });
+      let passPromise!: Promise<void>;
+      act(() => {
+        passPromise = result.current.play.handlePass();
+      });
+      activeViewRef.current = 'review';
+      await act(async () => {
+        passDeferred.resolve(makeAnalysis({ blackOwnership: new Float32Array(AREA) }));
+        await passPromise;
+      });
+      expect(result.current.scoring.scoringState).toBeNull();
+      expect(tree.board.passes).toBe(1);
+      expect(tree.info.RE).toBeUndefined();
+    }
+
+    // 4. 同一局正常等待慢分析（无竞争操作）：迟到返回仍正常弹出风险确认或顺畅双停
+    {
+      const tree = new GameTree19({ ruleset: 'chinese', komi: 7.5 });
+      tree.play(at('D4'));
+      tree.play(at('Q16'));
+      tree.play(at('D16'));
+      tree.pass();
+      const passDeferred = createDeferred<PositionAnalysis19>();
+      const engine = {
+        analyzePosition: vi.fn(() => ({ id: 'normal-slow', promise: passDeferred.promise })),
+        cancel: vi.fn(),
+        selectBotMove: vi.fn(),
+      } as unknown as KataGoClient19;
+      const { result } = setupIntegratedHooks({ tree, opponentMode: 'ai', engine });
+      let passPromise!: Promise<void>;
+      act(() => {
+        passPromise = result.current.play.handlePass();
+      });
+      await act(async () => {
+        passDeferred.resolve(makeAnalysis({ blackOwnership: new Float32Array(AREA) }));
+        await passPromise;
+      });
+      expect(result.current.scoring.scoringState?.mode).toBe('confirming');
+      expect(result.current.scoring.scoringState?.doublePassRisk?.initiator).toBe('human');
+      expect(tree.board.passes).toBe(1);
+    }
+
+    {
+      const { tree, ownership } = buildClosedTree();
+      tree.board.toPlay = WHITE;
+      tree.pass();
+      const passDeferred = createDeferred<PositionAnalysis19>();
+      const engine = {
+        analyzePosition: vi.fn(() => ({ id: 'normal-slow-closed', promise: passDeferred.promise })),
+        cancel: vi.fn(),
+        selectBotMove: vi.fn(),
+      } as unknown as KataGoClient19;
+      const { result, recordOutcome } = setupIntegratedHooks({ tree, opponentMode: 'ai', engine });
+      let passPromise!: Promise<void>;
+      act(() => {
+        passPromise = result.current.play.handlePass();
+      });
+      await act(async () => {
+        passDeferred.resolve(makeAnalysis({ blackOwnership: ownership }));
+        await passPromise;
+      });
+      expect(result.current.scoring.scoringState?.mode).toBe('finished');
+      expect(tree.board.passes).toBe(2);
+      expect(tree.info.RE).toBeTruthy();
+      expect(recordOutcome).toHaveBeenCalledTimes(1);
+    }
   });
 });

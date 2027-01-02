@@ -131,6 +131,7 @@ export interface UseGamePlayActionsOptions {
   finalizeGameSettlement: (args: FinalizeSettlementArgs) => void;
   openDoublePassRiskConfirm?: (args: OpenDoublePassRiskConfirmArgs) => void;
   dismissConfirmingScoring?: () => void;
+  onCancelPendingManualCounting?: () => void;
   resetJudgmentForGameSwitch: () => void;
   drillState: DrillSessionState | null;
   setDrillState: Dispatch<SetStateAction<DrillSessionState | null>>;
@@ -205,6 +206,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     finalizeGameSettlement,
     openDoublePassRiskConfirm,
     dismissConfirmingScoring,
+    onCancelPendingManualCounting,
     drillState,
     setDrillState,
     handleDrillPlayPoint,
@@ -237,6 +239,12 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   const passInFlightRef = useRef(false);
   const passOpSeqRef = useRef(0);
   const passAnalysisReqIdRef = useRef<string | null>(null);
+  const studyModeRef = useRef(studyMode);
+  studyModeRef.current = studyMode;
+  const setupDraftRef = useRef(setupDraft);
+  setupDraftRef.current = setupDraft;
+  const drillStateRef = useRef(drillState);
+  drillStateRef.current = drillState;
   const clearMistakeGate = useCallback(() => {
     awaitingMistakeGateNodeIdRef.current = null;
     setAwaitingMistakeGate(false);
@@ -255,8 +263,21 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
     playEvalAbortRef.current = null;
     controller?.abort();
     cancelPassEvaluation();
+    onCancelPendingManualCounting?.();
     clearMistakeGate();
-  }, [cancelPassEvaluation, clearMistakeGate]);
+  }, [cancelPassEvaluation, clearMistakeGate, onCancelPendingManualCounting]);
+
+  useEffect(() => {
+    if (
+      activeView !== 'play' ||
+      studyMode ||
+      setupDraft !== null ||
+      drillState !== null ||
+      scoringState !== null
+    ) {
+      cancelPassEvaluation();
+    }
+  }, [activeView, cancelPassEvaluation, drillState, scoringState, setupDraft, studyMode]);
 
   const openRiskConfirm = useCallback(
     (args: OpenDoublePassRiskConfirmArgs) => {
@@ -548,6 +569,9 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
         return;
       }
 
+      cancelPassEvaluation();
+      onCancelPendingManualCounting?.();
+
       const moverColor = tree.toPlay;
       const prevCaptures = tree.board.captures[moverColor];
       const node = tree.play(p);
@@ -609,12 +633,14 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       aiThinking,
       annotateMode,
       bumpTree,
+      cancelPassEvaluation,
       clearBoardOverlays,
       currentKyuRef,
       drillState,
       engineReady,
       evaluateMoveNode,
       handleDrillPlayPoint,
+      onCancelPendingManualCounting,
       opponentModeRef,
       playGuidanceModeRef,
       playerColor,
@@ -651,6 +677,14 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
 
     // 顺序 A（AI 或双人前一手已停 -> 玩家点击停手）：在第 2 次 PASS 正式写入前做风险评估与防误结算拦截
     if (!studyMode && tree.board.passes >= 1) {
+      if (
+        activeViewRef.current !== 'play' ||
+        tree.isOver() ||
+        Boolean(tree.info.RE?.trim()) ||
+        scoringStateRef.current !== null
+      ) {
+        return;
+      }
       if (passInFlightRef.current) return;
       cancelPlayEvaluation();
       setAiPassNotice(null);
@@ -659,6 +693,21 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       const targetNode = tree.current;
       const targetNodeId = targetNode.id;
       const myGameEpoch = gameEpochRef.current;
+      const myAiEpoch = aiEpochRef.current;
+      const isPassEvalStale = () =>
+        passOpSeqRef.current !== myPassSeq ||
+        gameEpochRef.current !== myGameEpoch ||
+        aiEpochRef.current !== myAiEpoch ||
+        activeViewRef.current !== 'play' ||
+        studyModeRef.current ||
+        treeRef.current !== tree ||
+        tree.current.id !== targetNodeId ||
+        tree.board.passes < 1 ||
+        tree.isOver() ||
+        Boolean(tree.info.RE?.trim()) ||
+        scoringStateRef.current !== null ||
+        setupDraftRef.current !== null ||
+        drillStateRef.current !== null;
       let dead = new Set<number>();
       let blackOwnership: Float32Array | number[] | undefined;
 
@@ -673,12 +722,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
             if (passAnalysisReqIdRef.current === id) {
               passAnalysisReqIdRef.current = null;
             }
-            if (
-              passOpSeqRef.current !== myPassSeq ||
-              gameEpochRef.current !== myGameEpoch ||
-              treeRef.current !== tree ||
-              tree.current.id !== targetNodeId
-            ) {
+            if (isPassEvalStale()) {
               return;
             }
             blackOwnership = an.blackOwnership;
@@ -690,12 +734,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
             stopAnalyzing();
           }
         }
-        if (
-          passOpSeqRef.current !== myPassSeq ||
-          gameEpochRef.current !== myGameEpoch ||
-          treeRef.current !== tree ||
-          tree.current.id !== targetNodeId
-        ) {
+        if (isPassEvalStale()) {
           return;
         }
 
@@ -762,6 +801,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
       currentKyu: currentKyuRef.current,
     });
   }, [
+    activeViewRef,
+    aiEpochRef,
     aiInFlightNodeIdRef,
     aiThinking,
     annotateMode,
@@ -1376,6 +1417,7 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
   return {
     aiPassNotice,
     dismissAiPassNotice,
+    cancelPassEvaluation,
     cancelPlayEvaluation,
     handlePlayPoint,
     handlePass,
