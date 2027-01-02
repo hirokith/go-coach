@@ -18,6 +18,7 @@ import {
   KeyRound,
   LogOut,
   Mail,
+  MessageSquareWarning,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -45,8 +46,10 @@ import {
 } from '../../shared/credits';
 import { HIKARU_CHARACTER } from '../core/characters';
 import { resolveLocalizedDisplayName } from '../hooks/useAuth';
+import type { UseAdminFeedbackResult } from '../hooks/useAdminFeedback';
 import type { CloudSyncStatus } from '../hooks/useCloudSync';
 import { useAppLocale } from '../i18n';
+import { AdminFeedbackPanel } from './AdminFeedbackPanel';
 import { AvatarCropEditor } from './AvatarCropEditor';
 import { GameModalShell } from './ui/GameModalShell';
 import { Button } from './ui/TouchControls';
@@ -69,7 +72,7 @@ declare global {
   }
 }
 
-export type AccountModalTab = 'profile' | 'credits' | 'admin';
+export type AccountModalTab = 'profile' | 'credits' | 'admin' | 'feedback';
 
 export interface AccountModalProps {
   open: boolean;
@@ -97,6 +100,8 @@ export interface AccountModalProps {
   onLoadAdminCodes?: () => Promise<void>;
   onCreateAdminCodes?: (req: CreateRedemptionCodeRequest) => Promise<CreateRedemptionCodeResponse>;
   onToggleAdminCodeStatus?: (id: string, status: 'active' | 'disabled') => Promise<void>;
+  // 管理员问题反馈
+  adminFeedback?: UseAdminFeedbackResult;
 }
 
 export const AccountModal: React.FC<AccountModalProps> = ({
@@ -122,6 +127,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   onLoadAdminCodes,
   onCreateAdminCodes,
   onToggleAdminCodeStatus,
+  adminFeedback,
 }) => {
   const { t } = useTranslation();
   const locale = useAppLocale();
@@ -170,12 +176,22 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
   }, [open, initialTab]);
 
+  const adminFeedbackLoadListRef = useRef(adminFeedback?.loadList);
+  adminFeedbackLoadListRef.current = adminFeedback?.loadList;
+  const adminFeedbackStatusFilterRef = useRef(adminFeedback?.statusFilter ?? 'all');
+  adminFeedbackStatusFilterRef.current = adminFeedback?.statusFilter ?? 'all';
+
   useEffect(() => {
     if (!open || !user) return;
     if (activeTab === 'credits') {
       void onRefreshWallet?.();
     } else if (activeTab === 'admin' && user.role === 'admin') {
       void onLoadAdminCodes?.();
+    } else if (activeTab === 'feedback' && user.role === 'admin') {
+      void adminFeedbackLoadListRef.current?.({
+        status: adminFeedbackStatusFilterRef.current,
+        reset: true,
+      });
     }
   }, [open, activeTab, user, onRefreshWallet, onLoadAdminCodes]);
 
@@ -434,9 +450,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       badgeZh={t('account.badge')}
       title={user ? t('account.titleUser') : t('account.titleGuest')}
       icon={<User className="h-4 w-4" />}
+      maxWidthClass={activeTab === 'feedback' && user?.role === 'admin' ? 'max-w-2xl' : 'max-w-md'}
       ariaLabel={user ? t('account.titleUser') : t('account.titleGuest')}
     >
-      <div className="space-y-4 overflow-y-auto px-6 py-4 text-sm">
+      <div
+        data-feedback-redact="true"
+        data-feedback-sensitive-surface="true"
+        className="space-y-4 overflow-y-auto px-6 py-4 text-sm"
+      >
         {!user ? (
           <form onSubmit={(e) => void handleVerifyOtp(e)} className="space-y-4">
             <div className="flex items-center gap-3 rounded-lg border border-[var(--go-line)] bg-[var(--go-surface-2)]/70 p-3">
@@ -615,19 +636,34 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 {t('account.tabCredits')}
               </button>
               {user.role === 'admin' && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'admin'}
-                  onClick={() => setActiveTab('admin')}
-                  className={[
-                    'go-font-display flex flex-1 items-center justify-center gap-1 rounded px-2 py-1.5 font-semibold transition',
-                    activeTab === 'admin' ? 'go-segmented-active' : 'text-[var(--go-text-2)]',
-                  ].join(' ')}
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  {t('account.tabAdmin')}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'admin'}
+                    onClick={() => setActiveTab('admin')}
+                    className={[
+                      'go-font-display flex flex-1 items-center justify-center gap-1 rounded px-2 py-1.5 font-semibold transition',
+                      activeTab === 'admin' ? 'go-segmented-active' : 'text-[var(--go-text-2)]',
+                    ].join(' ')}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {t('account.tabAdmin')}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'feedback'}
+                    onClick={() => setActiveTab('feedback')}
+                    className={[
+                      'go-font-display flex flex-1 items-center justify-center gap-1 rounded px-2 py-1.5 font-semibold transition',
+                      activeTab === 'feedback' ? 'go-segmented-active' : 'text-[var(--go-text-2)]',
+                    ].join(' ')}
+                  >
+                    <MessageSquareWarning className="h-3.5 w-3.5" />
+                    {t('account.tabFeedback')}
+                  </button>
+                </>
               )}
             </div>
 
@@ -1057,6 +1093,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   </ul>
                 </div>
               </div>
+            )}
+
+            {/* Tab 4: 管理员问题反馈处理清单 */}
+            {activeTab === 'feedback' && user.role === 'admin' && adminFeedback && (
+              <AdminFeedbackPanel feedback={adminFeedback} />
             )}
           </div>
         )}

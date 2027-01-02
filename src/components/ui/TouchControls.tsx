@@ -89,6 +89,8 @@ const BUTTON_SIZE_BASE: Record<
   },
 };
 
+const CUSTOM_DISPLAY_RE =
+  /(?:^|\s)(?:hidden|block|inline-block|flex|inline-flex|grid|inline-grid)(?=$|\s)/;
 const CUSTOM_PX_RE = /(?:^|\s)p[x]?-\S+/;
 const CUSTOM_GAP_RE = /(?:^|\s)gap-\S+/;
 const CUSTOM_RADIUS_RE = /(?:^|\s)rounded(?:-\S+)?(?=$|\s)/;
@@ -121,7 +123,8 @@ export const Button: React.FC<ButtonProps> = ({
       type={type}
       onClick={handleClick}
       className={[
-        'inline-flex shrink-0 items-center justify-center whitespace-nowrap touch-manipulation select-none transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--go-accent-border)] disabled:pointer-events-none disabled:opacity-35',
+        CUSTOM_DISPLAY_RE.test(className) ? '' : 'inline-flex',
+        'shrink-0 items-center justify-center whitespace-nowrap touch-manipulation select-none transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--go-accent-border)] disabled:pointer-events-none disabled:opacity-35',
         sizeSpec.minH,
         CUSTOM_GAP_RE.test(className) ? '' : sizeSpec.gap,
         CUSTOM_PX_RE.test(className) ? '' : sizeSpec.px,
@@ -196,7 +199,8 @@ export const IconButton: React.FC<IconButtonProps> = ({
       ref={ref}
       type={type}
       className={[
-        'inline-flex shrink-0 items-center justify-center touch-manipulation select-none transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--go-accent-border)] disabled:pointer-events-none disabled:opacity-35',
+        CUSTOM_DISPLAY_RE.test(className) ? '' : 'inline-flex',
+        'shrink-0 items-center justify-center touch-manipulation select-none transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--go-accent-border)] disabled:pointer-events-none disabled:opacity-35',
         sizeSpec.box,
         CUSTOM_RADIUS_RE.test(className) ? '' : sizeSpec.radius,
         ICON_TONE_CLASS[tone],

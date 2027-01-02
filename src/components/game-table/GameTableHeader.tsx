@@ -11,6 +11,7 @@ import {
   Hash,
   LayoutGrid,
   Link2,
+  MessageSquareWarning,
   Moon,
   MoreHorizontal,
   Plus,
@@ -166,11 +167,11 @@ export function GameTableHeader({
   return (
     <>
       {/* 一、顶部悬浮交锋 HUD（乌木描金漆框 + 自定义段位玉牌） */}
-      <header className="go-lacquer-frame relative z-30 flex min-h-[52px] shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-1 sm:px-3.5">
+      <header className="go-lacquer-frame relative z-30 flex min-h-[52px] shrink-0 items-center justify-between gap-1.5 rounded-lg px-2.5 py-1 sm:gap-2 sm:px-3.5">
         <CornerFiligree />
 
         {/* 左区：返回大厅 + 自定义段位腰牌弹出匣 */}
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
           <Button
             variant="ghost"
             size="sm"
@@ -204,10 +205,10 @@ export function GameTableHeader({
                 aria-haspopup="menu"
                 aria-expanded={rankMenuOpen}
                 aria-label={t('game.rankSelectAria')}
-                className="go-btn-warm go-font-display relative inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold whitespace-nowrap transition-all"
+                className="go-btn-warm go-font-display relative inline-flex min-h-8 max-w-full items-center gap-1 rounded-md px-2 text-xs font-bold whitespace-nowrap transition-all sm:gap-1.5 sm:px-2.5"
               >
                 <TouchTarget axis="vertical" />
-                <span>
+                <span className="truncate">
                   {t(playGuidanceMode === 'match' ? 'game.rankLabelMatch' : 'game.rankLabel', {
                     rank: formatStandardRankForLocale(currentKyu, locale),
                   })}
@@ -311,7 +312,7 @@ export function GameTableHeader({
         )}
 
         {/* 右区：模式切换 + 视角/日夜/声效 + 棋局菜单 */}
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {isBookDrill && drillState ? (
             <>
               <Button
@@ -438,6 +439,18 @@ export function GameTableHeader({
               <VolumeX className="h-4 w-4" />
             )}
           </IconButton>
+
+          {navigation.onOpenFeedback && (
+            <IconButton
+              size="md"
+              data-feedback-exclude="true"
+              onClick={navigation.onOpenFeedback}
+              title={t('nav.feedback')}
+              aria-label={t('nav.feedback')}
+            >
+              <MessageSquareWarning className="h-4 w-4" />
+            </IconButton>
+          )}
 
           {/* 更多棋局操作菜单 */}
           <div ref={moreRef} className="relative">

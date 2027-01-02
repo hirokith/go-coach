@@ -249,13 +249,19 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
             <div className="flex items-start gap-2">
               <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-400" />
               <div className="min-w-0 flex-1">
-                <p className="font-semibold text-[var(--go-badge-emerald-text)] [text-wrap:pretty]">
+                <p
+                  data-feedback-redact={playerDisplayName?.trim() ? 'true' : undefined}
+                  className="font-semibold text-[var(--go-badge-emerald-text)] [text-wrap:pretty]"
+                >
                   {drillState.feedback ??
                     t('drillCard.solvedFallback', { coord: drillState.solvedCoord })}
                 </p>
                 {drillState.solvedQuality === 'good' &&
                   drillState.solvedCoord !== drillState.expectedCoord && (
-                    <p className="mt-1 text-sm text-[var(--go-text-2)]">
+                    <p
+                      data-feedback-redact={playerDisplayName?.trim() ? 'true' : undefined}
+                      className="mt-1 text-sm text-[var(--go-text-2)]"
+                    >
                       {t('drillCard.solvedAltNote', {
                         name: addressedName,
                         coord: drillState.expectedCoord,
@@ -282,9 +288,14 @@ export const MistakeRetryCard: React.FC<MistakeRetryCardProps> = ({
               <span>{t('drillCard.evaluating')}</span>
             </span>
           ) : drillState.feedback ? (
-            <span>{drillState.feedback}</span>
+            <span data-feedback-redact={playerDisplayName?.trim() ? 'true' : undefined}>
+              {drillState.feedback}
+            </span>
           ) : (
-            <span className="text-[var(--go-text-2)]">
+            <span
+              data-feedback-redact={playerDisplayName?.trim() ? 'true' : undefined}
+              className="text-[var(--go-text-2)]"
+            >
               {drillState.playedCoord
                 ? t('drillCard.promptPlayed', {
                     name: addressedName,
