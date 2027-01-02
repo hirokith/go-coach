@@ -26,6 +26,7 @@ import type { KataGoClient19 } from '../src/engine/client';
 import {
   assessCountingReadiness19,
   canAllowAiPass19,
+  findLiveOneLibReflexMove19,
   isTerritorySettledForPass19,
   selectMeaningfulNonPassAlternative19,
   shouldAiRequestCounting19,
@@ -1293,5 +1294,261 @@ describe('双停前防误结算交互、顺序 A/B、状态安全与保留流程
       expect(tree.info.RE).toBeTruthy();
       expect(recordOutcome).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('3 个中立单官（主动/跟停 × 首选停/首选 K10 四种组合）与主动 .68 边界均不得提前停手', () => {
+    const dameRows = new Set([5, 9, 13]);
+    const buildThreeDameBoard = (lastMove: number): { board: Board19; own: Float32Array } => {
+      const b = new Board19();
+      for (let y = 0; y < 19; y++) {
+        b.toPlay = BLACK;
+        b.play(pt(8, y));
+        if (!dameRows.has(y)) {
+          b.toPlay = BLACK;
+          b.play(pt(9, y));
+        }
+        b.toPlay = WHITE;
+        b.play(pt(10, y));
+      }
+      b.toPlay = WHITE;
+      b.moveCount = 180;
+      b.lastMove = lastMove;
+      const own = new Float32Array(AREA);
+      for (let y = 0; y < 19; y++) {
+        for (let x = 0; x < 19; x++) {
+          if (x === 9 && dameRows.has(y)) own[y * 19 + x] = 0;
+          else own[y * 19 + x] = x <= 9 ? 0.98 : -0.98;
+        }
+      }
+      return { board: b, own };
+    };
+
+    const k10 = at('K10');
+    expect(k10).toBe(pt(9, 9));
+    const policy = new Float32Array(AREA + 1);
+    policy[PASS_FLAT] = 0.65;
+    policy[toFlatIndex(k10)] = 0.35;
+
+    for (const mode of ['proactive', 'reply_to_pass'] as const) {
+      const { board, own } = buildThreeDameBoard(mode === 'reply_to_pass' ? PASS : at('Q4'));
+      expect(board.isLegal(k10, WHITE)).toBe(true);
+      const readiness = assessCountingReadiness19({ board, blackOwnership: own });
+      expect(readiness.semiNeutralPoints).toBe(3);
+      expect(isTerritorySettledForPass19(board, own, mode)).toBe(false);
+      expect(canAllowAiPass19({ board, mode, readiness })).toBe(false);
+
+      for (const topMove of [PASS, k10]) {
+        const an = makeAnalysis({
+          toPlay: WHITE,
+          blackOwnership: own,
+          policy,
+          moves: [
+            {
+              move: topMove,
+              visits: 16,
+              winrate: 0.5,
+              blackWinrate: 0.5,
+              blackScoreLead: 0,
+              prior: topMove === PASS ? 0.65 : 0.35,
+              pv: [],
+            },
+            {
+              move: topMove === PASS ? k10 : PASS,
+              visits: 4,
+              winrate: 0.5,
+              blackWinrate: 0.5,
+              blackScoreLead: 0,
+              prior: topMove === PASS ? 0.35 : 0.65,
+              pv: [],
+            },
+          ],
+        });
+        const picked = selectBotMoveForKyu19({
+          board,
+          komi: 7.5,
+          kyu: 6,
+          analysis: an,
+          rand: () => 0.1,
+        });
+        expect(picked, `${mode} top=${topMove === PASS ? 'PASS' : 'K10'} must not pass`).not.toBe(PASS);
+        expect(board.isLegal(picked, WHITE)).toBe(true);
+      }
+    }
+
+    // 主动 .68 边界：封闭盘面含 1 个 |own|=0.68 的非自眼空点，主动模式不允许停手，跟停模式允许停手
+    const { board: borderBoard, ownership: borderOwn } = buildClosedCloseMarginBoard(WHITE, 180);
+    const samplePt = pt(17, 17);
+    expect(borderBoard.isEyeish(samplePt, WHITE)).toBe(false);
+    borderOwn[toFlatIndex(samplePt)] = -0.68;
+    const borderReadiness = assessCountingReadiness19({
+      board: borderBoard,
+      blackOwnership: borderOwn,
+    });
+    expect(borderReadiness.proactiveUnsettledEmptyPoints).toBe(1);
+    expect(isTerritorySettledForPass19(borderBoard, borderOwn, 'proactive')).toBe(false);
+    expect(canAllowAiPass19({ board: borderBoard, mode: 'proactive', readiness: borderReadiness })).toBe(false);
+    expect(isTerritorySettledForPass19(borderBoard, borderOwn, 'reply_to_pass')).toBe(true);
+    expect(canAllowAiPass19({ board: borderBoard, mode: 'reply_to_pass', readiness: borderReadiness })).toBe(true);
+
+    const borderPolicy = new Float32Array(AREA + 1);
+    borderPolicy[PASS_FLAT] = 0.65;
+    borderPolicy[toFlatIndex(samplePt)] = 0.35;
+    const borderPicked = selectBotMoveForKyu19({
+      board: borderBoard,
+      komi: 7.5,
+      kyu: 6,
+      analysis: makeAnalysis({
+        toPlay: WHITE,
+        blackOwnership: borderOwn,
+        policy: borderPolicy,
+        moves: [
+          {
+            move: samplePt,
+            visits: 10,
+            winrate: 0.5,
+            blackWinrate: 0.5,
+            blackScoreLead: -0.5,
+            prior: 0.35,
+            pv: [],
+          },
+        ],
+      }),
+      rand: () => 0.1,
+    });
+    expect(borderPicked).not.toBe(PASS);
+  });
+
+  it('双停活棋一气打吃（可提/可救）触发确认且显示中性标题与打吃说明；死子残气不误报', async () => {
+    // 1. 可提活敌块：左上角封闭口袋放入白 1 子 (1,0)，黑围 (2,0)(1,1)(0,1)，仅剩公气 (0,0) 可合法提吃
+    //    unassignedPoints = 1 -> hasMajorUnclosedArea = false，命中纯活棋打吃分支
+    const { tree: capTree, ownership: capOwn } = buildClosedTree();
+    const whiteStone = pt(1, 0);
+    capTree.board.toPlay = BLACK;
+    capTree.board.play(pt(2, 0));
+    capTree.board.toPlay = BLACK;
+    capTree.board.play(pt(1, 1));
+    capTree.board.toPlay = BLACK;
+    capTree.board.play(pt(0, 1));
+    capTree.board.toPlay = WHITE;
+    capTree.board.play(whiteStone);
+    capOwn[toFlatIndex(whiteStone)] = -0.9; // 判为白活子（不在 deadStones）
+    capOwn[toFlatIndex(pt(0, 0))] = 0.2;
+    capTree.board.toPlay = WHITE;
+    capTree.pass(); // 白(AI)先停 -> 轮到黑(玩家)可提 (0,0)
+
+    const capReadiness = assessCountingReadiness19({
+      board: capTree.board,
+      blackOwnership: capOwn,
+    });
+    expect(findLiveOneLibReflexMove19(capTree.board, capReadiness.deadStones)).toBe(pt(0, 0));
+    expect(capReadiness.hasLiveTacticalAtari).toBe(true);
+    expect(capReadiness.hasMajorUnclosedArea).toBe(false);
+    expect(capReadiness.unsettledChainCount).toBe(0);
+    expect(capReadiness.riskLevel).toBe('risky');
+
+    const capEngine = {
+      analyzePosition: vi.fn(() => ({
+        id: 'cap-atari',
+        promise: Promise.resolve(makeAnalysis({ blackOwnership: capOwn })),
+      })),
+      cancel: vi.fn(),
+      selectBotMove: vi.fn(),
+    } as unknown as KataGoClient19;
+    const capHook = setupIntegratedHooks({ tree: capTree, opponentMode: 'ai', engine: capEngine });
+    await act(async () => {
+      await capHook.result.current.play.handlePass();
+    });
+    expect(capHook.result.current.scoring.scoringState?.mode).toBe('confirming');
+    expect(capHook.result.current.scoring.scoringState?.doublePassRisk?.hasLiveTacticalAtari).toBe(true);
+    expect(capTree.board.passes).toBe(1);
+
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <BoardScoringOverlay
+          mode="confirming"
+          playerNumColor={BLACK}
+          headlineZh={capHook.result.current.scoring.scoringState!.headlineZh}
+          score={capHook.result.current.scoring.scoringState!.score}
+          doublePassRisk={capHook.result.current.scoring.scoringState!.doublePassRisk}
+          onConfirmScore={() => {}}
+          onCancelConfirm={() => {}}
+          onClose={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(html).toContain('盘面尚未完全收束，现在结算可能失真');
+    expect(html).toContain('活棋处于一气打吃状态');
+    expect(html).not.toContain('0 个未封口');
+    expect(html).not.toContain('0 块棋死活归属');
+
+    // 2. 同样棋形若该白子已判为死子（blackOwnership=+0.9）：死子残气不误报，双停顺畅结算
+    const { tree: deadTree, ownership: deadOwn } = buildClosedTree();
+    deadTree.board.toPlay = BLACK;
+    deadTree.board.play(pt(2, 0));
+    deadTree.board.toPlay = BLACK;
+    deadTree.board.play(pt(1, 1));
+    deadTree.board.toPlay = BLACK;
+    deadTree.board.play(pt(0, 1));
+    deadTree.board.toPlay = WHITE;
+    deadTree.board.play(whiteStone);
+    deadOwn[toFlatIndex(whiteStone)] = 0.9; // 判为黑空内的死白子
+    deadOwn[toFlatIndex(pt(0, 0))] = 0.9;
+    deadTree.board.toPlay = WHITE;
+    deadTree.pass();
+
+    const deadReadiness = assessCountingReadiness19({
+      board: deadTree.board,
+      blackOwnership: deadOwn,
+    });
+    expect(deadReadiness.deadStones.has(whiteStone)).toBe(true);
+    expect(deadReadiness.hasLiveTacticalAtari).toBe(false);
+    expect(deadReadiness.riskLevel).toBe('safe');
+
+    const deadEngine = {
+      analyzePosition: vi.fn(() => ({
+        id: 'dead-atari',
+        promise: Promise.resolve(makeAnalysis({ blackOwnership: deadOwn })),
+      })),
+      cancel: vi.fn(),
+      selectBotMove: vi.fn(),
+    } as unknown as KataGoClient19;
+    const deadHook = setupIntegratedHooks({ tree: deadTree, opponentMode: 'ai', engine: deadEngine });
+    await act(async () => {
+      await deadHook.result.current.play.handlePass();
+    });
+    expect(deadHook.result.current.scoring.scoringState?.mode).toBe('finished');
+    expect(deadTree.board.passes).toBe(2);
+
+    // 3. 可救活己块：封闭盘面左侧黑 2 子被白子打吃且救出后 >= 2 气（归属判黑活块）
+    const { board: saveBoard, ownership: saveOwn } = buildClosedCloseMarginBoard(BLACK, 180);
+    saveBoard.toPlay = BLACK;
+    saveBoard.play(pt(3, 3));
+    saveBoard.toPlay = BLACK;
+    saveBoard.play(pt(3, 4));
+    saveBoard.toPlay = WHITE;
+    saveBoard.play(pt(2, 3));
+    saveBoard.toPlay = WHITE;
+    saveBoard.play(pt(4, 3));
+    saveBoard.toPlay = WHITE;
+    saveBoard.play(pt(2, 4));
+    saveBoard.toPlay = WHITE;
+    saveBoard.play(pt(4, 4));
+    saveBoard.toPlay = WHITE;
+    saveBoard.play(pt(3, 2));
+    saveBoard.toPlay = BLACK;
+    saveOwn[toFlatIndex(pt(3, 3))] = 0.9;
+    saveOwn[toFlatIndex(pt(3, 4))] = 0.9;
+    saveOwn[toFlatIndex(pt(2, 3))] = -0.9;
+    saveOwn[toFlatIndex(pt(4, 3))] = -0.9;
+    saveOwn[toFlatIndex(pt(2, 4))] = -0.9;
+    saveOwn[toFlatIndex(pt(4, 4))] = -0.9;
+    saveOwn[toFlatIndex(pt(3, 2))] = -0.9;
+    const saveReadiness = assessCountingReadiness19({
+      board: saveBoard,
+      blackOwnership: saveOwn,
+    });
+    expect(findLiveOneLibReflexMove19(saveBoard, saveReadiness.deadStones)).toBe(pt(3, 5));
+    expect(saveReadiness.hasLiveTacticalAtari).toBe(true);
+    expect(saveReadiness.riskLevel).toBe('risky');
   });
 });

@@ -703,14 +703,17 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
                       {t('scoring.doublePassRiskTitle')}
                     </p>
                     <p className="leading-relaxed text-amber-100/90">
-                      {doublePassRisk.unassignedPoints > 0
+                      {(doublePassRisk.hasMajorUnclosedArea ?? doublePassRisk.unassignedPoints > 0) &&
+                      doublePassRisk.unassignedPoints > 0
                         ? t('scoring.doublePassRiskDesc', {
                             unassigned: doublePassRisk.unassignedPoints,
                             largest: doublePassRisk.largestUnassignedRegion,
                           })
-                        : t('scoring.doublePassRiskChainsDesc', {
-                            chains: doublePassRisk.unsettledChainCount,
-                          })}
+                        : doublePassRisk.unsettledChainCount > 0
+                          ? t('scoring.doublePassRiskChainsDesc', {
+                              chains: doublePassRisk.unsettledChainCount,
+                            })
+                          : t('scoring.doublePassRiskAtariDesc')}
                     </p>
                   </div>
                 </div>

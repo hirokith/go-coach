@@ -66,7 +66,9 @@ export interface CountingReadiness19 {
   unsettledChainCount: number;
   unsettledBoundaryPoints: number;
   semiNeutralPoints: number;
+  proactiveUnsettledEmptyPoints: number;
   hasTacticalAtari: boolean;
+  hasLiveTacticalAtari: boolean;
   hasMajorUnclosedArea: boolean;
   riskLevel: 'safe' | 'risky';
   reasons: CountingReadinessReason[];
@@ -170,27 +172,52 @@ export function assessCountingReadiness19(args: {
     }
   }
 
-  // 2. 基于 ownership 统计死活未定棋块与合法非自眼空点状态
+  const reasons: CountingReadinessReason[] = [];
+  if (largestUnassignedRegion >= T.countingRiskMinLargestUnassignedRegion) {
+    reasons.push('large_unclosed_region');
+  }
+  if (unassignedPoints >= T.countingRiskMinUnassignedPoints) {
+    reasons.push('many_unassigned_points');
+  }
+  if (claimedUnassignedPoints >= T.countingRiskMinClaimedUnassignedPoints) {
+    reasons.push('claimed_territory_unclosed');
+  }
+  const hasMajorUnclosedArea = reasons.length > 0;
+
+  // 2. 扫描合法非自眼空点（统一主动/跟停收束计数）与死活未定棋块
   let unsettledChainCount = 0;
   let unsettledBoundaryPoints = 0;
   let semiNeutralPoints = 0;
+  let proactiveUnsettledEmptyPoints = 0;
+  const allowSekiSkip =
+    !hasMajorUnclosedArea && largestUnassignedRegion <= 4 && claimedUnassignedPoints === 0;
 
-  if (hasOwnership) {
-    const me = board.toPlay;
-    for (let i = 0; i < AREA; i++) {
-      const p = POINTS[i]!;
-      if (board.color[p] !== EMPTY || !board.isLegal(p, me)) continue;
-      if (legalMask && !legalMask[i]) continue;
-      if (board.isEyeish(p, me)) continue;
+  const me = board.toPlay;
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (board.color[p] !== EMPTY || !board.isLegal(p, me)) continue;
+    if (legalMask && !legalMask[i]) continue;
+    if (board.isEyeish(p, me)) continue;
 
-      const ownAbs = Math.abs(blackOwnership![i] ?? 0);
-      if (ownAbs < T.replySemiNeutralThreshold) {
-        semiNeutralPoints++;
-      } else if (ownAbs < T.replyUnsettledThreshold) {
-        unsettledBoundaryPoints++;
-      }
+    const ownAbs = hasOwnership ? Math.abs(blackOwnership![i] ?? 0) : 0;
+    if (ownAbs < T.replySemiNeutralThreshold) {
+      semiNeutralPoints++;
+    } else if (ownAbs < T.replyUnsettledThreshold) {
+      unsettledBoundaryPoints++;
     }
 
+    if (ownAbs < T.proactiveEmptySettledThreshold) {
+      const isSekiNeutralSelfAtari =
+        allowSekiSkip &&
+        ownAbs < T.sekiSelfAtariNeutralThreshold &&
+        board.isSelfAtari(p, me, 1);
+      if (!isSekiNeutralSelfAtari) {
+        proactiveUnsettledEmptyPoints++;
+      }
+    }
+  }
+
+  if (hasOwnership) {
     const seenHeads = new Set<number>();
     for (let i = 0; i < AREA; i++) {
       const p = POINTS[i]!;
@@ -210,25 +237,15 @@ export function assessCountingReadiness19(args: {
   }
 
   const hasTacticalAtari = findOneLibReflexMove19(board, legalMask) !== null;
-
-  const reasons: CountingReadinessReason[] = [];
-  if (largestUnassignedRegion >= T.countingRiskMinLargestUnassignedRegion) {
-    reasons.push('large_unclosed_region');
-  }
-  if (unassignedPoints >= T.countingRiskMinUnassignedPoints) {
-    reasons.push('many_unassigned_points');
-  }
-  if (claimedUnassignedPoints >= T.countingRiskMinClaimedUnassignedPoints) {
-    reasons.push('claimed_territory_unclosed');
-  }
-  const hasMajorUnclosedArea = reasons.length > 0;
+  const hasLiveTacticalAtari =
+    findLiveOneLibReflexMove19(board, deadStones, legalMask) !== null;
 
   if (unsettledChainCount > 0) reasons.push('unsettled_chains');
-  if (hasTacticalAtari) reasons.push('tactical_atari');
+  if (hasLiveTacticalAtari) reasons.push('tactical_atari');
 
-  // 双停结算风险确认不因死子残气 hasTacticalAtari 误报，但 AI 主动/被动停手仍严格受 hasTacticalAtari 约束
+  // 双停结算风险确认过滤已判死子的残气，仅在存在未封口、死活未定或真实活棋可提/救时提示确认
   const riskLevel: 'safe' | 'risky' =
-    hasMajorUnclosedArea || unsettledChainCount > 0 ? 'risky' : 'safe';
+    hasMajorUnclosedArea || unsettledChainCount > 0 || hasLiveTacticalAtari ? 'risky' : 'safe';
 
   return {
     owner,
@@ -240,14 +257,16 @@ export function assessCountingReadiness19(args: {
     unsettledChainCount,
     unsettledBoundaryPoints,
     semiNeutralPoints,
+    proactiveUnsettledEmptyPoints,
     hasTacticalAtari,
+    hasLiveTacticalAtari,
     hasMajorUnclosedArea,
     riskLevel,
     reasons,
   };
 }
 
-/** 统一 AI PASS 准入门槛：用于主网首选 PASS、概率捷径与单网回退入口 */
+/** 统一 AI PASS 完整准入门槛（与 isTerritorySettledForPass19 单一真源）：用于首选停、所有概率捷径与单网回退 */
 export function canAllowAiPass19(args: {
   board: Board19;
   mode: 'proactive' | 'reply_to_pass';
@@ -261,11 +280,14 @@ export function canAllowAiPass19(args: {
     return false;
   }
   const r = args.readiness;
+  if (r.hasMajorUnclosedArea || r.unsettledChainCount > 0 || r.hasTacticalAtari) {
+    return false;
+  }
+  if (args.mode === 'proactive') {
+    return r.proactiveUnsettledEmptyPoints === 0;
+  }
   return (
-    !r.hasMajorUnclosedArea &&
-    r.unsettledChainCount === 0 &&
-    !r.hasTacticalAtari &&
-    r.unsettledBoundaryPoints === 0
+    r.unsettledBoundaryPoints === 0 && r.semiNeutralPoints <= T.replyMaxSemiNeutralPoints
   );
 }
 
@@ -444,12 +466,57 @@ export function findOneLibReflexMove19(
 }
 
 /**
+ * 过滤已判死子后的“一气提子/救打吃”检测：
+ * 仅在盘面确有真实活敌块可合法提掉、或活己块（size >= noviceSaveMinChainSize 且救出后 >= noviceSaveMinLibsAfter 气）可救时返回着点。
+ */
+export function findLiveOneLibReflexMove19(
+  board: Board19,
+  deadStones: ReadonlySet<number>,
+  legalMask?: Uint8Array,
+): number | null {
+  const me = board.toPlay;
+  const opp: StoneNumColor = me === BLACK ? WHITE : BLACK;
+  const seenHeads = new Set<number>();
+  let bestCapturePt: number | null = null;
+  let bestCaptureSize = 0;
+  let bestSavePt: number | null = null;
+  let bestSaveSize = 0;
+
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    const c = board.color[p];
+    if (c !== BLACK && c !== WHITE) continue;
+    const h = board.head[p]!;
+    if (seenHeads.has(h)) continue;
+    seenHeads.add(h);
+    if (deadStones.has(p) || deadStones.has(h)) continue;
+    if (!board.inAtari(h)) continue;
+
+    const libPt = board.atariLib(h);
+    if (!board.isLegal(libPt, me)) continue;
+    if (legalMask && !legalMask[toFlatIndex(libPt)]) continue;
+    const sz = board.size[h]!;
+
+    if (c === opp && sz > bestCaptureSize) {
+      bestCaptureSize = sz;
+      bestCapturePt = libPt;
+    } else if (
+      c === me &&
+      sz >= MOVE_POLICY_TUNING.noviceSaveMinChainSize &&
+      sz > bestSaveSize &&
+      board.libsAfter(libPt, me, 3) >= MOVE_POLICY_TUNING.noviceSaveMinLibsAfter
+    ) {
+      bestSaveSize = sz;
+      bestSavePt = libPt;
+    }
+  }
+
+  return bestCapturePt ?? bestSavePt;
+}
+
+/**
  * 判断盘面边界与单官是否已收束完毕、适合停一手进入点目：
- * - 复用 assessCountingReadiness19，若存在一气打吃、大片未封口或死活未定棋块，返回 false；
- * - 'proactive'（AI 主动停一手）：要求手数 >= 150，且所有合法非自眼空点的归属度均已高度明确（|ownership| >= 0.74）；
- *   若盘面已无大片未封口且最大未归属区 <= 4、无归属已明却未封口的漏算点，中立自打吃（如双活公气）不阻断停手；
- * - 'reply_to_pass'（玩家已先停一手，AI 判断是否响应停一手终局）：不论 AI 当前领先或落后，只要无死活未定的边界争夺点
- *   （|ownership| < 0.62，且 |ownership| < 0.35 的纯单官不超过 2 个），即礼貌响应 PASS 结束对局。
+ * 直接复用 assessCountingReadiness19 与 canAllowAiPass19，消除多套判定漂移。
  */
 export function isTerritorySettledForPass19(
   board: Board19,
@@ -458,53 +525,9 @@ export function isTerritorySettledForPass19(
   legalMask?: Uint8Array,
   precomputedReadiness?: CountingReadiness19,
 ): boolean {
-  const T = ENDGAME_POLICY_TUNING;
   const readiness =
     precomputedReadiness ?? assessCountingReadiness19({ board, blackOwnership, legalMask });
-  if (readiness.hasTacticalAtari || readiness.hasMajorUnclosedArea || readiness.unsettledChainCount > 0) {
-    return false;
-  }
-  if (mode === 'proactive' && board.moveCount < T.proactivePassMinMoveCount) return false;
-  if (mode === 'reply_to_pass' && board.moveCount < T.replyPassMinMoveCount) return false;
-
-  const me = board.toPlay;
-  let unsettledCount = 0;
-  let semiNeutralCount = 0;
-  const allowSekiSkip =
-    mode === 'proactive' &&
-    readiness.largestUnassignedRegion <= 4 &&
-    readiness.claimedUnassignedPoints === 0;
-
-  for (let i = 0; i < AREA; i++) {
-    const p = POINTS[i]!;
-    if (board.color[p] !== EMPTY || !board.isLegal(p, me)) continue;
-    if (legalMask && !legalMask[i]) continue;
-    if (board.isEyeish(p, me)) continue;
-
-    const ownAbs = Math.abs(blackOwnership[i] ?? 0);
-    if (mode === 'proactive') {
-      if (ownAbs < T.proactiveEmptySettledThreshold) {
-        if (
-          allowSekiSkip &&
-          ownAbs < T.sekiSelfAtariNeutralThreshold &&
-          board.isSelfAtari(p, me, 1)
-        ) {
-          continue;
-        }
-        return false;
-      }
-    } else {
-      if (ownAbs < T.replySemiNeutralThreshold) {
-        semiNeutralCount++;
-        if (semiNeutralCount > T.replyMaxSemiNeutralPoints) return false;
-      } else if (ownAbs < T.replyUnsettledThreshold) {
-        unsettledCount++;
-        if (unsettledCount > 0) return false;
-      }
-    }
-  }
-
-  return true;
+  return canAllowAiPass19({ board, mode, readiness });
 }
 
 /** 计算全盘 361 个交叉点中，归属已明确（|ownership| >= threshold）的比例（0..1） */

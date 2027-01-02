@@ -27,7 +27,6 @@ import {
   type CountingReadiness19,
   findOneLibReflexMove19,
   isMeaningfulNonPassMove19,
-  isTerritorySettledForPass19,
   selectMeaningfulNonPassAlternative19,
 } from './endgamePolicy19';
 import { computeLegalAndBannedMoves19 } from './evaluator19';
@@ -332,41 +331,19 @@ function selectBotMoveWithMask(
   const passProb = analysis.policy[PASS_FLAT] ?? 0;
   const humanPassProb = analysis.humanPolicy?.[PASS_FLAT] ?? 0;
 
-  // 1. 玩家刚停一手（PASS）：仅在盘面已无重大未定边界、死活未定棋块与战术争夺时才响应 PASS，不机械跟停
+  // 1. 玩家刚停一手（PASS）：统一复用 canAllowAiPass19（无未封口、无死活未定、无战术打吃、边界已定且中立单官 <= 2）
   if (board.lastMove === PASS && board.moveCount >= E.replyPassMinMoveCount) {
+    if (canPass('reply_to_pass')) return PASS;
     if (passProb >= E.replyPassPolicyThreshold || humanPassProb >= E.replyPassHumanPolicyThreshold) {
-      if (canPass('reply_to_pass')) return PASS;
       passShortcutIntercepted = true;
-    }
-    if (
-      isTerritorySettledForPass19(
-        board,
-        analysis.blackOwnership,
-        'reply_to_pass',
-        legalMask,
-        getReadiness(),
-      )
-    ) {
-      return PASS;
     }
   }
 
-  // 2. 官子与单官已全部收完：AI 主动停一手提示终局点目（19 路至少 150 手后，且不凭低阈值 humanPassProb 提前停手）
+  // 2. 官子与单官已全部收完：统一复用 canAllowAiPass19（主动模式要求所有合法非自眼非双活公气空点 |own| >= 0.74）
   if (board.moveCount >= E.proactivePassMinMoveCount) {
+    if (canPass('proactive')) return PASS;
     if (passProb >= E.proactivePassPolicyThreshold) {
-      if (canPass('proactive')) return PASS;
       passShortcutIntercepted = true;
-    }
-    if (
-      isTerritorySettledForPass19(
-        board,
-        analysis.blackOwnership,
-        'proactive',
-        legalMask,
-        getReadiness(),
-      )
-    ) {
-      return PASS;
     }
   }
 

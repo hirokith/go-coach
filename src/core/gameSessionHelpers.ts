@@ -33,6 +33,8 @@ export interface PendingDoublePassRisk {
   largestUnassignedRegion: number;
   claimedUnassignedPoints: number;
   unsettledChainCount: number;
+  hasMajorUnclosedArea?: boolean;
+  hasLiveTacticalAtari?: boolean;
 }
 
 export interface ActiveScoringState {

@@ -236,6 +236,8 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         largestUnassignedRegion: args.readiness.largestUnassignedRegion,
         claimedUnassignedPoints: args.readiness.claimedUnassignedPoints,
         unsettledChainCount: args.readiness.unsettledChainCount,
+        hasMajorUnclosedArea: args.readiness.hasMajorUnclosedArea,
+        hasLiveTacticalAtari: args.readiness.hasLiveTacticalAtari,
       };
       const nextState: ActiveScoringState = {
         mode: 'confirming',

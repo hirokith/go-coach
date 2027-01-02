@@ -306,6 +306,8 @@ export function useGamePlayActions(opts: UseGamePlayActionsOptions) {
           largestUnassignedRegion: args.readiness.largestUnassignedRegion,
           claimedUnassignedPoints: args.readiness.claimedUnassignedPoints,
           unsettledChainCount: args.readiness.unsettledChainCount,
+          hasMajorUnclosedArea: args.readiness.hasMajorUnclosedArea,
+          hasLiveTacticalAtari: args.readiness.hasLiveTacticalAtari,
         },
       };
       scoringStateRef.current = nextState;
