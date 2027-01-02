@@ -11,50 +11,32 @@ import {
   EMPTY,
   POINTS,
   type StoneNumColor,
-  toFlatIndex,
   WHITE,
 } from '../core/board19';
 import { scorePositionByRuleset } from '../core/scoring';
 import { TERRITORY_TUNING } from './aiTuning';
 import {
+  assessCountingReadiness19,
   computeSettledOwnershipRatio19,
+  type CountingReadiness19,
+  estimateDeadStones19,
   shouldAiRequestCounting19,
   shouldAiResign19,
 } from './endgamePolicy19';
 
-export { computeSettledOwnershipRatio19, shouldAiRequestCounting19, shouldAiResign19 };
-
-const sign = (c: StoneNumColor): number => (c === BLACK ? 1 : -1);
+export {
+  assessCountingReadiness19,
+  computeSettledOwnershipRatio19,
+  type CountingReadiness19,
+  estimateDeadStones19,
+  shouldAiRequestCounting19,
+  shouldAiResign19,
+};
 
 export interface WinratePoint19 {
   moveNum: number; // 0..totalMoves
   blackWinratePct: number; // 0..100
   blackScoreLead: number;
-}
-
-export function estimateDeadStones19(
-  board: Board19,
-  blackOwnership: Float32Array | number[],
-  threshold: number = TERRITORY_TUNING.deadStoneOwnershipThreshold,
-): Set<number> {
-  const dead = new Set<number>();
-  const seen = new Set<number>();
-  for (let i = 0; i < AREA; i++) {
-    const p = POINTS[i]!;
-    const c = board.color[p]!;
-    if ((c !== BLACK && c !== WHITE) || seen.has(p)) continue;
-    const stones = board.chainStones(p);
-    let sum = 0;
-    for (const sPt of stones) {
-      seen.add(sPt);
-      sum += blackOwnership[toFlatIndex(sPt)] ?? 0;
-    }
-    const avgForSide = (sum / stones.length) * sign(c);
-    if (avgForSide < -threshold) {
-      for (const sPt of stones) dead.add(sPt);
-    }
-  }
-  return dead;
 }
 
 export interface TerritoryJudgment19 {

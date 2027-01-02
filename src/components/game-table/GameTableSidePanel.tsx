@@ -175,6 +175,7 @@ export function GameTableSidePanel({
           resultMarginAbs={scoringState.resultMarginAbs}
           score={scoringState.score}
           growthFeedback={scoringState.growthFeedback}
+          doublePassRisk={scoringState.doublePassRisk}
           onConfirmScore={scoringActions.onConfirmManualScore}
           onCancelConfirm={scoringActions.onCancelConfirmScore}
           onStartNewGame={onOpenNewGame}

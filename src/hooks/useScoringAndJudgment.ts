@@ -9,7 +9,7 @@ import { isTerritoryRuleset } from '../../shared/rules';
 import { getActiveLocale, i18n } from '../i18n';
 import type { ScoringBreakdown } from '../core/scoringTypes';
 import { BLACK, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
-import { playSettlementChime } from '../core/gameSound';
+import { playPassTone, playSettlementChime } from '../core/gameSound';
 import {
   type AppRouteView,
   type RecentGameEntry,
@@ -18,13 +18,22 @@ import {
 } from '../core/gameRouter';
 import { applyGameOutcomeToProfile } from '../core/rankLadder';
 import type { GameNode19, GameTree19 } from '../core/sgf';
-import type { ActiveScoringState, FactCacheEntry } from '../core/workbenchHelpers';
+import type { ActiveScoringState, FactCacheEntry, PendingDoublePassRisk } from '../core/workbenchHelpers';
 import { type EngineReadyStatus, isEngineCancelledError, type KataGoClient19 } from '../engine/client';
 import {
   buildTerritoryJudgment19,
+  type CountingReadiness19,
   estimateDeadStones19,
   type TerritoryJudgment19,
 } from '../engine/territory19';
+
+export interface OpenDoublePassRiskConfirmArgs {
+  nodeId: string;
+  initiator: 'human' | 'ai';
+  recordRankOutcome: boolean;
+  deadStones: Set<number>;
+  readiness: CountingReadiness19;
+}
 import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
 
 export interface UseScoringAndJudgmentOptions {
@@ -66,6 +75,7 @@ export interface UseScoringAndJudgmentOptions {
   setAnalyzingMove: Dispatch<SetStateAction<boolean>>;
   onClearBoardOverlays: () => void;
   onSnapshotSaved: (gameId: string, sgf: string) => void;
+  onCancelPendingPass?: () => void;
   judgmentOpen?: boolean;
   onJudgmentOpenChange?: (open: boolean) => void;
   onScoringOverlayOpenChange?: (open: boolean) => void;
@@ -102,6 +112,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     setAnalyzingMove,
     onClearBoardOverlays,
     onSnapshotSaved,
+    onCancelPendingPass,
     judgmentOpen: controlledJudgmentOpen,
     onJudgmentOpenChange,
     onScoringOverlayOpenChange,
@@ -128,6 +139,25 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
   const judgmentCacheRef = useRef<Map<string, TerritoryJudgment19>>(new Map());
   const judgmentReqEpochRef = useRef(0);
   const activeJudgmentReqIdRef = useRef<string | null>(null);
+  const manualCountingEpochRef = useRef(0);
+  const manualCountingReqIdRef = useRef<string | null>(null);
+
+  const cancelManualCountingRequest = useCallback(() => {
+    manualCountingEpochRef.current += 1;
+    const reqId = manualCountingReqIdRef.current;
+    manualCountingReqIdRef.current = null;
+    if (reqId) {
+      engineRef.current?.cancel(reqId);
+    }
+  }, [engineRef]);
+
+  useEffect(() => {
+    if (!isWorkbenchView) {
+      cancelManualCountingRequest();
+    }
+  }, [cancelManualCountingRequest, isWorkbenchView]);
+
+  useEffect(() => () => cancelManualCountingRequest(), [cancelManualCountingRequest]);
 
   const cancelJudgmentRequest = useCallback(() => {
     if (activeJudgmentReqIdRef.current) {
@@ -138,17 +168,108 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     setJudgmentLoading((prev) => (prev ? false : prev));
   }, [engineRef]);
 
+  const clearScoringForGameSwitch = useCallback(() => {
+    cancelManualCountingRequest();
+    scoringStateRef.current = null;
+    setScoringState(null);
+  }, [cancelManualCountingRequest]);
+
   const dismissConfirmingScoring = useCallback(() => {
-    setScoringState((prev) => (prev?.mode === 'confirming' ? null : prev));
-  }, []);
+    const cur = scoringStateRef.current;
+    if (!cur || cur.mode !== 'confirming') return;
+    scoringStateRef.current = null;
+    setScoringState(null);
+    const pending = cur.doublePassRisk;
+    if (pending?.initiator === 'ai') {
+      const tree = treeRef.current;
+      const node = tree.current;
+      if (
+        node.id === pending.nodeId &&
+        node.isPass &&
+        node.color === playerNumColor &&
+        node.parent
+      ) {
+        const parent = node.parent;
+        tree.undo();
+        if (node.children.length === 0) {
+          parent.children = parent.children.filter((ch) => ch !== node);
+          if (parent.lastChild === node) {
+            parent.lastChild = parent.children[parent.children.length - 1] ?? null;
+          }
+        }
+        syncGame({
+          sgf: tree.toSGF(),
+          playerColor,
+          opponentMode: opponentModeRef.current,
+          currentKyu: currentKyuRef.current,
+        });
+        bumpTree();
+      }
+    }
+  }, [bumpTree, currentKyuRef, opponentModeRef, playerColor, playerNumColor, syncGame, treeRef]);
+
+  const openDoublePassRiskConfirm = useCallback(
+    (args: OpenDoublePassRiskConfirmArgs) => {
+      if (
+        Boolean(treeRef.current.info.RE?.trim()) ||
+        treeRef.current.isOver() ||
+        scoringStateRef.current?.mode === 'finished'
+      ) {
+        return;
+      }
+      cancelManualCountingRequest();
+      cancelJudgmentRequest();
+      if (!onScoringOverlayOpenChange) {
+        setInternalJudgmentOpen(false);
+      }
+      onClearBoardOverlays();
+      const tree = treeRef.current;
+      const locale = getActiveLocale();
+      const t = i18n.getFixedT(locale);
+      const dead = new Set(args.deadStones);
+      const sc = tree.scoreByRuleset(dead, tree.current, locale);
+      const risk: PendingDoublePassRisk = {
+        nodeId: args.nodeId,
+        initiator: args.initiator,
+        recordRankOutcome: args.recordRankOutcome,
+        unassignedPoints: args.readiness.unassignedPoints,
+        largestUnassignedRegion: args.readiness.largestUnassignedRegion,
+        claimedUnassignedPoints: args.readiness.claimedUnassignedPoints,
+        unsettledChainCount: args.readiness.unsettledChainCount,
+        hasMajorUnclosedArea: args.readiness.hasMajorUnclosedArea,
+        hasLiveTacticalAtari: args.readiness.hasLiveTacticalAtari,
+      };
+      const nextState: ActiveScoringState = {
+        mode: 'confirming',
+        overlayVisible: true,
+        headlineZh: sc.resultZh,
+        sublineZh: `${t('scoring.deadToggleHint')}${sc.captureHistoryIncomplete ? t('scoring.captureIncompleteNote') : ''}`,
+        winner: sc.winner,
+        deadStones: dead,
+        score: { ...sc, deadCount: dead.size },
+        doublePassRisk: risk,
+      };
+      scoringStateRef.current = nextState;
+      setScoringState(nextState);
+      onScoringOverlayOpenChange?.(true);
+    },
+    [
+      cancelJudgmentRequest,
+      cancelManualCountingRequest,
+      onClearBoardOverlays,
+      onScoringOverlayOpenChange,
+      treeRef,
+    ],
+  );
 
   const resetJudgmentForGameSwitch = useCallback(() => {
+    cancelManualCountingRequest();
     judgmentReqEpochRef.current += 1;
     cancelJudgmentRequest();
     setJudgmentOpen(false);
     setJudgmentData(null);
     setJudgmentLoading(false);
-  }, [cancelJudgmentRequest, setJudgmentOpen]);
+  }, [cancelJudgmentRequest, cancelManualCountingRequest, setJudgmentOpen]);
 
   const refreshTerritoryJudgment = useCallback(
     async (node: GameNode19) => {
@@ -276,6 +397,8 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       score?: (ScoringBreakdown & { owner: Int8Array }) | null;
       recordRankOutcome?: boolean;
     }) => {
+      cancelManualCountingRequest();
+      onCancelPendingPass?.();
       const tree = treeRef.current;
       const kyu = currentKyuRef.current;
       tree.info.RE = args.resultCode;
@@ -346,7 +469,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         }
       }
 
-      setScoringState({
+      const nextFinishedState: ActiveScoringState = {
         mode: 'finished',
         overlayVisible: true,
         headlineZh: args.resultZh,
@@ -357,7 +480,9 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         deadStones: args.deadStones ?? new Set<number>(),
         score: args.score ?? null,
         ...(growthFeedback ? { growthFeedback } : {}),
-      });
+      };
+      scoringStateRef.current = nextFinishedState;
+      setScoringState(nextFinishedState);
 
       saveLocalGameSnapshot(gameId, {
         sgf,
@@ -407,10 +532,12 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     [
       activeViewRef,
       bumpTree,
+      cancelManualCountingRequest,
       currentKyuRef,
       factsMapRef,
       gameId,
       getCurrentGameTitle,
+      onCancelPendingPass,
       onClearBoardOverlays,
       onScoringOverlayOpenChange,
       onSnapshotSaved,
@@ -429,17 +556,40 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
   );
 
   const handleOpenManualCounting = useCallback(async () => {
+    const tree = treeRef.current;
+    if (
+      activeViewRef.current !== 'play' ||
+      tree.isOver() ||
+      Boolean(tree.info.RE?.trim()) ||
+      scoringStateRef.current?.mode === 'finished'
+    ) {
+      return;
+    }
+    onCancelPendingPass?.();
+    cancelManualCountingRequest();
     cancelJudgmentRequest();
     if (!onScoringOverlayOpenChange) {
       setInternalJudgmentOpen(false);
     }
     abortAiInFlight();
-    const tree = treeRef.current;
     onClearBoardOverlays();
+
+    const targetNode = tree.current;
+    const targetNodeId = targetNode.id;
+    const myManualEpoch = ++manualCountingEpochRef.current;
+    const myGameEpoch = gameEpochRef?.current ?? 0;
+    const isManualCountingStale = () =>
+      manualCountingEpochRef.current !== myManualEpoch ||
+      (gameEpochRef !== undefined && gameEpochRef.current !== myGameEpoch) ||
+      activeViewRef.current !== 'play' ||
+      treeRef.current !== tree ||
+      tree.current.id !== targetNodeId ||
+      tree.isOver() ||
+      Boolean(tree.info.RE?.trim()) ||
+      scoringStateRef.current !== null;
 
     let dead = new Set<number>();
     const engine = engineRef.current;
-    const myGameEpoch = gameEpochRef?.current ?? 0;
     if (engine && engineReady) {
       let busyTimer: number | null = null;
       const stopAnalyzing = beginAnalyzing
@@ -452,27 +602,34 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
             };
           })();
       try {
-        const { promise } = engine.analyzePosition(tree.recipe(tree.current), 24);
+        const { id, promise } = engine.analyzePosition(tree.recipe(targetNode), 24);
+        manualCountingReqIdRef.current = id;
         const an = await promise;
-        if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+        if (manualCountingReqIdRef.current === id) {
+          manualCountingReqIdRef.current = null;
+        }
+        if (isManualCountingStale()) {
           return;
         }
-        dead = estimateDeadStones19(tree.board, an.blackOwnership);
+        dead = estimateDeadStones19(targetNode.board, an.blackOwnership);
       } catch (err) {
         if (isEngineCancelledError(err)) return;
         // 引擎繁忙时允许直接手动点击死子
       } finally {
+        if (manualCountingEpochRef.current === myManualEpoch) {
+          manualCountingReqIdRef.current = null;
+        }
         stopAnalyzing();
       }
     }
-    if ((gameEpochRef && gameEpochRef.current !== myGameEpoch) || treeRef.current !== tree) {
+    if (isManualCountingStale()) {
       return;
     }
 
     const locale = getActiveLocale();
-    const sc = tree.scoreByRuleset(dead, tree.current, locale);
+    const sc = tree.scoreByRuleset(dead, targetNode, locale);
     const t = i18n.getFixedT(locale);
-    setScoringState({
+    const nextConfirmState: ActiveScoringState = {
       mode: 'confirming',
       overlayVisible: true,
       headlineZh: sc.resultZh,
@@ -480,16 +637,20 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       winner: sc.winner,
       deadStones: dead,
       score: { ...sc, deadCount: dead.size },
-    });
+    };
+    scoringStateRef.current = nextConfirmState;
+    setScoringState(nextConfirmState);
     onScoringOverlayOpenChange?.(true);
   }, [
     abortAiInFlight,
+    activeViewRef,
     beginAnalyzing,
     cancelJudgmentRequest,
-    currentKyuRef,
+    cancelManualCountingRequest,
     engineReady,
     engineRef,
     gameEpochRef,
+    onCancelPendingPass,
     onClearBoardOverlays,
     onScoringOverlayOpenChange,
     setAnalyzingMove,
@@ -524,10 +685,29 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
 
   const handleConfirmManualScore = useCallback(() => {
     const cur = scoringStateRef.current;
-    const dead = cur?.deadStones ?? new Set<number>();
+    if (!cur || cur.mode !== 'confirming') return;
+    // 同步置空 ref，防止同帧双击“仍然结算/确认结算”导致重复写入或重复结算
+    scoringStateRef.current = null;
+    const dead = cur.deadStones ?? new Set<number>();
     const locale = getActiveLocale();
     const t = i18n.getFixedT(locale);
     const tree = treeRef.current;
+    if (Boolean(tree.info.RE?.trim())) {
+      setScoringState(null);
+      return;
+    }
+    let recordRankOutcome: boolean | undefined;
+    if (cur.doublePassRisk) {
+      if (tree.current.id !== cur.doublePassRisk.nodeId || tree.board.passes < 1) {
+        setScoringState(null);
+        return;
+      }
+      if (tree.board.passes === 1) {
+        tree.pass();
+        playPassTone();
+      }
+      recordRankOutcome = cur.doublePassRisk.recordRankOutcome;
+    }
     const sc = tree.scoreByRuleset(dead, tree.current, locale);
     const baseSubline = isTerritoryRuleset(tree.ruleset)
       ? t('scoring.confirmedTerritory', { ruleset: formatRulesetNameForLocale(tree.ruleset, locale) })
@@ -541,10 +721,13 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       marginAbs: Math.abs(sc.margin),
       deadStones: dead,
       score: { ...sc, deadCount: dead.size },
+      ...(recordRankOutcome !== undefined ? { recordRankOutcome } : {}),
     });
   }, [finalizeGameSettlement, treeRef]);
 
   const handleManualResign = useCallback(() => {
+    onCancelPendingPass?.();
+    cancelManualCountingRequest();
     abortAiInFlight();
     const locale = getActiveLocale();
     const t = i18n.getFixedT(locale);
@@ -580,7 +763,15 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       winner: aiColor,
       marginAbs: 15,
     });
-  }, [abortAiInFlight, finalizeGameSettlement, opponentModeRef, playerNumColor, treeRef]);
+  }, [
+    abortAiInFlight,
+    cancelManualCountingRequest,
+    finalizeGameSettlement,
+    onCancelPendingPass,
+    opponentModeRef,
+    playerNumColor,
+    treeRef,
+  ]);
 
   return {
     scoringState,
@@ -599,7 +790,10 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     handleConfirmManualScore,
     handleManualResign,
     cancelJudgmentRequest,
+    cancelManualCountingRequest,
+    clearScoringForGameSwitch,
     dismissConfirmingScoring,
+    openDoublePassRiskConfirm,
     resetJudgmentForGameSwitch,
   };
 }

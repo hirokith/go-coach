@@ -367,24 +367,48 @@ describe('endgamePolicy19', () => {
     for (let i = 0; i < 260; i++) own[i] = 0.8;
     expect(computeSettledOwnershipRatio19(own, 0.55)).toBeCloseTo(260 / AREA, 6);
 
-    const b = new Board19();
-    b.toPlay = WHITE;
-    b.moveCount = 165;
-    const hopeless = makeAnalysis({
+    // Empty unclosed board with 260/361 high-confidence ownership still cannot pass for counting
+    const open = new Board19();
+    open.toPlay = WHITE;
+    open.moveCount = 165;
+    const hopelessOpen = makeAnalysis({
       blackWinrate: 0.997,
       blackScoreLead: 50,
       blackOwnership: own,
     });
-    expect(shouldAiResign19({ board: b, kyu: 2, analysis: hopeless })).toBe(true);
-    expect(shouldAiResign19({ board: b, kyu: 3, analysis: hopeless })).toBe(false);
+    expect(shouldAiResign19({ board: open, kyu: 2, analysis: hopelessOpen })).toBe(true);
+    expect(shouldAiResign19({ board: open, kyu: 3, analysis: hopelessOpen })).toBe(false);
     expect(
-      shouldAiRequestCounting19({ board: b, kyu: 3, analysis: hopeless, aiHasPassed: false }),
+      shouldAiRequestCounting19({ board: open, kyu: 3, analysis: hopelessOpen, aiHasPassed: false }),
+    ).toBe(false);
+
+    // Closed settled board allows counting proposal only for kyu >= 3 and when AI has not passed
+    const closed = new Board19();
+    for (let y = 0; y < 19; y++) {
+      closed.toPlay = BLACK;
+      closed.play(pt(9, y));
+      closed.toPlay = WHITE;
+      closed.play(pt(10, y));
+    }
+    closed.toPlay = WHITE;
+    closed.moveCount = 165;
+    const settledOwn = new Float32Array(AREA);
+    for (let y = 0; y < 19; y++) {
+      for (let x = 0; x < 19; x++) settledOwn[y * 19 + x] = x <= 9 ? 0.92 : -0.92;
+    }
+    const hopelessClosed = makeAnalysis({
+      blackWinrate: 0.997,
+      blackScoreLead: 50,
+      blackOwnership: settledOwn,
+    });
+    expect(
+      shouldAiRequestCounting19({ board: closed, kyu: 3, analysis: hopelessClosed, aiHasPassed: false }),
     ).toBe(true);
     expect(
-      shouldAiRequestCounting19({ board: b, kyu: 3, analysis: hopeless, aiHasPassed: true }),
+      shouldAiRequestCounting19({ board: closed, kyu: 3, analysis: hopelessClosed, aiHasPassed: true }),
     ).toBe(false);
     expect(
-      shouldAiRequestCounting19({ board: b, kyu: 2, analysis: hopeless, aiHasPassed: false }),
+      shouldAiRequestCounting19({ board: closed, kyu: 2, analysis: hopelessClosed, aiHasPassed: false }),
     ).toBe(false);
   });
 });
@@ -602,18 +626,48 @@ describe('movePolicy19 & human branch regressions', () => {
     b.play(h2);
     expect(isIsolatedFirstLinePoint19(b, g1)).toBe(false);
 
-    // Late game pass > top move in single-net fallback returns PASS
-    const late = new Board19();
-    late.moveCount = 120;
+    // Late game unclosed board must NOT pass even when policy[PASS] > top move
+    const lateOpen = new Board19();
+    lateOpen.moveCount = 120;
     const pol = new Float32Array(AREA + 1);
     pol[toFlatIndex(coordToPt('D4')!)] = 0.2;
     pol[PASS_FLAT] = 0.45;
     expect(
       selectBotMoveForKyu19({
-        board: late,
+        board: lateOpen,
         komi: 7.5,
         kyu: 5,
         analysis: makeAnalysis({ toPlay: BLACK, policy: pol }),
+      }),
+    ).toBe(coordToPt('D4')!);
+
+    // Closed settled board late game allows PASS in single-net fallback
+    const lateClosed = new Board19();
+    for (let y = 0; y < 19; y++) {
+      lateClosed.toPlay = BLACK;
+      lateClosed.play(pt(9, y));
+      lateClosed.toPlay = WHITE;
+      lateClosed.play(pt(10, y));
+    }
+    lateClosed.toPlay = BLACK;
+    lateClosed.moveCount = 160;
+    const settledOwn = new Float32Array(AREA);
+    for (let y = 0; y < 19; y++) {
+      for (let x = 0; x < 19; x++) settledOwn[y * 19 + x] = x <= 9 ? 0.92 : -0.92;
+    }
+    const closedPol = new Float32Array(AREA + 1);
+    closedPol[toFlatIndex(coordToPt('A1')!)] = 0.2;
+    closedPol[PASS_FLAT] = 0.45;
+    expect(
+      selectBotMoveForKyu19({
+        board: lateClosed,
+        komi: 7.5,
+        kyu: 5,
+        analysis: makeAnalysis({
+          toPlay: BLACK,
+          policy: closedPol,
+          blackOwnership: settledOwn,
+        }),
       }),
     ).toBe(PASS);
   });
