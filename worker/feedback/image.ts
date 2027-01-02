@@ -112,6 +112,8 @@ function parseAndStripPng(bytes: Uint8Array): ValidateFeedbackImageResult {
   let width = 0;
   let height = 0;
   let sawIhdr = false;
+  let sawIdat = false;
+  let idatBytes = 0;
   let sawIend = false;
   const stripTypes = new Set(['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME']);
 
@@ -126,6 +128,10 @@ function parseAndStripPng(bytes: Uint8Array): ValidateFeedbackImageResult {
       height = readU32BE(bytes, offset + 12);
       sawIhdr = true;
     }
+    if (type === 'IDAT') {
+      sawIdat = true;
+      idatBytes += len;
+    }
     if (type === 'acTL') return invalidImage();
     if (!stripTypes.has(type)) {
       kept.push(bytes.subarray(offset, end));
@@ -137,7 +143,9 @@ function parseAndStripPng(bytes: Uint8Array): ValidateFeedbackImageResult {
     }
   }
 
-  if (!sawIhdr || !sawIend || !validDims(width, height)) return invalidImage();
+  if (!sawIhdr || !sawIdat || idatBytes <= 0 || !sawIend || !validDims(width, height)) {
+    return invalidImage();
+  }
 
   return {
     ok: true,
@@ -161,6 +169,8 @@ function parseAndStripJpeg(bytes: Uint8Array): ValidateFeedbackImageResult {
   let width = 0;
   let height = 0;
   let sawSof = false;
+  let sawSos = false;
+  let sawEoi = false;
 
   while (offset + 2 <= bytes.byteLength) {
     if (bytes[offset] !== 0xff) return invalidImage();
@@ -171,10 +181,24 @@ function parseAndStripJpeg(bytes: Uint8Array): ValidateFeedbackImageResult {
 
     if (marker === 0xd9) {
       kept.push(new Uint8Array([0xff, 0xd9]));
+      sawEoi = true;
       break;
     }
     if (marker === 0xda) {
-      kept.push(bytes.subarray(offset - 2));
+      if (offset + 2 > bytes.byteLength) return invalidImage();
+      const sosLen = readU16BE(bytes, offset);
+      if (sosLen < 6 || offset + sosLen > bytes.byteLength) return invalidImage();
+      const entropyStart = offset + sosLen;
+      let end = bytes.byteLength;
+      while (end > entropyStart + 2 && bytes[end - 1] === 0x00) {
+        end--;
+      }
+      if (end < entropyStart + 3 || bytes[end - 2] !== 0xff || bytes[end - 1] !== 0xd9) {
+        return invalidImage();
+      }
+      kept.push(bytes.subarray(offset - 2, end));
+      sawSos = true;
+      sawEoi = true;
       break;
     }
     if (offset + 2 > bytes.byteLength) return invalidImage();
@@ -195,7 +219,7 @@ function parseAndStripJpeg(bytes: Uint8Array): ValidateFeedbackImageResult {
     offset += segLen;
   }
 
-  if (!sawSof || !validDims(width, height)) return invalidImage();
+  if (!sawSof || !sawSos || !sawEoi || !validDims(width, height)) return invalidImage();
 
   return {
     ok: true,
@@ -218,10 +242,14 @@ function isWebp(bytes: Uint8Array): boolean {
 }
 
 function parseAndStripWebp(bytes: Uint8Array): ValidateFeedbackImageResult {
+  const riffSize = readU32LE(bytes, 4);
+  if (riffSize < 12 || riffSize + 8 > bytes.byteLength) return invalidImage();
+
   let offset = 12;
   let width = 0;
   let height = 0;
   let sawDims = false;
+  let sawBitstream = false;
   const chunks: Uint8Array[] = [];
 
   while (offset + 8 <= bytes.byteLength) {
@@ -243,8 +271,9 @@ function parseAndStripWebp(bytes: Uint8Array): ValidateFeedbackImageResult {
       const clone = bytes.slice(offset, safeEnd);
       clone[8] = flags & ~0x2c;
       chunks.push(clone);
-    } else if (fourcc === 'VP8L' && size >= 5 && !sawDims) {
-      if (bytes[offset + 8] === 0x2f) {
+    } else if (fourcc === 'VP8L' && size >= 5) {
+      sawBitstream = true;
+      if (!sawDims && bytes[offset + 8] === 0x2f) {
         const b1 = bytes[offset + 9]!;
         const b2 = bytes[offset + 10]!;
         const b3 = bytes[offset + 11]!;
@@ -254,8 +283,10 @@ function parseAndStripWebp(bytes: Uint8Array): ValidateFeedbackImageResult {
         sawDims = true;
       }
       chunks.push(bytes.subarray(offset, safeEnd));
-    } else if (fourcc === 'VP8 ' && size >= 10 && !sawDims) {
+    } else if (fourcc === 'VP8 ' && size >= 10) {
+      sawBitstream = true;
       if (
+        !sawDims &&
         bytes[offset + 11] === 0x9d &&
         bytes[offset + 12] === 0x01 &&
         bytes[offset + 13] === 0x2a
@@ -274,7 +305,7 @@ function parseAndStripWebp(bytes: Uint8Array): ValidateFeedbackImageResult {
     offset = safeEnd;
   }
 
-  if (!sawDims || !validDims(width, height)) return invalidImage();
+  if (!sawDims || !sawBitstream || !validDims(width, height)) return invalidImage();
 
   const body = concatBytes(chunks);
   const header = new Uint8Array(12);

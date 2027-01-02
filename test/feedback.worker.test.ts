@@ -47,12 +47,19 @@ interface MockStmtSpec {
   bound: Array<string | number | bigint | Uint8Array | null>;
 }
 
-function createMemoryD1() {
+function createMemoryD1(opts?: { readDelayMs?: number }) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
   sqlite.exec(MIGRATION_0001);
   sqlite.exec(MIGRATION_0002);
   sqlite.exec(MIGRATION_0004);
+  const readDelayMs = opts?.readDelayMs ?? 0;
+
+  const sleep = async () => {
+    if (readDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, readDelayMs));
+    }
+  };
 
   const makeStmt = (sql: string, bound: unknown[] = []) => {
     const spec: MockStmtSpec = {
@@ -63,14 +70,17 @@ function createMemoryD1() {
       [STMT_SPEC]: spec,
       bind: (...params: unknown[]) => makeStmt(sql, params),
       first: async <T = unknown>() => {
+        await sleep();
         const row = sqlite.prepare(sql).get(...spec.bound);
         return (row ?? null) as T | null;
       },
       run: async () => {
+        await sleep();
         const res = sqlite.prepare(sql).run(...spec.bound);
         return { success: true, meta: { changes: Number(res.changes ?? 0) } };
       },
       all: async <T = unknown>() => {
+        await sleep();
         const results = sqlite.prepare(sql).all(...spec.bound);
         return { results: results as T[] };
       },
@@ -82,6 +92,7 @@ function createMemoryD1() {
     db: {
       prepare: (sql: string) => makeStmt(sql),
       batch: async (stmts: Array<{ [STMT_SPEC]: MockStmtSpec }>) => {
+        await sleep();
         sqlite.exec('BEGIN IMMEDIATE');
         try {
           const out = stmts.map((stmt) => {
@@ -179,7 +190,9 @@ function makeJpeg(width = 160, height = 120, includeExif = true): Uint8Array {
     (width >>> 8) & 0xff, width & 0xff,
     0x01, 0x01, 0x11, 0x00,
   ]);
-  const sos = new Uint8Array([0xff, 0xda, 0x00, 0x02, 0x12, 0x34, 0xff, 0xd9]);
+  const sos = new Uint8Array([
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x12, 0x34, 0x56, 0xff, 0xd9,
+  ]);
   return concat([soi, app1, sof0, sos]);
 }
 
@@ -317,6 +330,51 @@ describe('worker/feedback/image validation and metadata stripping', () => {
       'image/png',
     );
     expect(oversized).toMatchObject({ ok: false, status: 413 });
+
+    // Missing/empty image body & truncated headers must be rejected
+    const pngSig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdr = new Uint8Array(13);
+    writeU32BE(ihdr, 0, 128);
+    writeU32BE(ihdr, 4, 96);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    const pngNoIdat = concat([
+      pngSig,
+      makePngChunk('IHDR', ihdr),
+      makePngChunk('IEND', new Uint8Array(0)),
+    ]);
+    expect(validateAndSanitizeFeedbackImage(pngNoIdat, 'image/png').ok).toBe(false);
+
+    const pngEmptyIdat = makePng(128, 96, [], new Uint8Array(0));
+    expect(validateAndSanitizeFeedbackImage(pngEmptyIdat, 'image/png').ok).toBe(false);
+
+    const validJpg = makeJpeg(160, 120, false);
+    const jpgMissingEoi = validJpg.subarray(0, validJpg.byteLength - 2);
+    expect(validateAndSanitizeFeedbackImage(jpgMissingEoi, 'image/jpeg').ok).toBe(false);
+
+    const jpgMissingSos = concat([
+      new Uint8Array([0xff, 0xd8]),
+      new Uint8Array([0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x60, 0x00, 0x80, 0x01, 0x01, 0x11, 0x00]),
+      new Uint8Array([0xff, 0xd9]),
+    ]);
+    expect(validateAndSanitizeFeedbackImage(jpgMissingSos, 'image/jpeg').ok).toBe(false);
+
+    const validWebp = makeWebp(100, 80);
+    const webpTruncated = validWebp.subarray(0, validWebp.byteLength - 4);
+    expect(validateAndSanitizeFeedbackImage(webpTruncated, 'image/webp').ok).toBe(false);
+
+    const vp8xOnly = new Uint8Array(10);
+    vp8xOnly[4] = 99;
+    vp8xOnly[7] = 79;
+    const webpNoBody = concat([
+      new TextEncoder().encode('RIFF'),
+      new Uint8Array([22, 0, 0, 0]),
+      new TextEncoder().encode('WEBP'),
+      new TextEncoder().encode('VP8X'),
+      new Uint8Array([10, 0, 0, 0]),
+      vp8xOnly,
+    ]);
+    expect(validateAndSanitizeFeedbackImage(webpNoBody, 'image/webp').ok).toBe(false);
   });
 });
 
@@ -730,6 +788,78 @@ describe('/api/feedback & /api/admin/feedback end-to-end Worker + D1', () => {
         )
       ).status,
     ).toBe(404);
+
+    sqlite.close();
+  });
+
+  it('enforces atomic D1 rate limit under 8 concurrent submissions with screenshots and preserves retry idempotency', async () => {
+    const { sqlite, db } = createMemoryD1({ readDelayMs: 5 });
+    const env = { DB: db } as unknown as WorkerEnv;
+    const ctx = {} as ExecutionContext;
+    const pngBytes = makePng(128, 96);
+    const requestIds = Array.from({ length: 8 }, () => crypto.randomUUID());
+
+    const responses = await Promise.all(
+      requestIds.map((clientRequestId, i) =>
+        worker.fetch(
+          makeMultipartRequest({
+            ip: '198.51.100.88',
+            clientRequestId,
+            description: `concurrent #${i}`,
+            file: { bytes: pngBytes, type: 'image/png', name: `c${i}.png` },
+          }),
+          env,
+          ctx,
+        ),
+      ),
+    );
+
+    const accepted = responses.filter((r) => r.status === 201);
+    const limited = responses.filter((r) => r.status === 429);
+    expect(accepted.length).toBe(FEEDBACK_SHORT_LIMIT);
+    expect(limited.length).toBe(8 - FEEDBACK_SHORT_LIMIT);
+    for (const r of limited) {
+      expect(Number(r.headers.get('Retry-After'))).toBeGreaterThan(0);
+    }
+
+    expect(sqlite.prepare('SELECT COUNT(*) AS c FROM feedback_reports').get()).toEqual({
+      c: FEEDBACK_SHORT_LIMIT,
+    });
+    expect(sqlite.prepare('SELECT COUNT(*) AS c FROM feedback_screenshots').get()).toEqual({
+      c: FEEDBACK_SHORT_LIMIT,
+    });
+    expect(sqlite.prepare('SELECT COUNT(*) AS c FROM feedback_rate_events').get()).toEqual({
+      c: FEEDBACK_SHORT_LIMIT,
+    });
+    expect(
+      sqlite
+        .prepare(
+          'SELECT COUNT(*) AS c FROM feedback_screenshots s LEFT JOIN feedback_reports r ON r.id = s.report_id WHERE r.id IS NULL',
+        )
+        .get(),
+    ).toEqual({ c: 0 });
+
+    // Retry with an already-accepted clientRequestId while at 5/5 cap still deduplicates cleanly
+    const acceptedIndex = responses.findIndex((r) => r.status === 201);
+    const acceptedBody = (await responses[acceptedIndex]!.json()) as SubmitFeedbackResponse;
+    const retryRes = await worker.fetch(
+      makeMultipartRequest({
+        ip: '198.51.100.88',
+        clientRequestId: requestIds[acceptedIndex]!,
+        description: `concurrent #${acceptedIndex}`,
+        file: { bytes: pngBytes, type: 'image/png', name: 'retry.png' },
+      }),
+      env,
+      ctx,
+    );
+    expect(retryRes.status).toBe(200);
+    const retryBody = (await retryRes.json()) as SubmitFeedbackResponse;
+    expect(retryBody.deduplicated).toBe(true);
+    expect(retryBody.id).toBe(acceptedBody.id);
+    expect(retryBody.reportCode).toBe(acceptedBody.reportCode);
+    expect(sqlite.prepare('SELECT COUNT(*) AS c FROM feedback_reports').get()).toEqual({
+      c: FEEDBACK_SHORT_LIMIT,
+    });
 
     sqlite.close();
   });

@@ -209,6 +209,13 @@ export default function App() {
   const coachDrawerOpenRef = useRef(coachDrawerOpen);
   coachDrawerOpenRef.current = coachDrawerOpen;
   const feedbackCapturePendingRef = useRef(false);
+  const appMountedRef = useRef(true);
+  useEffect(() => {
+    appMountedRef.current = true;
+    return () => {
+      appMountedRef.current = false;
+    };
+  }, []);
   const photoModalOpen = openDialog === 'photo_import';
   const sgfImportOpen = openDialog === 'sgf_import';
   const newGameOpen = openDialog === 'new_game';
@@ -1511,17 +1518,25 @@ export default function App() {
             document.querySelector('[data-feedback-sensitive-surface="true"]'),
         );
 
+      const expectedView = activeViewRef.current;
+      const expectedDialog = source === 'settings' ? null : openDialogRef.current;
+      const isContextStillValid = () =>
+        appMountedRef.current &&
+        activeViewRef.current === expectedView &&
+        openDialogRef.current === expectedDialog;
+
       const sensitive = source === 'settings' || isSensitiveNow();
 
       if (source === 'settings') {
+        openDialogRef.current = null;
         setOpenDialog(null);
       }
 
       feedbackCapturePendingRef.current = true;
       void feedback
-        .openFeedback({ context, sensitive, isSensitiveNow })
+        .openFeedback({ context, sensitive, isSensitiveNow, isContextStillValid })
         .then((shouldOpen) => {
-          if (shouldOpen) {
+          if (shouldOpen && isContextStillValid()) {
             setOpenDialog('feedback');
           }
         })

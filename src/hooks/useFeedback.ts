@@ -136,6 +136,7 @@ export interface UseFeedbackResult {
     context: FeedbackContext;
     sensitive: boolean;
     isSensitiveNow?: () => boolean;
+    isContextStillValid?: () => boolean;
   }) => Promise<boolean>;
   closeFeedback: () => void;
   setDescription: (next: string) => void;
@@ -171,6 +172,7 @@ export function useFeedback(): UseFeedbackResult {
   const sessionEpochRef = useRef(0);
   const replaceEpochRef = useRef(0);
   const submitAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
   const [capturing, setCapturing] = useState(false);
   const [replacingImage, setReplacingImage] = useState(false);
@@ -195,7 +197,14 @@ export function useFeedback(): UseFeedbackResult {
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      sessionEpochRef.current += 1;
+      replaceEpochRef.current += 1;
+      capturingRef.current = false;
+      submittingRef.current = false;
+      replacingImageRef.current = false;
       submitAbortRef.current?.abort();
       submitAbortRef.current = null;
       if (previewUrlRef.current) {
@@ -230,6 +239,7 @@ export function useFeedback(): UseFeedbackResult {
       context: FeedbackContext;
       sensitive: boolean;
       isSensitiveNow?: () => boolean;
+      isContextStillValid?: () => boolean;
     }): Promise<boolean> => {
       if (capturingRef.current) return false;
       const mySessionEpoch = ++sessionEpochRef.current;
@@ -238,16 +248,21 @@ export function useFeedback(): UseFeedbackResult {
       setContext({ ...opts.context, captureMode: 'none' });
       setClientRequestId(makeUuid());
 
+      const isActive = () =>
+        mountedRef.current &&
+        mySessionEpoch === sessionEpochRef.current &&
+        (!opts.isContextStillValid || opts.isContextStillValid());
+
       if (opts.sensitive || opts.isSensitiveNow?.()) {
         setCaptureStatus('skipped_sensitive');
         capturingRef.current = false;
-        return mySessionEpoch === sessionEpochRef.current;
+        return isActive();
       }
 
       setCapturing(true);
       try {
         const mod = await import('../platform/feedbackCapture');
-        if (mySessionEpoch !== sessionEpochRef.current) return false;
+        if (!isActive()) return false;
         if (opts.isSensitiveNow?.()) {
           setCaptureStatus('skipped_sensitive');
           setContext({ ...opts.context, captureMode: 'none' });
@@ -255,7 +270,7 @@ export function useFeedback(): UseFeedbackResult {
         }
 
         const shot = await mod.captureAppScreenshot();
-        if (mySessionEpoch !== sessionEpochRef.current) return false;
+        if (!isActive()) return false;
         if (opts.isSensitiveNow?.()) {
           // 截屏期间有敏感页打开：丢弃截图，不展示给用户也不上传
           setCaptureStatus('skipped_sensitive');
@@ -271,12 +286,12 @@ export function useFeedback(): UseFeedbackResult {
         setContext({ ...opts.context, captureMode: 'auto' });
         return true;
       } catch {
-        if (mySessionEpoch !== sessionEpochRef.current) return false;
+        if (!isActive()) return false;
         setCaptureStatus('failed');
         setContext({ ...opts.context, captureMode: 'none' });
         return true;
       } finally {
-        if (mySessionEpoch === sessionEpochRef.current) {
+        if (mountedRef.current && mySessionEpoch === sessionEpochRef.current) {
           setCapturing(false);
           capturingRef.current = false;
         }

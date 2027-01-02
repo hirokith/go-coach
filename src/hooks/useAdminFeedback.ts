@@ -4,7 +4,9 @@
  * 并发与身份安全保障：
  * - 列表请求（含筛选切换与加载更多）均携带递增序号与 AbortController，旧响应/旧错误/旧加载态绝不覆盖新状态；
  * - 切换筛选或刷新时立即重置分页游标，避免加载更多误拼旧筛选游标；
- * - 账号退出或失去管理员权限时，递增 authEpoch 并立即取消在途清单、详情及截图请求。
+ * - 任何身份键（userId:isAdmin，含管理员 A → 管理员 B 切换或登出）变化时，递增 authEpoch 并立即取消在途清单、详情、状态变更与截图请求，清空前账号数据；
+ * - 状态变更使用独立顶层更新（杜绝 StrictMode 嵌套 setCounts 双重增减），并在离开详情或切换筛选后防迟到回写；
+ * - 截图加载网络失败独立捕获并退出 loading 状态，保留已读取的工单元数据。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
@@ -45,6 +47,34 @@ export interface UseAdminFeedbackResult {
 
 const EMPTY_COUNTS: FeedbackStatusCounts = { all: 0, open: 0, in_progress: 0, resolved: 0 };
 
+function formatPreview(description: string): string {
+  const collapsed = description.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(collapsed);
+  if (chars.length <= 140) return collapsed;
+  return `${chars.slice(0, 140).join('')}…`;
+}
+
+function detailToListItem(report: AdminFeedbackDetail): AdminFeedbackListItem {
+  return {
+    id: report.id,
+    reportCode: report.reportCode,
+    status: report.status,
+    descriptionPreview: formatPreview(report.description),
+    view: report.context.view,
+    submode: report.context.submode,
+    moveNum: report.context.move,
+    locale: report.context.locale,
+    device: report.context.device,
+    appMode: report.context.appMode,
+    buildVersion: report.context.build,
+    captureMode: report.context.captureMode,
+    hasScreenshot: report.hasScreenshot,
+    screenshotBytes: report.screenshotBytes,
+    createdAt: report.createdAt,
+    updatedAt: report.updatedAt,
+  };
+}
+
 async function readApiError(res: Response, fallback: string): Promise<string> {
   try {
     const data = (await res.json()) as { error?: string };
@@ -72,12 +102,24 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
   const [screenshotState, setScreenshotState] = useState<FeedbackScreenshotLoadState>('idle');
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const statusFilterRef = useRef(statusFilter);
+  statusFilterRef.current = statusFilter;
+  const updatingStatusRef = useRef(false);
+
   const shotUrlRef = useRef<string | null>(null);
   const authEpochRef = useRef(0);
   const listReqSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
   const detailReqSeqRef = useRef(0);
   const detailAbortRef = useRef<AbortController | null>(null);
+  const statusUpdateSeqRef = useRef(0);
+  const statusAbortRef = useRef<AbortController | null>(null);
   const prevIdentityRef = useRef<string>(`${userId ?? ''}:${isAdmin ? '1' : '0'}`);
 
   const setManagedScreenshotUrl = useCallback((next: string | null) => {
@@ -93,10 +135,14 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
       authEpochRef.current += 1;
       listReqSeqRef.current += 1;
       detailReqSeqRef.current += 1;
+      statusUpdateSeqRef.current += 1;
       listAbortRef.current?.abort();
       listAbortRef.current = null;
       detailAbortRef.current?.abort();
       detailAbortRef.current = null;
+      statusAbortRef.current?.abort();
+      statusAbortRef.current = null;
+      updatingStatusRef.current = false;
       if (shotUrlRef.current) {
         URL.revokeObjectURL(shotUrlRef.current);
         shotUrlRef.current = null;
@@ -112,33 +158,36 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
     authEpochRef.current += 1;
     listReqSeqRef.current += 1;
     detailReqSeqRef.current += 1;
+    statusUpdateSeqRef.current += 1;
     listAbortRef.current?.abort();
     listAbortRef.current = null;
     detailAbortRef.current?.abort();
     detailAbortRef.current = null;
+    statusAbortRef.current?.abort();
+    statusAbortRef.current = null;
+    updatingStatusRef.current = false;
 
-    if (!userId || !isAdmin) {
-      setItems([]);
-      setCounts(EMPTY_COUNTS);
-      setStatusFilter('all');
-      setHasMore(false);
-      setNextCursor(null);
-      setListLoading(false);
-      setListError(null);
-      setSelectedId(null);
-      setDetail(null);
-      setDetailLoading(false);
-      setDetailError(null);
-      setManagedScreenshotUrl(null);
-      setScreenshotState('idle');
-      setUpdatingStatus(false);
-    }
+    // 无论登出、降权还是从管理员 A 切换至管理员 B，都必须立即清空前一身份的清单/详情/图片/状态
+    setItems([]);
+    setCounts(EMPTY_COUNTS);
+    setStatusFilter('all');
+    setHasMore(false);
+    setNextCursor(null);
+    setListLoading(false);
+    setListError(null);
+    setSelectedId(null);
+    setDetail(null);
+    setDetailLoading(false);
+    setDetailError(null);
+    setManagedScreenshotUrl(null);
+    setScreenshotState('idle');
+    setUpdatingStatus(false);
   }, [userId, isAdmin, setManagedScreenshotUrl]);
 
   const loadList = useCallback(
     async (opts?: { status?: FeedbackFilterStatus; reset?: boolean }) => {
       if (!userId || !isAdmin) return;
-      const targetStatus = opts?.status ?? statusFilter;
+      const targetStatus = opts?.status ?? statusFilterRef.current;
       const reset = opts?.reset ?? true;
       const authEpoch = authEpochRef.current;
       const reqSeq = ++listReqSeqRef.current;
@@ -147,7 +196,10 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
       const abortController = new AbortController();
       listAbortRef.current = abortController;
 
-      if (opts?.status) setStatusFilter(targetStatus);
+      if (opts?.status) {
+        statusFilterRef.current = targetStatus;
+        setStatusFilter(targetStatus);
+      }
       if (reset) {
         setHasMore(false);
         setNextCursor(null);
@@ -202,13 +254,13 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
         }
       }
     },
-    [isAdmin, nextCursor, statusFilter, userId],
+    [isAdmin, nextCursor, userId],
   );
 
   const loadMore = useCallback(async () => {
     if (!hasMore || !nextCursor || listLoading) return;
-    await loadList({ status: statusFilter, reset: false });
-  }, [hasMore, listLoading, loadList, nextCursor, statusFilter]);
+    await loadList({ status: statusFilterRef.current, reset: false });
+  }, [hasMore, listLoading, loadList, nextCursor]);
 
   const openDetail = useCallback(
     async (id: string) => {
@@ -219,6 +271,8 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
       const abortController = new AbortController();
       detailAbortRef.current = abortController;
 
+      selectedIdRef.current = id;
+      detailRef.current = null;
       setSelectedId(id);
       setDetail(null);
       setDetailError(null);
@@ -241,33 +295,46 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
         }
         const data = (await res.json()) as AdminFeedbackDetailResponse;
         if (reqSeq !== detailReqSeqRef.current || authEpoch !== authEpochRef.current) return;
+        detailRef.current = data.report;
         setDetail(data.report);
         setDetailLoading(false);
 
         if (data.report.hasScreenshot) {
           setScreenshotState('loading');
-          const imgRes = await fetch(
-            resolveApiUrl(`/api/admin/feedback/${encodeURIComponent(id)}/screenshot`),
-            {
-              method: 'GET',
-              credentials: 'include',
-              headers: { 'X-Go-Coach-Locale': getActiveLocale() },
-              signal: abortController.signal,
-            },
-          );
-          if (reqSeq !== detailReqSeqRef.current || authEpoch !== authEpochRef.current) return;
-          if (imgRes.status === 404) {
-            setScreenshotState('missing');
-            return;
-          }
-          if (!imgRes.ok) {
+          try {
+            const imgRes = await fetch(
+              resolveApiUrl(`/api/admin/feedback/${encodeURIComponent(id)}/screenshot`),
+              {
+                method: 'GET',
+                credentials: 'include',
+                headers: { 'X-Go-Coach-Locale': getActiveLocale() },
+                signal: abortController.signal,
+              },
+            );
+            if (reqSeq !== detailReqSeqRef.current || authEpoch !== authEpochRef.current) return;
+            if (imgRes.status === 404) {
+              setScreenshotState('missing');
+              return;
+            }
+            if (!imgRes.ok) {
+              setScreenshotState('error');
+              return;
+            }
+            const blob = await imgRes.blob();
+            if (reqSeq !== detailReqSeqRef.current || authEpoch !== authEpochRef.current) return;
+            setManagedScreenshotUrl(URL.createObjectURL(blob));
+            setScreenshotState('ready');
+          } catch {
+            if (
+              reqSeq !== detailReqSeqRef.current ||
+              authEpoch !== authEpochRef.current ||
+              abortController.signal.aborted
+            ) {
+              return;
+            }
+            // 图片请求网络失败时必须退出 loading 状态，保留已读取的工单详情
             setScreenshotState('error');
-            return;
           }
-          const blob = await imgRes.blob();
-          if (reqSeq !== detailReqSeqRef.current || authEpoch !== authEpochRef.current) return;
-          setManagedScreenshotUrl(URL.createObjectURL(blob));
-          setScreenshotState('ready');
         } else if (data.report.screenshotCleaned) {
           setScreenshotState('missing');
         }
@@ -302,6 +369,8 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
     detailReqSeqRef.current += 1;
     detailAbortRef.current?.abort();
     detailAbortRef.current = null;
+    selectedIdRef.current = null;
+    detailRef.current = null;
     setSelectedId(null);
     setDetail(null);
     setDetailError(null);
@@ -312,8 +381,16 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
 
   const updateStatus = useCallback(
     async (id: string, status: FeedbackStatus) => {
-      if (!userId || !isAdmin || updatingStatus) return;
+      if (!userId || !isAdmin || updatingStatusRef.current) return;
       const authEpoch = authEpochRef.current;
+      const updateSeq = ++statusUpdateSeqRef.current;
+      const capturedListSeq = listReqSeqRef.current;
+      const capturedDetailSeq = detailReqSeqRef.current;
+
+      const abortController = new AbortController();
+      statusAbortRef.current?.abort();
+      statusAbortRef.current = abortController;
+      updatingStatusRef.current = true;
       setUpdatingStatus(true);
       setDetailError(null);
 
@@ -326,8 +403,9 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
             'X-Go-Coach-Locale': getActiveLocale(),
           },
           body: JSON.stringify({ status }),
+          signal: abortController.signal,
         });
-        if (authEpoch !== authEpochRef.current) return;
+        if (authEpoch !== authEpochRef.current || updateSeq !== statusUpdateSeqRef.current) return;
         if (!res.ok) {
           throw new Error(
             await readApiError(
@@ -337,40 +415,87 @@ export function useAdminFeedback(userId: string | null, isAdmin: boolean): UseAd
           );
         }
         const data = (await res.json()) as UpdateFeedbackStatusResponse;
-        if (authEpoch !== authEpochRef.current) return;
-        setDetail((prev) =>
-          prev && prev.id === id ? { ...prev, status: data.status, updatedAt: data.updatedAt } : prev,
-        );
-        setItems((prev) => {
-          const matched = prev.find((item) => item.id === id);
-          if (matched && matched.status !== data.status) {
-            setCounts((cur) => ({
-              ...cur,
-              [matched.status]: Math.max(0, cur[matched.status] - 1),
-              [data.status]: cur[data.status] + 1,
-            }));
+        if (authEpoch !== authEpochRef.current || updateSeq !== statusUpdateSeqRef.current) return;
+
+        // 优先从详情读取真实原状态（即使该条已因前次状态流转从当前筛选列表中移除）
+        const activeDetail = detailRef.current?.id === id ? detailRef.current : null;
+        const prevStatus =
+          activeDetail?.status ?? itemsRef.current.find((item) => item.id === id)?.status;
+
+        const isSameDetailView =
+          detailReqSeqRef.current === capturedDetailSeq && selectedIdRef.current === id;
+        const isSameListView = listReqSeqRef.current === capturedListSeq;
+
+        if (isSameDetailView) {
+          const nextDetail = activeDetail
+            ? { ...activeDetail, status: data.status, updatedAt: data.updatedAt }
+            : null;
+          if (nextDetail) {
+            detailRef.current = nextDetail;
           }
-          const updated = prev.map((item) =>
-            item.id === id ? { ...item, status: data.status, updatedAt: data.updatedAt } : item,
+          setDetail((prev) =>
+            prev && prev.id === id ? { ...prev, status: data.status, updatedAt: data.updatedAt } : prev,
           );
-          return statusFilter === 'all'
-            ? updated
-            : updated.filter((item) => item.status === statusFilter);
-        });
+        }
+
+        if (isSameListView && prevStatus && prevStatus !== data.status) {
+          setCounts((cur) => ({
+            ...cur,
+            [prevStatus]: Math.max(0, cur[prevStatus] - 1),
+            [data.status]: cur[data.status] + 1,
+          }));
+        }
+
+        if (isSameListView) {
+          const currentFilter = statusFilterRef.current;
+          setItems((prev) => {
+            if (currentFilter !== 'all' && data.status !== currentFilter) {
+              return prev.filter((item) => item.id !== id);
+            }
+            if (prev.some((item) => item.id === id)) {
+              return prev.map((item) =>
+                item.id === id ? { ...item, status: data.status, updatedAt: data.updatedAt } : item,
+              );
+            }
+            if (activeDetail) {
+              const restored = detailToListItem({
+                ...activeDetail,
+                status: data.status,
+                updatedAt: data.updatedAt,
+              });
+              return [...prev, restored].sort(
+                (a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id),
+              );
+            }
+            return prev;
+          });
+        }
       } catch (err) {
-        if (authEpoch !== authEpochRef.current) return;
-        setDetailError(
-          err instanceof Error
-            ? err.message
-            : i18n.getFixedT(getActiveLocale())('adminFeedback.statusUpdateFail'),
-        );
+        if (
+          authEpoch !== authEpochRef.current ||
+          updateSeq !== statusUpdateSeqRef.current ||
+          abortController.signal.aborted
+        ) {
+          return;
+        }
+        if (detailReqSeqRef.current === capturedDetailSeq && selectedIdRef.current === id) {
+          setDetailError(
+            err instanceof Error
+              ? err.message
+              : i18n.getFixedT(getActiveLocale())('adminFeedback.statusUpdateFail'),
+          );
+        }
       } finally {
-        if (authEpoch === authEpochRef.current) {
+        if (authEpoch === authEpochRef.current && updateSeq === statusUpdateSeqRef.current) {
+          if (statusAbortRef.current === abortController) {
+            statusAbortRef.current = null;
+          }
+          updatingStatusRef.current = false;
           setUpdatingStatus(false);
         }
       }
     },
-    [isAdmin, statusFilter, updatingStatus, userId],
+    [isAdmin, userId],
   );
 
   return {

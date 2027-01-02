@@ -184,16 +184,8 @@ export async function createFeedbackReport(
   },
 ): Promise<CreateFeedbackResult> {
   const now = args.now ?? Date.now();
-
-  const existing = await findFeedbackByClientRequestId(db, args.clientRequestId);
-  if (existing) {
-    return { ok: true, ...existing, deduplicated: true };
-  }
-
-  const rate = await checkFeedbackRateLimit(db, args.rateScopeKey, now);
-  if (!rate.allowed) {
-    return { ok: false, rateLimited: true, retryAfterSec: rate.retryAfterSec };
-  }
+  const shortCutoff = now - FEEDBACK_SHORT_WINDOW_MS;
+  const dailyCutoff = now - FEEDBACK_DAILY_WINDOW_MS;
 
   const contextJson = JSON.stringify(args.context);
   const shot = args.screenshot;
@@ -204,13 +196,9 @@ export async function createFeedbackReport(
     const reportCode = generateFeedbackCode(now);
     const rateEventId = generateId('fbr');
 
+    // 单次原子 D1 batch：仅在幂等键不存在且短窗/日窗均未超限时写入工单，并联动写入限速事件与截图，彻底消除并发窗口与孤儿数据
     const stmts: D1PreparedStatement[] = [
-      db
-        .prepare('DELETE FROM feedback_rate_events WHERE created_at <= ?')
-        .bind(now - FEEDBACK_DAILY_WINDOW_MS),
-      db
-        .prepare('INSERT INTO feedback_rate_events (id, scope_key, created_at) VALUES (?, ?, ?)')
-        .bind(rateEventId, args.rateScopeKey, now),
+      db.prepare('DELETE FROM feedback_rate_events WHERE created_at <= ?').bind(dailyCutoff),
       db
         .prepare(
           `INSERT INTO feedback_reports (
@@ -218,7 +206,11 @@ export async function createFeedbackReport(
              view, submode, move_num, locale, device, app_mode, build_version, capture_mode,
              has_screenshot, screenshot_mime, screenshot_bytes, screenshot_width, screenshot_height,
              created_at, updated_at
-           ) VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           )
+           SELECT ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE NOT EXISTS (SELECT 1 FROM feedback_reports WHERE client_request_id = ?)
+             AND (SELECT COUNT(*) FROM feedback_rate_events WHERE scope_key = ? AND created_at > ?) < ?
+             AND (SELECT COUNT(*) FROM feedback_rate_events WHERE scope_key = ? AND created_at > ?) < ?`,
         )
         .bind(
           id,
@@ -241,7 +233,21 @@ export async function createFeedbackReport(
           shot?.height ?? 0,
           now,
           now,
+          args.clientRequestId,
+          args.rateScopeKey,
+          shortCutoff,
+          FEEDBACK_SHORT_LIMIT,
+          args.rateScopeKey,
+          dailyCutoff,
+          FEEDBACK_DAILY_LIMIT,
         ),
+      db
+        .prepare(
+          `INSERT INTO feedback_rate_events (id, scope_key, created_at)
+           SELECT ?, ?, ?
+           WHERE EXISTS (SELECT 1 FROM feedback_reports WHERE id = ?)`,
+        )
+        .bind(rateEventId, args.rateScopeKey, now, id),
     ];
 
     if (shot) {
@@ -249,7 +255,8 @@ export async function createFeedbackReport(
         db
           .prepare(
             `INSERT INTO feedback_screenshots (report_id, content_type, width, height, byte_length, data, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+             SELECT ?, ?, ?, ?, ?, ?, ?
+             WHERE EXISTS (SELECT 1 FROM feedback_reports WHERE id = ?)`,
           )
           .bind(
             id,
@@ -259,19 +266,36 @@ export async function createFeedbackReport(
             shot.bytes.byteLength,
             shot.bytes,
             now,
+            id,
           ),
       );
     }
 
     try {
-      await db.batch(stmts);
+      const results = await db.batch(stmts);
+      const inserted = Number(results[1]?.meta?.changes ?? 0) > 0;
+      if (inserted) {
+        return {
+          ok: true,
+          id,
+          reportCode,
+          status: 'open',
+          createdAt: now,
+          deduplicated: false,
+        };
+      }
+
+      // 优先检查是否命中幂等重试（即使该 IP 已达 5/5 限速上限，同单重试仍应成功去重）
+      const existing = await findFeedbackByClientRequestId(db, args.clientRequestId);
+      if (existing) {
+        return { ok: true, ...existing, deduplicated: true };
+      }
+
+      const rate = await checkFeedbackRateLimit(db, args.rateScopeKey, now);
       return {
-        ok: true,
-        id,
-        reportCode,
-        status: 'open',
-        createdAt: now,
-        deduplicated: false,
+        ok: false,
+        rateLimited: true,
+        retryAfterSec: rate.allowed ? 60 : rate.retryAfterSec,
       };
     } catch (err) {
       if (isUniqueConstraintError(err)) {

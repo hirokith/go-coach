@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import React from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthUserProfile } from '../shared/account';
@@ -9,6 +10,7 @@ import { BoardScoringOverlay } from '../src/components/BoardScoringOverlay';
 import { FeedbackModal } from '../src/components/FeedbackModal';
 import { GoBowlBadge } from '../src/components/GoBowlBadge';
 import { HomeView } from '../src/components/HomeView';
+import { MistakeRetryCard } from '../src/components/MistakeRetryCard';
 import { SettingsDialog } from '../src/components/SettingsDialog';
 import { VenueHeader } from '../src/components/VenueHeader';
 import { GameTableHeader } from '../src/components/game-table/GameTableHeader';
@@ -353,6 +355,73 @@ describe('Feedback entry points, privacy redaction, and compact header layout', 
     expect(screen.getByText(/测试admin/).closest('[data-feedback-redact="true"]')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '问题反馈' }));
     expect(onOpenFeedback).toHaveBeenCalledTimes(5);
+    cleanup();
+
+    const { unmount: unmountRetrySolved } = render(
+      <MistakeRetryCard
+        drillState={{
+          mode: 'book_drill',
+          status: 'solved',
+          mistakeGameId: 'g1',
+          mistakeMoveNum: 12,
+          mistakeNodeId: 'n1',
+          parentNodeId: 'n0',
+          gameTitle: '测试对局',
+          mover: 'black',
+          playedCoord: 'D4',
+          expectedCoord: 'Q16',
+          topCoords: ['Q16'],
+          bestPv: ['Q16'],
+          playedPv: ['D4'],
+          gradeLabelZh: '失误',
+          ptLoss: 4.5,
+          tacticalTags: [],
+          triedCoords: ['Q16'],
+          wrongAttemptCount: 0,
+          hintLevel: 0,
+          attempts: [],
+          solvedCoord: 'Q16',
+          feedback: '测试admin，改得漂亮！',
+        }}
+        unsolvedMistakeCount={0}
+        hasNextDrill={false}
+        playerDisplayName="测试admin"
+      />,
+    );
+    expect(screen.getByText('测试admin，改得漂亮！').closest('[data-feedback-redact="true"]')).toBeTruthy();
+    unmountRetrySolved();
+
+    render(
+      <MistakeRetryCard
+        drillState={{
+          mode: 'book_drill',
+          status: 'trying',
+          mistakeGameId: 'g1',
+          mistakeMoveNum: 12,
+          mistakeNodeId: 'n1',
+          parentNodeId: 'n0',
+          gameTitle: '测试对局',
+          mover: 'black',
+          playedCoord: 'D4',
+          expectedCoord: 'Q16',
+          topCoords: ['Q16'],
+          bestPv: ['Q16'],
+          playedPv: ['D4'],
+          gradeLabelZh: '失误',
+          ptLoss: 4.5,
+          tacticalTags: [],
+          triedCoords: ['E5'],
+          wrongAttemptCount: 1,
+          hintLevel: 0,
+          attempts: [],
+          feedback: '测试admin，这一手还偏缓',
+        }}
+        unsolvedMistakeCount={1}
+        hasNextDrill={false}
+        playerDisplayName="测试admin"
+      />,
+    );
+    expect(screen.getByText('测试admin，这一手还偏缓').closest('[data-feedback-redact="true"]')).toBeTruthy();
   });
 
   it('prevents IconButton base inline-flex from overriding responsive hidden sm:inline-flex', () => {
@@ -679,6 +748,31 @@ describe('FeedbackModal & useFeedback draft/retry/race lifecycle', () => {
       expect(await submitPromise).toBe(false);
     });
     expect(result.current.submittedReport).toBeNull();
+
+    // 4. View/dialog switching during capture discards screenshot and returns false (no focus hijack)
+    const switchShotDef = deferred<feedbackCapture.CapturedScreenshot>();
+    let validNow = true;
+    vi.spyOn(feedbackCapture, 'captureAppScreenshot').mockImplementationOnce(
+      () => switchShotDef.promise,
+    );
+    let switchOpenPromise!: Promise<boolean>;
+    await act(async () => {
+      switchOpenPromise = result.current.openFeedback({
+        context: SAMPLE_CONTEXT,
+        sensitive: false,
+        isContextStillValid: () => validNow,
+      });
+      validNow = false;
+      switchShotDef.resolve({
+        blob: new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
+        contentType: 'image/png',
+        width: 400,
+        height: 300,
+        byteLength: 1024,
+      });
+      expect(await switchOpenPromise).toBe(false);
+    });
+    expect(result.current.screenshot).toBeNull();
   });
 });
 
@@ -978,6 +1072,173 @@ describe('AccountModal admin feedback tab RBAC, XSS safety & out-of-order race p
     });
     expect(result.current.items).toEqual([]);
     expect(result.current.detail).toBeNull();
+    expect(result.current.selectedId).toBeNull();
+  });
+
+  it('keeps counts accurate under StrictMode on consecutive open -> in_progress -> resolved -> open transitions', async () => {
+    const patchDef1 = deferred<Response>();
+    const patchDef2 = deferred<Response>();
+    const patchDef3 = deferred<Response>();
+    let patchCount = 0;
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'PATCH') {
+        patchCount += 1;
+        return patchCount === 1 ? patchDef1.promise : patchCount === 2 ? patchDef2.promise : patchDef3.promise;
+      }
+      if (url.includes('/api/admin/feedback/fb_1')) {
+        return Promise.resolve(
+          Response.json({
+            ok: true,
+            report: {
+              id: 'fb_1',
+              reportCode: 'FB-1',
+              status: 'open',
+              description: 'issue 1',
+              context: SAMPLE_CONTEXT,
+              hasScreenshot: false,
+              screenshotMime: null,
+              screenshotBytes: 0,
+              screenshotWidth: 0,
+              screenshotHeight: 0,
+              screenshotCleaned: false,
+              createdAt: 2000,
+              updatedAt: 2000,
+            },
+          }),
+        );
+      }
+      return Promise.resolve(
+        Response.json({
+          ok: true,
+          items: [
+            { ...makeListItem('fb_1', 'open', 'FB-1'), createdAt: 2000 },
+            { ...makeListItem('fb_2', 'open', 'FB-2'), createdAt: 1000 },
+          ],
+          hasMore: false,
+          nextCursor: null,
+          counts: { all: 2, open: 2, in_progress: 0, resolved: 0 },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <React.StrictMode>{children}</React.StrictMode>
+    );
+    const { result } = renderHook(() => useAdminFeedback('admin_1', true), { wrapper });
+
+    await act(async () => {
+      await result.current.loadList({ status: 'open', reset: true });
+      await result.current.openDetail('fb_1');
+    });
+    expect(result.current.counts).toEqual({ all: 2, open: 2, in_progress: 0, resolved: 0 });
+
+    // open -> in_progress (removes fb_1 from 'open' filtered list)
+    let p1!: Promise<void>;
+    await act(async () => {
+      p1 = result.current.updateStatus('fb_1', 'in_progress');
+      patchDef1.resolve(Response.json({ ok: true, id: 'fb_1', status: 'in_progress', updatedAt: 3000 }));
+      await p1;
+    });
+    expect(result.current.counts).toEqual({ all: 2, open: 1, in_progress: 1, resolved: 0 });
+    expect(result.current.items.map((i) => i.id)).toEqual(['fb_2']);
+
+    // in_progress -> resolved (fb_1 is no longer in items, must still decrement in_progress -> 0!)
+    let p2!: Promise<void>;
+    await act(async () => {
+      p2 = result.current.updateStatus('fb_1', 'resolved');
+      patchDef2.resolve(Response.json({ ok: true, id: 'fb_1', status: 'resolved', updatedAt: 4000 }));
+      await p2;
+    });
+    expect(result.current.counts).toEqual({ all: 2, open: 1, in_progress: 0, resolved: 1 });
+    expect(result.current.items.map((i) => i.id)).toEqual(['fb_2']);
+
+    // resolved -> open (restores fb_1 back into 'open' filtered list in reverse-chronological order)
+    let p3!: Promise<void>;
+    await act(async () => {
+      p3 = result.current.updateStatus('fb_1', 'open');
+      patchDef3.resolve(Response.json({ ok: true, id: 'fb_1', status: 'open', updatedAt: 5000 }));
+      await p3;
+    });
+    expect(result.current.counts).toEqual({ all: 2, open: 2, in_progress: 0, resolved: 0 });
+    expect(result.current.items.map((i) => i.id)).toEqual(['fb_1', 'fb_2']);
+  });
+
+  it('clears state when switching between two admin identities, ignores stale PATCH after close, and exits screenshot loading on network error', async () => {
+    const patchDef = deferred<Response>();
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'PATCH') return patchDef.promise;
+      if (url.includes('/api/admin/feedback/fb_img/screenshot')) {
+        return Promise.reject(new TypeError('screenshot network failed'));
+      }
+      if (url.includes('/api/admin/feedback/fb_img')) {
+        return Promise.resolve(
+          Response.json({
+            ok: true,
+            report: {
+              id: 'fb_img',
+              reportCode: 'FB-IMG',
+              status: 'open',
+              description: 'has image',
+              context: SAMPLE_CONTEXT,
+              hasScreenshot: true,
+              screenshotMime: 'image/png',
+              screenshotBytes: 1024,
+              screenshotWidth: 400,
+              screenshotHeight: 300,
+              screenshotCleaned: false,
+              createdAt: 1000,
+              updatedAt: 1000,
+            },
+          }),
+        );
+      }
+      return Promise.resolve(
+        Response.json({
+          ok: true,
+          items: [makeListItem('fb_img', 'open', 'FB-IMG')],
+          hasMore: false,
+          nextCursor: null,
+          counts: { all: 1, open: 1, in_progress: 0, resolved: 0 },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result, rerender } = renderHook(
+      ({ userId, isAdmin }: { userId: string | null; isAdmin: boolean }) =>
+        useAdminFeedback(userId, isAdmin),
+      { initialProps: { userId: 'admin_a' as string | null, isAdmin: true } },
+    );
+
+    await act(async () => {
+      await result.current.loadList({ status: 'open', reset: true });
+      await result.current.openDetail('fb_img');
+    });
+    // Network error on screenshot exits loading cleanly and preserves report detail
+    expect(result.current.screenshotState).toBe('error');
+    expect(result.current.detail?.reportCode).toBe('FB-IMG');
+
+    // Start PATCH, then leave detail and refresh list -> stale PATCH must not overwrite list/detail
+    let patchPromise!: Promise<void>;
+    await act(async () => {
+      patchPromise = result.current.updateStatus('fb_img', 'resolved');
+      result.current.closeDetail();
+      await result.current.loadList({ status: 'all', reset: true });
+      patchDef.resolve(Response.json({ ok: true, id: 'fb_img', status: 'resolved', updatedAt: 9999 }));
+      await patchPromise;
+    });
+    expect(result.current.detail).toBeNull();
+    expect(result.current.items[0]?.status).toBe('open');
+
+    // Switching from admin_a to admin_b clears all previous admin data immediately
+    rerender({ userId: 'admin_b', isAdmin: true });
+    expect(result.current.items).toEqual([]);
+    expect(result.current.counts).toEqual({ all: 0, open: 0, in_progress: 0, resolved: 0 });
+    expect(result.current.statusFilter).toBe('all');
     expect(result.current.selectedId).toBeNull();
   });
 });
