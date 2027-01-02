@@ -25,6 +25,16 @@ export function buildSnapshotSignature(args: {
   return `${args.opponentMode}:${args.playerColor}:${args.cursorDepth}:${args.sgf}`;
 }
 
+export interface PendingDoublePassRisk {
+  nodeId: string;
+  initiator: 'human' | 'ai';
+  recordRankOutcome: boolean;
+  unassignedPoints: number;
+  largestUnassignedRegion: number;
+  claimedUnassignedPoints: number;
+  unsettledChainCount: number;
+}
+
 export interface ActiveScoringState {
   mode: 'confirming' | 'finished';
   overlayVisible: boolean;
@@ -36,6 +46,7 @@ export interface ActiveScoringState {
   deadStones: Set<number>;
   score: (ScoringBreakdown & { owner: Int8Array }) | null;
   growthFeedback?: SettlementGrowthFeedback | null;
+  doublePassRisk?: PendingDoublePassRisk | null;
 }
 
 export interface FactCacheEntry {

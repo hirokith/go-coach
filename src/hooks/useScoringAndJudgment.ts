@@ -9,7 +9,7 @@ import { isTerritoryRuleset } from '../../shared/rules';
 import { getActiveLocale, i18n } from '../i18n';
 import type { ScoringBreakdown } from '../core/scoringTypes';
 import { BLACK, ptToCoord, type StoneNumColor, WHITE } from '../core/board19';
-import { playSettlementChime } from '../core/gameSound';
+import { playPassTone, playSettlementChime } from '../core/gameSound';
 import {
   type AppRouteView,
   type RecentGameEntry,
@@ -18,13 +18,22 @@ import {
 } from '../core/gameRouter';
 import { applyGameOutcomeToProfile } from '../core/rankLadder';
 import type { GameNode19, GameTree19 } from '../core/sgf';
-import type { ActiveScoringState, FactCacheEntry } from '../core/workbenchHelpers';
+import type { ActiveScoringState, FactCacheEntry, PendingDoublePassRisk } from '../core/workbenchHelpers';
 import { type EngineReadyStatus, isEngineCancelledError, type KataGoClient19 } from '../engine/client';
 import {
   buildTerritoryJudgment19,
+  type CountingReadiness19,
   estimateDeadStones19,
   type TerritoryJudgment19,
 } from '../engine/territory19';
+
+export interface OpenDoublePassRiskConfirmArgs {
+  nodeId: string;
+  initiator: 'human' | 'ai';
+  recordRankOutcome: boolean;
+  deadStones: Set<number>;
+  readiness: CountingReadiness19;
+}
 import type { OpponentMode, PlayerColor, PlayerProfileState } from '../../shared/types';
 
 export interface UseScoringAndJudgmentOptions {
@@ -138,9 +147,82 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     setJudgmentLoading((prev) => (prev ? false : prev));
   }, [engineRef]);
 
-  const dismissConfirmingScoring = useCallback(() => {
-    setScoringState((prev) => (prev?.mode === 'confirming' ? null : prev));
+  const clearScoringForGameSwitch = useCallback(() => {
+    scoringStateRef.current = null;
+    setScoringState(null);
   }, []);
+
+  const dismissConfirmingScoring = useCallback(() => {
+    const cur = scoringStateRef.current;
+    if (!cur || cur.mode !== 'confirming') return;
+    scoringStateRef.current = null;
+    setScoringState(null);
+    const pending = cur.doublePassRisk;
+    if (pending?.initiator === 'ai') {
+      const tree = treeRef.current;
+      const node = tree.current;
+      if (
+        node.id === pending.nodeId &&
+        node.isPass &&
+        node.color === playerNumColor &&
+        node.parent
+      ) {
+        const parent = node.parent;
+        tree.undo();
+        if (node.children.length === 0) {
+          parent.children = parent.children.filter((ch) => ch !== node);
+          if (parent.lastChild === node) {
+            parent.lastChild = parent.children[parent.children.length - 1] ?? null;
+          }
+        }
+        syncGame({
+          sgf: tree.toSGF(),
+          playerColor,
+          opponentMode: opponentModeRef.current,
+          currentKyu: currentKyuRef.current,
+        });
+        bumpTree();
+      }
+    }
+  }, [bumpTree, currentKyuRef, opponentModeRef, playerColor, playerNumColor, syncGame, treeRef]);
+
+  const openDoublePassRiskConfirm = useCallback(
+    (args: OpenDoublePassRiskConfirmArgs) => {
+      cancelJudgmentRequest();
+      if (!onScoringOverlayOpenChange) {
+        setInternalJudgmentOpen(false);
+      }
+      onClearBoardOverlays();
+      const tree = treeRef.current;
+      const locale = getActiveLocale();
+      const t = i18n.getFixedT(locale);
+      const dead = new Set(args.deadStones);
+      const sc = tree.scoreByRuleset(dead, tree.current, locale);
+      const risk: PendingDoublePassRisk = {
+        nodeId: args.nodeId,
+        initiator: args.initiator,
+        recordRankOutcome: args.recordRankOutcome,
+        unassignedPoints: args.readiness.unassignedPoints,
+        largestUnassignedRegion: args.readiness.largestUnassignedRegion,
+        claimedUnassignedPoints: args.readiness.claimedUnassignedPoints,
+        unsettledChainCount: args.readiness.unsettledChainCount,
+      };
+      const nextState: ActiveScoringState = {
+        mode: 'confirming',
+        overlayVisible: true,
+        headlineZh: sc.resultZh,
+        sublineZh: `${t('scoring.deadToggleHint')}${sc.captureHistoryIncomplete ? t('scoring.captureIncompleteNote') : ''}`,
+        winner: sc.winner,
+        deadStones: dead,
+        score: { ...sc, deadCount: dead.size },
+        doublePassRisk: risk,
+      };
+      scoringStateRef.current = nextState;
+      setScoringState(nextState);
+      onScoringOverlayOpenChange?.(true);
+    },
+    [cancelJudgmentRequest, onClearBoardOverlays, onScoringOverlayOpenChange, treeRef],
+  );
 
   const resetJudgmentForGameSwitch = useCallback(() => {
     judgmentReqEpochRef.current += 1;
@@ -346,7 +428,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         }
       }
 
-      setScoringState({
+      const nextFinishedState: ActiveScoringState = {
         mode: 'finished',
         overlayVisible: true,
         headlineZh: args.resultZh,
@@ -357,7 +439,9 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
         deadStones: args.deadStones ?? new Set<number>(),
         score: args.score ?? null,
         ...(growthFeedback ? { growthFeedback } : {}),
-      });
+      };
+      scoringStateRef.current = nextFinishedState;
+      setScoringState(nextFinishedState);
 
       saveLocalGameSnapshot(gameId, {
         sgf,
@@ -472,7 +556,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     const locale = getActiveLocale();
     const sc = tree.scoreByRuleset(dead, tree.current, locale);
     const t = i18n.getFixedT(locale);
-    setScoringState({
+    const nextConfirmState: ActiveScoringState = {
       mode: 'confirming',
       overlayVisible: true,
       headlineZh: sc.resultZh,
@@ -480,7 +564,9 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       winner: sc.winner,
       deadStones: dead,
       score: { ...sc, deadCount: dead.size },
-    });
+    };
+    scoringStateRef.current = nextConfirmState;
+    setScoringState(nextConfirmState);
     onScoringOverlayOpenChange?.(true);
   }, [
     abortAiInFlight,
@@ -524,10 +610,25 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
 
   const handleConfirmManualScore = useCallback(() => {
     const cur = scoringStateRef.current;
-    const dead = cur?.deadStones ?? new Set<number>();
+    if (!cur || cur.mode !== 'confirming') return;
+    // 同步置空 ref，防止同帧双击“仍然结算/确认结算”导致重复写入或重复结算
+    scoringStateRef.current = null;
+    const dead = cur.deadStones ?? new Set<number>();
     const locale = getActiveLocale();
     const t = i18n.getFixedT(locale);
     const tree = treeRef.current;
+    let recordRankOutcome: boolean | undefined;
+    if (cur.doublePassRisk) {
+      if (tree.current.id !== cur.doublePassRisk.nodeId || tree.board.passes < 1) {
+        setScoringState(null);
+        return;
+      }
+      if (tree.board.passes === 1) {
+        tree.pass();
+        playPassTone();
+      }
+      recordRankOutcome = cur.doublePassRisk.recordRankOutcome;
+    }
     const sc = tree.scoreByRuleset(dead, tree.current, locale);
     const baseSubline = isTerritoryRuleset(tree.ruleset)
       ? t('scoring.confirmedTerritory', { ruleset: formatRulesetNameForLocale(tree.ruleset, locale) })
@@ -541,6 +642,7 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
       marginAbs: Math.abs(sc.margin),
       deadStones: dead,
       score: { ...sc, deadCount: dead.size },
+      ...(recordRankOutcome !== undefined ? { recordRankOutcome } : {}),
     });
   }, [finalizeGameSettlement, treeRef]);
 
@@ -599,7 +701,9 @@ export function useScoringAndJudgment(opts: UseScoringAndJudgmentOptions) {
     handleConfirmManualScore,
     handleManualResign,
     cancelJudgmentRequest,
+    clearScoringForGameSwitch,
     dismissConfirmingScoring,
+    openDoublePassRiskConfirm,
     resetJudgmentForGameSwitch,
   };
 }

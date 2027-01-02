@@ -1,12 +1,19 @@
 /**
- * 19×19 终局收束、一气提子/救打吃反射、认输与提议点目策略（不依赖 @tensorflow/tfjs）
+ * 19×19 终局收束、死子初判、可数子风险评估、一气提子/救打吃反射、认输与提议点目策略（不依赖 @tensorflow/tfjs）
  */
 import {
   AREA,
   BLACK,
   type Board19,
+  D4,
   EMPTY,
+  N,
+  PASS,
   POINTS,
+  pt,
+  ptX,
+  ptY,
+  SIZE,
   type StoneNumColor,
   toFlatIndex,
   WHITE,
@@ -15,6 +22,357 @@ import type { PositionAnalysis19 } from '../core/explain19';
 import { ENDGAME_POLICY_TUNING, MOVE_POLICY_TUNING, TERRITORY_TUNING } from './aiTuning';
 
 const sign = (c: StoneNumColor): number => (c === BLACK ? 1 : -1);
+
+/** 按棋块平均己方归属度估算死子集合（单一真源，供可数子评估与形势判断共用） */
+export function estimateDeadStones19(
+  board: Board19,
+  blackOwnership: Float32Array | number[],
+  threshold: number = TERRITORY_TUNING.deadStoneOwnershipThreshold,
+): Set<number> {
+  const dead = new Set<number>();
+  const seen = new Set<number>();
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    const c = board.color[p]!;
+    if ((c !== BLACK && c !== WHITE) || seen.has(p)) continue;
+    const stones = board.chainStones(p);
+    let sum = 0;
+    for (const sPt of stones) {
+      seen.add(sPt);
+      sum += blackOwnership[toFlatIndex(sPt)] ?? 0;
+    }
+    const avgForSide = (sum / stones.length) * sign(c);
+    if (avgForSide < -threshold) {
+      for (const sPt of stones) dead.add(sPt);
+    }
+  }
+  return dead;
+}
+
+export type CountingReadinessReason =
+  | 'large_unclosed_region'
+  | 'many_unassigned_points'
+  | 'claimed_territory_unclosed'
+  | 'unsettled_chains'
+  | 'tactical_atari';
+
+export interface CountingReadiness19 {
+  owner: Int8Array;
+  deadStones: Set<number>;
+  hasOwnership: boolean;
+  unassignedPoints: number;
+  largestUnassignedRegion: number;
+  claimedUnassignedPoints: number;
+  unsettledChainCount: number;
+  unsettledBoundaryPoints: number;
+  semiNeutralPoints: number;
+  hasTacticalAtari: boolean;
+  hasMajorUnclosedArea: boolean;
+  riskLevel: 'safe' | 'risky';
+  reasons: CountingReadinessReason[];
+}
+
+function isIsolatedFirstLineLocal(board: Board19, p: number): boolean {
+  const x = ptX(p);
+  const y = ptY(p);
+  if (x !== 0 && x !== N - 1 && y !== 0 && y !== N - 1) return false;
+  for (let dy = -1; dy <= 1; dy++) {
+    const ny = y + dy;
+    if (ny < 0 || ny >= N) continue;
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = x + dx;
+      if (nx < 0 || nx >= N) continue;
+      const c = board.color[pt(nx, ny)];
+      if (c === BLACK || c === WHITE) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 分离胜负预测与“是否可安全数子”评估（纯 O(361)，零搜索）：
+ * 复用现有 ownership、棋盘连通空区与去死子后的实际数子边界，
+ * 识别大片未封口、归属已明却未封口漏算、死活未定棋块与一气打吃争夺。
+ */
+export function assessCountingReadiness19(args: {
+  board: Board19;
+  blackOwnership?: Float32Array | number[] | null;
+  deadStones?: ReadonlySet<number>;
+  legalMask?: Uint8Array;
+}): CountingReadiness19 {
+  const T = ENDGAME_POLICY_TUNING;
+  const { board, blackOwnership, legalMask } = args;
+  const hasOwnership = Boolean(blackOwnership && blackOwnership.length >= AREA);
+  const deadStones = args.deadStones
+    ? new Set(args.deadStones)
+    : hasOwnership
+      ? estimateDeadStones19(board, blackOwnership!)
+      : new Set<number>();
+
+  // 1. 去死子后构建实际连通空区归属（与 Board19.areaScore 边界一致）
+  const col = new Uint8Array(board.color);
+  for (const p of deadStones) {
+    if (col[p] === BLACK || col[p] === WHITE) col[p] = EMPTY;
+  }
+
+  const owner = new Int8Array(SIZE);
+  const seen = new Uint8Array(SIZE);
+  let unassignedPoints = 0;
+  let largestUnassignedRegion = 0;
+  let claimedUnassignedPoints = 0;
+  const claimedThreshold = TERRITORY_TUNING.settledOwnershipThreshold;
+
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    const cp = col[p]!;
+    if (cp === BLACK || cp === WHITE) {
+      owner[p] = cp;
+      continue;
+    }
+    if (seen[p]) continue;
+
+    const region: number[] = [p];
+    const stack: number[] = [p];
+    seen[p] = 1;
+    let touch = 0;
+    while (stack.length > 0) {
+      const q = stack.pop()!;
+      for (let d = 0; d < 4; d++) {
+        const r = q + D4[d]!;
+        const cr = col[r]!;
+        if (cr === EMPTY) {
+          if (!seen[r]) {
+            seen[r] = 1;
+            region.push(r);
+            stack.push(r);
+          }
+        } else if (cr === BLACK || cr === WHITE) {
+          touch |= cr;
+        }
+      }
+    }
+
+    if (touch === BLACK || touch === WHITE) {
+      for (const q of region) owner[q] = touch;
+    } else {
+      unassignedPoints += region.length;
+      if (region.length > largestUnassignedRegion) {
+        largestUnassignedRegion = region.length;
+      }
+      if (hasOwnership) {
+        for (const q of region) {
+          if (Math.abs(blackOwnership![toFlatIndex(q)] ?? 0) >= claimedThreshold) {
+            claimedUnassignedPoints++;
+          }
+        }
+      }
+    }
+  }
+
+  // 2. 基于 ownership 统计死活未定棋块与合法非自眼空点状态
+  let unsettledChainCount = 0;
+  let unsettledBoundaryPoints = 0;
+  let semiNeutralPoints = 0;
+
+  if (hasOwnership) {
+    const me = board.toPlay;
+    for (let i = 0; i < AREA; i++) {
+      const p = POINTS[i]!;
+      if (board.color[p] !== EMPTY || !board.isLegal(p, me)) continue;
+      if (legalMask && !legalMask[i]) continue;
+      if (board.isEyeish(p, me)) continue;
+
+      const ownAbs = Math.abs(blackOwnership![i] ?? 0);
+      if (ownAbs < T.replySemiNeutralThreshold) {
+        semiNeutralPoints++;
+      } else if (ownAbs < T.replyUnsettledThreshold) {
+        unsettledBoundaryPoints++;
+      }
+    }
+
+    const seenHeads = new Set<number>();
+    for (let i = 0; i < AREA; i++) {
+      const p = POINTS[i]!;
+      const c = board.color[p];
+      if (c !== BLACK && c !== WHITE) continue;
+      const h = board.head[p]!;
+      if (seenHeads.has(h)) continue;
+      seenHeads.add(h);
+      const stones = board.chainStones(p);
+      if (stones.length < 2) continue;
+      let sum = 0;
+      for (const sp of stones) sum += blackOwnership![toFlatIndex(sp)] ?? 0;
+      if (Math.abs(sum / stones.length) < T.settledChainOwnershipThreshold) {
+        unsettledChainCount++;
+      }
+    }
+  }
+
+  const hasTacticalAtari = findOneLibReflexMove19(board, legalMask) !== null;
+
+  const reasons: CountingReadinessReason[] = [];
+  if (largestUnassignedRegion >= T.countingRiskMinLargestUnassignedRegion) {
+    reasons.push('large_unclosed_region');
+  }
+  if (unassignedPoints >= T.countingRiskMinUnassignedPoints) {
+    reasons.push('many_unassigned_points');
+  }
+  if (claimedUnassignedPoints >= T.countingRiskMinClaimedUnassignedPoints) {
+    reasons.push('claimed_territory_unclosed');
+  }
+  const hasMajorUnclosedArea = reasons.length > 0;
+
+  if (unsettledChainCount > 0) reasons.push('unsettled_chains');
+  if (hasTacticalAtari) reasons.push('tactical_atari');
+
+  // 双停结算风险确认不因死子残气 hasTacticalAtari 误报，但 AI 主动/被动停手仍严格受 hasTacticalAtari 约束
+  const riskLevel: 'safe' | 'risky' =
+    hasMajorUnclosedArea || unsettledChainCount > 0 ? 'risky' : 'safe';
+
+  return {
+    owner,
+    deadStones,
+    hasOwnership,
+    unassignedPoints,
+    largestUnassignedRegion,
+    claimedUnassignedPoints,
+    unsettledChainCount,
+    unsettledBoundaryPoints,
+    semiNeutralPoints,
+    hasTacticalAtari,
+    hasMajorUnclosedArea,
+    riskLevel,
+    reasons,
+  };
+}
+
+/** 统一 AI PASS 准入门槛：用于主网首选 PASS、概率捷径与单网回退入口 */
+export function canAllowAiPass19(args: {
+  board: Board19;
+  mode: 'proactive' | 'reply_to_pass';
+  readiness: CountingReadiness19;
+}): boolean {
+  const T = ENDGAME_POLICY_TUNING;
+  if (args.mode === 'proactive' && args.board.moveCount < T.proactivePassMinMoveCount) {
+    return false;
+  }
+  if (args.mode === 'reply_to_pass' && args.board.moveCount < T.replyPassMinMoveCount) {
+    return false;
+  }
+  const r = args.readiness;
+  return (
+    !r.hasMajorUnclosedArea &&
+    r.unsettledChainCount === 0 &&
+    !r.hasTacticalAtari &&
+    r.unsettledBoundaryPoints === 0
+  );
+}
+
+/**
+ * 未收完局面被拦截 PASS 时，优选合法且有意义的非 PASS 替代手：
+ * 遵守禁着/超劫掩码，避免填自眼、已封口己方实空填子与对方实空无意义送死；
+ * 全盘无有效着点时返回 null（允许停手，防止无限续弈）。
+ */
+export function selectMeaningfulNonPassAlternative19(args: {
+  board: Board19;
+  kyu: number;
+  analysis: PositionAnalysis19;
+  legalMask?: Uint8Array;
+  readiness: CountingReadiness19;
+}): number | null {
+  const { board, kyu, analysis, legalMask, readiness } = args;
+  const T = ENDGAME_POLICY_TUNING;
+  const me = board.toPlay;
+  const opp: StoneNumColor = me === BLACK ? WHITE : BLACK;
+  const mySign = sign(me);
+  const ownership = readiness.hasOwnership ? analysis.blackOwnership : null;
+  const settledOwnThreshold = T.meaningfulMoveSettledOwnThreshold;
+
+  const isMeaningfulNonPassMove = (p: number, flatIdx: number): boolean => {
+    if (p === PASS || flatIdx < 0 || flatIdx >= AREA) return false;
+    if (board.color[p] !== EMPTY || !board.isLegal(p, me)) return false;
+    if (legalMask && !legalMask[flatIdx]) return false;
+    if (board.isEyeish(p, me)) return false;
+
+    if (board.isSelfAtari(p, me, 1)) {
+      let capturesLiveEnemy = false;
+      for (let d = 0; d < 4; d++) {
+        const q = p + D4[d]!;
+        if (board.color[q] !== opp) continue;
+        const hq = board.head[q]!;
+        if (!board.inAtari(hq)) continue;
+        const ownForMe = ownership ? (ownership[toFlatIndex(q)] ?? 0) * mySign : 0;
+        const isDeadInMyTerritory =
+          readiness.deadStones.has(q) && ownership !== null && ownForMe >= settledOwnThreshold;
+        if (!isDeadInMyTerritory) {
+          capturesLiveEnemy = true;
+          break;
+        }
+      }
+      if (!capturesLiveEnemy) return false;
+    }
+
+    const pointOwner = readiness.owner[p]!;
+    if (ownership) {
+      const ownForMe = (ownership[flatIdx] ?? 0) * mySign;
+      if (pointOwner === me && ownForMe >= settledOwnThreshold) return false;
+      if (pointOwner === opp && ownForMe <= -settledOwnThreshold) return false;
+    } else if (pointOwner === me) {
+      return false;
+    }
+
+    return true;
+  };
+
+  // 1. 优先保留已搜索候选中的合法有意义非 PASS 着法
+  for (const m of analysis.moves) {
+    if (m.move === PASS) continue;
+    const flatIdx = toFlatIndex(m.move);
+    if (isMeaningfulNonPassMove(m.move, flatIdx)) return m.move;
+  }
+
+  // 2. 双网人类级段位优先查阅 humanPolicy，再查阅主网 policy
+  const pickBestFromPolicy = (policy: Float32Array | number[] | undefined): number | null => {
+    if (!policy || policy.length < AREA) return null;
+    let bestMove: number | null = null;
+    let bestProb = -1;
+    for (let i = 0; i < AREA; i++) {
+      const pr = policy[i] ?? 0;
+      if (pr <= bestProb) continue;
+      const p = POINTS[i]!;
+      if (isMeaningfulNonPassMove(p, i)) {
+        bestProb = pr;
+        bestMove = p;
+      }
+    }
+    return bestMove;
+  };
+
+  if (kyu >= -1 && kyu < 10 && analysis.humanPolicy) {
+    const humanPick = pickBestFromPolicy(analysis.humanPolicy);
+    if (humanPick !== null) return humanPick;
+  }
+  const policyPick = pickBestFromPolicy(analysis.policy);
+  if (policyPick !== null) return policyPick;
+
+  // 3. 一气提子/救打吃反射
+  const reflex = findOneLibReflexMove19(board, legalMask);
+  if (reflex !== null && board.isLegal(reflex, me) && !board.isEyeish(reflex, me)) {
+    return reflex;
+  }
+
+  // 4. 遍历未归属空区，优先非孤立一路点
+  let firstLineFallback: number | null = null;
+  for (let i = 0; i < AREA; i++) {
+    const p = POINTS[i]!;
+    if (readiness.owner[p] !== EMPTY) continue;
+    if (!isMeaningfulNonPassMove(p, i)) continue;
+    if (!isIsolatedFirstLineLocal(board, p)) return p;
+    if (firstLineFallback === null) firstLineFallback = p;
+  }
+  return firstLineFallback;
+}
 
 /**
  * 初学者（10级~25级）及终局收束检测共用的“一气提子/救打吃”本能反射（无任何二步以上算路）
@@ -64,24 +422,35 @@ export function findOneLibReflexMove19(
 
 /**
  * 判断盘面边界与单官是否已收束完毕、适合停一手进入点目：
- * - 若仍存在一气提子或救打吃战术，返回 false；
- * - 'proactive'（AI 主动停一手）：要求手数 >= 150，且所有合法非自眼空点的归属度均已高度明确（|ownership| >= 0.74），即无未定边界也无公共单官；
- * - 'reply_to_pass'（玩家已先停一手，AI 判断是否响应停一手终局）：不论 AI 当前领先或落后，只要无死活未定的边界争夺点（|ownership| < 0.62，且 |ownership| < 0.35 的纯单官不超过 2 个），即礼貌响应 PASS 结束对局。
+ * - 复用 assessCountingReadiness19，若存在一气打吃、大片未封口或死活未定棋块，返回 false；
+ * - 'proactive'（AI 主动停一手）：要求手数 >= 150，且所有合法非自眼空点的归属度均已高度明确（|ownership| >= 0.74）；
+ *   若盘面已无大片未封口且最大未归属区 <= 4、无归属已明却未封口的漏算点，中立自打吃（如双活公气）不阻断停手；
+ * - 'reply_to_pass'（玩家已先停一手，AI 判断是否响应停一手终局）：不论 AI 当前领先或落后，只要无死活未定的边界争夺点
+ *   （|ownership| < 0.62，且 |ownership| < 0.35 的纯单官不超过 2 个），即礼貌响应 PASS 结束对局。
  */
 export function isTerritorySettledForPass19(
   board: Board19,
   blackOwnership: Float32Array | number[],
   mode: 'proactive' | 'reply_to_pass',
   legalMask?: Uint8Array,
+  precomputedReadiness?: CountingReadiness19,
 ): boolean {
   const T = ENDGAME_POLICY_TUNING;
-  if (findOneLibReflexMove19(board, legalMask) !== null) return false;
+  const readiness =
+    precomputedReadiness ?? assessCountingReadiness19({ board, blackOwnership, legalMask });
+  if (readiness.hasTacticalAtari || readiness.hasMajorUnclosedArea || readiness.unsettledChainCount > 0) {
+    return false;
+  }
   if (mode === 'proactive' && board.moveCount < T.proactivePassMinMoveCount) return false;
   if (mode === 'reply_to_pass' && board.moveCount < T.replyPassMinMoveCount) return false;
 
   const me = board.toPlay;
   let unsettledCount = 0;
   let semiNeutralCount = 0;
+  const allowSekiSkip =
+    mode === 'proactive' &&
+    readiness.largestUnassignedRegion <= 4 &&
+    readiness.claimedUnassignedPoints === 0;
 
   for (let i = 0; i < AREA; i++) {
     const p = POINTS[i]!;
@@ -91,7 +460,16 @@ export function isTerritorySettledForPass19(
 
     const ownAbs = Math.abs(blackOwnership[i] ?? 0);
     if (mode === 'proactive') {
-      if (ownAbs < T.proactiveEmptySettledThreshold) return false;
+      if (ownAbs < T.proactiveEmptySettledThreshold) {
+        if (
+          allowSekiSkip &&
+          ownAbs < T.sekiSelfAtariNeutralThreshold &&
+          board.isSelfAtari(p, me, 1)
+        ) {
+          continue;
+        }
+        return false;
+      }
     } else {
       if (ownAbs < T.replySemiNeutralThreshold) {
         semiNeutralCount++;
@@ -101,23 +479,6 @@ export function isTerritorySettledForPass19(
         if (unsettledCount > 0) return false;
       }
     }
-  }
-
-  // 检查盘面上是否仍有归属高度摇摆（|avgOwn| < 0.48）的死活未定棋块
-  const seenHeads = new Set<number>();
-  for (let i = 0; i < AREA; i++) {
-    const p = POINTS[i]!;
-    const c = board.color[p];
-    if (c !== BLACK && c !== WHITE) continue;
-    const h = board.head[p]!;
-    if (seenHeads.has(h)) continue;
-    seenHeads.add(h);
-    const stones = board.chainStones(p);
-    if (stones.length < 2) continue;
-    let sum = 0;
-    for (const sp of stones) sum += blackOwnership[toFlatIndex(sp)] ?? 0;
-    const avgAbs = Math.abs(sum / stones.length);
-    if (avgAbs < T.settledChainOwnershipThreshold) return false;
   }
 
   return true;
@@ -163,9 +524,9 @@ export function shouldAiResign19(args: {
 }
 
 /**
- * 初中级（25级 ~ 3级）大局已定时不认输，而是停一手提议点目，让学棋者照样走完数子结算；
- * 要求手数 >= 160、落后 >= 45 目且全盘明确归属占比 >= 70%，避免大片空白时提前停手。
- * 每条分支只提议一次：对手拒绝继续下后，AI 恢复正常应对。
+ * 初中级（25级 ~ 3级）大局已定且盘面已实际收束时才允许提议点目：
+ * 分离胜负预测与可数子判定——不再仅凭大幅落后与归属比例就强行停手。
+ * 要求手数 >= 160、落后 >= 45 目、归属占比 >= 70%，且通过 isTerritorySettledForPass19('proactive')。
  */
 export function shouldAiRequestCounting19(args: {
   board: Board19;
@@ -178,8 +539,11 @@ export function shouldAiRequestCounting19(args: {
   if (!isGameDecidedAgainstAi19(args.board, args.analysis, T.countingMinMoveCount, T.countingMinDeficitPts)) {
     return false;
   }
-  return (
-    computeSettledOwnershipRatio19(args.analysis.blackOwnership, TERRITORY_TUNING.settledOwnershipThreshold) >=
+  if (
+    computeSettledOwnershipRatio19(args.analysis.blackOwnership, TERRITORY_TUNING.settledOwnershipThreshold) <
     T.countingMinSettledRatio
-  );
+  ) {
+    return false;
+  }
+  return isTerritorySettledForPass19(args.board, args.analysis.blackOwnership, 'proactive');
 }

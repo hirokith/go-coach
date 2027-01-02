@@ -21,7 +21,14 @@ import {
 import type { PositionAnalysis19 } from '../core/explain19';
 import { getRankBotParams } from '../core/rankLadder';
 import { ENDGAME_POLICY_TUNING, MOVE_POLICY_TUNING } from './aiTuning';
-import { findOneLibReflexMove19, isTerritorySettledForPass19 } from './endgamePolicy19';
+import {
+  assessCountingReadiness19,
+  canAllowAiPass19,
+  type CountingReadiness19,
+  findOneLibReflexMove19,
+  isTerritorySettledForPass19,
+  selectMeaningfulNonPassAlternative19,
+} from './endgamePolicy19';
 import { computeLegalAndBannedMoves19 } from './evaluator19';
 import { PASS_FLAT } from './features19';
 
@@ -265,23 +272,73 @@ function selectBotMoveWithMask(
   const params = getRankBotParams(kyu);
   const s = sign(board.toPlay);
 
+  const passMode: 'proactive' | 'reply_to_pass' =
+    board.lastMove === PASS ? 'reply_to_pass' : 'proactive';
+  let cachedReadiness: CountingReadiness19 | null = null;
+  const getReadiness = (): CountingReadiness19 => {
+    if (!cachedReadiness) {
+      cachedReadiness = assessCountingReadiness19({
+        board,
+        blackOwnership: analysis.blackOwnership,
+        legalMask,
+      });
+    }
+    return cachedReadiness;
+  };
+  const canPass = (mode: 'proactive' | 'reply_to_pass'): boolean =>
+    canAllowAiPass19({ board, mode, readiness: getReadiness() });
+  const finalizeMove = (chosen: number): number => {
+    if (chosen !== PASS) return chosen;
+    if (canPass(passMode)) return PASS;
+    return (
+      selectMeaningfulNonPassAlternative19({
+        board,
+        kyu: params.kyu,
+        analysis,
+        legalMask,
+        readiness: getReadiness(),
+      }) ?? PASS
+    );
+  };
+
   const top = analysis.moves[0];
-  if (!top || top.move === PASS) return PASS;
+  if ((!top || top.move === PASS) && canPass(passMode)) return PASS;
   const passProb = analysis.policy[PASS_FLAT] ?? 0;
   const humanPassProb = analysis.humanPolicy?.[PASS_FLAT] ?? 0;
 
-  // 1. 玩家刚停一手（PASS）：不论 AI 当前领先还是落后，只要盘面已无重大未定边界或 pass 先验达标，立即礼貌响应 PASS 终局
+  // 1. 玩家刚停一手（PASS）：仅在盘面已无重大未定边界、死活未定棋块与战术争夺时才响应 PASS，不机械跟停
   if (board.lastMove === PASS && board.moveCount >= E.replyPassMinMoveCount) {
-    if (passProb >= E.replyPassPolicyThreshold || humanPassProb >= E.replyPassHumanPolicyThreshold) return PASS;
-    if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'reply_to_pass', legalMask)) {
+    if (
+      (passProb >= E.replyPassPolicyThreshold || humanPassProb >= E.replyPassHumanPolicyThreshold) &&
+      canPass('reply_to_pass')
+    ) {
+      return PASS;
+    }
+    if (
+      isTerritorySettledForPass19(
+        board,
+        analysis.blackOwnership,
+        'reply_to_pass',
+        legalMask,
+        getReadiness(),
+      )
+    ) {
       return PASS;
     }
   }
 
   // 2. 官子与单官已全部收完：AI 主动停一手提示终局点目（19 路至少 150 手后，且不凭低阈值 humanPassProb 提前停手）
   if (board.moveCount >= E.proactivePassMinMoveCount) {
-    if (passProb >= E.proactivePassPolicyThreshold) return PASS;
-    if (isTerritorySettledForPass19(board, analysis.blackOwnership, 'proactive', legalMask)) {
+    if (passProb >= E.proactivePassPolicyThreshold && canPass('proactive')) return PASS;
+    if (
+      isTerritorySettledForPass19(
+        board,
+        analysis.blackOwnership,
+        'proactive',
+        legalMask,
+        getReadiness(),
+      )
+    ) {
       return PASS;
     }
   }
@@ -289,7 +346,7 @@ function selectBotMoveWithMask(
   // 0. 国内 25级 ~ 10级（入门吃子 ~ 初学围空）：优先走本土新手行为模型，绝不被缓存的 humanv0 rank_20k 或 b18 尖峰先验拉高棋力
   if (params.kyu >= T.beginnerMinKyu) {
     const basePol = analysis.humanPolicy ?? analysis.policy;
-    return selectDomesticBeginnerMove19(board, params.kyu, basePol, rand, legalMask);
+    return finalizeMove(selectDomesticBeginnerMove19(board, params.kyu, basePol, rand, legalMask));
   }
 
   // 1. 国内 9级 ~ 2段 双网模式：使用换算后的 humanv0 (rank_18k ~ rank_2k) 真人棋风分布
@@ -308,7 +365,7 @@ function selectBotMoveWithMask(
     const bestSearchedLead =
       searchedMoves.length > 0
         ? Math.max(...searchedMoves.map((m) => m.blackScoreLead * s))
-        : top.blackScoreLead * s;
+        : (top ? top.blackScoreLead : analysis.blackScoreLead) * s;
     const temp =
       params.kyu >= T.humanTempHighKyuCutoff
         ? T.humanTempHighKyu
@@ -343,9 +400,9 @@ function selectBotMoveWithMask(
         let r = rand() * totalW;
         for (const c of candidates) {
           r -= c.weight;
-          if (r <= 0) return c.move;
+          if (r <= 0) return finalizeMove(c.move);
         }
-        return candidates[0]!.move;
+        return finalizeMove(candidates[0]!.move);
       }
     }
   }
@@ -355,17 +412,17 @@ function selectBotMoveWithMask(
     const nonPass = analysis.moves.filter(
       (m) => m.move !== PASS && isPointAllowed(board, m.move, toFlatIndex(m.move), legalMask),
     );
-    if (nonPass.length === 0) return PASS;
-    if (params.kyu <= T.greedyHighDanMaxKyu) return nonPass[0]!.move;
+    if (nonPass.length === 0) return finalizeMove(PASS);
+    if (params.kyu <= T.greedyHighDanMaxKyu) return finalizeMove(nonPass[0]!.move);
     const topV = nonPass[0]!.visits;
     const pool = nonPass.filter((m) => m.visits >= topV * T.highDanPoolMinVisitRatio);
     const weights = pool.map((m) => Math.pow(m.visits, 1 / T.highDanVisitTemp));
     let r = rand() * weights.reduce((a, b) => a + b, 0);
     for (let i = 0; i < pool.length; i++) {
       r -= weights[i]!;
-      if (r <= 0) return pool[i]!.move;
+      if (r <= 0) return finalizeMove(pool[i]!.move);
     }
-    return pool[0]!.move;
+    return finalizeMove(pool[0]!.move);
   }
 
   // 3. 单网极端兜底（-1 <= kyu <= 9）：合理候选池 + 孤立一路守卫 + 温度加权采样（绝不从全盘低先验废点均匀抽奖）
@@ -378,10 +435,10 @@ function selectBotMoveWithMask(
     }
   }
   legalPolicyMoves.sort((a, b) => b.prob - a.prob);
-  if (legalPolicyMoves.length === 0) return PASS;
+  if (legalPolicyMoves.length === 0) return finalizeMove(PASS);
 
   const first = legalPolicyMoves[0]!;
-  if (passProb > first.prob && board.moveCount > T.fallbackPassMinMoveCount) {
+  if (passProb > first.prob && board.moveCount > T.fallbackPassMinMoveCount && canPass(passMode)) {
     return PASS;
   }
 
@@ -407,7 +464,7 @@ function selectBotMoveWithMask(
         ? safeFallback.slice(0, T.fallbackSafeSlice)
         : legalPolicyMoves.slice(0, T.fallbackSafeSlice);
   const pool =
-    board.moveCount > T.fallbackPassMinMoveCount && passProb >= probCutoff
+    board.moveCount > T.fallbackPassMinMoveCount && passProb >= probCutoff && canPass(passMode)
       ? [...basePool, { move: PASS, prob: passProb }]
       : basePool;
   const temp = Math.max(
@@ -418,9 +475,9 @@ function selectBotMoveWithMask(
   let r = rand() * weights.reduce((sum, w) => sum + w, 0);
   for (let i = 0; i < pool.length; i++) {
     r -= weights[i]!;
-    if (r <= 0) return pool[i]!.move;
+    if (r <= 0) return finalizeMove(pool[i]!.move);
   }
-  return pool[0]!.move;
+  return finalizeMove(pool[0]!.move);
 }
 
 export function selectBotMoveForKyu19(args: {

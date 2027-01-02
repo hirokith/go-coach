@@ -26,9 +26,13 @@ import {
   TERRITORY_TUNING,
 } from './aiTuning';
 import {
+  assessCountingReadiness19,
+  canAllowAiPass19,
   computeSettledOwnershipRatio19,
+  type CountingReadiness19,
   findOneLibReflexMove19,
   isTerritorySettledForPass19,
+  selectMeaningfulNonPassAlternative19,
   shouldAiRequestCounting19,
   shouldAiResign19,
 } from './endgamePolicy19';
@@ -67,14 +71,17 @@ import {
 } from './territory19';
 
 export {
+  assessCountingReadiness19,
   BatchedNetEvaluator19,
   buildDirectNetEvalRequest19,
   buildEvalCacheKey19,
   buildPositionFromRecipe19,
   buildTerritoryJudgment19,
   type BuiltRecipeState19,
+  canAllowAiPass19,
   computeLegalAndBannedMoves19,
   computeSettledOwnershipRatio19,
+  type CountingReadiness19,
   type DirectNetEvalRequest19,
   encodeBannedCacheKey19,
   ENDGAME_POLICY_TUNING,
@@ -95,6 +102,7 @@ export {
   type ScanGameCruxResult19,
   selectBotMoveForKyu19,
   selectDomesticBeginnerMove19,
+  selectMeaningfulNonPassAlternative19,
   shouldAiRequestCounting19,
   shouldAiResign19,
   TERRITORY_TUNING,

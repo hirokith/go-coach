@@ -8,13 +8,14 @@
  */
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Award, Calculator, Check, CheckCircle2, Flame, Swords, X } from 'lucide-react';
+import { AlertTriangle, Award, Calculator, Check, CheckCircle2, Flame, Swords, X } from 'lucide-react';
 import { formatStandardRankForLocale } from '../../shared/i18n';
 import type { SettlementGrowthFeedback } from '../../shared/practiceGrowth';
 import { isTerritoryRuleset } from '../../shared/rules';
 import type { OpponentMode } from '../../shared/types';
 import { formatAchievementProgressLabel } from '../core/achievementDisplay';
 import { BLACK, type StoneNumColor, WHITE } from '../core/board19';
+import type { PendingDoublePassRisk } from '../core/gameSessionHelpers';
 import type { TerritoryJudgment19 } from '../engine/mcts19';
 import { useAppLocale } from '../i18n';
 import { CharacterAvatar } from './CharacterAvatar';
@@ -41,6 +42,7 @@ export interface BoardScoringOverlayProps {
   judgmentLoading?: boolean;
   canEnterCounting?: boolean;
   growthFeedback?: SettlementGrowthFeedback | null;
+  doublePassRisk?: PendingDoublePassRisk | null;
   onEnterCounting?: () => void;
   onConfirmScore?: () => void;
   onCancelConfirm?: () => void;
@@ -145,6 +147,7 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
   judgmentLoading = false,
   canEnterCounting = false,
   growthFeedback = null,
+  doublePassRisk = null,
   onEnterCounting,
   onConfirmScore,
   onCancelConfirm,
@@ -687,15 +690,55 @@ export const BoardScoringOverlay: React.FC<BoardScoringOverlayProps> = ({
           )}
 
           {mode === 'confirming' ? (
-            <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
-              <Button variant="secondary" size="sm" onClick={onCancelConfirm}>
-                {t('scoring.cancelBtn')}
-              </Button>
-              <Button variant="emerald" size="sm" onClick={onConfirmScore}>
-                <Check className="h-3.5 w-3.5" />
-                <span>{t('scoring.confirmBtn')}</span>
-              </Button>
-            </div>
+            <>
+              {doublePassRisk && (
+                <div
+                  role="alert"
+                  data-testid="double-pass-risk-warning"
+                  className="mt-3 flex items-start gap-2 rounded-md border border-amber-400/50 bg-amber-500/12 px-3 py-2.5 text-xs text-amber-100"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="min-w-0 space-y-1">
+                    <p className="go-font-display font-bold text-amber-200">
+                      {t('scoring.doublePassRiskTitle')}
+                    </p>
+                    <p className="leading-relaxed text-amber-100/90">
+                      {doublePassRisk.unassignedPoints > 0
+                        ? t('scoring.doublePassRiskDesc', {
+                            unassigned: doublePassRisk.unassignedPoints,
+                            largest: doublePassRisk.largestUnassignedRegion,
+                          })
+                        : t('scoring.doublePassRiskChainsDesc', {
+                            chains: doublePassRisk.unsettledChainCount,
+                          })}
+                    </p>
+                  </div>
+                </div>
+              )}
+              <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
+                {doublePassRisk ? (
+                  <>
+                    <Button variant="emerald" size="sm" onClick={onCancelConfirm}>
+                      {t('scoring.doublePassContinueBtn')}
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={onConfirmScore}>
+                      <Check className="h-3.5 w-3.5" />
+                      <span>{t('scoring.doublePassSettleAnywayBtn')}</span>
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button variant="secondary" size="sm" onClick={onCancelConfirm}>
+                      {t('scoring.cancelBtn')}
+                    </Button>
+                    <Button variant="emerald" size="sm" onClick={onConfirmScore}>
+                      <Check className="h-3.5 w-3.5" />
+                      <span>{t('scoring.confirmBtn')}</span>
+                    </Button>
+                  </>
+                )}
+              </div>
+            </>
           ) : (
             <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
               <Button variant="secondary" size="sm" onClick={onClose}>

@@ -21,6 +21,7 @@ export {
   formatCompactResultZh,
   formatGameRuleSummary,
   goToMainLineMove,
+  type PendingDoublePassRisk,
 } from './gameSessionHelpers';
 export { splitProseSectionForMove } from './presentation19';
 export { downloadSgfString, hydrateTreeFromLocal } from './workbenchIo';

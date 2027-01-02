@@ -691,6 +691,7 @@ export default function App() {
     gameEpochRef.current += 1;
     abortAiInFlight();
     engineRef.current?.cancelActiveAnalyses();
+    scoring.clearScoringForGameSwitch();
     clearBoardOverlays();
     scoring.resetJudgmentForGameSwitch();
     factsMapRef.current.clear();
@@ -701,7 +702,12 @@ export default function App() {
     setDrillStateRef.current(null);
     setReviewTask(null);
     return gameEpochRef.current;
-  }, [abortAiInFlight, clearBoardOverlays, scoring.resetJudgmentForGameSwitch]);
+  }, [
+    abortAiInFlight,
+    clearBoardOverlays,
+    scoring.clearScoringForGameSwitch,
+    scoring.resetJudgmentForGameSwitch,
+  ]);
 
   const resetActiveBoardContext = useCallback(() => {
     beginGameSwitch();
@@ -964,6 +970,8 @@ export default function App() {
     scoringStateRef: scoring.scoringStateRef,
     setScoringState: scoring.setScoringState,
     finalizeGameSettlement: scoring.finalizeGameSettlement,
+    openDoublePassRiskConfirm: scoring.openDoublePassRiskConfirm,
+    dismissConfirmingScoring: scoring.dismissConfirmingScoring,
     resetJudgmentForGameSwitch: scoring.resetJudgmentForGameSwitch,
     drillState: drill.drillState,
     setDrillState: drill.setDrillState,
@@ -1686,7 +1694,7 @@ export default function App() {
               onToggleDeadStoneChain: scoring.handleToggleDeadStoneChain,
               onConfirmManualScore: scoring.handleConfirmManualScore,
               onCancelConfirmScore: () => {
-                scoring.setScoringState(null);
+                scoring.dismissConfirmingScoring();
                 boardOverlay.closeScoring();
               },
               onCloseScoringOverlay: boardOverlay.closeScoring,

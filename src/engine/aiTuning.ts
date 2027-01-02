@@ -99,6 +99,16 @@ export const ENDGAME_POLICY_TUNING = {
   countingMinDeficitPts: 45,
   /** 初中级提议点目所需的全盘明确归属占比下限 */
   countingMinSettledRatio: 0.7,
+  /** 去死子后单个连通未归属空区达到该点数即判为大片未封口（正常终局单官 1~2 点，双活公气 1~4 点） */
+  countingRiskMinLargestUnassignedRegion: 6,
+  /** 去死子后全盘未归属空点总计达到该点数即判为边界未收完（正常收官仅剩 0~8 个零星单官/公气） */
+  countingRiskMinUnassignedPoints: 12,
+  /** 实际数子/数目 owner===0 但 |ownership| >= settledOwnershipThreshold 的点数达到该值即判为归属已明但未封口漏算 */
+  countingRiskMinClaimedUnassignedPoints: 4,
+  /** 寻找非 PASS 替代手时，已封口且归属强于该阈值的己方实空填子与对方实空送死视为无意义着法 */
+  meaningfulMoveSettledOwnThreshold: 0.75,
+  /** 主动停手检查中，无大片未封口且最大未归属区 <= 4 时，低于该 |ownership| 的自打吃点视为双活公气不阻断停手 */
+  sekiSelfAtariNeutralThreshold: 0.35,
 } as const;
 
 /** 国内标准级段位（25级 ~ 6段）选点与拟人行为模型调参 */
